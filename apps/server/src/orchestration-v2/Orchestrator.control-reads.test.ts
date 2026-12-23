@@ -3471,11 +3471,17 @@ it.effect("queued-message commands read a long thread's history without walking 
     });
 
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const messageReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
+      }
+      if (
+        /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_messages\b/.test(compiled[0])
+      ) {
+        messageReads.push(compiled);
       }
       return Effect.succeed(statement);
     };
@@ -3492,7 +3498,8 @@ it.effect("queued-message commands read a long thread's history without walking 
             (detail.includes("TEMP B-TREE FOR GROUP BY") && query.includes("json_each")) ||
             (/^SEARCH .*(node|turn_item).* \(thread_id=\?\)$/.test(detail) &&
               !detail.includes("USING COVERING INDEX") &&
-              // That full ordering pass, through an index that holds only message items.
+              // Partial index holding only failed errors, or the full message-ordering pass.
+              !detail.includes("failed_error_idx") &&
               !(detail.includes("message_ordinal_idx") && !query.includes("json_each"))) ||
             // Every active run in the environment, not only this thread's.
             /^SEARCH .*runs.* \(status=\?\)$/.test(detail) ||
@@ -3523,6 +3530,7 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.edit")));
+    messageReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
@@ -3533,6 +3541,8 @@ it.effect("queued-message commands read a long thread's history without walking 
       }),
     );
     walks.push(...(yield* historyWalks("queued-message.promote-to-steer")));
+    // The reads after it belong to the interrupt that restarts the run.
+    assert.include(messageReads[0]?.[0], "run_id IN", "steering read every user message");
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");
