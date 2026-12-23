@@ -323,6 +323,14 @@ describe("pull request body segmentation", () => {
       const media = split(body).filter((segment) => segment.kind === "attachment");
       expect(media, JSON.stringify(eol)).toEqual([]);
     }
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    // Each item's end is no piece of its own, or the short items would use up the parse budget.
+    expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    // A fence too long to parse is cut off, so the comment before it still is.
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);
+    }
   });
 
   it("settles a comment without spending the parse budget of a later code span", () => {
