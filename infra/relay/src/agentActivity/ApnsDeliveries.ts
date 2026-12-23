@@ -51,6 +51,8 @@ import { withSpanAttributes } from "../observability.ts";
 
 import {
   alertForAttentionTransition,
+  alertForActivityRows,
+  alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
   rowPhasesChanged,
@@ -213,6 +215,7 @@ function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly activeStates?: ReadonlyArray<AgentActivityRows.ActivityRow> | null;
+  readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenLiveActivityDelivery | "suppressed" | null {
@@ -250,6 +253,7 @@ function chooseLiveActivityDelivery(input: {
   }
   const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -274,7 +278,16 @@ function chooseLiveActivityDelivery(input: {
               preferences,
               nowMs: input.nowMs,
               includeUnobserved: true,
-            })),
+            }) ??
+            (previousAggregate === null && state
+              ? alertForFirstResult({
+                  nextAggregate,
+                  preferences,
+                  nowMs: input.nowMs,
+                  isPublished: (row) =>
+                    row.environmentId === state.environmentId && row.threadId === state.threadId,
+                })
+              : null)),
       }
     : "suppressed";
 }
@@ -700,6 +713,7 @@ const make = Effect.gen(function* () {
     deliveryTarget = currentTarget;
     const activeStates = yield* currentAggregateStates({ userId: input.target.user_id, aggregate });
     if (alert) {
+      const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
@@ -717,7 +731,21 @@ const make = Effect.gen(function* () {
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
-            }));
+            }) ??
+            (previousAggregate === null
+              ? alertForFirstResult({
+                  nextAggregate: aggregate,
+                  preferences,
+                  nowMs: now.epochMilliseconds,
+                  // The job names no thread, so its alert text identifies the published row.
+                  isPublished: (row) => {
+                    const rowAlert = alertForActivityRows([row]);
+                    return (
+                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                    );
+                  },
+                })
+              : null));
     }
     if (activeStates === null) {
       yield* attempts.completeSourceJob({
