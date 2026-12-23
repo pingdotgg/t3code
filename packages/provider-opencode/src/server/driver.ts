@@ -451,7 +451,22 @@ export const OpenCodeDriver: ProviderDriver<
     // are announced by another skill.updated.
     const skillRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(skillRescans));
-    const skillUpdates = new Map<string, number>();
+    // Overlapping first listings share updates until the last reader exits, even across shutdown.
+    const firstListings = new Map<string, { readers: number; updates: number }>();
+    const trackFirstListing = (directory: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listing = firstListings.get(directory) ?? { readers: 0, updates: 0 };
+          listing.readers += 1;
+          firstListings.set(directory, listing);
+          return listing;
+        }),
+        (listing) =>
+          Effect.sync(() => {
+            listing.readers -= 1;
+            if (listing.readers === 0) firstListings.delete(directory);
+          }),
+      );
     // Locations T3 has listed, by the cwd the registry asked for.
     const listed = new Map<string, string>();
     const driverScope = yield* Effect.scope;
@@ -471,23 +486,6 @@ export const OpenCodeDriver: ProviderDriver<
       // Resubscribing to the same server keeps the scans it already announced.
       if (scans.url !== connection.url) scans = { url: connection.url, scanned: new Set() };
       const { scanned } = scans;
-      const noteSkillUpdate = (event: {
-        readonly type: string;
-        readonly location?: { readonly directory?: string } | undefined;
-      }) => {
-        const directory = event.location?.directory;
-        // The skill.updated that ends a scan is covered by the read that waits for that scan.
-        if (
-          event.type !== "skill.updated" ||
-          directory === undefined ||
-          !(scanned.has(directory) || listed.has(directory))
-        ) {
-          return Effect.void;
-        }
-        skillUpdates.set(directory, (skillUpdates.get(directory) ?? 0) + 1);
-        const cwd = listed.get(directory);
-        return cwd === undefined ? Effect.void : Queue.offer(skillRescans, cwd);
-      };
       // Subscribe before the caller reads: OpenCode sends no events from before a subscription.
       const scope = yield* Scope.fork(driverScope);
       const release = stopFollowing.pipe(Effect.andThen(Scope.close(scope, Exit.void)));
@@ -498,8 +496,19 @@ export const OpenCodeDriver: ProviderDriver<
       );
       if (events._tag === "None") return yield* release;
       yield* Deferred.succeed(current.subscribed, undefined);
+      const updates = events.value.pipe(
+        Stream.tap((event) => {
+          if (event.type !== "skill.updated") return Effect.void;
+          const directory = event.location?.directory;
+          if (directory === undefined) return Effect.void;
+          const listing = firstListings.get(directory);
+          if (listing) listing.updates += 1;
+          const cwd = listed.get(directory);
+          return cwd === undefined ? Effect.void : Queue.offer(skillRescans, cwd);
+        }),
+      );
       yield* Effect.forkIn(
-        followOpenCode2Scans(events.value.pipe(Stream.tap(noteSkillUpdate)), (directory, state) =>
+        followOpenCode2Scans(updates, (directory, state) =>
           Effect.sync(() => {
             if (state === "shutdown") scanned.delete(directory);
             else scanned.add(directory);
@@ -547,11 +556,12 @@ export const OpenCodeDriver: ProviderDriver<
               return Deferred.succeed(scanned, undefined).pipe(Effect.asVoid);
             }).pipe(Effect.forkScoped);
           }
-          const wasListed = listed.has(directory);
+          const first = listed.has(directory) ? undefined : yield* trackFirstListing(directory);
           let skillUpdatesBeforeRead = 0;
           const workspace = yield* loadOpenCode2Workspace(
             Effect.sync(() => {
-              skillUpdatesBeforeRead = skillUpdates.get(directory) ?? 0;
+              // A cold scan's update is covered by the second read.
+              skillUpdatesBeforeRead = first?.updates ?? 0;
             }).pipe(
               Effect.andThen(
                 Effect.all(
@@ -575,7 +585,7 @@ export const OpenCodeDriver: ProviderDriver<
           if (!closedDuringRead) seen.add(directory);
           listed.set(directory, cwd);
           // The listener rescans a listed location itself; a first read may miss what it announced.
-          if (!wasListed && (skillUpdates.get(directory) ?? 0) !== skillUpdatesBeforeRead) {
+          if (first && first.updates !== skillUpdatesBeforeRead) {
             yield* Queue.offer(skillRescans, cwd);
           }
           return workspace;
