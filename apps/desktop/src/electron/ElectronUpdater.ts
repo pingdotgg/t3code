@@ -57,48 +57,23 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
-// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
-// quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
-  let resolved: { cmd: string; args: Array<string> } | undefined;
-  updater.spawnSyncLog = function (cmd, args = [], env) {
-    if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
-    resolved = { cmd, args };
-    return "";
-  };
-  try {
-    updater.runCommandWithSudoIfNeeded(commandWithArgs);
-  } finally {
-    delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
-  }
-  const { cmd, args } = resolved!;
-  updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
-    const child = NodeChildProcess.spawn(cmd, args, {
-      env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
-      shell: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-    child.once("error", reject);
-    child.once("close", (status) => {
-      if (status === 0) return resolve();
-      updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
-    });
-  });
-};
+const DEB_INSTALL_AUTHORIZED = "t3-install-authorized";
+// Shorter than the server's DESKTOP_INSTALL_TIMEOUT, so a remote client is told why it failed.
+const DEB_INSTALL_AUTHORIZATION_TIMEOUT = "90 seconds";
 
-const installDebInBackground = async (
-  updater: DebUpdaterInternals,
-  isSilent: boolean,
-  isForceRunAfter: boolean,
-) => {
-  if (updater.quitAndInstallCalled) return;
+interface PendingDebInstall {
+  readonly child: NodeChildProcess.ChildProcess;
+  /** Settles when the user approves the prompt, or rejects when the command exits before that. */
+  readonly authorized: Promise<void>;
+  readonly exited: Promise<void>;
+}
+
+let pendingDebInstall: PendingDebInstall | undefined;
+
+// DebUpdater would run this command through spawnSync, freezing the main thread for the whole
+// polkit prompt and install. The elevated shell reports approval, then waits for a line on stdin
+// before it installs, so the backends can keep serving until then. Closing stdin cancels it.
+const startDebInstall = (updater: DebUpdaterInternals): PendingDebInstall => {
   const installerPath = updater.installerPath;
   if (installerPath === null || updater.downloadedUpdateHelper?.downloadedFileInfo == null) {
     throw new Error("No update filepath provided, can't quit and install");
@@ -116,16 +91,69 @@ const installDebInBackground = async (
     },
     updater._logger,
   );
+  // Fixing broken dependencies in the same shell avoids a second prompt after the backends stop.
+  const fallback = install![0] === "dpkg" ? " || apt-get install -f -y" : "";
+  const script = `echo ${DEB_INSTALL_AUTHORIZED} && read -r _ && { ${install!.join(" ")}${fallback}; } </dev/null`;
+
+  let resolved: { cmd: string; args: Array<string> } | undefined;
+  updater.spawnSyncLog = function (cmd, args = [], env) {
+    if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
+    resolved = { cmd, args };
+    return "";
+  };
+  try {
+    updater.runCommandWithSudoIfNeeded([script]);
+  } finally {
+    delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+  }
+  const { cmd, args } = resolved!;
+  updater._logger.info(`Executing: ${cmd} with args: ${args}`);
+  const child = NodeChildProcess.spawn(cmd, args, {
+    env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
+    shell: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  // The command can exit before it reads stdin; its exit status reports that.
+  child.stdin.on("error", () => undefined);
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  const exited = new Promise<void>((resolve, reject) => {
+    child.on("error", reject);
+    child.once("close", (status) => {
+      if (status === 0) return resolve();
+      updater._logger.error(stderr);
+      reject(new Error(`Command ${cmd} exited with code ${status}`));
+    });
+  });
+  const authorized = new Promise<void>((resolve, reject) => {
+    let stdout = "";
+    // Keeps reading after approval so the package manager never blocks on a full pipe.
+    child.stdout.on("data", (chunk) => {
+      if (stdout.includes(DEB_INSTALL_AUTHORIZED)) return;
+      stdout += String(chunk);
+      if (stdout.includes(DEB_INSTALL_AUTHORIZED)) resolve();
+    });
+    exited.catch(reject);
+  });
+  // Either may reject while nothing awaits it, as when the prompt times out first.
+  authorized.catch(() => undefined);
+  return { child, authorized, exited };
+};
+
+const installDebInBackground = async (
+  updater: DebUpdaterInternals,
+  isSilent: boolean,
+  isForceRunAfter: boolean,
+) => {
+  if (updater.quitAndInstallCalled) return;
+  if (pendingDebInstall === undefined) throw new Error("The .deb install was not authorized.");
+  const { child, exited } = pendingDebInstall;
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
-      updater._logger.warn(
-        "dpkg installation failed, trying to fix broken dependencies with apt-get",
-      );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+    child.stdin?.end("\n");
+    await exited;
   } finally {
     updater.quitAndInstallCalled = false;
   }
@@ -181,6 +209,18 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
   }
 }
 
+export class ElectronUpdaterInstallAuthorizationError extends Schema.TaggedError<ElectronUpdaterInstallAuthorizationError>()(
+  "ElectronUpdaterInstallAuthorizationError",
+  {
+    channel: Schema.NullOr(Schema.String),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "This update needs an administrator password on the computer running T3 Code, and it was not approved. Retry the update when someone is there to enter it.";
+  }
+}
+
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
@@ -197,6 +237,15 @@ export class ElectronUpdater extends Context.Service<
       manualInstall: boolean,
     ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    /**
+     * Asks for any OS permission the install needs. The approval lasts until the scope closes, and
+     * nothing is installed before `quitAndInstall`. Call it while the backends still run.
+     */
+    readonly authorizeInstall: Effect.Effect<
+      void,
+      ElectronUpdaterInstallAuthorizationError,
+      Scope.Scope
+    >;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
@@ -272,6 +321,33 @@ const prepareInstall = (() => {
     }),
   );
 })();
+
+const authorizeInstall = Effect.gen(function* () {
+  if (!(autoUpdater instanceof DebUpdater)) return;
+  const updater = autoUpdater as unknown as DebUpdaterInternals;
+  const failure = (cause: unknown) =>
+    new ElectronUpdaterInstallAuthorizationError({ channel: autoUpdater.channel, cause });
+  const pending = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => (pendingDebInstall = startDebInstall(updater)),
+      catch: failure,
+    }),
+    ({ child }) =>
+      Effect.sync(() => {
+        pendingDebInstall = undefined;
+        // An approved install that was never told to start sees the end of stdin and exits.
+        child.stdin?.end();
+      }),
+  );
+  yield* Effect.tryPromise({ try: () => pending.authorized, catch: failure }).pipe(
+    Effect.timeoutOrElse({
+      duration: DEB_INSTALL_AUTHORIZATION_TIMEOUT,
+      orElse: () => Effect.fail(failure(new Error("Timed out waiting for the password prompt."))),
+    }),
+    // Dismisses the prompt. Once approved the command runs as root and cannot be signalled.
+    Effect.onError(() => Effect.sync(() => pending.child.kill())),
+  );
+}).pipe(Effect.withSpan("ElectronUpdater.authorizeInstall"));
 
 /** @public */
 export const make = ElectronUpdater.of({
@@ -358,6 +434,7 @@ export const make = ElectronUpdater.of({
       return settled;
     });
   }),
+  authorizeInstall,
   prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,

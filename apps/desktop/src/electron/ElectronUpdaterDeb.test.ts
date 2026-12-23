@@ -3,8 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater, DebUpdater } from "electron-updater";
 import * as NodeFS from "node:fs";
@@ -113,6 +115,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         );
 
         const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+        yield* electronUpdater.authorizeInstall;
+        assert.isFalse(yield* fileSystem.exists(startedPath));
         yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
         yield* Deferred.await(quit);
 
@@ -122,6 +126,69 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         );
         assert.strictEqual(electronApp.relaunches, 1);
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+
+    it.effect.each(["dismissed", "unanswered", "abandoned"] as const)(
+      "installs nothing when the password prompt is %s",
+      (outcome) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-refused-" });
+          const bin = path.join(dir, "bin");
+          const file = (name: string) => path.join(dir, name);
+          yield* fileSystem.makeDirectory(bin);
+          const answer = {
+            dismissed: "exit 126",
+            // Ignores the signal, as a prompt approved at the last moment would.
+            unanswered: `trap '' TERM\nread -r _ < '${file("approve")}'`,
+            abandoned: "",
+          }[outcome];
+          const tools = {
+            pkexec: `shift\nmkfifo '${file("approve")}'\ntouch '${file("prompted")}'\n${answer}\n"$@"\ntouch '${file("exited")}'`,
+            dpkg: `touch '${file("installed")}'`,
+            "apt-get": `touch '${file("installed")}'`,
+          };
+          for (const [name, script] of Object.entries(tools)) {
+            yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+            yield* fileSystem.chmod(path.join(bin, name), 0o755);
+          }
+          yield* Effect.acquireRelease(
+            Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
+            () => Effect.sync(() => vi.unstubAllEnvs()),
+          );
+          autoUpdater.logger = null;
+          Object.assign(autoUpdater, {
+            downloadedUpdateHelper: {
+              file: file("t3-code_1.0.1_amd64.deb"),
+              downloadedFileInfo: { isAdminRightsRequired: false },
+            },
+          });
+          const waitForFile = (name: string) =>
+            Effect.callback<void>((resume) => {
+              const check = () => {
+                if (NodeFS.existsSync(file(name))) resume(Effect.void);
+              };
+              const watcher = NodeFS.watch(dir, check);
+              check();
+              return Effect.sync(() => watcher.close());
+            });
+
+          const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+          const authorize = Effect.scoped(electronUpdater.authorizeInstall);
+          if (outcome === "abandoned") {
+            yield* authorize;
+          } else {
+            const refused = yield* authorize.pipe(Effect.flip, Effect.forkChild);
+            yield* waitForFile("prompted");
+            if (outcome === "unanswered") yield* TestClock.adjust("90 seconds");
+            const error = yield* Fiber.join(refused);
+            assert.instanceOf(error, ElectronUpdater.ElectronUpdaterInstallAuthorizationError);
+          }
+          if (outcome === "unanswered") yield* fileSystem.writeFileString(file("approve"), "\n");
+          if (outcome !== "dismissed") yield* waitForFile("exited");
+          assert.isFalse(yield* fileSystem.exists(file("installed")));
+        }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
   },
 );

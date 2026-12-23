@@ -1109,10 +1109,12 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
-        yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          // Nobody may be at this computer to answer a password prompt, so keep serving until then.
+          yield* electronUpdater.authorizeInstall;
+          yield* Ref.set(desktopState.quitting, true);
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const state = yield* Ref.get(updateStateRef);
@@ -1165,6 +1167,17 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            ElectronUpdaterInstallAuthorizationError: Effect.fn(
+              "desktop.updates.handleInstallAuthorizationFailure",
+            )(function* (error) {
+              yield* recoverFailedInstall(error.message);
+              yield* logUpdaterError(error.message, {
+                errorTag: error._tag,
+                cause: describeUpdateErrorCause(error.cause),
+                channel: error.channel,
+              });
+              return { accepted: true, completed: false, failed: true };
+            }),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);
