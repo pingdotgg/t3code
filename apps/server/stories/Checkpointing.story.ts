@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
@@ -115,6 +116,44 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         assert.isEmpty(contextHandoffs);
         assert.isFalse(turnItems.some((item) => item.type === "handoff"));
       }),
+    );
+  });
+
+  it.effect("rewinds a released session it cannot truncate without reopening it", () => {
+    const t1 = Thread.ref("rollback-released-session");
+    return Story.make({
+      name: "rollback-released-session",
+      providers: {
+        codex: {
+          capabilities: {
+            checkpointing: {
+              ...CodexProviderCapabilities.checkpointing,
+              providerCanRollbackConversation: false,
+            },
+          },
+          idleTimeoutMs: 60_000,
+        },
+      },
+    })(
+      Story.runningTurn(t1, "KEPT_PROMPT"),
+      Story.emit(Provider.assistantMessage(t1, "KEPT_REPLY")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "DISCARDED_PROMPT")),
+      Story.turnStarts(t1, "DISCARDED_PROMPT"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("2 minutes"),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.runs(t1, ["completed", "rolled_back"]),
+      Story.projection(t1, ({ providerThreads }) => {
+        assert.isNull(providerThreads[0]?.nativeThreadRef);
+      }),
+
+      Story.when(Thread.send(t1, "Edited prompt")),
+      Story.turnStarts(
+        t1,
+        /^(?![\s\S]*DISCARDED_PROMPT)[\s\S]*KEPT_PROMPT[\s\S]*KEPT_REPLY[\s\S]*Edited prompt$/,
+      ),
     );
   });
 

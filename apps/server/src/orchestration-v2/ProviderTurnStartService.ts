@@ -359,8 +359,9 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
- * Rollback resets it: the newest accepted turn was rolled back (works without legacy-missing
- * native ids) or ran under another native id (rollback of runs the provider never accepted).
+ * Rollback drops it. Older servers replaced it at once: then the newest accepted turn was rolled
+ * back (works without legacy-missing native ids) or ran under another native id (rollback of runs
+ * the provider never accepted).
  */
 const nativeSessionMissesKeptTurns = (
   projection: Pick<
@@ -371,7 +372,6 @@ const nativeSessionMissesKeptTurns = (
   run: OrchestrationV2Run,
 ): boolean => {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
-  if (nativeId === undefined) return false;
   const acceptedAttemptIds = new Set(
     projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
   );
@@ -393,6 +393,7 @@ const nativeSessionMissesKeptTurns = (
         source !== undefined && source.ordinal < run.ordinal && source.status !== "rolled_back"
       );
     });
+  if (nativeId === undefined) return keepsHistory;
   return (
     keepsHistory &&
     (runsById.get(newest.runId)?.status === "rolled_back" ||
@@ -2483,6 +2484,21 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
+      const recoverInto = Effect.fnUntraced(function* (freshThread: OrchestrationV2ProviderThread) {
+        const { handoff, turnItem, events } = yield* recoveryRecords();
+        const recoveryWrite = yield* eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events,
+        });
+        if (!recoveryWrite.committed) return undefined;
+        effectiveHandoffs = withRecoveryHandoff(handoff);
+        resumeFellBack = true;
+        recoveryTurnItem = turnItem;
+        return freshThread;
+      });
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
@@ -2690,9 +2706,14 @@ export const layer: Layer.Layer<
           });
           return loaded;
         }
+        // A provider that cannot truncate drops its native session on rollback, and the kept turns with it.
+        const nativeSessionLacksKeptTurns =
+          rewoundHandoff === undefined &&
+          !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
+          nativeSessionMissesKeptTurns(projection, providerThread, run);
         if (providerThread.nativeThreadRef === null) {
           // Pass the stored provider row for adoption; adapter-minted duplicates make activeProviderThreadId flap.
-          return yield* loadFromProvider(
+          const opened = yield* loadFromProvider(
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
@@ -2702,6 +2723,9 @@ export const layer: Layer.Layer<
               existingProviderThread: providerThread,
             }),
           );
+          return opened !== undefined && nativeSessionLacksKeptTurns
+            ? yield* recoverInto(opened)
+            : opened;
         }
         const uncertainDelivery = projection.contextHandoffs.some(
           (handoff) =>
@@ -2770,11 +2794,6 @@ export const layer: Layer.Layer<
         if (rejectedHistory && (yield* hasPendingWork(providerThread))) {
           return yield* failForPendingWork;
         }
-        // A provider that cannot truncate rolls back into a fresh native session holding none of the kept turns.
-        const nativeSessionLacksKeptTurns =
-          rewoundHandoff === undefined &&
-          !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
-          nativeSessionMissesKeptTurns(projection, providerThread, run);
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
@@ -2785,16 +2804,6 @@ export const layer: Layer.Layer<
             (handoff) =>
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
-          );
-        // The rollback already opened that fresh session; until something reaches it, it can take the recovery handoff.
-        const nativeSessionUnprompted =
-          nativeSessionLacksKeptTurns &&
-          !projection.attempts.some(
-            (source) => source.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
-          ) &&
-          !projection.contextHandoffs.some(
-            (handoff) =>
-              handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           );
         // The failed start that this run retries can leave the thread loaded, and then no load
         // tells the provider which run its restart load is for.
@@ -2809,9 +2818,7 @@ export const layer: Layer.Layer<
           });
         }
         const resumed = yield* Effect.result(
-          uncertainDelivery ||
-            (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
-            rejectedHistory
+          uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -2836,25 +2843,6 @@ export const layer: Layer.Layer<
                   : { restartContinuationRunId: run.id }),
               }),
         );
-        if (resumed._tag === "Success" && nativeSessionLacksKeptTurns) {
-          const {
-            handoff,
-            turnItem: handoffTurnItem,
-            events: recoveryEventList,
-          } = yield* recoveryRecords();
-          const recoveryWrite = yield* eventSink.writeIfRunCurrent({
-            threadId: projection.thread.id,
-            runId: run.id,
-            activeAttemptId: attempt.id,
-            expectedStatus: "starting",
-            events: recoveryEventList,
-          });
-          if (!recoveryWrite.committed) return undefined;
-          effectiveHandoffs = withRecoveryHandoff(handoff);
-          resumeFellBack = true;
-          recoveryTurnItem = handoffTurnItem;
-          return resumed.success;
-        }
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
@@ -2987,23 +2975,7 @@ export const layer: Layer.Layer<
           });
           return undefined;
         }
-        const {
-          handoff,
-          turnItem: handoffTurnItem,
-          events: recoveryEventList,
-        } = yield* recoveryRecords();
-        const replacementWrite = yield* eventSink.writeIfRunCurrent({
-          threadId: projection.thread.id,
-          runId: run.id,
-          activeAttemptId: attempt.id,
-          expectedStatus: "starting",
-          events: recoveryEventList,
-        });
-        if (!replacementWrite.committed) return undefined;
-        effectiveHandoffs = withRecoveryHandoff(handoff);
-        resumeFellBack = true;
-        recoveryTurnItem = handoffTurnItem;
-        return replacement;
+        return yield* recoverInto(replacement);
       });
       const loadedProviderThread = yield* loadProviderThread;
       if (loadedProviderThread === undefined) return;

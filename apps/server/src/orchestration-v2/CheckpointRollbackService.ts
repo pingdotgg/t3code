@@ -441,22 +441,30 @@ export const layer: Layer.Layer<
         modelSelection,
       });
       const existingSession = context.providerSession;
-      const session = yield* sessions.open({
-        threadId: input.threadId,
-        providerSessionId: providerThread.providerSessionId,
-        modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
-        expectedDriver,
-        ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
-        ...(providerThread.nativeThreadRef?.nativeId == null
-          ? {}
-          : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-          ? {}
-          : {
-              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
-            }),
-      });
+      // A provider that cannot truncate drops its session on rollback, so a released one stays closed.
+      const dropsReleasedSession =
+        existingSession?.capabilities.checkpointing.providerCanRollbackConversation === false &&
+        !(yield* sessions.isLive(providerThread.providerSessionId));
+      if (dropsReleasedSession) yield* ensureProviderCanOpen;
+      const session = dropsReleasedSession
+        ? undefined
+        : yield* sessions.open({
+            threadId: input.threadId,
+            providerSessionId: providerThread.providerSessionId,
+            modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            expectedDriver,
+            ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+            ...(providerThread.nativeThreadRef?.nativeId == null
+              ? {}
+              : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
+          });
       if (setAside !== undefined) {
         const { aside } = setAside;
         const recreated = setAside.worktreePath;
@@ -489,11 +497,19 @@ export const layer: Layer.Layer<
       const snapshot =
         runsToRollback.length === 0 || providerNeverStarted
           ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
+          : session === undefined
+            ? {
+                providerThread: {
+                  ...providerThread,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                },
+              }
+            : yield* session.rollbackThread({
+                providerThread,
+                target: rollbackTarget,
+                providerThreadTurns,
+              });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }

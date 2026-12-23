@@ -4112,7 +4112,15 @@ describe("AcpAdapter", () => {
           appRunOrdinal: 0,
         },
       });
-      assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
+      // session/new can take many seconds, so the rewind leaves it to the next turn.
+      assert.isNull(rolledBack.providerThread.nativeThreadRef);
+      assert.lengthOf(acp.runtimeInputs, 1);
+      const reopened = yield* acp.harness.session.ensureThread({
+        threadId: rollbackThreadId,
+        modelSelection: acp.modelSelection,
+        runtimePolicy: acp.runtimePolicy,
+        existingProviderThread: rolledBack.providerThread,
+      });
       assert.equal(
         acp.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",
@@ -4130,13 +4138,13 @@ describe("AcpAdapter", () => {
       );
       assert.deepEqual(
         (yield* acp.harness.session.readThreadSnapshot({
-          providerThread: rolledBack.providerThread,
+          providerThread: reopened,
         })).messages,
         [],
       );
       const eventsBeforeSecond = sessionEventCount;
       yield* acp.harness.session.startTurn(
-        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
+        yield* acp.turnInputFor(reopened, "turn 2", 2, rollbackThreadId),
       );
       assert.equal(
         (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
