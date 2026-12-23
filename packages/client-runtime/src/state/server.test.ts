@@ -1503,9 +1503,11 @@ describe("launcher update resume", () => {
   }) {
     const started = yield* Deferred.make<void>();
     const resumeSubscribed = yield* Deferred.make<void>();
+    const settingsReceived = yield* Deferred.make<void>();
     let acknowledged = false;
     const client = {
       [WS_METHODS.subscribeServerConfig]: () => Stream.never,
+      [WS_METHODS.serverUpdateSettings]: () => Deferred.succeed(settingsReceived, undefined),
       [WS_METHODS.serverUpdateServerWithProgress]: () =>
         Stream.fromEffect(
           Deferred.succeed(started, undefined).pipe(
@@ -1607,6 +1609,18 @@ describe("launcher update resume", () => {
       // The host saw its first call: the update request or a lifecycle subscription.
       started: Deferred.await(started),
       resumeSubscribed: Deferred.await(resumeSubscribed),
+      settingsReceived: Deferred.isDone(settingsReceived),
+      saveSettings: Effect.promise((signal) =>
+        runAtomCommand(
+          registry,
+          atoms.updateSettings,
+          {
+            environmentId: TARGET.environmentId,
+            input: { patch: { newProjectsDirectory: "/projects" } },
+          },
+          { reportFailure: false, reportDefect: false, signal },
+        ),
+      ),
       state: () => registry.get(updateStateAtom),
     };
   });
@@ -1618,6 +1632,18 @@ describe("launcher update resume", () => {
     targetVersion: "0.0.31",
     message: "The service launcher resumed without committing the requested server version.",
   };
+
+  it.effect("sends a settings save while the server update is still running", () =>
+    Effect.gen(function* () {
+      const update = yield* launchUpdate({ accepting: Stream.never, resumed: Stream.never });
+      yield* update.started;
+      yield* update.saveSettings.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+
+      expect(update.state()).toMatchObject({ status: "running", stage: "downloading" });
+      expect(yield* update.settingsReceived).toBe(true);
+    }),
+  );
 
   it.effect("fails promptly when a server the launcher did not start comes back", () =>
     Effect.gen(function* () {
