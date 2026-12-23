@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
+  type ProviderAuthState,
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -203,6 +204,17 @@ export function isProviderCheckPending(
   snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
 ): boolean {
   return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
+
+/** A local ACP agent reports canAuthenticate false while it is checked again, so known methods count. */
+export function canProviderAuthenticate(
+  snapshot: Pick<ServerProvider, "driver" | "setup">,
+  auth: Pick<ProviderAuthState, "methods"> | null | undefined,
+): boolean {
+  return (
+    snapshot.setup?.canAuthenticate !== false ||
+    (snapshot.driver === "acpRegistry" && (auth?.methods?.length ?? 0) > 0)
+  );
 }
 
 /** A warning still offers the models of sub-providers that report no problem of their own. */

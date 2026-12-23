@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
+import { canProviderAuthenticate } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -75,7 +75,7 @@ export function ProviderAuthenticationSection({
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<SignInError | null>(null);
-  const [pending, setPending] = useState<"signOut" | "other" | null>(null);
+  const [pending, setPending] = useState<"cancel" | "signOut" | "other" | null>(null);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
@@ -95,10 +95,7 @@ export function ProviderAuthenticationSection({
     !signedIn &&
     !query.error &&
     auth?.methods === undefined;
-  // A local ACP agent reports canAuthenticate false while it is checked again.
-  const canAuthenticate =
-    provider.setup?.canAuthenticate !== false ||
-    (provider.driver === "acpRegistry" && (auth?.methods?.length ?? 0) > 0);
+  const canAuthenticate = canProviderAuthenticate(provider, auth);
   const needsExternalSetup =
     !active &&
     !signedIn &&
@@ -129,6 +126,7 @@ export function ProviderAuthenticationSection({
           : usesCredentials
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
+  const ending = pending === "cancel" || pending === "signOut";
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending !== null || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
@@ -228,8 +226,9 @@ export function ProviderAuthenticationSection({
   }
 
   function cancelSignIn() {
-    if (!auth?.flowId) return Promise.resolve(false);
-    return run(() => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }));
+    const flowId = auth?.flowId;
+    if (!flowId) return Promise.resolve(false);
+    return run(() => cancel({ environmentId, input: { instanceId, flowId } }), "cancel");
   }
 
   // With one way to sign in the dialog starts it at once, as the row's button did.
@@ -545,18 +544,17 @@ export function ProviderAuthenticationSection({
               </Button>
             ) : (active ? auth?.flowId : !needsExternalSetup && canAuthenticate) ? (
               <>
-                {/* One button, off only while signing out, so a closing dialog can return focus to it. */}
+                {/* One button that stays focusable during a cancel or sign-out, so a closing dialog can return focus to it. */}
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={
-                    readOnly ||
-                    pending === "signOut" ||
-                    query.error !== null ||
-                    isDiscovering ||
-                    !(active || canStart)
+                    readOnly || query.error !== null || isDiscovering || !(active || canStart)
                   }
-                  onClick={openDialog}
+                  aria-disabled={ending || undefined}
+                  onClick={() => {
+                    if (!ending) openDialog();
+                  }}
                 >
                   {active ? <T>Continue sign-in</T> : startLabel}
                 </Button>
