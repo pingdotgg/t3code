@@ -271,7 +271,6 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
-    (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     left.conflicting === right.conflicting &&
@@ -872,11 +871,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
-      // The host's fingerprint does not move when a failed check read would succeed.
+      // GitHub's rollup can miss approval changes until the workflow creates jobs, and never shows
+      // that a failed approval read would now succeed.
       inFlight:
         detail.mergeability === "unknown" ||
         running ||
-        detail.checks.some((check) => check.retryable === true),
+        detail.checks.some(
+          (check) =>
+            check.retryable === true || (check.status === "action-required" && !check.placeholder),
+        ),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
