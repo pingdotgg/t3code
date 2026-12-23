@@ -61,15 +61,23 @@ const approvalKey = (check: PullRequestCheck) => {
 
 // Hosts report a status a bot holds until someone comments a command as pending, like a running
 // build. Only its description tells them apart: it names the command, or is Atlantis' apply tally.
-const COMMAND_HOLD = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
-// Queued or running CI names commands too (how to follow, retry or cancel it) and must stay pending.
+const COMMAND = /\b(?:comments?|run)[\s:"'`]+(?:@[\w-]+\s+|\/)([\w-]+)(?![\w/-])/gi;
+// Commands that follow or end CI are offered while it runs, whatever the text around them says.
+const OPTIONAL_COMMAND =
+  /^(?:status|progress|info|details|logs?|help|cancel|abort|stop|skip|retry|re-?run|re-?test|unsubscribe)$/i;
+// Queued or running CI can name commands too and must stay pending.
 const STILL_WORKING =
-  /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail|\b(?:to (?:retry|re-?run|re-?test|cancel|abort|stop|skip)|for (?:updates|status|details|logs|help))\b/i;
+  /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail/i;
 const awaitsCommand = (check: PullRequestCheck) => {
   if (check.status !== "pending" || check.description === null) return false;
   // Some hosts put a whole summary there, whose later lines can hold usage tips.
   const line = check.description.slice(0, 300).split("\n", 1)[0]!;
-  return COMMAND_HOLD.test(line) && !STILL_WORKING.test(line);
+  if (STILL_WORKING.test(line)) return false;
+  if (/^\d+\/\d+ projects applied/i.test(line)) return true;
+  for (const [, command] of line.matchAll(COMMAND)) {
+    if (!OPTIONAL_COMMAND.test(command!)) return true;
+  }
+  return false;
 };
 
 const runningReview = Schema.Struct({
@@ -150,7 +158,7 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   let unread = false;
   const checks: PullRequestCheck[] = [];
-  const commandHolds: string[] = [];
+  const commandHolds = new Set<string>();
   for (const check of detail.checks) {
     if (check.placeholder === true) {
       unread = true;
@@ -158,7 +166,7 @@ export function evaluatePullRequestWatch(
       // It waits on a person like a run awaiting approval. A required one cannot pass before the
       // command, so the required checks pass without it.
       checks.push({ ...check, status: "action-required", required: false });
-      commandHolds.push(approvalKey(check));
+      commandHolds.add(approvalKey(check));
     } else {
       checks.push(check);
     }
@@ -236,9 +244,27 @@ export function evaluatePullRequestWatch(
   const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
+  // A status once held for a command and now running is ordinary CI: only a required one gates.
+  // A workflow approved since then still gates, because its jobs may be required. Only a commit
+  // status has a description while pending, and it has no jobs.
+  const runsOptional = (name: string) =>
+    required.length > 0 &&
+    checks.some(
+      (check) =>
+        check.name === name &&
+        check.status === "pending" &&
+        check.required !== true &&
+        check.description !== null &&
+        workflowRunOf(check.url) === null,
+    );
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key) || commandHolds.includes(key)) &&
+    awaitingApproval.every(
+      (key) =>
+        apart.includes(key) ||
+        commandHolds.has(key) ||
+        (workflowRunOf(key) === null && runsOptional(key)),
+    ) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);

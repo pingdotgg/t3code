@@ -521,6 +521,41 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("lets the required checks pass while an optional status, once held, runs its command", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    const apply = (description: string): PullRequestCheck => ({
+      ...check("atlantis/apply", "pending"),
+      description,
+    });
+    const held = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply("0/1 projects applied successfully.")] }),
+      noRemarks,
+    );
+    const applying = evaluatePullRequestWatch(
+      held.next,
+      detail({ checks: [lint("pending"), apply("Apply in progress...")] }),
+      noRemarks,
+    );
+    assert.deepEqual(applying.changes, []);
+    const green = detail({ checks: [lint("success"), apply("Apply in progress...")] });
+    const passed = evaluatePullRequestWatch(applying.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.isTrue(passed.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        passed.next,
+        detail({ checks: [lint("success"), check("atlantis/apply", "success")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 2, required: false }],
+    );
+  });
+
   it.each([
     ["Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge", true],
     ["Waiting for approval: comment /approve", true],
@@ -529,6 +564,9 @@ describe("evaluatePullRequestWatch", () => {
     ["Applying...", false],
     ["CI queued — comment /status for updates", false],
     ["CI queued — comment /cancel to leave the queue", false],
+    ["Build 60% complete — comment /status for progress", false],
+    ["Build 60% complete — comment /cancel to end early", false],
+    ["Build 60% complete — run @ci-bot status for progress", false],
     ["Running build — comment /retry if it fails", false],
     ["Waiting for a runner. Comment /status", false],
     ["Build in progress\nTip: comment /approve to skip the wait", false],
