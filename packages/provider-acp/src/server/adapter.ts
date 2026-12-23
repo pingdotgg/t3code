@@ -8688,7 +8688,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const nativePromptId = flavor.forkFromTurn?.nativeTurnId(notification);
           if (nativePromptId === undefined) return;
           const context = yield* Ref.get(activeTurn);
-          if (context === null || context.nativeThreadId !== notification.sessionId) return;
+          // A finalized turn drops late replies, so their ids must not move its fork boundary.
+          if (
+            context === null ||
+            context.finalized ||
+            context.nativeThreadId !== notification.sessionId
+          ) {
+            return;
+          }
           if (buffered && context.nativePromptIdIsLive === true) return;
           if (!buffered) context.nativePromptIdIsLive = true;
           context.nativePromptId =
