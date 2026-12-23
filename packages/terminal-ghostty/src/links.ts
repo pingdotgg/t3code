@@ -89,17 +89,26 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
-  // The `’` in `team’s-notes/a.md` is part of the name, but in `‘src/a.ts’s` it is a closing quote.
-  // Offer the whole name first; `_` stands in for `’` so that both follow the same pattern.
-  const joined = line.replace(INNER_APOSTROPHE_PATTERN, "_");
-  for (const source of joined === line ? [line] : [joined, line])
+  const addPaths = (source: string, isJoined: boolean) => {
     for (const { 0: match, 1: folder, index } of source.matchAll(PATH_PATTERN)) {
-      const path = line.slice(index, index + match.length);
-      if (source !== line && !path.includes("’")) continue;
+      let path = line.slice(index, index + match.length);
+      if (isJoined) {
+        // In `‘src/a.ts’s contents` the `’` closes the quote; in `‘docs/team’s’` it does not.
+        const end = index + path.length;
+        if (line[index - 1] === "‘" && path.endsWith("’s") && line[end] !== "’")
+          path = path.slice(0, -2);
+        if (!path.includes("’")) continue;
+      }
       addPath(path, index);
       // It may be a tag instead, as in `[ERROR]src/a.ts`.
       if (folder) addPath(path.slice(folder.length), index + folder.length);
     }
+  };
+  // Offer a name with a `’` inside, such as `team’s-notes.md`, before the paths around the `’`.
+  // `_` stands in for `’` so that both follow the same pattern.
+  const joined = line.replace(INNER_APOSTROPHE_PATTERN, "_");
+  if (joined !== line) addPaths(joined, true);
+  addPaths(line, false);
   return links;
 }
 
