@@ -224,6 +224,7 @@ import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
+import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { createMarkdownRenderer, type MarkdownParseOptions } from "./chat/markdownRenderer";
 import type { MarkdownExtensions } from "../markdown/wordsHast";
 import {
@@ -2402,7 +2403,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2638,12 +2639,14 @@ function ChatMarkdown({
       { text, inline, ...props },
       canSplitStreamingBlocks ? streamingBlocks : undefined,
     );
+  const searching = use(MarkdownFindContext);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
   const markdown = parseOptions(extensions, {
     math: componentState.mathEnabled,
+    mathSearch: searching && componentState.mathEnabled && /[$\\]/.test(text),
     localFileLinks: !componentState.sourceControlContent,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
