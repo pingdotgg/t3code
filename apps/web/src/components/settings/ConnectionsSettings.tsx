@@ -16,10 +16,10 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
-import { useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -148,6 +148,7 @@ import {
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
+import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
   CloudLinkRow,
@@ -197,13 +198,21 @@ function AccessSettings() {
     select: (search) =>
       typeof search.machine === "string" ? EnvironmentId.make(search.machine) : null,
   });
+  const navigate = useNavigate();
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(linkedEnvironmentId);
   const { candidates, environment: accessEnvironment } =
     useAccessEnvironment(selectedEnvironmentId);
   const accessEnvironmentId = accessEnvironment?.environmentId ?? null;
+  const several = candidates.length > 1;
+  const [view, setView] = useState<"environments" | "clients">("environments");
+  // Settings search can point at a section of the list that isn't showing.
+  const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+  const targetView = target === ALL_CLIENTS_SECTION_ID ? "clients" : "environments";
+  if (target !== "" && view !== targetView) setView(targetView);
+  const showsClients = several && view === "clients";
   const picker =
-    candidates.length > 1 && accessEnvironmentId !== null ? (
-      <div className="flex min-w-0 items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
+    accessEnvironmentId !== null && !showsClients ? (
+      <div className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
         <span className="shrink-0">
           <T>Showing access for</T>
         </span>
@@ -256,25 +265,54 @@ function AccessSettings() {
         </Select>
       </div>
     ) : null;
-  // Keyed so pairing credentials and pending work never carry over to another environment.
   return (
-    <ConnectionsSettingsContent
-      key={accessEnvironmentId ?? "none"}
-      view="access"
-      accessEnvironmentId={accessEnvironmentId}
-      accessEnvironmentPicker={picker}
-    />
+    <SettingsPageContainer
+      {...(several
+        ? {}
+        : { searchTargetFallbacks: { [ALL_CLIENTS_SECTION_ID]: "authorized-clients" } })}
+    >
+      {several ? (
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 sm:px-4">
+          <ToggleGroup
+            aria-label={gt`Show access by`}
+            value={[view]}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value === "environments" || value === "clients") setView(value);
+            }}
+          >
+            <Toggle value="environments">{gt`Environments`}</Toggle>
+            <Toggle value="clients">{gt`Clients`}</Toggle>
+          </ToggleGroup>
+          {picker}
+        </div>
+      ) : null}
+      {showsClients ? (
+        <AccessClientsSettings
+          onOpenRequest={(environmentId) => {
+            setSelectedEnvironmentId(environmentId);
+            setView("environments");
+            void navigate({ to: ".", hash: "connect-devices", replace: true });
+          }}
+        />
+      ) : (
+        // Keyed so pairing credentials and pending work never carry over to another environment.
+        <ConnectionsSettingsContent
+          key={accessEnvironmentId ?? "none"}
+          view="access"
+          accessEnvironmentId={accessEnvironmentId}
+        />
+      )}
+    </SettingsPageContainer>
   );
 }
 
 function ConnectionsSettingsContent({
   view,
   accessEnvironmentId,
-  accessEnvironmentPicker = null,
 }: {
   readonly view: "environments" | "access";
   readonly accessEnvironmentId: EnvironmentId | null;
-  readonly accessEnvironmentPicker?: ReactNode;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1276,7 +1314,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       : undefined);
   const primarySettings = (
     <>
-      {accessEnvironmentPicker}
       {renameDialog}
       {accessEnvironmentId !== null ? (
         <>
@@ -1809,7 +1846,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     </>
   );
 
-  if (showsAccess) return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
+  if (showsAccess) return primarySettings;
 
   return (
     <SettingsPageContainer>

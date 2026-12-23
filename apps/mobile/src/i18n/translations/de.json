@@ -8071,5 +8071,7 @@
   "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " Gerät hat"], "other": [["count"], " Geräte haben"] }], " sich über ", ["product"], " verbunden. Warst du das nicht, widerrufe sie unter Einstellungen → Freigabe & Zugriff."],
   "91b190a33834b114": "Prüfen",
   "e48527440345225c": "Diese Umgebung verlangt keine Genehmigung mehr. Ein wartendes Gerät erhält beim nächsten Verbinden Zugriff.",
-  "d13c145e3c4c55a2": "Nur ein Gerät, das den Zugriff auf diese Umgebung verwalten darf, kann es genehmigen."
+  "d13c145e3c4c55a2": "Nur ein Gerät, das den Zugriff auf diese Umgebung verwalten darf, kann es genehmigen.",
+  "8d4eca3355d9ff35": ["Offline und daher nicht angezeigt: ", ["environments"]],
+  "92a87c41f8368428": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Öffne zum Widerrufen eine dieser Umgebungen."
 }

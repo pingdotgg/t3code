@@ -8523,5 +8523,7 @@
   ],
   "91b190a33834b114": "Sprawdź",
   "e48527440345225c": "To środowisko nie wymaga już zatwierdzania, więc oczekujące urządzenie uzyska dostęp przy następnym połączeniu.",
-  "d13c145e3c4c55a2": "Zatwierdzić je może tylko urządzenie, które może zarządzać dostępem do tego środowiska."
+  "d13c145e3c4c55a2": "Zatwierdzić je może tylko urządzenie, które może zarządzać dostępem do tego środowiska.",
+  "8d4eca3355d9ff35": ["Nie pokazano, ponieważ są offline: ", ["environments"]],
+  "92a87c41f8368428": "T3 Code nie może ustalić, czy to urządzenie, którego używasz. Aby je unieważnić, otwórz jedno z tych środowisk."
 }

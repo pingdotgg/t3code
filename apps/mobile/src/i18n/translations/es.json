@@ -7911,5 +7911,7 @@
   "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " dispositivo se conectó"], "other": [["count"], " dispositivos se conectaron"] }], " a través de ", ["product"], ". Si no fuiste tú, revócalos en Ajustes → Compartir y acceso."],
   "91b190a33834b114": "Revisar",
   "e48527440345225c": "Este entorno ya no pide aprobación, así que un dispositivo en espera entrará la próxima vez que se conecte.",
-  "d13c145e3c4c55a2": "Solo puede aprobarlo un dispositivo que pueda gestionar el acceso a este entorno."
+  "d13c145e3c4c55a2": "Solo puede aprobarlo un dispositivo que pueda gestionar el acceso a este entorno.",
+  "8d4eca3355d9ff35": ["No se muestran por estar sin conexión: ", ["environments"]],
+  "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos."
 }

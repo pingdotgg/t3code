@@ -286,7 +286,14 @@ export function clientPageNote(
           .filter((place) => !isUnanswered(place) && !place.environment.canWrite)
           .map(({ environment }) => environment)
       : []);
-  if (row.kind === "self") {
+  if (row.kind === "device" && revocation === null) {
+    // A browser without secure storage or a secure address has no key to compare with.
+    lines.push(
+      msg(
+        "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
+      ),
+    );
+  } else if (row.kind === "self") {
     lines.push(msg("You're using this device, so you can't revoke it here."));
   } else if (row.kind === "sessions" && row.places.length > 1) {
     lines.push(msg("They look the same, but may be different devices."));
@@ -717,6 +724,16 @@ export function hiddenAccessNote(
   return hidden.length === 0
     ? null
     : msg`Not shown because this device can't see who has access: ${{ environments: labels(hidden) }}`;
+}
+
+/** Which environments the clients list leaves out while they're offline, or null for none. */
+export function offlineAccessNote(
+  environments: ReadonlyArray<AccessEnvironment>,
+): string | Msg | null {
+  const offline = environments.filter(({ online }) => !online);
+  return offline.length === 0
+    ? null
+    : msg`Not shown while offline: ${{ environments: labels(offline) }}`;
 }
 
 const labels = (environments: ReadonlyArray<MatrixEnvironment>) =>

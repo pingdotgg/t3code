@@ -7671,5 +7671,7 @@
   "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " enhet"], "other": [["count"], " enheter"] }], " anslöt via ", ["product"], ". Om det inte var du, återkalla dem under Inställningar → Delning och åtkomst."],
   "91b190a33834b114": "Granska",
   "e48527440345225c": "Den här miljön kräver inte längre godkännande, så en väntande enhet får åtkomst nästa gång den ansluter.",
-  "d13c145e3c4c55a2": "Bara en enhet som får hantera åtkomsten till den här miljön kan godkänna den."
+  "d13c145e3c4c55a2": "Bara en enhet som får hantera åtkomsten till den här miljön kan godkänna den.",
+  "8d4eca3355d9ff35": ["Visas inte eftersom de är offline: ", ["environments"]],
+  "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den."
 }

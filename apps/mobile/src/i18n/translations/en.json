@@ -7419,5 +7419,7 @@
   "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " device"], "other": [["count"], " devices"] }], " connected through ", ["product"], ". If this was not you, revoke them in Settings → Sharing & access."],
   "91b190a33834b114": "Review",
   "e48527440345225c": "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
-  "d13c145e3c4c55a2": "Only a device that can manage access to this environment can approve it."
+  "d13c145e3c4c55a2": "Only a device that can manage access to this environment can approve it.",
+  "8d4eca3355d9ff35": ["Not shown while offline: ", ["environments"]],
+  "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments."
 }

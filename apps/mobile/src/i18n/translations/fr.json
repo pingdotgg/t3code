@@ -7931,5 +7931,7 @@
   "b6bed4b767a2103d": [["count", "plural", { "one": [["count"], " appareil s’est connecté"], "other": [["count"], " appareils se sont connectés"] }], " via ", ["product"], ". Si ce n’était pas vous, révoquez-les dans Paramètres → Partage et accès."],
   "91b190a33834b114": "Examiner",
   "e48527440345225c": "Cet environnement ne demande plus d’approbation : un appareil en attente aura accès à sa prochaine connexion.",
-  "d13c145e3c4c55a2": "Seul un appareil autorisé à gérer les accès à cet environnement peut l’approuver."
+  "d13c145e3c4c55a2": "Seul un appareil autorisé à gérer les accès à cet environnement peut l’approuver.",
+  "8d4eca3355d9ff35": ["Non affichés, car hors ligne : ", ["environments"]],
+  "92a87c41f8368428": "T3 Code ne peut pas déterminer si vous utilisez actuellement cet appareil. Pour le révoquer, ouvrez l’un de ces environnements."
 }
