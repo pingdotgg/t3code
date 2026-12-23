@@ -1,15 +1,13 @@
+import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -103,11 +101,11 @@ export function invalidatesBackgroundCompaction(
         (starting || event.payload.id === source.providerSessionId) &&
         (event.payload.status === "stopped" || event.payload.status === "error")
       );
-    // Stop and Force stop interrupt the run; Force stop can keep the session for a queued run.
+    // Stop/Force stop interrupt a run (may keep the session); rollback discards runs.
     case "run.updated":
       return (
         event.payload.providerThreadId === source.providerThreadId &&
-        event.payload.status === "interrupted"
+        (event.payload.status === "interrupted" || event.payload.status === "rolled_back")
       );
     case "thread.archived":
     case "thread.deleted":
@@ -193,6 +191,17 @@ export function providerThreadUsageByRun(
     .map(([, usage]) => usage);
 }
 
+export function backgroundCompactionTokenCounts(
+  compaction: PreparedBackgroundCompaction,
+  latest: OrchestrationV2ProviderTurnTokenUsage | undefined,
+) {
+  const { afterTokenCount, tokensAtCut } = compaction.prepared;
+  if (afterTokenCount === undefined || latest === undefined) return undefined;
+  // Usage when the copy was started can be past a cut placed behind work still in flight.
+  const tailTokens = Math.max(0, latest.usedTokens - (tokensAtCut ?? compaction.usedTokensAtCut));
+  return { beforeTokenCount: latest.usedTokens, afterTokenCount: afterTokenCount + tailTokens };
+}
+
 /**
  * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
  * A bare /compact takes it, other slash commands never do, and other runs only when the last
@@ -209,13 +218,10 @@ export function backgroundCompactionApplyReason(input: {
   if (input.message === "other_slash") return null;
   const latest = input.usageByRun.at(-1);
   const threshold = latest?.autoCompactThreshold ?? input.sessionThreshold;
-  const afterTokenCount = input.compaction.prepared.afterTokenCount;
-  if (afterTokenCount !== undefined) {
-    if (latest === undefined || threshold === undefined) return null;
-    // Usage when the copy was started can be past a cut placed behind work still in flight.
-    const atCut = input.compaction.prepared.tokensAtCut ?? input.compaction.usedTokensAtCut;
-    const tailTokens = Math.max(0, latest.usedTokens - atCut);
-    if (afterTokenCount + tailTokens >= threshold) return "does_not_fit";
+  if (input.compaction.prepared.afterTokenCount !== undefined) {
+    const counts = backgroundCompactionTokenCounts(input.compaction, latest);
+    if (counts === undefined || threshold === undefined) return null;
+    if (counts.afterTokenCount >= threshold) return "does_not_fit";
   }
   if (input.message === "compaction") return "compaction_command";
   const previous = input.usageByRun.at(-2);

@@ -46,7 +46,7 @@ function markdownDestinationPath(path: string, isEncoded: boolean): string {
   if (/^\/\/[^/\\]+[\\/][^/\\]/.test(path)) {
     return `\\\\${destination.slice(2).replaceAll("/", "\\")}`;
   }
-  if (ABSOLUTE_OR_URI_PATH_PATTERN.test(path)) {
+  if (isEncoded || ABSOLUTE_OR_URI_PATH_PATTERN.test(path)) {
     // A citation always names a file, so mark POSIX paths the link heuristic can't recognize.
     return /^\/(?!\/)/.test(path) && !parseMarkdownFileLink(destination)
       ? `file://${destination}`
