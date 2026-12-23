@@ -294,6 +294,15 @@ describe("HistorySwipeNavigation", () => {
     expect(swipeIndicator(screen.container).overlay).toBeNull();
     expect(navigateHistory).not.toHaveBeenCalled();
 
+    // Resting fingers keep the scroll open, so drifting sideways afterwards stays rejected.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200);
+    });
+    await act(() => {
+      screen.container.dispatchEvent(new WheelEvent("wheel", { deltaX: -130, bubbles: true }));
+    });
+    expect(swipeIndicator(screen.container).overlay).toBeNull();
+
     // A second scroll-begin after a dropped scroll-end starts a fresh gesture instead of swallowing it.
     await act(() => {
       trackpad.begin();

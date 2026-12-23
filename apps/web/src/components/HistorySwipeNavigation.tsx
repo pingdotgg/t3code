@@ -181,6 +181,8 @@ export function HistorySwipeNavigation() {
     };
     const expireIdle = () => {
       idleTimer = null;
+      // Fingers resting on the trackpad keep a scroll open, so its rejection lasts until it ends.
+      if (scrollActive && gesture?.kind === "ignored") return;
       scrollActive = false;
       if (gesture?.kind === "tracking") hideIndicator();
       gesture = null;
