@@ -203,7 +203,7 @@ function PendingSecretRequestForm(props: {
           {item.label}
         </Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
+          <Text className="font-sans text-sm text-foreground-muted" selectable>
             {item.reason}
           </Text>
         ) : null}
