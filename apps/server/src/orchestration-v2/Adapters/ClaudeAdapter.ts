@@ -10632,7 +10632,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const nativeId = providerThread.nativeThreadRef?.nativeId;
           if (
             liveQuery === null ||
-            liveQuery.stopping ||
+            hasClaudeQueryEnded(liveQuery) ||
             nativeId == null ||
             liveQuery.nativeThreadId !== resolveAdoptedNativeThreadId(nativeId)
           ) {
@@ -16372,7 +16372,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
           if (closingExisting !== null) {
-            closingExisting.stopping = true;
+            // A process that already exited was not stopped, so its subagents end as failed.
+            if (!closingExisting.streamEnded) closingExisting.stopping = true;
             yield* closingExisting.query.close.pipe(Effect.ignore);
             if (closingExisting.nativeThreadId !== nativeThreadId) {
               yield* clearWakeStateForNativeThread(closingExisting.nativeThreadId);
@@ -16799,7 +16800,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const previousQuery = yield* Ref.get(queryContext);
             if (previousQuery?.streamEnded) {
-              // A replay stuck on a file read can hold the exit back; the turn then opens its own process.
+              // Handling the exit can wait on sdkMessageLock; if that is stuck, go on without it.
               yield* Deferred.await(previousQuery.closed).pipe(Effect.timeoutOption("10 seconds"));
             }
             yield* Ref.update(lastTurnRouteByNativeThread, (current) => {
