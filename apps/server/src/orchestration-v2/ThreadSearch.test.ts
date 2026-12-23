@@ -657,7 +657,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             'See <A HREF="https://example.test/html-hidden">\\_\\_html\\_\\_.py</A>, Array<A>, and `<a href="https://x.dev/html-code">code</a>`',
           ),
-          message(escaped, "heron-user-html", "user", 'Raw <a href="https://example.test/user-html-kept">label</a>'),
+          message(
+            escaped,
+            "heron-user-html",
+            "user",
+            'Raw <a href="https://example.test/user-html-kept">label</a>',
+          ),
         ],
         projections.apply,
         { discard: true },
