@@ -1569,7 +1569,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
-      const { thread, controller } = yield* openCodexHarness({
+      const { adapter, thread, controller } = yield* openCodexHarness({
         scenario: "steer-skill-mention",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1601,6 +1601,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
       const steered = yield* turn.steer("then run $zebra-probe").pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
 
