@@ -403,6 +403,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
+  const retryUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
@@ -1322,7 +1323,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // the backoff of a later, unrelated failure.
     const takeSignal = Queue.take(signals).pipe(
       Effect.tap((next) =>
-        next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
+        next._tag === "RetryRequested"
+          ? Ref.set(resetRetryState, false).pipe(Effect.andThen(Ref.set(retryUnanswered, true)))
+          : Effect.void,
       ),
     );
     // Ticks always run: the check skips the preferred route itself, and the
@@ -1429,15 +1432,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
-          // A replacement that fails decides nothing: the probe still does.
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
-            Effect.flatMap((exit) =>
+            Effect.map((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({ _tag: "ReplacementReady" as const })
-                : Effect.never,
+                ? { _tag: "ReplacementReady" as const }
+                : { _tag: "ReplacementFailed" as const },
             ),
           ),
         ]);
+        if (probeEvent._tag === "ReplacementFailed") {
+          // The probe still decides, and a better route or the next resume may connect meanwhile.
+          replacement = undefined;
+          continue;
+        }
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
           // A better route connected meanwhile and takes over instead.
@@ -1496,6 +1503,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
+            yield* Ref.set(retryUnanswered, false);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
           }
@@ -1866,6 +1874,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       replacing = false;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      const failedRetry = yield* Ref.getAndSet(retryUnanswered, false);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
@@ -1910,6 +1919,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       if (failedProbe) {
+        // The dead session took the retry, which still tries despite an offline report.
+        replacing = failedRetry;
         resetRetryLadder();
         yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
         continue;
