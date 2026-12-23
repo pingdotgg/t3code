@@ -222,4 +222,20 @@ describe("ServerUpdatesAction", () => {
       expect.objectContaining({ type: "success", title: "Office updated" }),
     );
   });
+
+  it("does not silently skip a machine whose session cannot update it", async () => {
+    using _state = setup();
+    testState.sessionAtom = Atom.make<SessionResult>(
+      AsyncResult.success(
+        decodeSessionState({ ...currentSession, scopes: ["orchestration:operate"] }),
+      ),
+    );
+    await using screen = await mount(targets.slice(0, 1));
+    const updateAll = button(screen, "Update all");
+    const offered = updateAll !== undefined && !updateAll.disabled;
+    if (offered) await click(screen, "Update all");
+
+    expect(testState.updateServer).not.toHaveBeenCalled();
+    expect(testState.toast).toHaveBeenCalledTimes(offered ? 1 : 0);
+  });
 });
