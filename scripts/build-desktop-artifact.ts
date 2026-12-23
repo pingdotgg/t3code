@@ -57,12 +57,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
@@ -736,6 +738,18 @@ export class WslRuntimeArchiveMissingError extends Schema.TaggedError<WslRuntime
   }
 }
 
+export class WslRuntimeArchiveNameError extends Schema.TaggedError<WslRuntimeArchiveNameError>()(
+  "WslRuntimeArchiveNameError",
+  {
+    archivePath: Schema.String,
+    expectedName: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `This build needs a WSL runtime archive named ${this.expectedName}, got ${this.archivePath}.`;
+  }
+}
+
 export class WindowsServerSidecarPackError extends Schema.TaggedError<WindowsServerSidecarPackError>()(
   "WindowsServerSidecarPackError",
   {
@@ -1067,6 +1081,11 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/*.map",
 ] as const;
 
+// Scripts and styles change every release, so keeping them loose would save nothing.
+const HASHED_CLIENT_ASSET =
+  /^apps\/server\/dist\/client\/assets\/[\w.-]+-[\w-]{8}\.(?!(?:js|css|json|node)$)\w+$/;
+const LARGE_ASSET_BYTES = 3_000_000;
+
 export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
   const unusedArch = arch === "arm64" ? "x64" : "arm64";
   const unusedPrebuild = `**/node_modules/node-pty/prebuilds/win32-${unusedArch}`;
@@ -1081,7 +1100,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;
+// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES count toward this too.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -2295,7 +2315,7 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
       function* (
         sourceDirectory: string,
         destinationDirectory: string,
-      ): Effect.fn.Return<void, PlatformError | BundleNotSelfContainedError> {
+      ): Effect.fn.Return<void, PlatformError.PlatformError | BundleNotSelfContainedError> {
         for (const { name: entry, type } of yield* fs.readDirectoryEntries(sourceDirectory)) {
           const sourceEntry = path.join(sourceDirectory, entry);
           const destinationEntry = path.join(destinationDirectory, entry);
@@ -3217,9 +3237,9 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
   );
 });
 
-// Match cliArchiveStem without its circular import. WSL uses the Windows host's architecture.
-export const wslRuntimeArchiveStem = (version: string, arch: typeof BuildArch.Type): string =>
-  `t3-${version}-linux-${arch}`;
+// A version here would change every tar header, so each Windows update would download the whole
+// archive again. Installers strip this directory. WSL uses the Windows host's architecture.
+export const wslRuntimeArchiveStem = (arch: typeof BuildArch.Type): string => `t3-linux-${arch}`;
 
 export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<string> =>
   listing
@@ -3235,14 +3255,22 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Unpack/sign only Windows PE addons; packages also carry foreign prebuilds that Authenticode cannot sign.
+  // Large unchanged web assets stay loose too: inside the archive, any earlier change shifts them and
+  // the updater downloads them again.
   const unpackGlobs: string[] = [...WINDOWS_SERVER_ASAR_UNPACK_GLOBS];
   for (const entry of yield* fs.readDirectory(input.sourceDir, { recursive: true })) {
-    if (!entry.endsWith(".node")) continue;
-    const addonPath = path.join(input.sourceDir, entry);
-    if ((yield* fs.stat(addonPath)).type !== "File") continue;
-    const bytes = yield* fs.readFile(addonPath);
-    if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) continue;
     const posixPath = entry.split(path.sep).join("/");
+    const isAsset = HASHED_CLIENT_ASSET.test(posixPath);
+    if (!isAsset && !entry.endsWith(".node")) continue;
+    const filePath = path.join(input.sourceDir, entry);
+    const info = yield* fs.stat(filePath);
+    if (info.type !== "File") continue;
+    if (isAsset) {
+      if (Number(info.size) < LARGE_ASSET_BYTES) continue;
+    } else {
+      const bytes = yield* fs.readFile(filePath);
+      if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) continue;
+    }
     // Backslash escapes are path separators to minimatch on Windows.
     if (/[\\*?[\]{}(),]/.test(posixPath)) {
       return yield* new WindowsServerSidecarPackError({
@@ -3266,7 +3294,7 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
     catch: (cause) => new WindowsServerSidecarPackError({ asarPath: input.asarPath, cause }),
   });
   const unpackedDirPath = `${input.asarPath}.unpacked`;
-  if (!(yield* fs.exists(unpackedDirPath))) {
+  if (!(yield* fs.exists(path.join(unpackedDirPath, "node_modules")))) {
     return yield* new WindowsServerSidecarPackError({
       asarPath: input.asarPath,
       cause: new Error(`expected native binaries at ${unpackedDirPath}, but none were unpacked`),
@@ -3356,7 +3384,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   });
   const packedStat = yield* fs.stat(input.asarPath);
   yield* Effect.log(
-    `[desktop-artifact] Packed server.asar (${String(packedStat.size)} bytes) + unpacked natives.`,
+    `[desktop-artifact] Packed server.asar (${String(packedStat.size)} bytes) + unpacked files.`,
   );
 });
 
@@ -3513,7 +3541,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly stageDistDir: string;
   readonly appExecutableName: string;
   readonly targetArch: typeof BuildArch.Type;
-  readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
@@ -3571,7 +3598,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
         cause,
       }),
   });
-  if (unpackedFiles.length === 0) {
+  if (!unpackedFiles.some((file) => file.startsWith("node_modules/"))) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "sidecar-invalid",
       packagedAppDir,
@@ -3675,7 +3702,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
     // The WSL installer finds t3 under the archive's single stem-named directory.
-    const stem = wslRuntimeArchiveStem(input.appVersion, input.targetArch);
+    const stem = wslRuntimeArchiveStem(input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
     if (topLevel.size !== 1 || !topLevel.has(stem)) {
       return yield* invalidWslRuntime(
@@ -3727,7 +3754,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   });
 
   yield* Effect.log(
-    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives).`,
+    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar files).`,
   );
   return { packagedAppDir, fileCount, unpackedFiles } as const;
 });
@@ -4311,6 +4338,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.wslRuntime !== undefined &&
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
+    // Only the file name carries the archive's version.
+    const expectedName = `t3-${appVersion}-linux-${options.arch}.tar.gz`;
+    if (path.basename(options.wslRuntime) !== expectedName) {
+      return yield* new WslRuntimeArchiveNameError({
+        archivePath: options.wslRuntime,
+        expectedName,
+      });
+    }
     yield* stageWslRuntimeArchive({
       sourceArchivePath: options.wslRuntime,
       archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
@@ -4411,7 +4446,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
       targetArch: options.arch,
-      appVersion,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
