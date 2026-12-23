@@ -109,20 +109,6 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
   );
 }
 
-// A machine can hold several checkouts of a project; a draft that stays there keeps its own.
-function projectOn(
-  environments: DraftEnvironmentRoutingInput["logicalProjectEnvironments"],
-  environmentId: EnvironmentId | null,
-  draft: DraftSessionState,
-) {
-  const found = environments.find((candidate) => candidate.environmentId === environmentId);
-  if (!found?.projectId) return null;
-  return scopeProjectRef(
-    found.environmentId,
-    found.environmentId === draft.environmentId ? draft.projectId : found.projectId,
-  );
-}
-
 function sameMachines(
   left: readonly EnvironmentId[],
   right: readonly EnvironmentId[],
@@ -413,11 +399,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             )
           : undefined;
       if (cloned === null) return readCurrentRouting() !== null;
-      const projectRef =
+      const target =
         cloned === undefined
-          ? projectOn(current.input.logicalProjectEnvironments, environmentId, originalDraft)
-          : scopeProjectRef(cloneTarget!.environmentId, cloned);
-      if (!projectRef) {
+          ? current.input.logicalProjectEnvironments.find(
+              (candidate) => candidate.environmentId === environmentId,
+            )
+          : { environmentId: cloneTarget!.environmentId, projectId: cloned };
+      if (!target?.projectId) {
         toastManager.add({
           type: "warning",
           ...loadBalancingSendWarning(
@@ -433,6 +421,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         });
         return false;
       }
+      const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
@@ -447,18 +436,20 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (
         !latest ||
         (cloned === undefined &&
-          projectOn(latest.input.logicalProjectEnvironments, environmentId, originalDraft)
-            ?.projectId !== projectRef.projectId)
+          !latest.input.logicalProjectEnvironments.some(
+            (candidate) =>
+              candidate.environmentId === environmentId && candidate.projectId === target.projectId,
+          ))
       )
         return false;
 
-      carryFanoutSelections(originalDraft, projectRef.environmentId);
+      carryFanoutSelections(originalDraft, target.environmentId);
       // The send must read the target project's composer and provider context after retargeting.
       flushSync(() =>
         setDraftThreadContext(draftId, {
           projectRef,
           environmentSelection: "auto",
-          loadBalancedEnvironmentId: projectRef.environmentId,
+          loadBalancedEnvironmentId: target.environmentId,
           ...workspace,
           branch,
         }),
@@ -497,14 +488,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       });
       return;
     }
-    const projectRef = projectOn(logicalProjectEnvironments, chosenId, draft);
-    if (!projectRef) return;
+    const target = logicalProjectEnvironments.find(
+      (environment) => environment.environmentId === chosenId,
+    );
+    if (!target?.projectId) return;
+    const projectRef = scopeProjectRef(target.environmentId, target.projectId);
     const base = worktreeBase(draft);
-    carryFanoutSelections(draft, projectRef.environmentId);
+    carryFanoutSelections(draft, target.environmentId);
     setDraftThreadContext(draftId, {
       projectRef,
       environmentSelection: "auto",
-      loadBalancedEnvironmentId: projectRef.environmentId,
+      loadBalancedEnvironmentId: target.environmentId,
       ...(base === null ? {} : { branch: base }),
     });
     if (changesProject(draft, projectRef)) {
