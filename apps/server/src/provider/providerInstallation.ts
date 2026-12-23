@@ -125,7 +125,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   });
 
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
-    start: vendorInstallation.start({ driver, env }),
+    start: vendorInstallation.start({
+      driver,
+      env,
+      onInstalled: refreshDriverInstances(ProviderDriverKind.make(driver)).pipe(
+        Effect.ignore({ log: true }),
+      ),
+    }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
     changes: vendorInstallation.changes(driver),
     checkForUpdate: Effect.void,
@@ -163,6 +169,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         ),
       ),
       fallback: antigravityInstallation,
+      onInstalled: checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true })),
     });
     return {
       ...managed,
@@ -337,25 +344,6 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
-  // A vendor script finished: re-probe so instances report the new CLI without a restart. A
-  // managed fallback for Antigravity is already covered by the watch above.
-  yield* vendorInstallation.changes("antigravity").pipe(
-    succeededOnce,
-    Stream.filter((state) => state.source === "local"),
-    Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
-    Effect.forkIn(scope),
-  );
-  for (const [vendorDriver, driver] of [
-    ["claudeAgent", CLAUDE],
-    ["codex", CODEX],
-    ["opencode", OPENCODE],
-  ] as const) {
-    yield* vendorInstallation.changes(vendorDriver).pipe(
-      succeededOnce,
-      Stream.runForEach(() => refreshDriverInstances(driver).pipe(Effect.ignore({ log: true }))),
-      Effect.forkIn(scope),
-    );
-  }
 
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { route } = yield* requireRoute(input.instanceId, "install", true);

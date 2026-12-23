@@ -91,16 +91,24 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
 }) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const { instanceId } = options;
+  let loadedUrl: string | undefined;
   const listIntegrations = Effect.fn("OpenCode2Auth.listIntegrations")(function* (
     connection: OpenCode2Server.OpenCode2Connection,
   ) {
     const location = options.locationOf(connection);
-    // A cold server can list no integrations. That says nothing about saved accounts.
+    let previous = loadedUrl === connection.url ? undefined : 0;
+    // A cold server lists nothing at first, then everything but its plugins' integrations, which
+    // follow within 300 ms. Its first list counts once a second read has the same length.
     return yield* connection.client.integration.list(location ? { location } : undefined).pipe(
       Effect.map((listed) => listed.data),
       Effect.repeat({
-        schedule: Schedule.spaced("1 second"),
-        until: (listed) => listed.length > 0,
+        schedule: Schedule.spaced("500 millis"),
+        until: (listed) => {
+          const complete = listed.length > 0 && (previous ?? listed.length) === listed.length;
+          previous = listed.length;
+          if (complete) loadedUrl = connection.url;
+          return complete;
+        },
       }),
       Effect.timeout(RPC_TIMEOUT),
     );

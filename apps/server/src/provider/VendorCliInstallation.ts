@@ -64,6 +64,8 @@ export interface VendorCliInstallInput {
   /** Finds a usable CLI, or fails. It runs before the script too, so a usable CLI is never reinstalled. */
   readonly verify?: Effect.Effect<VendorCliExecutable, VendorCliInstallationError>;
   readonly fallback?: VendorCliFallback;
+  /** Runs before the install reads as finished, so no client sees a finished install of a missing agent. */
+  readonly onInstalled?: Effect.Effect<void>;
 }
 
 export class VendorCliInstallation extends Context.Service<
@@ -312,15 +314,20 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (input.fallback) fallbackSeen = yield* input.fallback.state;
           yield* update(patch);
         });
+        const onInstalled = input.onInstalled ?? Effect.void;
         const succeed = (executable: VendorCliExecutable) =>
-          settle({
-            phase: "succeeded",
-            source: "local",
-            executablePath: executable.executablePath,
-            installedVersion: executable.version,
-            version: executable.version,
-            message: null,
-          });
+          onInstalled.pipe(
+            Effect.andThen(
+              settle({
+                phase: "succeeded",
+                source: "local",
+                executablePath: executable.executablePath,
+                installedVersion: executable.version,
+                version: executable.version,
+                message: null,
+              }),
+            ),
+          );
         const next: ProviderInstallState = {
           ...idle(driver),
           operationId,
@@ -336,7 +343,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         const runFallback = Effect.fnUntraced(function* (fallback: VendorCliFallback) {
           const mirror = (value: ProviderInstallState) => {
             fallbackSeen = value;
-            return update({
+            const shown = update({
               phase: value.phase,
               downloadedBytes: value.downloadedBytes,
               totalBytes: value.totalBytes,
@@ -347,6 +354,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
               canRemove: value.canRemove,
               message: value.message,
             });
+            return value.phase === "succeeded" ? onInstalled.pipe(Effect.andThen(shown)) : shown;
           };
           // Once the fallback has an operation, a cancel of this one always cancels it too.
           yield* Effect.uninterruptibleMask((restore) =>
