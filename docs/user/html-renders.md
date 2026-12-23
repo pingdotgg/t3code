@@ -16,5 +16,6 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) standard render interactive UIs directly below their tool calls (supported on Codex and Claude Code 2.1.301+ on up-to-date T3 servers).
 
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
+- **Saves from the app itself**: When an app saves its own state with a tool only the app can use, the prompt also offers **Allow on this card**. T3 Code then stops asking about that tool for that app in the current conversation, until you reload or restart T3 Code. Tools the agent can also call, tools marked destructive, and tools covered by a Claude ask or deny rule are asked about every time.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.

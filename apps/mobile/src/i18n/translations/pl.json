@@ -2402,6 +2402,7 @@
   "65a50986c7272583": "Tylko odczyt",
   "4004d4b5a854dac4": ["Na ", ["label"], " przez ", ["via"], " · Działa"],
   "bff148052d4f9ff3": ["Na ", ["label"], " przez ", ["via"]],
+  "8daa6a6e4d5267b8": "Zezwalaj na tej karcie",
   "ef2f7c9e97179446": ["Zezwolić ", ["server"], " na uruchomienie ", ["tool"], "?"],
   "a7ca66ab2f3d308b": "Zezwól",
   "7348d094f5e809cd": ["Otworzyć link z ", ["server"], "?"],

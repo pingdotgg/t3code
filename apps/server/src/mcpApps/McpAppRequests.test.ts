@@ -204,10 +204,17 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
 describe("McpAppRequests", () => {
   const makeMcpApps = () => {
     const calls: Array<{ server: string; tool: string }> = [];
+    const appOnly = { inputSchema: { type: "object" }, _meta: { ui: { visibility: ["app"] } } };
     const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
       listTools: () =>
         Effect.succeed([
           { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+          { ...appOnly, name: "save" },
+          { ...appOnly, name: "ask", requiresApproval: true },
+          { ...appOnly, name: "delete", annotations: { destructiveHint: true } },
+          { ...appOnly, name: "load", annotations: { readOnlyHint: true } },
+          { name: "unannotated", inputSchema: { type: "object" } },
+          { ...appOnly, name: "shared", _meta: { ui: { visibility: ["app", "model"] } } },
           {
             name: "model_only",
             inputSchema: { type: "object" },
@@ -248,6 +255,30 @@ describe("McpAppRequests", () => {
       });
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
+
+  it.effect(
+    "offers repeat approval only for app-only writes without a destructive hint or provider rule",
+    () => {
+      const { mcpApps } = makeMcpApps();
+      return Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        for (const name of [
+          "save",
+          "ask",
+          "delete",
+          "load",
+          "unannotated",
+          "shared",
+          "model_only",
+        ]) {
+          const info = yield* requests.toolInfo({ threadId, itemId, name });
+          assert.equal(info.canApproveRepeats === true, name === "save", name);
+          assert.notProperty(info.tool, "requiresApproval");
+        }
+      }).pipe(Effect.provide(makeLayer({ mcpApps })));
+    },
+  );
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {
     const { calls, mcpApps } = makeMcpApps();

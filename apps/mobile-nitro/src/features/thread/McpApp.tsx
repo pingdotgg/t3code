@@ -8,6 +8,10 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
+import {
+  mcpAppToolApprovals,
+  type McpAppToolAnswer,
+} from "@t3tools/client-runtime/mcp-apps/approvals";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -40,7 +44,7 @@ import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, shareFile } from "../../ui/uikit.ts";
+import { confirmAlert, shareFile, showAlert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -76,6 +80,23 @@ const commandFailure = (result: {
 
 const confirm = (title: string, message: string, confirmTitle: string) =>
   confirmAlert({ title, message, confirmTitle });
+
+/** Like confirm, with a third button that also allows the tool's later calls from this card. */
+const confirmTool = async (
+  title: string,
+  message: string,
+  canRemember: boolean,
+): Promise<McpAppToolAnswer> => {
+  const answers: ReadonlyArray<McpAppToolAnswer> = canRemember
+    ? ["deny", "always", "once"]
+    : ["deny", "once"];
+  const index = await showAlert(title, message, [
+    { title: mNow(msg("Cancel")), style: "cancel" },
+    ...(canRemember ? [{ title: mNow(msg("Allow on this card")) }] : []),
+    { title: mNow(msg({ context: "verb, confirm button" })`Allow`) },
+  ]);
+  return answers[index] ?? "deny";
+};
 
 const declined = () => new McpAppHostRefusal({ message: "Declined by the user." });
 
@@ -338,16 +359,22 @@ export function McpAppFrame(props: {
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
-        if (
-          !info.readOnly &&
-          !(await confirm(
-            mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
-            JSON.stringify(args, null, 2),
-            mNow(msg({ context: "verb, confirm button" })`Allow`),
-          ))
-        ) {
-          throw declined();
-        }
+        const approved = await mcpAppToolApprovals.approve({
+          card: {
+            environmentId,
+            conversationThreadId: latest.current.props.conversationThreadId,
+            itemId: input.itemId,
+          },
+          name,
+          info,
+          ask: (canRemember) =>
+            confirmTool(
+              mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
+              JSON.stringify(args, null, 2),
+              canRemember,
+            ),
+        });
+        if (!approved) throw declined();
         requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,

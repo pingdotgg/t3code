@@ -811,6 +811,8 @@ export interface ProviderAdapterHistoricalContext {
 
 export interface ProviderAdapterMcpTool {
   readonly name: string;
+  /** Provider policy wants a fresh decision for each call. Never sent to the app. */
+  readonly requiresApproval?: boolean;
   // Apps reject a `hostContext.toolInfo.tool` without one.
   readonly inputSchema: unknown;
   readonly _meta?: unknown;

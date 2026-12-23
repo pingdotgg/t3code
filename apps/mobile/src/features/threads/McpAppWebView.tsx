@@ -11,6 +11,10 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
+import {
+  mcpAppToolApprovals,
+  type McpAppToolAnswer,
+} from "@t3tools/client-runtime/mcp-apps/approvals";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, MessageId } from "@t3tools/contracts";
@@ -81,6 +85,26 @@ const confirm = (title: string, message: string, action: string, m: M) =>
       ],
       // Android dismisses earlier alerts when showing another; decline dismissed requests to release their slots.
       { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+
+/** Like confirm, with a third button that also allows the tool's later calls from this card. */
+const confirmTool = (title: string, message: string, canRemember: boolean, m: M) =>
+  new Promise<McpAppToolAnswer>((resolve) => {
+    Dialog.alert(
+      title,
+      message,
+      [
+        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve("deny") },
+        ...(canRemember
+          ? [{ text: m(msg("Allow on this card")), onPress: () => resolve("always") }]
+          : []),
+        {
+          text: m(msg({ context: "verb, confirm button" })`Allow`),
+          onPress: () => resolve("once"),
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve("deny") },
     );
   });
 
@@ -337,15 +361,23 @@ export function ThreadMcpApp(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (
-          !info.value.readOnly &&
-          !(await confirm(
-            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
-            JSON.stringify(args, null, 2),
-            m(msg({ context: "verb, confirm button" })`Allow`),
-            m,
-          ))
-        ) {
+        const approved = await mcpAppToolApprovals.approve({
+          card: {
+            environmentId,
+            conversationThreadId: latest.current.props.conversationThreadId,
+            itemId: input.itemId,
+          },
+          name,
+          info: info.value,
+          ask: (canRemember) =>
+            confirmTool(
+              m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
+              JSON.stringify(args, null, 2),
+              canRemember,
+              m,
+            ),
+        });
+        if (!approved) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();

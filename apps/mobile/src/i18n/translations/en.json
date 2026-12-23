@@ -2392,6 +2392,7 @@
   "65a50986c7272583": "Read-only",
   "4004d4b5a854dac4": ["On ", ["label"], " via ", ["via"], " · Working"],
   "bff148052d4f9ff3": ["On ", ["label"], " via ", ["via"]],
+  "8daa6a6e4d5267b8": "Allow on this card",
   "ef2f7c9e97179446": ["Allow ", ["server"], " to run ", ["tool"], "?"],
   "a7ca66ab2f3d308b": "Allow",
   "7348d094f5e809cd": ["Open a link from ", ["server"], "?"],

@@ -2392,6 +2392,7 @@
   "65a50986c7272583": "Lecture seule",
   "4004d4b5a854dac4": ["Sur ", ["label"], " via ", ["via"], " · En cours"],
   "bff148052d4f9ff3": ["Sur ", ["label"], " via ", ["via"]],
+  "8daa6a6e4d5267b8": "Autoriser pour cette carte",
   "ef2f7c9e97179446": ["Autoriser ", ["server"], " à exécuter ", ["tool"], " ?"],
   "a7ca66ab2f3d308b": "Autoriser",
   "7348d094f5e809cd": ["Ouvrir un lien depuis ", ["server"], " ?"],

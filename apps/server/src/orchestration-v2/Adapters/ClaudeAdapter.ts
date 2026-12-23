@@ -1143,21 +1143,19 @@ function claudeRulesMayCoverMcpTools(
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T3's prompt, needs readable
- * rules (null when not) with no ask or deny rule that may cover the tool.
+ * Card calls skip Claude's permission check, so neither `readOnlyHint`, which skips T3's prompt, nor
+ * an approval the user asked T3 to remember may apply when an ask or deny rule may cover the tool
+ * (`requiresApproval`, also true when the rules could not be read).
  */
 function claudeMcpToolForApps(
   tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
-  rules: ReadonlyArray<ClaudePermissionRule> | null,
+  requiresApproval: boolean,
 ) {
   const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true ||
-    (rules !== null && !claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]))
-      ? annotations.readOnly
-      : undefined;
+  const readOnlyHint = requiresApproval && annotations.readOnly ? undefined : annotations.readOnly;
   return {
     name: tool.name,
+    requiresApproval,
     ...(tool.description === undefined ? {} : { description: tool.description }),
     // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
     inputSchema: { type: "object" },
@@ -18415,7 +18413,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
                 Effect.orElseSucceed(() => null),
               );
-              return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
+              const requiresApproval =
+                rules === null || claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]);
+              return (status?.tools ?? []).map((tool) =>
+                claudeMcpToolForApps(tool, requiresApproval),
+              );
             }),
             callTool: Effect.fn("ClaudeAdapter.callMcpTool")(function* (call) {
               const { liveQuery, statuses } = yield* mcpAppServerStatuses(

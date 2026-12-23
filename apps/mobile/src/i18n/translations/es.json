@@ -2392,6 +2392,7 @@
   "65a50986c7272583": "Solo lectura",
   "4004d4b5a854dac4": ["En ", ["label"], " a través de ", ["via"], " · Trabajando"],
   "bff148052d4f9ff3": ["En ", ["label"], " a través de ", ["via"]],
+  "8daa6a6e4d5267b8": "Permitir en esta tarjeta",
   "ef2f7c9e97179446": ["¿Permitir que ", ["server"], " ejecute ", ["tool"], "?"],
   "a7ca66ab2f3d308b": "Permitir",
   "7348d094f5e809cd": ["¿Abrir un enlace de ", ["server"], "?"],

@@ -32,6 +32,8 @@ export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 export const McpAppToolInfo = Schema.Struct({
   callable: Schema.Boolean,
   readOnly: Schema.Boolean,
+  /** The user may approve this tool once for a card instead of on every call. Absent on older servers. */
+  canApproveRepeats: Schema.optional(Schema.Boolean),
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });

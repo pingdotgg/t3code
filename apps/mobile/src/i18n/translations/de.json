@@ -2420,6 +2420,7 @@
   "65a50986c7272583": "Schreibgeschützt",
   "4004d4b5a854dac4": ["Auf ", ["label"], " über ", ["via"], " · Arbeitet"],
   "bff148052d4f9ff3": ["Auf ", ["label"], " über ", ["via"]],
+  "8daa6a6e4d5267b8": "Für diese Karte erlauben",
   "ef2f7c9e97179446": [["server"], " erlauben, ", ["tool"], " auszuführen?"],
   "a7ca66ab2f3d308b": "Erlauben",
   "7348d094f5e809cd": ["Einen Link von ", ["server"], " öffnen?"],

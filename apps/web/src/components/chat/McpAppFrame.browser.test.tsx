@@ -37,11 +37,12 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({ labels: [] as Array<string>, toolInfo: {} }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
+  commands.toolInfo = {};
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -49,7 +50,7 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: { callable: true, readOnly: true, content: [], contents: [], ...commands.toolInfo },
     };
   }) as never,
 }));
@@ -63,6 +64,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
@@ -187,6 +189,54 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
+  });
+
+  it("asks once when the user allows a repeatable save on the card", async () => {
+    // The app saves on load and again after each answer, as a card does when reopened or edited.
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+const save = (id) => parent.postMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "save", arguments: { view: id } } }, "*");
+addEventListener("message", (event) => {
+  if (event.data?.id === 1 || event.data?.id === 2) save(event.data.id + 1);
+  else if (event.data?.id === 3) ${sizeChanged(555)}
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+save(1);
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    commands.toolInfo = { readOnly: false, canApproveRepeats: true, title: "Save view" };
+    await using screen = await render(
+      <>
+        <ConfirmDialogHost />
+        <McpAppFrame
+          environmentId={EnvironmentId.make("environment")}
+          threadId={ThreadId.make("thread")}
+          conversationThreadId={ThreadId.make("thread")}
+          itemId={TurnItemId.make("repeat-item")}
+          revision="1"
+          app={{
+            attachmentId: "attachment",
+            server: "Demo",
+            tool: "show",
+            resourceUri: "ui://demo/app",
+          }}
+          onSendMessage={undefined}
+        />
+      </>,
+    );
+    await expect.element(screen.getByText("Allow Demo to run Save view?")).toBeInTheDocument();
+    await screen.getByRole("button", { name: "Allow on this card" }).click();
+
+    const row = screen.getByTitle("Demo app").element().parentElement!.parentElement!;
+    await expect.element(row).toHaveStyle({ height: "555px" });
+    expect(
+      commands.labels.filter((label) => label === "environment-command:mcp-apps:call-tool"),
+    ).toHaveLength(3);
+    // The answered dialog animates out; a second question would keep it in the document.
+    await expect.element(screen.getByText("Allow Demo to run Save view?")).not.toBeInTheDocument();
   });
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {

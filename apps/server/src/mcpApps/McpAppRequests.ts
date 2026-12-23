@@ -51,6 +51,16 @@ const utf8 = new TextEncoder();
 const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
+/** A tool only the app can see, which the model never calls, that neither the server nor the provider marks as risky. */
+function canApproveRepeats(tool: ProviderAdapter.ProviderAdapterMcpTool) {
+  if (tool.requiresApproval === true || readOnlyHint(tool)) return false;
+  const { _meta, annotations } = tool;
+  if (Predicate.isObject(annotations) && annotations.destructiveHint === true) return false;
+  const visibility =
+    Predicate.isObject(_meta) && Predicate.isObject(_meta.ui) ? _meta.ui.visibility : undefined;
+  return Array.isArray(visibility) && visibility.length === 1 && visibility[0] === "app";
+}
+
 const toolTitle = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
     ? tool.annotations.title
@@ -124,13 +134,16 @@ const make = Effect.gen(function* () {
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
     const resolved = yield* resolve(input);
-    const tool = yield* findTool(input.threadId, resolved, input.name);
-    const title = tool === undefined ? undefined : toolTitle(tool);
+    const found = yield* findTool(input.threadId, resolved, input.name);
+    if (found === undefined) return { callable: false, readOnly: false } satisfies McpAppToolInfo;
+    const { requiresApproval: _, ...tool } = found;
+    const title = toolTitle(tool);
     return {
-      callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
+      callable: mcpAppToolCallableByApp(tool._meta),
+      readOnly: readOnlyHint(tool),
+      ...(canApproveRepeats(found) ? { canApproveRepeats: true } : {}),
       ...(title === undefined ? {} : { title }),
-      ...(tool === undefined ? {} : { tool }),
+      tool,
     } satisfies McpAppToolInfo;
   });
 

@@ -2392,6 +2392,7 @@
   "65a50986c7272583": "Skrivskyddad",
   "4004d4b5a854dac4": ["På ", ["label"], " via ", ["via"], " · Arbetar"],
   "bff148052d4f9ff3": ["På ", ["label"], " via ", ["via"]],
+  "8daa6a6e4d5267b8": "Tillåt på det här kortet",
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
   "a7ca66ab2f3d308b": "Tillåt",
   "7348d094f5e809cd": ["Öppna en länk från ", ["server"], "?"],
