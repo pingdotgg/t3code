@@ -610,8 +610,14 @@ export class GitVcsDriver extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Forgets worktrees whose folder was deleted, never locked ones or ones on a drive that is away.
+     * With `path` or `branch`, only those at or inside `path` or on `branch`.
+     */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
+      readonly path?: string;
+      readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (
