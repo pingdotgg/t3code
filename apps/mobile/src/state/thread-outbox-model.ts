@@ -5,23 +5,26 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
   IsoDateTime,
   MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
   ProjectId,
+  ThreadId,
+  type ProjectId as ProjectIdType,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  ModelSelection,
+  type ModelSelection as ModelSelectionType,
+} from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   ProviderInteractionMode,
   RuntimeMode,
-  ThreadId,
-  type ModelSelection as ModelSelectionType,
-  type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
   type RuntimeMode as RuntimeModeType,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   shouldRetryThreadOutboxDelivery,
   type ThreadOutboxDeliveryAction,
