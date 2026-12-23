@@ -1,5 +1,5 @@
 import * as DocumentText from "../provider/DocumentText.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- seeds and lists attachment files synchronously to assert what a claim keeps
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -13,6 +13,7 @@ import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ServerConfig from "../config.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
@@ -67,6 +68,35 @@ describe("AttachmentClaims", () => {
         entry.startsWith("pending-"),
       );
       expect(pendingFiles).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refreshes extracted text when claiming a pending upload from before the update", () =>
+    Effect.gen(function* () {
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const id = ChatAttachmentId.make(createPendingAttachmentId("docx"));
+      const path = NodePath.join(attachmentsDir, `${id}.docx`);
+      const source = docxFixture(docxParagraph("Current"));
+      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(path, source);
+      NodeFS.writeFileSync(`${path}.txt`, "Stale");
+      NodeFS.writeFileSync(`${path}-v2.txt`, "Stale");
+
+      const claimed = yield* claimPendingAttachments({
+        threadId: "thread-claims-docx",
+        attachments: [
+          {
+            type: "file",
+            id,
+            name: "legacy.docx",
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            sizeBytes: source.length,
+          },
+        ],
+      });
+
+      expect(claimed.claimedPaths).toHaveLength(2);
+      expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8").trim()).toBe("Current");
     }).pipe(Effect.provide(layerTest)),
   );
 

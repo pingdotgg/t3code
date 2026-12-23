@@ -2,13 +2,20 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  type RefObject,
+} from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
-import SourceFilePreview from "./ReadOnlySourcePreview";
+import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -30,12 +37,14 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
+  readonly onLoad: () => void;
   readonly onPostRender?:
     | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
     | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
+  readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const plain = props.delimiter !== null || props.sizeBytes > FULL_TEXT_MAX_BYTES;
   return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} />;
@@ -52,6 +61,12 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
+  const isDone = typeof file === "object" && file.done;
+  const handleLoad = useEffectEvent(props.onLoad);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a download that finished in an atom, which has no event for it
+  useEffect(() => {
+    if (isDone) handleLoad();
+  }, [isDone]);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
@@ -67,6 +82,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
           onPostRender={props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
           tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
+          {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
         />
       )}
     </>
@@ -118,6 +134,7 @@ function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
         isLocalFile={props.isLocalFile === true}
         copyContents={props.copyContents}
         onRetry={props.onRetry}
+        onLoad={props.onLoad}
         delimiter={props.delimiter}
         revealLine={props.revealLine}
         revealRequestId={props.revealRequestId}

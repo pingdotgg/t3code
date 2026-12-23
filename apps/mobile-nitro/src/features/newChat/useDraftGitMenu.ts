@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { compactBranchLabel } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -21,11 +22,7 @@ import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
 import { alert, hideToast, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
-import {
-  compactBranchLabel,
-  compactStatus,
-  quickActionIcon,
-} from "../thread/git/useThreadGitMenu.ts";
+import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -139,6 +136,7 @@ export function useDraftGitMenu(
       onAction: () => {},
       onDismiss: () => clearTimeout(toastTimer),
     });
+    // oxlint-disable-next-line react/globals -- one toast shows app-wide, so its hide timer is module state; this runs in the menu action handler, not during render
     toastTimer = setTimeout(hideToast, 5_000);
   };
 

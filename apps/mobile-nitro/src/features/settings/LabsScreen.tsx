@@ -1,22 +1,31 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type AgentFeedbackMode,
   AuthSettingsWriteScope,
   type EnvironmentId,
   isManagedSettingPath,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -24,25 +33,12 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
-
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
-  readonly mode: AgentFeedbackMode;
-  readonly title: string;
-  readonly description: string;
-}> = [
-  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
-  {
-    mode: "on-request",
-    title: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
-  },
-  {
-    mode: "auto",
-    title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
-  },
-];
+type MachineBetaSetting =
+  | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled"
+  | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -69,6 +65,9 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
   const m = useMessages();
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
+  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
@@ -77,11 +76,12 @@ export function LabsScreen() {
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
-  const feedback = environments.filter(
-    (entry) => entry.config.environment.capabilities.agentFeedback === true,
+  const oldToolCalls = environments.filter(
+    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
   );
   return (
     <SettingsPage>
+      {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
       <GroupedSection
         key="sidebar"
         title={m(msg("Sidebar"))}
@@ -96,15 +96,24 @@ export function LabsScreen() {
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
+        <ToggleRow
+          title={m(msg("Group color background"))}
+          value={groupTint}
+          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
-            msg(
-              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
-            ),
+            Platform.OS === "ios"
+              ? msg(
+                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
+                )
+              : msg(
+                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
+                ),
           )}
         >
           {threadGroups.map((entry) => (
@@ -135,26 +144,110 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
-      {feedback.map((entry) => (
-        <AgentFeedbackSection
-          key={`feedback:${entry.environmentId}`}
-          environment={entry}
-          single={feedback.length === 1}
-        />
-      ))}
-      {feedback.length === 0 ? null : (
-        <Note key="feedback-note">
-          {m(
+      {oldToolCalls.length === 0 ? null : (
+        <GroupedSection
+          key="old-tool-calls"
+          title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
+          footer={m(
             msg(
-              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+              "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
             ),
           )}
-        </Note>
+        >
+          {oldToolCalls.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="deleteOldToolCalls"
+            />
+          ))}
+        </GroupedSection>
       )}
-      {threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="compaction"
+          title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
+          footer={m(backgroundCompactionDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="mcp-gateway"
+          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
+          footer={m(
+            msg(
+              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="mcpGatewayEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
+  );
+}
+
+function LabsNotice() {
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        gap: 12,
+        paddingTop: 12,
+        paddingBottom: 12,
+        paddingLeft: 14,
+        paddingRight: 6,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.warningBackground,
+        borderColor: theme.warningBorder,
+        cornerRadius: 16,
+      }}
+    >
+      <View layout={{ paddingTop: 2 }}>
+        <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
+      </View>
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={16} fontWeight="bold" color={theme.warningForeground} numberOfLines={0}>
+          {m(msg("These are EXPERIMENTAL features."))}
+        </Text>
+        <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
+          {m(msg("Things here can break, change and disappear at any point"))}
+        </Text>
+      </View>
+      <Pressable
+        onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        layout={{
+          width: 40,
+          height: 40,
+          marginTop: -10,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon name="xmark" size={14} color={theme.warningForeground} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -179,42 +272,5 @@ function MachineBetaRow(props: {
       disabled={managed || !writable}
       onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
-  );
-}
-
-function AgentFeedbackSection(props: {
-  readonly environment: LabsEnvironment;
-  readonly single: boolean;
-}) {
-  const { environment } = props;
-  const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.config.managedPolicy;
-  const managed = isManagedSettingPath(policy, "agentFeedback");
-  const mode = environment.config.settings.agentFeedback.mode;
-  return (
-    <GroupedSection
-      title={
-        props.single
-          ? m(msg("Beta: Agent feedback"))
-          : m(msg`Beta: Agent feedback · ${{ label: environment.label }}`)
-      }
-      {...(managed
-        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
-        : {})}
-    >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
-        <ChoiceRow
-          key={choice.mode}
-          title={m(choice.title)}
-          description={m(choice.description)}
-          selected={mode === choice.mode}
-          disabled={managed || !writable}
-          onPress={() =>
-            updateSettings(environment.environmentId, { agentFeedback: { mode: choice.mode } })
-          }
-        />
-      ))}
-    </GroupedSection>
   );
 }

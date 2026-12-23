@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated child-process streams; no desktop session is touched.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated child-process streams; no desktop session is touched.
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";

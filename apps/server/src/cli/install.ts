@@ -80,27 +80,55 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
-  // Resolve fully so a link through a symlinked T3 home still counts as ours; a dangling one
-  // (a pruned version) falls back to its own text.
+  // Walk the target a segment at a time from a real directory, as the kernel does, so `..` after
+  // a symlinked directory leaves that symlink's target. Past the first missing segment nothing can
+  // be resolved (a pruned version), so a `..` there is refused rather than guessed.
+  const baseDir = path.dirname(runtimeDir);
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
+  const realBaseDir = yield* fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir));
+  const resolveTarget = Effect.fn("cli.install.resolve_target")(function* (
+    target: string | undefined,
+    from = ".",
+  ) {
+    if (target === undefined) return undefined;
+    const root = path.parse(target).root;
+    const start = yield* fs.realPath(root === "" ? from : root).pipe(Effect.option);
+    if (Option.isNone(start)) return undefined;
+    let resolved = start.value;
+    let missing = false;
+    // A backslash is an ordinary filename character on POSIX.
+    for (const segment of target.slice(root.length).split(windows ? /[\\/]/ : "/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        if (missing) return undefined;
+        resolved = path.dirname(resolved);
+        continue;
+      }
+      const next = path.join(resolved, segment);
+      if (!missing) {
+        const real = yield* fs.realPath(next).pipe(Effect.option);
+        if (Option.isSome(real)) {
+          resolved = real.value;
+          continue;
+        }
+        // A dangling link points somewhere else, not at this path.
+        if (Option.isSome(yield* fs.readLink(next).pipe(Effect.option))) return undefined;
+        missing = true;
+      }
+      resolved = next;
+    }
+    return resolved;
+  });
   const current = windows
-    ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
+    ? yield* fs
+        .readFileString(link)
+        .pipe(Effect.map(generatedWindowsShimTarget), Effect.flatMap(resolveTarget), Effect.option)
     : yield* fs.readLink(link).pipe(
-        Effect.flatMap((target) =>
-          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
-        ),
+        Effect.flatMap((target) => resolveTarget(target, binDir)),
         // Not a link: the script this command and the install scripts write.
-        Effect.catch(() =>
-          readPosixLauncherTarget(link).pipe(
-            Effect.flatMap((target) =>
-              target === undefined
-                ? Effect.undefined
-                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-            ),
-          ),
-        ),
+        Effect.catch(() => readPosixLauncherTarget(link).pipe(Effect.flatMap(resolveTarget))),
         Effect.option,
         Effect.map(Option.filter((target) => target !== undefined)),
       );
@@ -117,7 +145,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
+        current.value === path.join(baseDir, "bin", name) ||
+        current.value === path.join(realBaseDir, "bin", name))
     )
   ) {
     return yield* new CliInstallError({
@@ -167,18 +196,31 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
-      if ((windows || absolute) && same(entry)) return null;
-      const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
-      if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
-      for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
-        const candidate = path.join(dir, name);
-        if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
-        if (windows) return candidate;
-        const resolved = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate));
-        if (normalize(resolved) !== normalize(recorded)) return candidate;
-        if (absolute) return null;
-        cwd = undefined; // Ours already won in cwd; later relative entries lose.
+      const isBinDir = (windows || absolute) && same(entry);
+      const dir =
+        absolute || isBinDir
+          ? path.resolve(entry)
+          : windows || !cwd
+            ? undefined
+            : path.resolve(cwd, entry);
+      if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
+        const candidate = yield* resolveCommandPath(path.join(dir, "t3"), { env: environment });
+        if (candidate !== null) {
+          const resolved = yield* fs
+            .realPath(candidate)
+            .pipe(Effect.orElseSucceed(() => candidate));
+          if (
+            normalize(resolved) !== normalize(recorded) &&
+            normalize(candidate) !== normalize(link)
+          ) {
+            return candidate;
+          }
+          if (absolute || isBinDir) return null;
+          cwd = undefined; // Ours already won in cwd; later relative entries lose.
+          continue;
+        }
       }
+      if (isBinDir) return null;
     }
     return undefined;
   });

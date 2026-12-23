@@ -1,4 +1,8 @@
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t3tools/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+  EnvironmentScopeRequiredError,
+} from "@t3tools/contracts";
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -67,6 +71,20 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
+  it("says the host returned an error when it answered with an internal error", () => {
+    const failure = mapRemoteDpopEnvironmentError(
+      new EnvironmentInternalError({
+        code: "internal_error",
+        reason: "internal_error",
+        traceId: "trace-500",
+      }),
+      "direct",
+    );
+    const diagnosis = diagnose(backoff(failure), "direct");
+    expect(diagnosis?.headline).toBe("T3 Code on Mac mini returned an error");
+    expect(diagnosis?.facts).toContainEqual(["HTTP status", "500"]);
+  });
+
   it("stops at T3 Connect when this device cannot reach the relay", () => {
     const failure = mapManagedRelayError(
       new ManagedRelayRequestFailedError({
@@ -75,8 +93,14 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
-    expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach T3 Connect");
-    expect(results(backoff(failure))).toEqual([
+    const state = backoff(failure);
+    expect(diagnose(state)?.headline).toBe("This device can't reach T3 Connect");
+    expect(diagnose(state)?.retryAttempt).toBe(3);
+    expect(
+      diagnose({ ...state, phase: "connecting", attempt: 4, retryAt: null })?.retryAttempt,
+    ).toBe(4);
+    expect(diagnose({ ...state, phase: "offline", retryAt: null })?.retryAttempt).toBeNull();
+    expect(results(state)).toEqual([
       "device:ok",
       "relay:failed",
       "tunnel:unchecked",
@@ -103,8 +127,13 @@ describe("presentConnectionDiagnosis", () => {
 
   it("explains expired, revoked, missing, proof-rejected, and forbidden access instead of generic refusal", () => {
     const expired = diagnose(
-      backoff(
-        mapRemoteEnvironmentError(
+      {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online",
+        phase: "blocked",
+        attempt: 1,
+        lastFailure: mapRemoteEnvironmentError(
           new EnvironmentAuthInvalidError({
             code: "auth_invalid",
             reason: "invalid_credential",
@@ -113,10 +142,12 @@ describe("presentConnectionDiagnosis", () => {
           }),
           "direct",
         ),
-      ),
+      },
       "direct",
     );
     expect(expired?.headline).toBe("This device's session on Mac mini expired");
+    expect(expired?.retryAttempt).toBeNull();
+    expect(expired?.facts).toContainEqual(["Attempts", "1"]);
     expect(expired?.steps.join(" ")).toContain("session on Mac mini expired");
     expect(expired?.facts).toContainEqual(["Cause", "session_expired"]);
 

@@ -6,6 +6,8 @@ describe("desktop-approved window capture shortcut labels", () => {
   it.each([
     ["Press <Shift><Control>2", ["Ctrl", "⇧", "2"]],
     ["Ctrl+Shift+8", ["Ctrl", "⇧", "8"]],
+    ["Press <Control>equal", ["Ctrl", "="]],
+    ["Press <Super>Print", ["Super", "Printscreen"]],
   ])("formats %s using the shared keycap labels", (label, expected) => {
     const shortcut = parseDesktopSnapShotShortcut(label);
     expect(shortcut).not.toBeNull();

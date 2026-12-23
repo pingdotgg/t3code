@@ -5,20 +5,22 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
+  indirectUploadRoute,
+  type IndirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import {
   directFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -26,54 +28,47 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
-  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
 }
 
-/** The largest file this client may upload to the environment now; null when its server takes none. */
-export function environmentFileAttachmentBytes(
-  config: Pick<ServerConfig, "environment"> | null,
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
-): number | null {
-  const advertised = config?.environment.capabilities.fileAttachments;
-  return advertised === undefined
-    ? null
-    : directFileAttachmentUploadBytes(
-        advertised.maxUploadBytes,
-        isDirectUploadConnection(connection, advertised.tailscalePeer),
-      );
+interface FileUploadLimit {
+  /** The largest file this client may upload now; null when the server takes none. */
+  readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
 }
 
-const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
-  ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["png", "image/png"],
-  ["webp", "image/webp"],
-]);
+export function environmentFileUploadLimit(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): FileUploadLimit {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
+}
 
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
- * `File` with an empty or generic MIME type.
+ * `File` with an empty, generic, or legacy MIME type.
  */
-function inferImageMimeTypeFromName(name: string): string | null {
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex <= 0) {
+function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") {
     return null;
   }
-  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
-}
-
-function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
-  const mimeType = file.type.toLowerCase();
-  if (mimeType !== "" && mimeType !== "application/octet-stream") {
-    return null;
-  }
-  return inferImageMimeTypeFromName(file.name);
+  return imageMimeType({ name: file.name, mimeType });
 }
 
 export function normalizeComposerImageFileMimeType(file: File): File {
-  const inferredMimeType = inferImageMimeTypeForUnknownFile(file);
+  const inferredMimeType = composerImageMimeTypeOverride(file);
   if (!inferredMimeType) {
     return file;
   }
@@ -123,12 +118,21 @@ export function rememberComposerImageBytes(file: File, bytes: Uint8Array): void 
 export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
   if (left === right) return true;
   if (left.size !== right.size) return false;
-  const [leftBytes, rightBytes] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]).then(
-    (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
-    () => [null, null],
-  );
-  if (!leftBytes || !rightBytes) return false;
-  return leftBytes.every((byte, index) => byte === rightBytes[index]);
+  // In chunks, so comparing a large repeat never blocks the page or holds both files in memory.
+  const chunkBytes = 4 * 1024 * 1024;
+  for (let start = 0; start < left.size; start += chunkBytes) {
+    const [leftBytes, rightBytes] = await Promise.all(
+      [left, right].map((file) => file.slice(start, start + chunkBytes).arrayBuffer()),
+    ).then(
+      (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
+      () => [null, null],
+    );
+    if (!leftBytes || !rightBytes) return false;
+    for (let index = 0; index < leftBytes.length; index++) {
+      if (leftBytes[index] !== rightBytes[index]) return false;
+    }
+  }
+  return true;
 }
 
 export async function readComposerImageBytes(file: File): Promise<void> {
@@ -194,7 +198,7 @@ export function classifyComposerAttachmentFile(
   if (isHeicImageFile(file)) {
     return "image";
   }
-  if (inferImageMimeTypeForUnknownFile(file)) {
+  if (composerImageMimeTypeOverride(file)) {
     return "image";
   }
   if (!file.type.toLowerCase().startsWith("image/")) {
@@ -260,8 +264,9 @@ export function fileAttachmentCapabilityBlockReason(
       >
     >;
     readonly environmentId: EnvironmentId;
+    readonly indirectRoute: IndirectUploadRoute | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.files.length === 0) {
     return null;
@@ -279,7 +284,12 @@ export function fileAttachmentCapabilityBlockReason(
     (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
   );
   if (oversizedFile) {
-    return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
+    return uploadTooLargeMessage(
+      oversizedFile,
+      maxFileAttachmentBytes,
+      input.indirectRoute,
+      resolve,
+    );
   }
   return null;
 }
