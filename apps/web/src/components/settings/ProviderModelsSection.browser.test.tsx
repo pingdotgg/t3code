@@ -84,3 +84,31 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });
+
+it("keeps a custom model's place and star when its removal is not saved", async () => {
+  const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+  let saved = false;
+  const onModelOrderChange = vi.fn();
+  const onFavoriteModelsChange = vi.fn();
+  await using screen = await render(
+    section({
+      onChange: async () => saved,
+      onModelOrderChange,
+      onFavoriteModelsChange,
+      models: [{ ...kept, isCustom: true }],
+      customModels: [kept],
+      modelOrder: ["kept-model"],
+      favoriteModels: ["kept-model"],
+    }),
+  );
+  const remove = screen.getByRole("button", { name: "Remove kept-model", exact: true });
+
+  await userEvent.click(remove);
+  expect(onModelOrderChange).not.toHaveBeenCalled();
+  expect(onFavoriteModelsChange).not.toHaveBeenCalled();
+
+  saved = true;
+  await userEvent.click(remove);
+  await vi.waitFor(() => expect(onFavoriteModelsChange).toHaveBeenCalledWith([]));
+  expect(onModelOrderChange).toHaveBeenCalledWith([]);
+});
