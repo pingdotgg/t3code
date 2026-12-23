@@ -174,15 +174,6 @@ export const relayAgentActivityRows = pgTable(
   ],
 );
 
-// APNs jobs a Worker has taken, so a queue redelivery cannot send one twice. Holds no user data.
-export const relayDeliveryClaims = pgTable("relay_delivery_claims", {
-  sourceJobId: varchar("source_job_id", { length: 64 }).primaryKey(),
-  // Unindexed: pruning a short-lived table by scan is cheaper than an index on every insert.
-  claimedAt: varchar("claimed_at", { length: 64 }).notNull(),
-});
-
-// Being replaced by `relay_delivery_claims`. Claims go to both tables for one release, so Workers
-// from before and after the switch cannot both send a job.
 export const relayDeliveryAttempts = pgTable(
   "relay_delivery_attempts",
   {

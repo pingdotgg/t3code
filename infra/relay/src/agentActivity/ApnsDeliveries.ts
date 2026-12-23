@@ -15,7 +15,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -94,9 +93,21 @@ type ChosenDelivery = ChosenLiveActivityDelivery | ChosenPushNotificationDeliver
 export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
+  | ApnsDeliveryJobClaimInFlight
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
+
+export class ApnsDeliveryJobClaimInFlight extends Schema.TaggedError<ApnsDeliveryJobClaimInFlight>()(
+  "ApnsDeliveryJobClaimInFlight",
+  {
+    sourceJobId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `APNs delivery job '${this.sourceJobId}' is already in flight`;
+  }
+}
 
 export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryTransportError>()(
   "ApnsDeliveryTransportError",
@@ -153,7 +164,7 @@ function shouldUpdateLiveActivity(input: {
   if (!input.previousAggregate) {
     return true;
   }
-  if (Equal.equals(input.previousAggregate, input.nextAggregate)) {
+  if (JSON.stringify(input.previousAggregate) === JSON.stringify(input.nextAggregate)) {
     return false;
   }
   if (input.previousAggregate.activeCount !== input.nextAggregate.activeCount) {
@@ -344,6 +355,15 @@ function staleJobResult(input: {
     apnsStatus: null,
     apnsReason: "Stale APNs delivery job skipped.",
     apnsId: null,
+  };
+}
+
+function deliveryAttemptOutcome(result: Apns.ApnsDeliveryResult) {
+  return {
+    ...(result.status === 0 ? {} : { apnsStatus: result.status }),
+    ...(result.reason === undefined ? {} : { apnsReason: result.reason }),
+    apnsId: result.apnsId,
+    ...(result.status === 0 ? { transportError: result.reason ?? "APNs request failed." } : {}),
   };
 }
 
@@ -653,8 +673,20 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    if (!(yield* attempts.claimSourceJob(input.sourceJobId))) {
+    const claim = yield* attempts.claimSourceJob({
+      userId: input.target.user_id,
+      environmentId: null,
+      threadId: null,
+      deviceId: input.target.device_id,
+      kind: input.kind,
+      sourceJobId: input.sourceJobId,
+      token: input.token,
+    });
+    if (claim === "completed") {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    if (claim === "in_flight") {
+      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
@@ -662,6 +694,10 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale APNs delivery job skipped.",
+      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
@@ -706,6 +742,10 @@ const make = Effect.gen(function* () {
         aggregate,
       }))
     ) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale agent activity state skipped.",
+      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
@@ -716,6 +756,10 @@ const make = Effect.gen(function* () {
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale APNs end job skipped.",
+      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -752,6 +796,10 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -801,11 +849,23 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    if (!(yield* attempts.claimSourceJob(input.sourceJobId))) {
+    const claim = yield* attempts.claimSourceJob({
+      userId: input.target.user_id,
+      environmentId: notification.environmentId,
+      threadId: notification.threadId,
+      deviceId: input.target.device_id,
+      kind: "push_notification",
+      sourceJobId: input.sourceJobId,
+      token: input.token,
+    });
+    if (claim === "completed") {
       return duplicateJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
       });
+    }
+    if (claim === "in_flight") {
+      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
@@ -813,6 +873,10 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale APNs delivery job skipped.",
+      });
       return staleJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -824,6 +888,10 @@ const make = Effect.gen(function* () {
         notification,
       }))
     ) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale agent activity state skipped.",
+      });
       return staleJobResult({
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -842,6 +910,10 @@ const make = Effect.gen(function* () {
           })
         : preferences?.notificationsEnabled === true;
     if (!alertAllowed) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Notification is disabled or no longer fresh.",
+      });
       return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
     }
     const result = yield* apns
@@ -865,6 +937,10 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,
@@ -960,17 +1036,7 @@ const make = Effect.gen(function* () {
             notification: payload.notification,
           });
       }
-    }).pipe(
-      Effect.tap((result) =>
-        Effect.annotateCurrentSpan({
-          "relay.delivery.ok": result.ok,
-          "relay.delivery.apns_status": result.apnsStatus,
-          "relay.delivery.apns_reason": result.apnsReason,
-          "relay.delivery.apns_id": result.apnsId,
-        }),
-      ),
-      withSpanAttributes({ "user.id": payload.target.userId }),
-    );
+    }).pipe(withSpanAttributes({ "user.id": payload.target.userId }));
   });
 
   const processBatch: ApnsDeliveries["Service"]["processBatch"] = Effect.fn(

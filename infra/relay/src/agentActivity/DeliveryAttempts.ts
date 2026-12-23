@@ -2,17 +2,25 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { lt } from "drizzle-orm";
+import * as Option from "effect/Option";
+import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
-import { relayDeliveryAttempts, relayDeliveryClaims } from "../persistence/schema.ts";
+import { relayDeliveryAttempts } from "../persistence/schema.ts";
 
 export class DeliveryAttemptRecordPersistenceError extends Schema.TaggedError<DeliveryAttemptRecordPersistenceError>()(
   "DeliveryAttemptRecordPersistenceError",
   {
-    operation: Schema.Literals(["claim-source-job", "prune-expired"]),
+    operation: Schema.Literals(["claim-source-job", "complete-source-job", "prune-expired"]),
     sourceJobId: Schema.NullOr(Schema.String),
+    userId: Schema.NullOr(Schema.String),
+    environmentId: Schema.NullOr(Schema.String),
+    threadId: Schema.NullOr(Schema.String),
+    deviceId: Schema.NullOr(Schema.String),
+    kind: Schema.NullOr(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
@@ -21,84 +29,235 @@ export class DeliveryAttemptRecordPersistenceError extends Schema.TaggedError<De
   }
 }
 
+export interface DeliveryAttemptInput {
+  readonly userId: string | null;
+  readonly environmentId: string | null;
+  readonly threadId: string | null;
+  readonly deviceId: string | null;
+  readonly kind: string;
+  readonly sourceJobId?: string | null;
+  readonly token: string | null;
+  readonly apnsStatus?: number;
+  readonly apnsReason?: string;
+  readonly apnsId?: string | null;
+  readonly transportError?: string;
+}
+
+export interface DeliveryAttemptCompletionInput {
+  readonly sourceJobId: string;
+  readonly apnsStatus?: number;
+  readonly apnsReason?: string;
+  readonly apnsId?: string | null;
+  readonly transportError?: string;
+}
+
+export type DeliverySourceJobClaimResult = "claimed" | "completed" | "in_flight";
+
 export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
   {
-    /**
-     * True for the first caller only. A claim is never released: a job whose Worker died after
-     * claiming it is dropped, because sending it again could alert twice.
-     */
     readonly claimSourceJob: (
-      sourceJobId: string,
-    ) => Effect.Effect<boolean, DeliveryAttemptRecordPersistenceError>;
-    /** Deletes claims whose jobs expired long ago; returns how many were removed. */
+      input: DeliveryAttemptInput & { readonly sourceJobId: string },
+    ) => Effect.Effect<DeliverySourceJobClaimResult, DeliveryAttemptRecordPersistenceError>;
+    readonly completeSourceJob: (
+      input: DeliveryAttemptCompletionInput,
+    ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
+    /** Delete attempts claimed before the retention period; returns how many were removed. */
     readonly pruneExpired: Effect.Effect<number, DeliveryAttemptRecordPersistenceError>;
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
-// Must outlast a job's signed lifetime (10 minutes), after which a redelivery is rejected anyway.
-const DELIVERY_CLAIM_RETENTION_MINUTES = 30;
+const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
+export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
+export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
+// Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
+export const DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES = 4;
+
+function insertValues(
+  input: DeliveryAttemptInput,
+  id: string,
+  createdAt: string,
+): typeof relayDeliveryAttempts.$inferInsert {
+  return {
+    id,
+    createdAt,
+    userId: input.userId,
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    deviceId: input.deviceId,
+    kind: input.kind,
+    sourceJobId: input.sourceJobId ?? null,
+    tokenSuffix: input.token?.slice(-8) ?? null,
+    apnsStatus: input.apnsStatus ?? null,
+    apnsReason: input.apnsReason ?? null,
+    apnsId: input.apnsId ?? null,
+    transportError: input.transportError ?? null,
+  };
+}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
+  const random = yield* SecureRandom.SecureRandom;
+
+  const isExpiredClaim = (claimedAt: string | null, now: DateTime.DateTime) => {
+    if (claimedAt === null) {
+      return true;
+    }
+    return Option.match(DateTime.make(claimedAt), {
+      onNone: () => true,
+      onSome: (dateTime) =>
+        now.epochMilliseconds - dateTime.epochMilliseconds >=
+        SOURCE_JOB_CLAIM_LEASE_MINUTES * 60 * 1_000,
+    });
+  };
 
   return DeliveryAttempts.of({
-    claimSourceJob: Effect.fn("relay.delivery_attempts.claim_source_job")(
-      function* (sourceJobId) {
-        yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": sourceJobId });
-        const claimedAt = DateTime.formatIso(yield* DateTime.now);
-        // Workers from before `relay_delivery_claims` only see this table, and read any outcome as
-        // completed. Delete this insert once no such Worker can come back.
-        const legacy = yield* db
+    claimSourceJob: Effect.fn("relay.delivery_attempts.claim_source_job")(function* (input) {
+      yield* Effect.annotateCurrentSpan({
+        "relay.delivery.kind": input.kind,
+        "relay.delivery.job_id": input.sourceJobId,
+        ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
+        ...(input.environmentId ? { "relay.environment_id": input.environmentId } : {}),
+        ...(input.threadId ? { "relay.thread_id": input.threadId } : {}),
+      });
+      return yield* Effect.gen(function* () {
+        const id = yield* random.uuidV4();
+        const now = yield* DateTime.now;
+        const createdAt = DateTime.formatIso(now);
+        const inserted = yield* db
           .insert(relayDeliveryAttempts)
-          .values({
-            id: sourceJobId,
-            createdAt: claimedAt,
-            kind: "claim",
-            sourceJobId,
-            apnsReason: "claimed",
-          })
+          .values(insertValues(input, id, createdAt))
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
-        if (legacy.length === 0) return false;
+        if (inserted.length > 0) {
+          return "claimed";
+        }
 
-        const claimed = yield* db
-          .insert(relayDeliveryClaims)
-          .values({ sourceJobId, claimedAt })
-          .onConflictDoNothing()
-          .returning({ sourceJobId: relayDeliveryClaims.sourceJobId });
-        return claimed.length > 0;
-      },
-      (effect, sourceJobId) =>
+        const existing = yield* db
+          .select({
+            createdAt: relayDeliveryAttempts.createdAt,
+            apnsStatus: relayDeliveryAttempts.apnsStatus,
+            apnsReason: relayDeliveryAttempts.apnsReason,
+            apnsId: relayDeliveryAttempts.apnsId,
+            transportError: relayDeliveryAttempts.transportError,
+          })
+          .from(relayDeliveryAttempts)
+          .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
+          .limit(1);
+        const row = existing[0];
+        if (!row) {
+          return "in_flight";
+        }
+        if (
+          row.apnsStatus !== null ||
+          row.apnsReason !== null ||
+          row.apnsId !== null ||
+          row.transportError !== null
+        ) {
+          return "completed";
+        }
+        if (!isExpiredClaim(row.createdAt, now)) {
+          return "in_flight";
+        }
+
+        const reclaimed = yield* db
+          .update(relayDeliveryAttempts)
+          .set({
+            createdAt,
+          })
+          .where(
+            and(
+              eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+              eq(relayDeliveryAttempts.createdAt, row.createdAt),
+              isNull(relayDeliveryAttempts.apnsStatus),
+              isNull(relayDeliveryAttempts.apnsReason),
+              isNull(relayDeliveryAttempts.apnsId),
+              isNull(relayDeliveryAttempts.transportError),
+            ),
+          )
+          .returning({ id: relayDeliveryAttempts.id });
+        return reclaimed.length > 0 ? "claimed" : "in_flight";
+      }).pipe(
         Effect.mapError(
-          effect,
           (cause) =>
             new DeliveryAttemptRecordPersistenceError({
               operation: "claim-source-job",
-              sourceJobId,
+              sourceJobId: input.sourceJobId,
+              userId: input.userId,
+              environmentId: input.environmentId,
+              threadId: input.threadId,
+              deviceId: input.deviceId,
+              kind: input.kind,
               cause,
             }),
         ),
-    ),
+      );
+    }),
+    completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
+      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      yield* db
+        .update(relayDeliveryAttempts)
+        .set({
+          apnsStatus: input.apnsStatus ?? null,
+          apnsReason: input.apnsReason ?? null,
+          apnsId: input.apnsId ?? null,
+          transportError: input.transportError ?? null,
+        })
+        .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeliveryAttemptRecordPersistenceError({
+                operation: "complete-source-job",
+                sourceJobId: input.sourceJobId,
+                userId: null,
+                environmentId: null,
+                threadId: null,
+                deviceId: null,
+                kind: null,
+                cause,
+              }),
+          ),
+        );
+    }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(
-        DateTime.subtract(yield* DateTime.now, { minutes: DELIVERY_CLAIM_RETENTION_MINUTES }),
+        DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
       );
-      const rows = yield* db
-        .delete(relayDeliveryClaims)
-        .where(lt(relayDeliveryClaims.claimedAt, before))
-        .returning({ sourceJobId: relayDeliveryClaims.sourceJobId });
-      yield* Effect.annotateCurrentSpan({
-        "relay.delivery_attempts_prune.before": before,
-        "relay.delivery_attempts_prune.deleted": rows.length,
-      });
-      return rows.length;
+      yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
+      let deleted = 0;
+      for (let batch = 0; batch < DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES; batch += 1) {
+        const rows = yield* db
+          .delete(relayDeliveryAttempts)
+          .where(
+            inArray(
+              relayDeliveryAttempts.id,
+              // The Worker's db is a proxy whose builders render as nothing inside another query.
+              new QueryBuilder()
+                .select({ id: relayDeliveryAttempts.id })
+                .from(relayDeliveryAttempts)
+                .where(lt(relayDeliveryAttempts.createdAt, before))
+                .limit(DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE),
+            ),
+          )
+          .returning({ id: relayDeliveryAttempts.id });
+        deleted += rows.length;
+        if (rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE) break;
+      }
+      yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.deleted": deleted });
+      return deleted;
     }).pipe(
       Effect.mapError(
         (cause) =>
           new DeliveryAttemptRecordPersistenceError({
             operation: "prune-expired",
             sourceJobId: null,
+            userId: null,
+            environmentId: null,
+            threadId: null,
+            deviceId: null,
+            kind: null,
             cause,
           }),
       ),

@@ -1586,6 +1586,12 @@ export const layerServerApi = HttpApiBuilder.group(
               reason: "internal_error",
               traceId,
             }),
+          ApnsDeliveryJobClaimInFlight: (_error, traceId) =>
+            new RelayInternalError({
+              code: "internal_error",
+              reason: "internal_error",
+              traceId,
+            }),
           ApnsDeliveryQueueSendError: (_error, traceId) =>
             new RelayInternalError({
               code: "internal_error",

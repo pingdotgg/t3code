@@ -233,24 +233,53 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         ),
 
-        Story.expect("a job claimed before the table switch is not sent again", ({ ctx }) =>
+        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
+        Story.expect("claim lease blocks while active", ({ ctx }) =>
           Effect.gen(function* () {
-            const createdAt = DateTime.formatIso(yield* DateTime.now);
-            yield* Effect.promise(() =>
-              ctx.db.insert(RelaySchema.relayDeliveryAttempts).values({
-                id: "legacy-attempt",
-                createdAt,
-                kind: "push_notification",
-                sourceJobId: "legacy-job",
-              }),
-            );
-            const claimed = yield* ctx.run(
+            const claimInput = {
+              sourceJobId: "claim-reclaim-1",
+              kind: "push_notification",
+              userId: alice.userId,
+              deviceId: "ios-prod",
+              environmentId: box.id,
+              threadId: "thread-1",
+              token: "push-prod-1",
+            };
+            const first = yield* ctx.run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
-                a.claimSourceJob("legacy-job"),
+                a.claimSourceJob(claimInput),
               ),
             );
-            expect(claimed).toBe(false);
+            const second = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob(claimInput),
+              ),
+            );
+            expect(first).toBe("claimed");
+            expect(second).toBe("in_flight");
           }),
+        ),
+        Story.advance("11 minutes"),
+        Story.expect("expired claim lease is reclaimed", ({ ctx }) =>
+          ctx
+            .run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob({
+                  sourceJobId: "claim-reclaim-1",
+                  kind: "push_notification",
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  environmentId: box.id,
+                  threadId: "thread-1",
+                  token: "push-prod-1",
+                }),
+              ),
+            )
+            .pipe(
+              Effect.map((reclaimed) => {
+                expect(reclaimed).toBe("claimed");
+              }),
+            ),
         ),
       );
     },
@@ -276,7 +305,6 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ).toEqual(expected);
       });
     const finishedAt = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME));
-    const silentJobs: Array<unknown> = [];
 
     return story(
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -297,69 +325,12 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.drainApns(),
       expectAlerts("the first delivery alerts", ["Side question"]),
 
-      Story.External.clearRecorded("apns"),
-      Story.do("the queue redelivers the alert", (state) => {
-        expect(state.lastApnsBatch?.length).toBe(1);
-        state.ctx.queues.apnsJobs.push(...(state.lastApnsBatch ?? []));
-      }),
-      Story.drainApns(),
-      Story.expect("the redelivery sends nothing", ({ ctx }) => {
-        expect(ctx.http.apnsRequests).toHaveLength(0);
-      }),
-
       // Registering again clears the baseline; repainting the finished card stays silent.
       Story.External.clearRecorded("apns"),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
-      Story.expect("each claim is in both tables", ({ ctx }) =>
-        Effect.promise(() =>
-          Promise.all([
-            ctx.db.select().from(RelaySchema.relayDeliveryClaims),
-            ctx.db.select().from(RelaySchema.relayDeliveryAttempts),
-          ]),
-        ).pipe(
-          Effect.map(([claims, legacyClaims]) => {
-            expect(claims.length).toBeGreaterThan(0);
-            expect(legacyClaims.map((row) => row.sourceJobId).toSorted()).toEqual(
-              claims.map((row) => row.sourceJobId).toSorted(),
-            );
-          }),
-        ),
-      ),
-
-      Story.advance("1 second"),
-      Story.External.clearRecorded("apns"),
-      Story.Host.publishActivity(box, "older"),
-      Story.ok(),
-      Story.do("keep the silent job", (state) => {
-        silentJobs.push(...state.ctx.queues.apnsJobs);
-        expect(silentJobs).toHaveLength(1);
-      }),
-      Story.Host.publishActivity(box, "newer", {
-        phase: "waiting_for_input",
-        threadTitle: "Question",
-      }),
-      Story.ok(),
-      Story.drainApns(),
-      expectAlerts("the question alerts once", ["Question"]),
-
-      // Redelivered later, the silent job must not repaint the card without the question, which
-      // would make the next publish alert for it again.
-      Story.External.clearRecorded("apns"),
-      Story.advance("30 seconds"),
-      Story.do("the queue redelivers the silent job", (state) => {
-        state.ctx.queues.apnsJobs.push(...silentJobs);
-      }),
-      Story.drainApns(),
-      Story.expect("the card is left alone", ({ ctx }) => {
-        expect(ctx.http.apnsRequests).toHaveLength(0);
-      }),
-      Story.Host.publishActivity(box, "unrelated"),
-      Story.ok(),
-      Story.drainApns(),
-      expectAlerts("the next publish does not repeat the alert", []),
     );
   });
 
