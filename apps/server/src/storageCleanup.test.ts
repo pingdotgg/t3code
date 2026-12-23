@@ -3081,7 +3081,16 @@ describe("storage cleanup reports and local file policies", () => {
       name: "a clone whose config runs a command",
       policy: "tracked-changes",
       inClone: [["config", "core.fsmonitor", "touch ../ran"]],
-      reason: "Git repository clone configures commands",
+      reason: "Git repository clone has Git settings that prevent a safe check",
+    },
+    {
+      name: "a clone whose worktree config runs a command",
+      policy: "tracked-changes",
+      inClone: [
+        ["config", "extensions.worktreeConfig", "true"],
+        ["config", "--worktree", "core.fsmonitor", "touch ../ran"],
+      ],
+      reason: "Git repository clone has Git settings that prevent a safe check",
     },
     { name: "files under the default keep rule", reason: "Has local files (notes.md)" },
     {
