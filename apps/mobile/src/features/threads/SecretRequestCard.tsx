@@ -17,6 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -112,7 +113,8 @@ function PendingSecretRequestForm(props: {
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
-    (config) => config?.secretRequestReferences === true,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
   );
   const secretProviders = useAtomValue(
     configAtom,
@@ -137,7 +139,7 @@ function PendingSecretRequestForm(props: {
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
     const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key),
+      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
     if (!input) return false;
     setError(null);

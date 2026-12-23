@@ -17,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -61,6 +62,10 @@ import {
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";
+const DOWNLOAD_STALLED_RETRIES = 3;
+const isInterruptedTransfer = (error: unknown): error is HttpClientError.HttpClientError =>
+  HttpClientError.isHttpClientError(error) &&
+  (error.reason._tag === "TransportError" || error.reason._tag === "DecodeError");
 const VALIDATION_TIMEOUT = "90 seconds";
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
@@ -1171,7 +1176,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     // Stop PyInstaller's tree before ACP closes pipes; after launcher exit, taskkill cannot reach children holding DLLs open.
                     yield* Scope.addFinalizer(
                       validationScope,
-                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.orDie),
+                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore),
                     );
                     return child;
                   }),
@@ -1197,7 +1202,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.mapError((cause) => {
         if (isInstallationError(cause)) return cause;
         const stderr = isAcpProcessExitedError(cause) ? (cause.stderr ?? "") : "";
@@ -1360,17 +1364,30 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const archivePath = path.join(staging, "download");
       const pairDirectory = path.join(staging, "runtime");
       yield* fs.makeDirectory(pairDirectory);
-      const hash = NodeCrypto.createHash("sha512");
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
-      yield* Effect.gen(function* () {
+      const downloadAttempt = Effect.gen(function* () {
+        const resumeFrom = (yield* fs.exists(archivePath))
+          ? Number((yield* fs.stat(archivePath)).size)
+          : 0;
+        const request = HttpClientRequest.get(asset.url);
         const response = yield* http
-          .execute(HttpClientRequest.get(asset.url))
+          .execute(
+            resumeFrom > 0
+              ? HttpClientRequest.setHeader(request, "range", `bytes=${resumeFrom}-`)
+              : request,
+          )
           .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+        // A server that ignores Range answers 200 with the whole file, so start over.
+        const resumed =
+          resumeFrom > 0 &&
+          response.status === 206 &&
+          response.headers["content-range"]?.startsWith(`bytes ${resumeFrom}-`) === true;
+        downloadedBytes = resumed ? resumeFrom : 0;
         const contentLengthHeader = response.headers["content-length"];
         const parsedTotalBytes =
           contentLengthHeader !== undefined && /^\d+$/u.test(contentLengthHeader.trim())
-            ? Number.parseInt(contentLengthHeader.trim(), 10)
+            ? downloadedBytes + Number.parseInt(contentLengthHeader.trim(), 10)
             : null;
         const totalBytes =
           parsedTotalBytes !== null &&
@@ -1391,7 +1408,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   "The Antigravity download exceeded its allowed size.",
                 );
               }
-              hash.update(chunk);
               const now = yield* Clock.currentTimeMillis;
               if (now - lastProgressAt >= 250) {
                 lastProgressAt = now;
@@ -1402,9 +1418,26 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               }
             }),
           ),
-          Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
+          Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
         );
-      }).pipe(
+      });
+      // A dropped connection resumes right away while bytes keep arriving; attempts
+      // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.
+      const downloadWithRetry = (stalledAttempts: number): typeof downloadAttempt =>
+        Effect.suspend(() => {
+          const before = downloadedBytes;
+          return downloadAttempt.pipe(
+            Effect.catchIf(isInterruptedTransfer, (error) => {
+              const stalled = downloadedBytes > before ? 0 : stalledAttempts + 1;
+              return stalled > DOWNLOAD_STALLED_RETRIES
+                ? Effect.fail(error)
+                : Effect.sleep(Duration.seconds(2 ** stalled - 1)).pipe(
+                    Effect.andThen(downloadWithRetry(stalled)),
+                  );
+            }),
+          );
+        });
+      yield* downloadWithRetry(0).pipe(
         Effect.timeout(DOWNLOAD_TIMEOUT),
         Effect.mapError((cause) =>
           HttpClientError.isHttpClientError(cause) || Cause.isTimeoutError(cause)
@@ -1416,6 +1449,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             : cause,
         ),
       );
+      const hash = NodeCrypto.createHash("sha512");
+      yield* fs
+        .stream(archivePath)
+        .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
       if (hash.digest("hex") !== asset.sha512) {
         return yield* installationError(
           "download",
