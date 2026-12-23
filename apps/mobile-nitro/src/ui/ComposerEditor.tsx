@@ -99,6 +99,12 @@ export interface ComposerEditorHandle {
   readonly setSelection: (start: number, end: number) => void;
   readonly focus: () => void;
   readonly blur: () => void;
+  /** What an empty draft showing this hinted placeholder at `width` reports to `onContentSizeChange`. */
+  readonly measurePlaceholder: (
+    placeholder: string,
+    hint: string,
+    width: number,
+  ) => { readonly width: number; readonly height: number };
 }
 
 export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "style"> {
@@ -178,6 +184,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
       setSelection: (start, end) => view.setSelection(start, end),
       focus: () => view.focusEditor(),
       blur: () => view.blurEditor(),
+      measurePlaceholder: (placeholder, hint, width) =>
+        view.measurePlaceholder(placeholder, hint, width),
     });
     return () => {
       documentId += 1;
