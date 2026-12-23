@@ -9,6 +9,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.PopupMenu
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.margelo.nitro.core.Callback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
@@ -32,6 +36,10 @@ private constructor(
     set(value) {
       host.anchorsToEnd = value
     }
+
+  override fun setPromptRows(indices: DoubleArray, titles: Array<String>, previous: String, next: String, onSelect: Callback<(index: Double) -> Unit>?) {
+    host.setPromptRows(indices, titles, previous, next, onSelect)
+  }
 
   override var contentRise: Double
     get() = host.contentRise.toDouble()
@@ -57,6 +65,55 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val scrollToEndThresholdPx = (320 * density).roundToInt()
   private val scrollToEndMarginPx = (16 * density).roundToInt()
   private val scrollToEndButton = makeScrollToEndButton(context)
+  private val previousPrompt = makeScrollToEndButton(context).apply { rotation = 180f }
+  private val nextPrompt = makeScrollToEndButton(context)
+  private var promptRows = DoubleArray(0)
+  private var timeline: RecyclerView? = null
+  private fun isControl(child: View?) = child === scrollToEndButton || child === previousPrompt || child === nextPrompt
+
+  fun setPromptRows(indices: DoubleArray, titles: Array<String>, previous: String, next: String, onSelect: Callback<(index: Double) -> Unit>?) {
+    promptRows = indices
+    previousPrompt.contentDescription = previous
+    nextPrompt.contentDescription = next
+    for (button in listOf(previousPrompt, nextPrompt)) {
+      button.visibility = View.GONE
+      button.setOnClickListener {
+        val index = button.tag as? Int ?: return@setOnClickListener
+        onSelect?.callAndForget(index.toDouble())
+      }
+      button.setOnLongClickListener {
+        PopupMenu(context, button).apply {
+          titles.forEachIndexed { index, title -> menu.add(0, index, index, title) }
+          setOnMenuItemClickListener { item ->
+            onSelect?.callAndForget(item.itemId.toDouble())
+            true
+          }
+          show()
+        }
+        true
+      }
+    }
+    post { updatePromptTargets() }
+  }
+
+  private fun updatePromptTargets() {
+    if (promptRows.isEmpty()) return
+    val list = timeline ?: return
+    val layout = list.layoutManager as? LinearLayoutManager ?: return
+    val row = layout.findFirstVisibleItemPosition()
+    val top = (layout.findViewByPosition(row)?.top ?: return) - list.paddingTop
+    val previous = promptRows.indexOfLast { it < row || (it.toInt() == row && top < -4 * density) }
+    val next = if (list.canScrollVertically(1)) promptRows.indexOfFirst { it > row || (it.toInt() == row && top > 4 * density) } else -1
+    fun update(button: ImageButton, index: Int) {
+      button.tag = index
+      button.visibility = if (previous < 0 && next < 0) View.GONE else View.VISIBLE
+      button.isEnabled = index >= 0
+      button.alpha = if (index >= 0) 1f else 0.35f
+    }
+    update(previousPrompt, previous)
+    update(nextPrompt, next)
+  }
+
   private var scrollToEndShown = false
 
   private var imeWindowPx = 0
@@ -82,6 +139,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
 
   init {
+    addView(previousPrompt)
+    addView(nextPrompt)
     addView(scrollToEndButton)
     scrollToEndButton.setOnClickListener {
       boundList?.scrollToEnd(animated = true)
@@ -155,7 +214,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   }
 
   private fun isRiding(child: View): Boolean {
-    if (child === scrollToEndButton || child is HybridListView.ListViewShell) return false
+    if (isControl(child) || child is HybridListView.ListViewShell) return false
     val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
     return height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()
   }
@@ -182,8 +241,9 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private fun findEndAnchoredList(root: ViewGroup): EndAnchoredList? {
     for (i in 0 until root.childCount) {
       val child = root.getChildAt(i)
-      if (child === scrollToEndButton) continue
+      if (isControl(child)) continue
       if (child is HybridListView.ListViewShell) {
+        timeline = child.getChildAt(0) as? RecyclerView
         return child.endAnchoredList
       }
       if (child is ViewGroup) {
@@ -202,6 +262,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (found != null) {
         found.anchorsToEnd = anchorsToEnd
         found.setOnScrollDistanceFromEndChanged { distPx ->
+          updatePromptTargets()
           setScrollToEndVisible(anchorsToEnd && distPx > scrollToEndThresholdPx)
         }
       }
@@ -212,7 +273,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     var maxOverlay = 0
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child.visibility == View.GONE) continue
+      if (isControl(child) || child.visibility == View.GONE) continue
       // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
       if (child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
@@ -241,7 +302,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     val rise = -coveredPx * contentRise
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
+      if (isControl(child) || child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
       if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
         child.translationY = rise
@@ -264,8 +325,14 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
     )
-    scrollToEndButton.layout(left, top, left + scrollToEndSizePx, top + scrollToEndSizePx)
+    val center = (width - scrollToEndSizePx) / 2
+    scrollToEndButton.layout(center, top, center + scrollToEndSizePx, top + scrollToEndSizePx)
+    previousPrompt.layout(left, top - scrollToEndSizePx, left + scrollToEndSizePx, top)
+    nextPrompt.layout(left, top, left + scrollToEndSizePx, top + scrollToEndSizePx)
+    updatePromptTargets()
     if (indexOfChild(scrollToEndButton) != childCount - 1) {
+      previousPrompt.bringToFront()
+      nextPrompt.bringToFront()
       scrollToEndButton.bringToFront()
     }
   }
@@ -278,7 +345,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   override fun onViewAdded(child: View?) {
     super.onViewAdded(child)
-    if (child !== scrollToEndButton) {
+    if (!isControl(child)) {
       post { applyInsetsToChildren() }
     }
   }
@@ -298,7 +365,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     setMeasuredDimension(w, h)
     for (index in 0 until childCount) {
       val child = getChildAt(index)
-      if (child === scrollToEndButton) {
+      if (isControl(child)) {
         child.measure(
           MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
           MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
@@ -318,7 +385,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     for (index in 0 until childCount) {
       val child = getChildAt(index)
-      if (child === scrollToEndButton) continue
+      if (isControl(child)) continue
       val childState = child.tag as? ViewState ?: continue
       val x = (childState.layoutFrame.x * childState.density).roundToInt()
       val y = (childState.layoutFrame.y * childState.density).roundToInt()

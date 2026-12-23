@@ -14,6 +14,11 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
     didSet { view.anchorsToEnd = anchorsToEnd }
   }
 
+  func setPromptRows(indices: [Double], titles: [String], previous: String, next: String,
+                     onSelect: (any Callback<(Double), Void>)?) throws {
+    view.setPromptRows(indices.map { Int($0) }, titles, previous, next, onSelect)
+  }
+
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
@@ -35,6 +40,47 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  private let promptButtons = UIStackView()
+  private var promptRows: [Int] = []
+  private var previousPrompt: Int?
+  private var nextPrompt: Int?
+
+  func setPromptRows(_ indices: [Int], _ titles: [String], _ previous: String, _ next: String,
+                     _ onSelect: (any Callback<(Double), Void>)?) {
+    promptRows = indices
+    for button in promptButtons.arrangedSubviews { button.removeFromSuperview() }
+    promptButtons.isHidden = true
+    guard !indices.isEmpty, let onSelect else { return }
+    for up in [true, false] {
+      let button = Self.makeScrollToEndButton()
+      button.accessibilityLabel = up ? previous : next
+      button.configuration?.image = UIImage(systemName: up ? "arrow.up" : "arrow.down")
+      button.addAction(UIAction { [weak self] _ in
+        guard let index = up ? self?.previousPrompt : self?.nextPrompt else { return }
+        onSelect.callAndForget(Double(index))
+      }, for: .touchUpInside)
+      button.menu = UIMenu(children: [UIDeferredMenuElement { completion in
+        completion(titles.enumerated().map { index, title in
+          UIAction(title: title) { _ in onSelect.callAndForget(Double(index)) }
+        })
+      }])
+      promptButtons.addArrangedSubview(button)
+    }
+    setNeedsLayout()
+  }
+
+  private func updatePromptTargets() {
+    guard !promptRows.isEmpty, let list = insetScrollView as? UICollectionView else { return }
+    let top = list.contentOffset.y + list.adjustedContentInset.top
+    guard let row = list.indexPathsForVisibleItems.filter({
+      (list.layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > top
+    }).min(), let frame = list.layoutAttributesForItem(at: row)?.frame else { return }
+    previousPrompt = promptRows.lastIndex { $0 < row.item || ($0 == row.item && frame.minY < top - 4) }
+    nextPrompt = list.contentOffset.y + list.bounds.height >= list.contentSize.height + list.adjustedContentInset.bottom - 2 ? nil : promptRows.firstIndex { $0 > row.item || ($0 == row.item && frame.minY > top + 12) }
+    promptButtons.isHidden = previousPrompt == nil && nextPrompt == nil
+    (promptButtons.arrangedSubviews.first as? UIButton)?.isEnabled = previousPrompt != nil
+    (promptButtons.arrangedSubviews.last as? UIButton)?.isEnabled = nextPrompt != nil
+  }
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
@@ -64,6 +110,10 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.isHidden = true
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
+    promptButtons.axis = .vertical
+    promptButtons.distribution = .fillEqually
+    promptButtons.isHidden = true
+    addSubview(promptButtons)
     addSubview(scrollToEnd)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
@@ -112,7 +162,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== promptButtons }
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
@@ -139,7 +189,9 @@ final class KeyboardInsetHostView: UIView {
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
+    promptButtons.frame = CGRect(x: safeLeft + safeWidth - 56, y: composerTop - 98, width: 44, height: 88)
     if subviews.last !== scrollToEnd {
+      bringSubviewToFront(promptButtons)
       bringSubviewToFront(scrollToEnd)
     }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
@@ -158,6 +210,7 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+    updatePromptTargets()
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -314,6 +367,7 @@ final class KeyboardInsetHostView: UIView {
     guard anchorsToEnd, let scrollView = insetScrollView else { return }
     let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
     let show = end - scrollView.contentOffset.y > KeyboardInsetHostView.scrollToEndThreshold
+    updatePromptTargets()
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
     if show { scrollToEnd.isHidden = false }

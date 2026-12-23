@@ -229,7 +229,12 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  type SharedValue,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -4615,6 +4620,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [promptIndexOpen, setPromptIndexOpen] = useState(false);
+  const [promptDirections, setPromptDirections] = useState(0);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4630,6 +4637,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const targets = promptTargets();
+    const directions = (targets.previous ? 1 : 0) | (targets.next ? 2 : 0);
+    if (directions !== promptDirections) setPromptDirections(directions);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -4702,6 +4712,44 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const prompts = useMemo(
+    () =>
+      presentedFeed.flatMap((entry, index) => {
+        if (
+          entry.type !== "message" ||
+          entry.message.role !== "user" ||
+          isCompactionCommandFeedEntry(entry)
+        )
+          return [];
+        const { attribution, text } = resolveUserMessagePresentation(entry.message);
+        return attribution === null
+          ? [{ index, id: entry.message.id, text: text.trim().slice(0, 140) }]
+          : [];
+      }),
+    [presentedFeed],
+  );
+  function promptTargets() {
+    const state = listRef.current?.getState();
+    if (!state || state.dataKey !== feedThreadKey) return {};
+    // LegendList row positions exclude the list header and container padding.
+    const top =
+      state.scroll +
+      anchorTopInset +
+      CHAT_LIST_ANCHOR_OFFSET -
+      headerSizeRef.current -
+      FEED_PADDING_TOP;
+    let low = 0;
+    let high = prompts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (state.positionAtIndex(prompts[mid]!.index) < top - 4) low = mid + 1;
+      else high = mid;
+    }
+    const previous = prompts[low - 1];
+    const current = prompts[low];
+    if (current && state.positionAtIndex(current.index) <= top + 4) low++;
+    return { previous, next: state.distanceFromEnd <= 2 ? undefined : prompts[low] };
+  }
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
@@ -4786,6 +4834,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ))
       : null;
   const { contentInsetEndAdjustment } = props;
+  const promptControlsStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -contentInsetEndAdjustment.value }],
+  }));
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
     const bottom = contentInsetEndAdjustment.get();
@@ -5693,6 +5744,63 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
+        {prompts.length > 0 &&
+        promptDirections !== 0 &&
+        !settling &&
+        props.contentPresentation.kind === "ready" ? (
+          <Animated.View
+            className="absolute rounded-full border border-border bg-card"
+            style={[{ right: contentRightInset + 12, bottom: 10 }, promptControlsStyle]}
+          >
+            {(["previous", "next"] as const).map((direction) => {
+              const previous = direction === "previous";
+              const disabled = !(promptDirections & (previous ? 1 : 2));
+              return (
+                <Pressable
+                  key={direction}
+                  accessibilityRole="button"
+                  accessibilityLabel={previous ? gt`Previous turn` : gt`Next turn`}
+                  disabled={disabled}
+                  accessibilityState={{ disabled }}
+                  onLongPress={() => setPromptIndexOpen(true)}
+                  onPress={() => {
+                    const target = promptTargets()[direction];
+                    if (target) setOpenAnchorMessageId(target.id);
+                  }}
+                  className="size-11 items-center justify-center"
+                  style={{ opacity: disabled ? 0.35 : 1 }}
+                >
+                  <SymbolView
+                    name={previous ? "arrow.up" : "arrow.down"}
+                    size={17}
+                    tintColorClassName="accent-foreground"
+                  />
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        ) : null}
+        {promptIndexOpen ? (
+          <Sheet title={gt`Your messages`} onClose={() => setPromptIndexOpen(false)}>
+            <ScrollView
+              contentInsetAdjustmentBehavior="automatic"
+              contentContainerStyle={{ padding: 16 }}
+            >
+              <ListSection>
+                {prompts.map((prompt) => (
+                  <ListActionRow
+                    key={prompt.id}
+                    label={prompt.text || gt`User message`}
+                    onPress={() => {
+                      setPromptIndexOpen(false);
+                      setOpenAnchorMessageId(prompt.id);
+                    }}
+                  />
+                ))}
+              </ListSection>
+            </ScrollView>
+          </Sheet>
+        ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
