@@ -1054,22 +1054,23 @@ describe("EnvironmentThreads", () => {
           yield* harness.loadEarlier(undefined, { hold: true });
           yield* TestClock.adjust("1 millis");
           expect(requests).toHaveLength(mode === "fork" ? 0 : 1);
-          const merging = mode === "merge race";
+          const race = mode === "merge race";
+          const merging = race || mode === "new route";
           if (merging) yield* harness.threadState.semaphore.take(1);
-          if (merging || mode === "late row") {
-            const payload = merging
+          if (race || mode === "late row") {
+            const payload = race
               ? { id: "message", runId, createdAt: v2Now, role: "assistant", text: "" }
               : command("late", "completed", 0, 4);
-            const type = merging ? "message.updated" : "turn-item.updated";
+            const type = race ? "message.updated" : "turn-item.updated";
             const event = { type, threadId: THREAD_ID, occurredAt: v2Now, payload };
             const sequence = CACHED_SNAPSHOT_SEQUENCE + 1;
             yield* Queue.offer(harness.inputs, { kind: "event", sequence, event } as never);
           }
-          if (mode === "new route")
-            yield* SubscriptionRef.set(harness.prepared, Option.some({ ...PREPARED }));
           yield* TestClock.adjust("1 millis");
           const load = yield* Effect.forkChild(harness.loadEarlier());
           yield* TestClock.adjust("1 millis");
+          if (mode === "new route")
+            yield* SubscriptionRef.set(harness.prepared, Option.some({ ...PREPARED }));
           if (merging) yield* harness.threadState.semaphore.release(1);
           expect(yield* Fiber.join(load)).toEqual({ _tag: "loaded" });
           const { data } = yield* SubscriptionRef.get(harness.threadState);

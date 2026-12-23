@@ -50,13 +50,20 @@ export type TimelineNavigation =
   | { readonly source: "pointer"; readonly onScrollbar: boolean }
   | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
   | { readonly source: "scroll" }
-  | { readonly source: "command"; readonly releasesFollow: boolean };
+  | {
+      readonly source: "command";
+      readonly releasesFollow: boolean;
+      readonly direction?: TimelineScrollDirection;
+    };
 
 export interface TimelineViewport {
   readonly scrollNode: HTMLElement;
   /** Every consumer hears the same navigation, in subscription order. */
   readonly subscribe: (listener: (navigation: TimelineNavigation) => void) => () => void;
-  readonly navigate: (options: { readonly releasesFollow: boolean }) => void;
+  readonly navigate: (options: {
+    readonly releasesFollow: boolean;
+    readonly direction?: TimelineScrollDirection;
+  }) => void;
   /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
@@ -255,7 +262,7 @@ export function attachTimelineViewport(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    navigate: ({ releasesFollow }) => emit({ source: "command", releasesFollow }),
+    navigate: (options) => emit({ source: "command", ...options }),
     holdProgrammaticScroll: () => {
       programmaticHolds += 1;
       let released = false;

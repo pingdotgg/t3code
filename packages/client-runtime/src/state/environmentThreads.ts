@@ -1297,6 +1297,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
   const isFresh = (held: HeldPage, page: OrchestrationV2ThreadHistoryPage) =>
     held === heldPage &&
+    held.prepared === Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.prepared)) &&
     page.snapshotSequence >= held.olderHistorySequence &&
     page.items.every(
       ({ item }) =>
