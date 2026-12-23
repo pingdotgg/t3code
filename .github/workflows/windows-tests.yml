@@ -35,30 +35,125 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      - name: Resolve Vite+ version
+        id: vp
+        shell: pwsh
+        run: |
+          $vpLine = Get-Content pnpm-workspace.yaml | Select-String -Pattern '^  vite-plus: ([0-9][^ ]*)$' | Select-Object -First 1
+          $vpVersion = if ($vpLine) { $vpLine.Matches.Groups[1].Value.Trim() } else { "" }
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          "version=$vpVersion" >> $env:GITHUB_OUTPUT
+          "node=$($pkg.engines.node)" >> $env:GITHUB_OUTPUT
+          "pnpm=$($pkg.packageManager)" >> $env:GITHUB_OUTPUT
+
+      - name: Restore Vite+
+        id: vp_cache
+        if: steps.vp.outputs.version != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vite-plus
+          key: vite-plus-home-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.vp.outputs.version }}-node${{ steps.vp.outputs.node }}-${{ steps.vp.outputs.pnpm }}
+
+      - name: Use cached Vite+
+        if: steps.vp_cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        env:
+          NODE_VERSION: ${{ steps.vp.outputs.node }}
+        run: |
+          $vpBin = Join-Path $env:USERPROFILE ".vite-plus\bin"
+          $vpBin >> $env:GITHUB_PATH
+          & (Join-Path $vpBin "vp.exe") env use $env:NODE_VERSION
+
       # setup-vp's own cache restores a Linux-shaped store on Windows, which is
-      # slower than no cache (see #7975). Cache pnpm's Windows store directly.
+      # slower than no cache (see #7975). Cache ~/.vite-plus and pnpm's Windows store directly.
       - name: Setup Vite+
+        if: steps.vp_cache.outputs.cache-hit != 'true'
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
         with:
           node-version-file: package.json
           cache: false
           run-install: false
 
-      - name: Resolve package cache path
-        id: package_cache_path
+      - name: Fetch pnpm
+        if: steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: '"path=$(vp pm cache dir)" >> $env:GITHUB_OUTPUT'
+        run: vp pm cache dir
 
-      - name: Cache packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Save Vite+
+        if: steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.package_cache_path.outputs.path }}
-          key: windows-tests-packages-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          path: ~/.vite-plus
+          key: ${{ steps.vp_cache.outputs.cache-primary-key }}
+
+      - name: Resolve pnpm store
+        id: pnpm_store
+        shell: pwsh
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          $storePath = (vp pm cache dir).Trim()
+          $metadataDir = if ($env:pnpm_config_cache_dir) { $env:pnpm_config_cache_dir } else { Join-Path $env:RUNNER_TEMP "pnpm-metadata" }
+          "path=$storePath" >> $env:GITHUB_OUTPUT
+          "pnpm_config_cache_dir=$metadataDir" >> $env:GITHUB_ENV
+          "verified=$(Join-Path $metadataDir 'lockfile-verified.jsonl')" >> $env:GITHUB_OUTPUT
+          if ([string]::IsNullOrWhiteSpace($env:PACKAGE)) {
+            "namespace=full" >> $env:GITHUB_OUTPUT
+          } else {
+            $slug = ($env:PACKAGE.Trim() -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
+            "namespace=filtered-$slug" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Restore pnpm store
+        id: pnpm_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_store.outputs.path }}
+          key: windows-tests-packages-v2-${{ steps.pnpm_store.outputs.namespace }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+          restore-keys: |
+            windows-tests-packages-v2-full-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+            windows-tests-packages-v2-${{ steps.pnpm_store.outputs.namespace }}-
+            windows-tests-packages-v2-full-
+
+      - name: Restore lockfile verification
+        id: pnpm_verified
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_store.outputs.verified }}
+          key: pnpm-verified-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
 
       - name: Install
-        run: vp install
+        shell: pwsh
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PACKAGE)) {
+            vp install
+          } else {
+            vp install --filter "./$($env:PACKAGE.Trim())..." --filter "@t3tools/monorepo"
+          }
+
+      - name: Save lockfile verification
+        if: steps.pnpm_verified.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_store.outputs.verified }}
+          key: ${{ steps.pnpm_verified.outputs.cache-primary-key }}
+
+      - name: Save pnpm store
+        if: >-
+          steps.pnpm_cache.outputs.cache-hit != 'true' &&
+          (steps.pnpm_store.outputs.namespace == 'full' ||
+            steps.pnpm_cache.outputs.cache-matched-key != format('windows-tests-packages-v2-full-{0}', hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json')))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_store.outputs.path }}
+          key: ${{ steps.pnpm_cache.outputs.cache-primary-key }}
 
       - name: Ensure Electron runtime is installed
         if: inputs.package == '' || inputs.package == 'apps/desktop'
