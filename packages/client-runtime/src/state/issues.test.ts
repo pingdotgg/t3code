@@ -1,6 +1,10 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  IssueDetail,
+  IssueSummariesInput,
+  IssueSummary,
+  WS_METHODS,
   ProjectId,
   type IssueComment,
   type IssueCommentsPage,
@@ -9,17 +13,22 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Story from "../../testkit/story/Story.ts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
+
+const decodeSummaries = Schema.decodeUnknownSync(IssueSummariesInput);
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -42,6 +51,150 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     ...overrides,
   };
 }
+
+describe("linked issue summaries", () => {
+  it.effect("batches Linear badges and keeps badges, rows and an open panel on one state", () => {
+    const linear = IssueTrackerKind.make("linear");
+    const capabilities = { repositoryIdentity: true, issues: true, linearIssueSummaries: true };
+    const host = Story.Host.define("linear", {
+      label: "Linear",
+      httpBaseUrl: "https://linear.example.test",
+      capabilities,
+    });
+    const legacy = Story.Host.define("legacy", {
+      label: "Older server",
+      httpBaseUrl: "https://legacy.example.test",
+      capabilities: { repositoryIdentity: true, issues: true },
+    });
+    const hosts = [host, legacy];
+    const reads: number[] = [];
+    let state: IssueListEntry["state"] = { category: "open", name: "Todo" };
+    const details: unknown[] = [];
+    let commentCount = 7;
+    let updatedAt = "2026-10-01T00:00:00.000Z";
+    const linkedRow = (key: string) =>
+      entry({ key, tracker: linear, scope: "ENG", commentCount, state, updatedAt });
+    const permissions = { edit: true, comment: true, labels: true, assignees: true };
+    return Story.make({ name: "linked-linear-badges", hosts })(
+      Story.Server.replyRpc(host, WS_METHODS.issuesSetState, Schema.Null, () => {
+        state = { category: "closed", name: "Done" };
+        return null;
+      }),
+      ...hosts.map((server) =>
+        Story.Server.replyRpc(server, WS_METHODS.issuesDetail, IssueDetail, ({ input }) => {
+          details.push(input);
+          return {
+            ...linkedRow("ENG-1"),
+            writable: true,
+            body: "",
+            states: [],
+            viewer: null,
+            comments: [],
+            commentsCursor: null,
+            events: [],
+            linkedPullRequests: [],
+            viewerPermissions: { ...permissions, setState: true },
+            capabilities: {
+              ...permissions,
+              create: true,
+              reactions: true,
+              templates: true,
+              linkedPullRequests: true,
+              events: true,
+              search: true,
+            },
+          };
+        }),
+      ),
+      Story.Server.replyRpc(
+        host,
+        WS_METHODS.issuesSummaries,
+        Schema.Array(IssueSummary),
+        ({ input }) => {
+          const { keys } = decodeSummaries(input);
+          reads.push(keys.length);
+          // ENG-5 moved to another team, so only a read of its own finds it.
+          return keys
+            .filter((key) => key !== "ENG-5" || keys.length === 1)
+            .map((key) => linkedRow(key));
+        },
+      ),
+      ...hosts.flatMap((server) => [
+        Story.Client.registerBearer(server),
+        Story.Client.awaitConnected(server),
+      ]),
+      Story.do("read badges, expanded rows and an older server", (story) =>
+        Effect.gen(function* () {
+          const issues = createIssueEnvironmentAtoms(Atom.runtime(story.runtimeLayer()));
+          const registry = story.atomRegistry;
+          const read = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+            AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+          const ref = (key: string) => ({
+            projectId: ProjectId.make("p"),
+            tracker: linear,
+            scope: "ENG",
+            key,
+          });
+          const badges = Array.from({ length: 157 }, (_, i) =>
+            issues.linked(host.environmentId, ref(`ENG-${i + 1}`), capabilities, "sidebar"),
+          );
+          for (const badge of badges) yield* AtomRegistry.mount(registry, badge);
+          for (const badge of badges) expect((yield* read(badge))?.state.category).toBe("open");
+          expect(reads.sort((a, b) => a - b)).toEqual([1, 29, 64, 64]);
+
+          const badge = badges[0]!;
+          const row = issues.linked(
+            host.environmentId,
+            ref("ENG-1"),
+            capabilities,
+            "sidebar-tooltip",
+          );
+          yield* AtomRegistry.mount(registry, row);
+          expect((yield* read(row))?.commentCount).toBe(7);
+          expect(reads).toHaveLength(4);
+          expect(details).toEqual([]);
+
+          // The issue moves on in Linear, and only the row reads again.
+          state = { category: "open", name: "In Review" };
+          registry.refresh(row);
+          for (const atom of [row, badge])
+            expect((yield* read(atom))?.state.name).toBe("In Review");
+          expect(reads).toHaveLength(5);
+
+          // An open panel follows what a row or badge finds out, comments included.
+          const panel = issues.detail({
+            environmentId: host.environmentId,
+            input: ref("ENG-1"),
+          });
+          yield* AtomRegistry.mount(registry, panel);
+          expect((yield* read(panel))?.state.name).toBe("In Review");
+          state = { category: "closed", name: "Canceled" };
+          updatedAt = "2026-10-02T00:00:00.000Z";
+          registry.refresh(row);
+          yield* read(row);
+          expect((yield* read(panel))?.state.name).toBe("Canceled");
+          commentCount = 8;
+          registry.refresh(row);
+          yield* read(row);
+          expect((yield* read(panel))?.commentCount).toBe(8);
+          expect(details).toMatchObject([{}, { refresh: true }, { refresh: true }]);
+          expect(reads).toHaveLength(7);
+
+          yield* issues.setState.run(registry, {
+            environmentId: host.environmentId,
+            input: { ...ref("ENG-1"), state: "Done" },
+          });
+          for (const atom of [badge, row]) expect((yield* read(atom))?.state.name).toBe("Done");
+
+          // A badge can outlive a reconnect to a server without Linear summaries.
+          const stale = issues.linked(legacy.environmentId, ref("ENG-1"), capabilities);
+          expect((yield* read(stale))?.state.name).toBe("Done");
+        }),
+      ),
+      Story.Server.expectRpc(legacy, { [WS_METHODS.issuesDetail]: 1 }),
+    );
+  });
+});
 
 describe("mergeIssueListPage", () => {
   it("keeps rows from scopes the page did not continue and orders by update", () => {

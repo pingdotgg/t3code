@@ -54,10 +54,9 @@ fragment LinearComment on Comment {
   }
 }
 
-fragment LinearIssue on Issue {
-  id
+# Linked issues never render labels or discussions.
+fragment LinkedIssue on Issue {
   identifier
-  number
   title
   url
   createdAt
@@ -67,9 +66,6 @@ fragment LinearIssue on Issue {
   state {
     ...LinearWorkflowState
   }
-  team {
-    key
-  }
   creator {
     ...LinearUser
   }
@@ -78,6 +74,15 @@ fragment LinearIssue on Issue {
   }
   assignee {
     ...LinearUser
+  }
+}
+
+fragment LinearIssue on Issue {
+  ...LinkedIssue
+  id
+  number
+  team {
+    key
   }
   labels {
     nodes {
@@ -114,6 +119,31 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
     }
     pageInfo {
       ...LinearPageInfo
+    }
+  }
+}
+
+query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $comments: Int!) {
+  issues(first: $first, filter: $filter, includeArchived: true) {
+    nodes {
+      ...LinkedIssue
+      comments(first: $comments) {
+        nodes {
+          id
+        }
+      }
+    }
+  }
+}
+
+# A saved identifier can still resolve after an issue moves to another team.
+query T3LinkedIssue($id: String!, $comments: Int!) {
+  issue(id: $id) {
+    ...LinkedIssue
+    comments(first: $comments) {
+      nodes {
+        id
+      }
     }
   }
 }

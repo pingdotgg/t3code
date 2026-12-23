@@ -65,6 +65,17 @@ const issue = (
   ...overrides,
 });
 
+/** An issue as the linked reads answer it. */
+const linkedIssue = (
+  identifier: string,
+  comments: number,
+  overrides: Partial<Record<string, unknown>> = {},
+) =>
+  issue(identifier, {
+    comments: { nodes: Array.from({ length: comments }, (_, n) => ({ id: `cmt_${n}` })) },
+    ...overrides,
+  });
+
 /** An issue as the detail query answers it, with nothing hanging off it. */
 const bareDetail = (identifier: string) =>
   issue(identifier, {
@@ -268,6 +279,49 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("batches keys by their own team and resolves a moved issue asked for alone", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeLinear({
+        T3LinkedIssues: ({ first, filter, comments }) => {
+          expect([first, comments]).toEqual([4, 50]);
+          expect(filter).toEqual({
+            or: [
+              { team: { key: { eq: "ENG" } }, number: { in: [1, 2, 3] } },
+              { team: { key: { eq: "OPS" } }, number: { in: [1] } },
+            ],
+          });
+          return { issues: { nodes: [linkedIssue("OPS-1", 50), linkedIssue("ENG-1", 0)] } };
+        },
+        T3LinkedIssue: ({ id, comments }) => {
+          expect(comments).toBe(50);
+          expect(id).toBe("ENG-2");
+          return { issue: linkedIssue("NEW-7", 2, { state: state("Done", "completed") }) };
+        },
+      });
+      const api = yield* tracker;
+      const read = (keys: string[]) => api.getIssueSummaries({ ...target, keys });
+      expect(yield* read(["invalid", "ENG-999999999999999999999"])).toEqual([]);
+      const rows = [
+        ...(yield* read(["ENG-1", "eng-2", "ENG-1", "ENG-3", "OPS-1"])),
+        ...(yield* read(["eng-2"])),
+      ];
+      expect(
+        rows.map((row) => [row.key, row.displayKey, row.state.category, row.commentCount]),
+      ).toEqual([
+        ["ENG-1", "ENG-1", "open", 0],
+        ["OPS-1", "OPS-1", "open", 50],
+        ["eng-2", "NEW-7", "closed", 2],
+      ]);
+      expect(requests.map((request) => request.operation)).toEqual([
+        "T3LinkedIssues",
+        "T3LinkedIssue",
+      ]);
+      expect(requests[0]?.query).not.toMatch(
+        /\b(description|body|labels|history|attachments|reactions|viewer)\b/,
+      );
+    }),
+  );
+
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
@@ -342,6 +396,7 @@ describe("LinearIssueTracker", () => {
         ["Done", "closed"],
         ["Canceled", "closed"],
       ]);
+      expect(detail.commentCount).toBe(1);
       expect(detail.commentsCursor).toBe("cmt_cur");
       expect(detail.comments[0]?.reactions).toEqual([
         { content: "thumbs-up", count: 1, actors: [], viewerHasReacted: true },

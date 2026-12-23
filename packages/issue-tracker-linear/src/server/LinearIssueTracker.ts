@@ -163,7 +163,10 @@ function userName(user: LinearApi.LinearUser): string {
 }
 
 /** Linear's connections report no totals, so a listing shows no comment count. */
-function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssueSummary {
+function toSummary(
+  issue: LinearApi.LinearIssue | LinearApi.LinkedIssue,
+  commentCount = 0,
+): TrackerIssueSummary {
   return {
     key: issue.identifier,
     displayKey: issue.identifier,
@@ -175,7 +178,10 @@ function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssue
     updatedAt: issue.updatedAt,
     closedAt: issue.completedAt ?? issue.canceledAt ?? null,
     assignees: issue.assignee === null ? [] : [toActor(issue.assignee)],
-    labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
+    labels:
+      "labels" in issue
+        ? issue.labels.nodes.map((label) => ({ name: label.name, color: label.color }))
+        : [],
     commentCount,
   };
 }
@@ -482,6 +488,50 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
               nextCursor: page.nextCursor,
             })),
           );
+      }),
+
+      getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
+        // The project supplies the account, but its default team can differ from the linked key.
+        const requested = new Map<string, string>();
+        const teams = new Map<string, Set<number>>();
+        for (const key of input.keys) {
+          const identifier = parseIdentifier(key);
+          if (!identifier) continue;
+          const dash = identifier.lastIndexOf("-");
+          const team = identifier.slice(0, dash);
+          const number = Number(identifier.slice(dash + 1));
+          if (!Number.isSafeInteger(number)) continue;
+          const numbers = teams.get(team) ?? new Set<number>();
+          numbers.add(number);
+          teams.set(team, numbers);
+          requested.set(key, identifier);
+        }
+        if (requested.size === 0) return [];
+        const identifiers = [...new Set(requested.values())];
+        const or = [...teams].map(([team, numbers]) => ({
+          team: { key: { eq: team } },
+          number: { in: [...numbers] },
+        }));
+        // The filter matches current identifiers only. A lookup also finds an issue under the key
+        // it had before moving to another team, so clients ask again for a missing key alone.
+        const byKey =
+          identifiers.length === 1
+            ? new Map([
+                [identifiers[0]!, yield* linear.linkedIssue(identifiers[0]!, COMMENTS_PAGE)],
+              ])
+            : new Map(
+                (yield* linear.linkedIssues(
+                  or.length === 1 ? or[0]! : { or },
+                  identifiers.length,
+                  COMMENTS_PAGE,
+                )).map((issue) => [issue.identifier.toUpperCase(), issue]),
+              );
+        return [...requested].flatMap(([key, identifier]) => {
+          const issue = byKey.get(identifier);
+          return issue === undefined
+            ? []
+            : [{ ...toSummary(issue, issue.comments.nodes.length), key }];
+        });
       }),
 
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {

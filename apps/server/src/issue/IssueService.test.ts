@@ -627,6 +627,10 @@ describe("IssueService with a standalone tracker", () => {
         });
       const calls: string[] = [];
       const service = yield* twoAccounts({
+        getIssueSummaries: ({ keys }) =>
+          Effect.map(asWhom, (account) =>
+            keys.map((key) => ({ ...issue(key), title: `${account} ${key}` })),
+          ),
         getViewer: () => Effect.map(asWhom, (account) => `viewer-${account}`),
         listIssues: (input) =>
           Effect.map(asWhom, (account) => {
@@ -640,6 +644,16 @@ describe("IssueService with a standalone tracker", () => {
             url: `https://linear.app/${account === "first" ? "acme" : "other-workspace"}/issue/${input.key}/canonical-title`,
           })),
       });
+
+      const linked = (projectId: string) =>
+        service.summaries({
+          tracker: LINEAR,
+          scope: "ENG",
+          keys: ["ENG-1"],
+          projectId: projectId as ProjectId,
+        });
+      expect(yield* linked("home")).toMatchObject([{ title: "second ENG-1" }]);
+      expect(yield* linked("work")).toMatchObject([{ title: "first ENG-1" }]);
 
       // The same team key on two accounts is two scopes, each with its own cursor and viewer.
       const listed = yield* service.list({ state: "open", involvement: "assigned" });
