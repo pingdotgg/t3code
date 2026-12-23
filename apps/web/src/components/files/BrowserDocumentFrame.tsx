@@ -382,6 +382,9 @@ export function HtmlRenderDocument(props: {
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
+  // A frame fitted to its page stays hidden until it has taken the page's height, so the page
+  // never paints clipped at the estimate first.
+  const [sized, setSized] = useState(props.onContentHeight === undefined);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
     if (progress.current[step]) return;
@@ -489,6 +492,7 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
+      setSized(true);
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
     }
@@ -546,6 +550,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          setSized(true);
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
@@ -560,7 +565,12 @@ export function HtmlRenderDocument(props: {
           postShortcuts();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
-        className={cn("border-0 scheme-light", props.className)}
+        // The delay lets the page repaint at its new height before it shows.
+        className={cn(
+          "border-0 scheme-light",
+          sized ? "transition-opacity delay-50 duration-0" : "opacity-0",
+          props.className,
+        )}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
       {expandedImage !== null ? (
