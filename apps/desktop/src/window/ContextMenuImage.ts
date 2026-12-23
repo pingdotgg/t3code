@@ -2,6 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins the temporary directory and the file name.
 import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Promise code outside the Effect runtime waits for Chromium's own clipboard write.
+import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeURL from "node:url";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Electron from "electron";
@@ -10,7 +12,6 @@ import decodeImageScript from "./decodeContextMenuImage.js?raw";
 import readGifScript from "./readContextMenuGif.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
-const GIF_CHECK_MS = 1_000;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
 let clipboardWrites: Promise<void> = Promise.resolve();
@@ -167,28 +168,11 @@ async function readSourceImage(srcURL: string, gifOnly = false): Promise<Buffer 
     throw new Error("Unsupported image URL");
   }
   const fetchImage = url.protocol === "data:" ? globalThis.fetch : Electron.net.fetch;
-  // A source too slow to show its type must not hold back the copy of the still.
-  const undecided = new AbortController();
-  // oxlint-disable-next-line effecttsgo/global-timers -- Promise code outside the Effect runtime; the timer is cleared once the type is known.
-  const undecidedTimer = gifOnly ? setTimeout(() => undecided.abort(), GIF_CHECK_MS) : undefined;
-  try {
-    return await readImageResponse(
-      await fetchImage(url.href, {
-        credentials: "omit",
-        redirect: "error",
-        signal: AbortSignal.any([undecided.signal, AbortSignal.timeout(10_000)]),
-      }),
-      gifOnly ? () => clearTimeout(undecidedTimer) : null,
-    );
-  } finally {
-    clearTimeout(undecidedTimer);
-  }
-}
-
-async function readImageResponse(
-  response: Response,
-  onGif: (() => void) | null,
-): Promise<Buffer | null> {
+  const response = await fetchImage(url.href, {
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
     await response.body?.cancel();
     throw new Error("Image request failed or exceeded the size limit");
@@ -198,7 +182,7 @@ async function readImageResponse(
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
-  let sniffed = onGif === null;
+  let sniffed = !gifOnly;
   try {
     while (true) {
       const chunk = await reader.read();
@@ -215,7 +199,6 @@ async function readImageResponse(
           await reader.cancel();
           return null;
         }
-        onGif?.();
       }
     }
   } finally {
@@ -235,7 +218,6 @@ async function readMainFrameGif(
       {
         code: readGifScript
           .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
-          .replace("__checkMs__", String(GIF_CHECK_MS))
           .replace("__src__", () => JSON.stringify(srcURL)),
       },
     ]);
@@ -258,6 +240,14 @@ async function decodeToPng(contents: Electron.WebContents, bytes: Buffer): Promi
   return Buffer.from(decoded);
 }
 
+// copyImageAt also writes `<img src>` markup, which a copy of anything else does not leave behind.
+async function clipboardHoldsStill(srcURL: string): Promise<boolean> {
+  const [item] = await Electron.clipboard.read();
+  if (!item?.types.includes("text/html")) return false;
+  const html = await (await item.getType("text/html")).text();
+  return html.includes(`src="${srcURL.replaceAll("&", "&amp;")}"`);
+}
+
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
@@ -267,28 +257,30 @@ export async function copyContextMenuImage(
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
   const isCurrent = () => !contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy;
-  const copyGif = async (gif: Buffer) => {
+  const copyGif = async (gif: Buffer, ready?: () => Promise<void>) => {
     // Only the logical screen is decoded for the still, however many frames follow it.
     if (gif.byteLength < 10 || gif.readUInt16LE(6) * gif.readUInt16LE(8) > MAX_IMAGE_BYTES / 4) {
       throw new Error("Image dimensions exceed the size limit");
     }
     const png = await decodeToPng(contents, gif);
     if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
+    await ready?.();
     if (isCurrent()) {
       await writeGif(copy, { gif, png, platform, fileName: fileNameFromUrl(params.srcURL) });
     }
   };
   if (frame === contents.mainFrame) {
-    // copyImageAt does not say when its still lands, so it runs only when no GIF will be written.
+    // The still is copied at once, while the image is still under the click; a GIF replaces it.
+    contents.copyImageAt(params.x, params.y);
     const gif = await readMainFrameGif(contents, params.srcURL).catch(() => null);
-    const copied =
-      gif !== null &&
-      isCurrent() &&
-      (await copyGif(gif).then(
-        () => true,
-        () => false,
-      ));
-    if (!copied && isCurrent()) contents.copyImageAt(params.x, params.y);
+    if (gif === null || !isCurrent()) return;
+    // copyImageAt does not say when its still lands, and a large one takes a moment to encode.
+    await copyGif(gif, async () => {
+      for (let wait = 0; wait < 20 && isCurrent(); wait++) {
+        if (await clipboardHoldsStill(params.srcURL)) return;
+        await NodeTimersPromises.setTimeout(100);
+      }
+    });
     return;
   }
 

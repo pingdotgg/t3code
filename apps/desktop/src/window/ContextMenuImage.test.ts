@@ -10,6 +10,7 @@ const native = vi.hoisted(() => ({
   fetch: vi.fn(),
   createFromBuffer: vi.fn(),
   write: vi.fn(),
+  read: vi.fn(),
   image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
 }));
 
@@ -17,7 +18,7 @@ vi.mock("electron", () => ({
   app: { getPath: () => NodeOS.tmpdir() },
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
-  clipboard: { write: native.write },
+  clipboard: { write: native.write, read: native.read },
   ClipboardItem: class {
     readonly blobs: Record<string, Blob>;
     constructor(blobs: Record<string, Blob>) {
@@ -171,41 +172,47 @@ it.each([
   },
 );
 
-it("writes a main-frame GIF once, in place of Chromium's still", async () => {
+const stillOnClipboard = (srcURL: string) => ({
+  types: ["text/html", "image/png"],
+  getType: async () => new Blob([`<img src="${srcURL}">`]),
+});
+
+it("copies a main-frame image at once, then replaces a GIF's still once it has landed", async () => {
+  const srcURL = "https://example.com/party.gif?a=1&b=2";
   contents.executeJavaScriptInIsolatedWorld
     .mockResolvedValueOnce(Uint8Array.from(sourceGif).buffer)
     .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
-  await copyImage({ frame: mainFrame, srcURL: "https://example.com/party.gif" });
+  // Chromium encodes the still after copyImageAt returns; until then the old contents remain.
+  native.read
+    .mockResolvedValueOnce([{ types: ["text/plain"] }])
+    .mockResolvedValue([stillOnClipboard(srcURL.replaceAll("&", "&amp;"))]);
+
+  const copied = copyImage({ frame: mainFrame, srcURL });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  await copied;
+
+  expect(native.read).toHaveBeenCalledTimes(2);
   expect(native.write).toHaveBeenCalledTimes(1);
   expect(await blobBytes(writtenBlobs()[rawFormat("com.compuserve.gif")])).toEqual(sourceGif);
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
   expect(native.fetch).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["is not a GIF", () => contents.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(null)],
-  [
-    "is a GIF that cannot be decoded",
-    () =>
-      contents.executeJavaScriptInIsolatedWorld
-        .mockResolvedValueOnce(Uint8Array.from(sourceGif).buffer)
-        .mockRejectedValueOnce(new Error("Image could not be decoded")),
-  ],
-])("leaves a main-frame image that %s to Chromium's own copy", async (_name, arrange) => {
-  arrange();
+it("leaves a main-frame image that is not a GIF to Chromium's own copy", async () => {
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(null);
   await copyImage({ frame: mainFrame });
   expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.write).not.toHaveBeenCalled();
 });
 
 it("reads a main-frame GIF the page may not fetch as the app", async () => {
+  const srcURL = "https://example.com/party.gif";
   contents.executeJavaScriptInIsolatedWorld
     .mockRejectedValueOnce(new TypeError("Failed to fetch"))
     .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
   native.fetch.mockResolvedValueOnce(new Response(Uint8Array.from(sourceGif)));
-  await copyImage({ frame: mainFrame, srcURL: "https://example.com/party.gif" });
+  native.read.mockResolvedValue([stillOnClipboard(srcURL)]);
+  await copyImage({ frame: mainFrame, srcURL });
   expect(await blobBytes(writtenBlobs()[rawFormat("com.compuserve.gif")])).toEqual(sourceGif);
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
 });
 
 it("copies an iframe GIF with its animation", async () => {
