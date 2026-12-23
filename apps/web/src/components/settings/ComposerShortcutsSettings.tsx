@@ -51,17 +51,38 @@ function normalizeSkillKey(name: string): string {
   return providerSkillSearchText(name.trim());
 }
 
-// Module-level owner so remounts, restore-defaults, and cross-tab updates invalidate Undo.
+// Module-level owner so remounts, restore-defaults, and cross-tab shortcut writes invalidate Undo.
+const COMPOSER_SHORTCUTS_WRITE_TOKEN_STORAGE_KEY = "t3code:composer-shortcuts-write-token:v1";
 let undoClearToastId: string | null = null;
 let unsubscribeUndoClearWatch: (() => void) | null = null;
 let shortcutMutationGeneration = 0;
+
+function recordComposerShortcutsWrite(): string | null {
+  if (typeof window === "undefined") return null;
+  const token = randomUUID();
+  try {
+    window.localStorage.setItem(COMPOSER_SHORTCUTS_WRITE_TOKEN_STORAGE_KEY, token);
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+function readComposerShortcutsProvenanceToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(COMPOSER_SHORTCUTS_WRITE_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function stopUndoClearWatch(): void {
   unsubscribeUndoClearWatch?.();
   unsubscribeUndoClearWatch = null;
 }
 
-export function invalidateComposerShortcutsUndo(): void {
+function closeComposerShortcutsUndo(): void {
   shortcutMutationGeneration += 1;
   stopUndoClearWatch();
   if (undoClearToastId !== null) {
@@ -69,6 +90,11 @@ export function invalidateComposerShortcutsUndo(): void {
     undoClearToastId = null;
     toastManager.close(toastId);
   }
+}
+
+export function invalidateComposerShortcutsUndo(): void {
+  closeComposerShortcutsUndo();
+  recordComposerShortcutsWrite();
 }
 
 export function ComposerShortcutsSettingsSection() {
@@ -265,16 +291,36 @@ export function ComposerShortcutsSettingsSection() {
   const clearPinnedWithUndo = () => {
     const previous = [...pinnedShortcuts];
     if (previous.length === 0) return;
-    invalidateComposerShortcutsUndo();
+    closeComposerShortcutsUndo();
     const clearGeneration = shortcutMutationGeneration;
-    const clearedShortcuts: ComposerShortcutEntry[] = [];
-    updateSettings({ composerShortcuts: clearedShortcuts });
-    unsubscribeUndoClearWatch = subscribeClientSettings(() => {
+    const clearWriteToken = recordComposerShortcutsWrite();
+    updateSettings({ composerShortcuts: [] });
+    const hasStaleShortcuts = () =>
+      shortcutMutationGeneration !== clearGeneration ||
+      getClientSettings().composerShortcuts.length > 0 ||
+      (clearWriteToken !== null && readComposerShortcutsProvenanceToken() !== clearWriteToken);
+    const unsubscribeClientSettings = subscribeClientSettings(() => {
       if (shortcutMutationGeneration !== clearGeneration) return;
-      if (getClientSettings().composerShortcuts !== clearedShortcuts) {
-        invalidateComposerShortcutsUndo();
+      if (hasStaleShortcuts()) {
+        closeComposerShortcutsUndo();
       }
     });
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === COMPOSER_SHORTCUTS_WRITE_TOKEN_STORAGE_KEY || event.key === null) {
+        if (shortcutMutationGeneration === clearGeneration) {
+          closeComposerShortcutsUndo();
+        }
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", handleStorage);
+    }
+    unsubscribeUndoClearWatch = () => {
+      unsubscribeClientSettings();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", handleStorage);
+      }
+    };
     const toastId = toastManager.add({
       title: gt`Cleared pinned quick chips`,
       onClose: () => {
@@ -286,11 +332,8 @@ export function ComposerShortcutsSettingsSection() {
       actionProps: {
         children: gt({ context: "verb, revert action" })`Undo`,
         onClick: () => {
-          if (
-            shortcutMutationGeneration !== clearGeneration ||
-            getClientSettings().composerShortcuts !== clearedShortcuts
-          ) {
-            invalidateComposerShortcutsUndo();
+          if (hasStaleShortcuts()) {
+            closeComposerShortcutsUndo();
             return;
           }
           invalidateComposerShortcutsUndo();

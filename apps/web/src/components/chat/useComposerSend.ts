@@ -475,7 +475,8 @@ export function useComposerSend(input: ComposerSendInput) {
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
   };
-  const onSend = async (
+  const executeSend = async (
+    markAccepted: () => void,
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -801,6 +802,9 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       }
       if (sendsDraft) {
+        if (startedOk) {
+          markAccepted();
+        }
         if (startedOk && capabilities.supportsAttachmentUploads) {
           releaseDraftAttachments(snapshot.attachments);
         }
@@ -1526,7 +1530,7 @@ export function useComposerSend(input: ComposerSendInput) {
       draftTarget: composerDraftTarget,
     });
     if (multipleModelSelections !== null) {
-      await sendToMultipleModels({
+      const multiModelAccepted = await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1541,6 +1545,9 @@ export function useComposerSend(input: ComposerSendInput) {
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
       });
+      if (multiModelAccepted) {
+        markAccepted();
+      }
       return;
     }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
@@ -1777,6 +1784,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        markAccepted();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -2014,6 +2022,32 @@ export function useComposerSend(input: ComposerSendInput) {
       if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
     }
   };
+  const onSend = async (
+    e?: { preventDefault: () => void },
+    dispatchMode: ComposerDispatchMode = "auto",
+    submissionIntent: ComposerSubmissionIntent = "foreground",
+    directAnnotation?: {
+      annotation: PreviewAnnotationPayload;
+      image: ComposerImageAttachment | null;
+    },
+    detachedOverride?: {
+      readonly prompt: string;
+      readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
+    },
+  ): Promise<boolean> => {
+    let accepted = false;
+    await executeSend(
+      () => {
+        accepted = true;
+      },
+      e,
+      dispatchMode,
+      submissionIntent,
+      directAnnotation,
+      detachedOverride,
+    );
+    return accepted;
+  };
 
   const onSendLatest = useStableCallback(onSend);
   const reportDraftChangedBeforeSend = () => {
@@ -2046,26 +2080,32 @@ export function useComposerSend(input: ComposerSendInput) {
     if (draftStatus === "edited") reportDraftChangedBeforeSend();
     return { result, draftReady: draftStatus === "ready", sameRoute };
   };
-  const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
+  const sendWithEnvironmentRefresh = async (
+    ...args: Parameters<typeof onSend>
+  ): Promise<boolean> => {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend(isGitRepo);
     if (refresh === null) return onSend(...args);
     const { result, draftReady } = await waitBeforeSend(refresh);
-    if (!draftReady) return;
-    if (result === "changed") return reportDraftChangedBeforeSend();
+    if (!draftReady) return false;
+    if (result === "changed") {
+      reportDraftChangedBeforeSend();
+      return false;
+    }
     if (result) return onSendLatest(...args);
+    return false;
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
-  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
+  const onSendWithRouting = async (...args: Parameters<typeof onSend>): Promise<boolean> => {
     args[0]?.preventDefault();
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);
     const { result, draftReady, sameRoute } = await waitBeforeSend(workspaceDefault);
     if (result === "moved") reportDraftChangedBeforeSend();
-    if (result === false || result === "moved" || !draftReady || !sameRoute) return;
+    if (result === false || result === "moved" || !draftReady || !sameRoute) return false;
     return sendWithEnvironmentRefreshLatest(...args);
   };
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the

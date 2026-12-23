@@ -638,7 +638,7 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-  ) => void;
+  ) => Promise<boolean> | void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -652,7 +652,7 @@ export interface ChatComposerProps {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
     },
-  ) => void;
+  ) => Promise<boolean> | void;
   onResume: () => void;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
@@ -2982,6 +2982,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly onSendResult?: (accepted: boolean) => void;
     },
   ) => {
     if (voiceInputActive && !options?.afterDictation) {
@@ -3002,6 +3003,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
+      const capturedProviderSkills = selectedProviderSkills;
       submitAfterDictation((transcribedText) => {
         if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
         const stillLive =
@@ -3029,35 +3031,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           liveTarget !== null
             ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
             : null;
+        const pendingDetachedResult: { current: Promise<boolean> | void } = {
+          current: undefined,
+        };
         const detachedSubmission = submitComposerDraft({
           resolve: m,
           prompt: transcribedText,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
-            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
-              prompt: transcribedText,
-              sendContext: {
-                ...capturedSendContext,
-                ...(latestDraft
-                  ? {
-                      images: latestDraft.images,
-                      files: latestDraft.files,
-                      terminalContexts: latestDraft.terminalContexts,
-                      previewAnnotations: latestDraft.previewAnnotations,
-                      reviewComments: latestDraft.reviewComments,
-                      threadContexts: latestDraft.threadContexts,
-                      environmentContexts: latestDraft.environmentContexts,
-                    }
-                  : {}),
+            pendingDetachedResult.current = capturedDetachedSend(
+              sendEvent,
+              resolvedDispatchMode,
+              submissionIntent,
+              undefined,
+              {
                 prompt: transcribedText,
+                sendContext: {
+                  ...capturedSendContext,
+                  ...(latestDraft
+                    ? {
+                        images: latestDraft.images,
+                        files: latestDraft.files,
+                        terminalContexts: latestDraft.terminalContexts,
+                        previewAnnotations: latestDraft.previewAnnotations,
+                        reviewComments: latestDraft.reviewComments,
+                        threadContexts: latestDraft.threadContexts,
+                        environmentContexts: latestDraft.environmentContexts,
+                      }
+                    : {}),
+                  prompt: transcribedText,
+                },
               },
-            });
+            );
             return true;
           },
         });
         if (detachedSubmission.didDispatch && capturedSubmissionTarget !== "pending-user-input") {
-          recordUsedSkillsFromPrompt(transcribedText, selectedProviderSkills);
+          void Promise.resolve(pendingDetachedResult.current).then(
+            (accepted) => {
+              if (accepted === true) {
+                recordUsedSkillsFromPrompt(transcribedText, capturedProviderSkills);
+              }
+            },
+            () => {},
+          );
         }
       });
       return false;
@@ -3114,6 +3132,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     const submittedPrompt = promptRef.current;
+    const pendingSendResult: { current: Promise<boolean> | void } = { current: undefined };
     const submission = submitComposerDraft({
       resolve: m,
       prompt: submittedPrompt,
@@ -3121,7 +3140,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
+        pendingSendResult.current = onSend(
           sendEvent,
           dispatchMode ??
             resolveComposerDispatchMode({
@@ -3137,8 +3156,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
-    if (activePendingProgress === null) {
-      recordUsedSkillsFromPrompt(submittedPrompt, selectedProviderSkills);
+    const recordUsageOnAccept = activePendingProgress === null;
+    const skillsSnapshot = selectedProviderSkills;
+    const onSendResult = options?.onSendResult;
+    if (recordUsageOnAccept || onSendResult) {
+      void Promise.resolve(pendingSendResult.current).then(
+        (accepted) => {
+          const didAccept = accepted === true;
+          if (didAccept && recordUsageOnAccept) {
+            recordUsedSkillsFromPrompt(submittedPrompt, skillsSnapshot);
+          }
+          onSendResult?.(didAccept);
+        },
+        () => {
+          onSendResult?.(false);
+        },
+      );
     }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
@@ -5092,10 +5125,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacement(0, promptRef.current.length, chip.insertText);
       return;
     }
+    const capturedTargetKey = composerDraftTargetKey;
     const applied = applyPromptReplacement(0, promptRef.current.length, chip.promptText, {
       focusEditorAfterReplace: false,
     });
     if (!applied) return;
+    const applyShortcutFallback = () => {
+      if (
+        !composerMountedRef.current ||
+        composerDraftTargetKeyRef.current !== capturedTargetKey ||
+        promptRef.current !== chip.promptText ||
+        composerDraftHasNonPromptContent(getComposerDraft(committedComposerDraftTargetRef.current))
+      ) {
+        return;
+      }
+      applyPromptReplacementStable(0, promptRef.current.length, chip.insertText, {
+        expectedText: chip.promptText,
+      });
+    };
     const didSubmit = submitComposer(
       undefined,
       resolveComposerDispatchMode({
@@ -5104,9 +5151,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
+      undefined,
+      {
+        onSendResult: (accepted) => {
+          if (!accepted) {
+            applyShortcutFallback();
+          }
+        },
+      },
     );
     if (!didSubmit) {
-      applyPromptReplacement(0, promptRef.current.length, chip.insertText);
+      applyShortcutFallback();
     }
   };
   const handleActivateShortcutChipStable = useStableCallback(handleActivateShortcutChip);
