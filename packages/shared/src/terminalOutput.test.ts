@@ -100,6 +100,15 @@ describe("appendTerminalOutput", () => {
     expect(feed(["old output\nmore\u001b[31m\u001bcfresh\n"]).text).toBe("fresh\n");
   });
 
+  it.each(["\u001b8", "\u001b[u"])("restores to home when nothing was saved: %j", (restore) => {
+    // c lands on a with the default pen; the untouched b keeps its red.
+    const source = feed([`\u001b[31mab\n${restore}`]);
+    expect(appendTerminalOutput(source, "c").text).toBe("c\u001b[0;31mb\u001b[0m\n");
+    expect(feed([terminalOutputResumeText(source), "c"]).text).toBe("c\u001b[0;31mb\u001b[0m\n");
+    // Over budget, the oldest rows go, not the newest.
+    expect(feed(["x".repeat(16) + "\nFAIL\n" + restore], 16).text).toContain("FAIL");
+  });
+
   it("keeps earlier output when cursor positioning reaches a blank row", () => {
     const source = feed(["web: FAIL\u001b[2;1H"]);
     const resumed = feed([terminalOutputResumeText(source), "api: PASS"]);
