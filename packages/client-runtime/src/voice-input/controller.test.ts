@@ -98,6 +98,8 @@ describe("environment voice input", () => {
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
+    // An attachment goes to the model as recorded, so nothing after the stop may join it.
+    expect(harness.recorder.stop).toHaveBeenCalledWith({ keepSpeechTail: false });
     expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
       durationMillis: 1234,
       signal: expect.any(AbortSignal),
@@ -213,6 +215,7 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     await harness.controller.stop();
+    expect(harness.recorder.stop).toHaveBeenCalledWith({ keepSpeechTail: true });
     expect(events).toEqual(["flush", "finish"]);
     expect(harness.commits).toEqual([
       { text: "hello new text", selection: { start: 14, end: 14 } },

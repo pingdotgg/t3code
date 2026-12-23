@@ -105,7 +105,11 @@ export interface VoiceRecorder {
   readonly uri: string | null;
   prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
   record(): void;
-  stop(): Promise<void>;
+  /**
+   * `keepSpeechTail` lets a recorder that hears input late finish the words spoken just before
+   * the stop. A recorder may ignore it.
+   */
+  stop(options?: { readonly keepSpeechTail?: boolean }): Promise<void>;
 }
 
 export type VoiceRecordingHandler = (
@@ -666,7 +670,9 @@ export class VoiceInputController {
           durationMillis = this.dependencies.recordingDurationMillis?.();
         } catch {}
       }
-      if (!alreadyStopped) await this.dependencies.recorder.stop();
+      // An attached recording is sent as it is, so it ends where the user ended it.
+      if (!alreadyStopped)
+        await this.dependencies.recorder.stop({ keepSpeechTail: !this.recordingHandler });
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;

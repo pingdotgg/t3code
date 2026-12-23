@@ -33,6 +33,19 @@ it("retains pre-roll, onset and offline/streaming tails without duplicating edge
   }
 });
 
+it("keeps a last syllable whose onset the zero-padded flush frame would cancel", () => {
+  for (const nativeStreaming of [false, true]) {
+    const audio = make({ nativeStreaming });
+    const pcm = frames(40).subarray(0, 39 * frame + 100);
+    audio.append(pcm);
+    audio.score(
+      0,
+      Array.from({ length: 40 }, (_, i) => (i === 38 ? 0.9 : 0)),
+    );
+    expect(audio.take(true).flatMap((chunk) => [...chunk])).toEqual([...pcm.subarray(24 * frame)]);
+  }
+});
+
 it("plans at pauses while recording and preserves ordered audio and final tails", () => {
   const audio = make({ filterSilence: false });
   const pcm = frames(seconds(100));

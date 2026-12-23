@@ -182,7 +182,7 @@ export function createBrowserPcmCapture(
       recordingStarted?.();
       recordingStarted = undefined;
     },
-    stop: async () => {
+    stop: async (options) => {
       if (!worklet) return;
       if (signal?.aborted) {
         cleanupCapture();
@@ -195,8 +195,11 @@ export function createBrowserPcmCapture(
         () => stopped?.reject(translatableError(msg("Microphone capture did not stop."))),
         5_000,
       );
+      // A cancel while the worklet is still capturing the tail must close the microphone now.
+      const stopSignal = signal;
+      stopSignal?.addEventListener("abort", cleanupCapture, { once: true });
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-      worklet.port.postMessage("stop");
+      worklet.port.postMessage(options?.keepSpeechTail ? "stop-after-speech" : "stop");
       try {
         await pending;
         if (!feed && chunks.length) {
@@ -205,6 +208,7 @@ export function createBrowserPcmCapture(
         }
       } finally {
         clearTimeout(timeout);
+        stopSignal?.removeEventListener("abort", cleanupCapture);
         cleanupCapture();
       }
     },
