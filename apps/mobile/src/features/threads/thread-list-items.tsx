@@ -1,4 +1,7 @@
-import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupRowLayout,
+  type ThreadGroupRow,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -15,6 +18,7 @@ import {
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
@@ -32,13 +36,13 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ThreadGroup,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
@@ -1209,6 +1213,8 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly showPendingDivider: boolean;
+  /** The thread jump shortcut, while its modifier is held. */
+  readonly jumpHint?: string | undefined;
   readonly showTrailingDivider?: boolean;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
@@ -1362,65 +1368,69 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
           pane={props.pane}
         />
       ) : null}
-      <ThreadSwipeable
-        dormant={dormant}
-        threadKey={pendingTask.key}
-        backgroundColor={rowAppearance.swipeBackgroundColor}
-        containerStyle={rowAppearance.swipeContainerStyle}
-        enableTrackpadSwipe
-        fullSwipeAction="primary"
-        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
-        listAnimatesLayout
-        onDelete={handleDelete}
-        onSwipeableClose={props.onSwipeableClose}
-        onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={deleteAction}
-        secondaryAction={null}
-        resetKey={pendingTask.key}
-        simultaneousWith={props.simultaneousSwipeGesture}
-        threadTitle={pendingTask.title}
-      >
-        {() => (
-          <Menu
-            actions={(isDraft ? DRAFT_TASK_MENU_ACTIONS : PENDING_TASK_MENU_ACTIONS).map(
-              (action) => ({
-                ...action,
-                title: m(action.title),
-              }),
-            )}
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
-          >
-            <RowPressable
-              accessibilityHint={
-                isDraft
-                  ? gt`Opens the draft in the new task composer. Swipe left to discard.`
-                  : gt`Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.`
-              }
-              accessibilityLabel={pendingTask.title}
-              accessibilityRole="button"
-              accessibilityState={{ selected: props.selected ?? false }}
-              key={pendingTask.key}
-              className={rowAppearance.className}
-              interactionClassName={rowAppearance.interactionClassName}
-              interactionOpacity={rowAppearance.interactionOpacity}
-              onPress={() => onSelectPendingTask(pendingTask)}
-              style={rowAppearance.cardStyle}
-            >
-              {sidebarPane ? (
-                rowContent
-              ) : (
-                <View>
-                  <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                  {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
-                  ) : null}
-                </View>
+      {/* Wrapped so the hint lands on the task, below any section divider. */}
+      <View>
+        <ThreadSwipeable
+          dormant={dormant}
+          threadKey={pendingTask.key}
+          backgroundColor={rowAppearance.swipeBackgroundColor}
+          containerStyle={rowAppearance.swipeContainerStyle}
+          enableTrackpadSwipe
+          fullSwipeAction="primary"
+          fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
+          listAnimatesLayout
+          onDelete={handleDelete}
+          onSwipeableClose={props.onSwipeableClose}
+          onSwipeableWillOpen={props.onSwipeableWillOpen}
+          primaryAction={deleteAction}
+          secondaryAction={null}
+          resetKey={pendingTask.key}
+          simultaneousWith={props.simultaneousSwipeGesture}
+          threadTitle={pendingTask.title}
+        >
+          {() => (
+            <Menu
+              actions={(isDraft ? DRAFT_TASK_MENU_ACTIONS : PENDING_TASK_MENU_ACTIONS).map(
+                (action) => ({
+                  ...action,
+                  title: m(action.title),
+                }),
               )}
-            </RowPressable>
-          </Menu>
-        )}
-      </ThreadSwipeable>
+              onPressAction={handleMenuAction}
+              shouldOpenOnLongPress
+            >
+              <RowPressable
+                accessibilityHint={
+                  isDraft
+                    ? gt`Opens the draft in the new task composer. Swipe left to discard.`
+                    : gt`Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.`
+                }
+                accessibilityLabel={pendingTask.title}
+                accessibilityRole="button"
+                accessibilityState={{ selected: props.selected ?? false }}
+                key={pendingTask.key}
+                className={rowAppearance.className}
+                interactionClassName={rowAppearance.interactionClassName}
+                interactionOpacity={rowAppearance.interactionOpacity}
+                onPress={() => onSelectPendingTask(pendingTask)}
+                style={rowAppearance.cardStyle}
+              >
+                {sidebarPane ? (
+                  rowContent
+                ) : (
+                  <View>
+                    <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
+                    {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+                      <View className="ml-5 h-px bg-border-subtle" />
+                    ) : null}
+                  </View>
+                )}
+              </RowPressable>
+            </Menu>
+          )}
+        </ThreadSwipeable>
+        {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
+      </View>
     </>
   );
 }, rowPropsEqual);
@@ -1690,21 +1700,29 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     thread.archivedAt === null;
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
-    if (issueCount === 1 && firstIssue) {
+    const issues = thread.issues;
+    if (!issues || !firstIssue || !issueBadgeLabel) return;
+    const openIssue = (issue: ThreadIssueLink) =>
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),
-          projectId: String(firstIssue.projectId),
-          tracker: firstIssue.tracker,
-          host: firstIssue.host,
-          scope: firstIssue.scope,
-          issueKey: firstIssue.key,
+          projectId: String(issue.projectId),
+          tracker: issue.tracker,
+          host: issue.host,
+          scope: issue.scope,
+          issueKey: issue.key,
         }),
       );
-      return;
-    }
-    onSelectThread(thread);
-  }, [firstIssue, issueCount, navigation, onSelectThread, thread]);
+    if (issues.length === 1) return openIssue(firstIssue);
+    const labels = issueChoiceLabels(issues);
+    void Dialog.choose(
+      issueBadgeLabel,
+      issues.map((issue, index) => ({
+        text: labels[index]!,
+        onPress: () => openIssue(issue),
+      })),
+    );
+  }, [firstIssue, issueBadgeLabel, navigation, thread.environmentId, thread.issues]);
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
     [onRegenerateThreadTitle, thread],
@@ -2440,7 +2458,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={props.outline?.differences.layout ?? rowLayout}
+      layout={
+        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
+      }
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
@@ -3187,6 +3207,10 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+  // Same height reserves a wrapping title's second line so short and long titles match.
+  const reservesWrappedTitle =
+    layout.keepLines.length > 0 &&
+    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -3275,7 +3299,11 @@ export function ThreadRowLines(props: {
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
-                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
+                minHeight: isTitleLine
+                  ? reservesWrappedTitle
+                    ? metrics.titleLineHeight * 2
+                    : metrics.titleLineHeight
+                  : metrics.metadataLineHeight,
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >

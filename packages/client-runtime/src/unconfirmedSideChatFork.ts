@@ -1,11 +1,7 @@
-import {
-  canonicalJsonDigest,
-  CommandId,
-  MessageId,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -61,9 +57,34 @@ export const sideChatTurnKey = (message: {
  */
 export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatForkStorage) {
   const written = new Map<string, UnconfirmedSideChatFork | null>();
+  const removing = new Set<string>();
   const keyOf = (parent: ScopedThreadRef, turnKey?: string) => {
     const key = `t3code.side-chat-unconfirmed-fork.${parent.environmentId}.${parent.threadId}`;
     return turnKey === undefined ? key : `${key}.${turnKey}`;
+  };
+
+  const persist = (key: string): void => {
+    const fork = written.get(key) ?? null;
+    try {
+      if (fork !== null) return storage().setItem(key, encode(fork));
+      const removal = storage().removeItem(key);
+      if (removal === undefined) {
+        written.delete(key);
+        return;
+      }
+      // Expo deletes asynchronously. Mask the old value until deletion succeeds, and hold back a
+      // newer fork until it settles: the deletion can erase that fork or make storing it throw.
+      removing.add(key);
+      const settle = (removed: boolean) => {
+        removing.delete(key);
+        if (written.get(key) !== null) persist(key);
+        else if (removed) written.delete(key);
+      };
+      removal.then(
+        () => settle(true),
+        () => settle(false),
+      );
+    } catch {}
   };
 
   const write = (
@@ -73,16 +94,7 @@ export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatF
   ) => {
     const key = keyOf(parent, turnKey);
     written.set(key, fork);
-    try {
-      if (fork !== null) return storage().setItem(key, encode(fork));
-      // Expo deletes asynchronously. Mask the old value until deletion succeeds.
-      void Promise.resolve(storage().removeItem(key)).then(
-        () => {
-          if (written.get(key) === null) written.delete(key);
-        },
-        () => undefined,
-      );
-    } catch {}
+    if (!removing.has(key)) persist(key);
   };
 
   const read = (parent: ScopedThreadRef, turnKey?: string): UnconfirmedSideChatFork | null => {
