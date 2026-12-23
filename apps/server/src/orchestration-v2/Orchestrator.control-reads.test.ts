@@ -78,6 +78,7 @@ const makeTestLayer = (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
   testAdapter = adapter,
+  ...otherAdapters: ReadonlyArray<typeof adapter>
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -85,7 +86,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter, ...otherAdapters]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -4449,6 +4450,112 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
     });
     assert.isNotNull((yield* projections.getThread(threadId)).snoozedUntil);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("control commands do not read finished runs or answered requests", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const sourceProjectId = ProjectId.make("project:control-guards-source");
+    const targetProjectId = ProjectId.make("project:control-guards-target");
+    const otherInstanceId = ProviderInstanceId.make("codex-other");
+    const threadId = ThreadId.make("thread:control-guards-history");
+    const workspaceRoot = process.cwd();
+
+    for (const projectId of [sourceProjectId, targetProjectId]) {
+      yield* sql`INSERT INTO projection_projects (
+          project_id, title, has_custom_title, workspace_root, default_model_selection_json,
+          default_thread_env_mode, auto_pull, favicon_path, project_icon_json, scripts_json,
+          tracked_folders_json, pinned_at, archived_at, created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, ${projectId}, 0, ${workspaceRoot}, NULL,
+          'local', 0, NULL, NULL, '[]',
+          '[]', NULL, NULL, ${nowIso}, ${nowIso}, NULL
+        )`;
+    }
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-control-guards-history"),
+      threadId,
+      projectId: sourceProjectId,
+      title: "Control guards",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("control-guards-session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: ProviderSessionId.make("session:control-guards"),
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: workspaceRoot,
+        model: modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          sessions: {
+            ...CodexProviderCapabilitiesV2.sessions,
+            supportsRuntimeModeSwitchInSession: false,
+          },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    // Unfiltered reads decode these rows and fail.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("runtime-mode-control-guards"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("model-switch-control-guards"),
+      threadId,
+      modelSelection: { instanceId: otherInstanceId, model: modelSelection.model },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.project.adopt-folder",
+      commandId: CommandId.make("adopt-folder-control-guards"),
+      threadId,
+      projectId: targetProjectId,
+    });
+
+    const updated = yield* projections.getThread(threadId);
+    assert.equal(updated.runtimeMode, "approval-required");
+    assert.equal(updated.providerInstanceId, otherInstanceId);
+    assert.equal(updated.projectId, targetProjectId);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(undefined, adapter, {
+        ...adapter,
+        instanceId: ProviderInstanceId.make("codex-other"),
+      }),
+    ),
+  ),
 );
 
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>

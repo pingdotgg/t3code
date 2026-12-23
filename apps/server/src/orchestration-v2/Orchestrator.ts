@@ -728,6 +728,12 @@ function wakeWorkStartedAt(
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
 
+/** The only records `threadHasUnfinishedWork` looks for. */
+export const UNFINISHED_WORK_RECORD_FILTER = {
+  runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+  runtimeRequestStatuses: ["pending"],
+} as const satisfies ProjectionRecordFilter;
+
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
   readonly runs: ReadonlyArray<{ readonly status: string }>;
@@ -5608,7 +5614,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
               yield* ensureProviderCanChange(command, thread);
               const projection = yield* loadProjectionForCommand(command, ["runs"], {
-                turnItemTypes: [],
+                runStatuses: ["preparing", "starting", "running", "waiting"],
               });
               if (projection.runs.some(isActiveRun)) {
                 return yield* new OrchestratorProviderSelectionBusyError({
@@ -5663,7 +5669,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         activeTurnBlocks !== undefined &&
         (command.type === "thread.runtime-mode.set" || command.type === "thread.metadata.update") &&
-        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
+        (yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["starting", "running"],
+        })).runs.some(
           (run) =>
             (run.status === "starting" || run.status === "running") &&
             (command.type !== "thread.runtime-mode.set" ||
@@ -6839,7 +6847,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} ${cause}`,
       });
     const projection = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+      .getThreadRecords(
+        command.threadId,
+        ["runs", "runtimeRequests"],
+        UNFINISHED_WORK_RECORD_FILTER,
+      )
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
