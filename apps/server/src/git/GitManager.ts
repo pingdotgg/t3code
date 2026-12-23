@@ -4738,7 +4738,13 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        yield* gitCore.removeWorktree({ cwd: input.cwd, path: reservedPath });
+        // Not `removeWorktree`: it prunes every missing worktree when another checkout got here first.
+        yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.releaseWorktree",
+          cwd: input.cwd,
+          args: ["worktree", "remove", "--", reservedPath],
+          timeoutMs: 15_000,
+        });
         return true;
       });
 
@@ -4762,14 +4768,13 @@ export const make = Effect.gen(function* () {
         );
         return yield* create.pipe(
           Effect.catchTags({
+            // Git words the refusal differently when the new worktree gets the deleted one's path,
+            // so the entry decides, not the reason. A locked entry stays and the refusal is reported.
             GitCommandError: (error) =>
-              error.reason === "branch_checked_out_in_worktree"
-                ? releaseDeletedWorktree().pipe(
-                    // A locked entry stays, and Git's refusal is the error to report.
-                    Effect.orElseSucceed(() => false),
-                    Effect.flatMap((released) => (released ? create : Effect.fail(error))),
-                  )
-                : Effect.fail(error),
+              releaseDeletedWorktree().pipe(
+                Effect.orElseSucceed(() => false),
+                Effect.flatMap((released) => (released ? create : Effect.fail(error))),
+              ),
           }),
         );
       });

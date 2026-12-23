@@ -5636,15 +5636,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if (localBranch === "wrong-ref") {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
         }
-        const worktreesDir = yield* makeTempDir("t3code-git-manager-");
-        const unmountedPath = NodePath.join(worktreesDir, "unmounted");
-        if (localBranch === "deleted-worktree") {
-          const deletedPath = NodePath.join(worktreesDir, "deleted");
-          yield* runGit(repoDir, ["worktree", "add", deletedPath, "feature/pr-existing"]);
-          NodeFS.rmSync(deletedPath, { recursive: true });
-          yield* runGit(repoDir, ["worktree", "add", "-b", "unmounted", unmountedPath]);
-          NodeFS.renameSync(unmountedPath, `${unmountedPath}-away`);
-        }
         const gate = {
           matches: (args: ReadonlyArray<string>) =>
             args[0] === "fetch" &&
@@ -5678,13 +5669,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           },
         });
 
-        const preparing = yield* Effect.forkChild(
-          preparePullRequestThread(manager, {
-            cwd: repoDir,
-            reference: "88",
-            mode: "worktree",
-          }),
-        );
+        const prepare = preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "88",
+          mode: "worktree",
+        });
+        const unmountedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "unmounted");
+        if (localBranch === "deleted-worktree") {
+          const deleted = yield* prepare;
+          NodeFS.rmSync(deleted.worktreePath as string, { recursive: true });
+          yield* runGit(repoDir, ["worktree", "add", "-b", "unmounted", unmountedPath]);
+          NodeFS.renameSync(unmountedPath, `${unmountedPath}-away`);
+        }
+        const preparing = yield* Effect.forkChild(prepare);
         if (localBranch === "checkout-race") {
           yield* Deferred.await(gate.reached);
           const checkout = yield* runGit(repoDir, ["checkout", "feature/pr-existing"], true);
