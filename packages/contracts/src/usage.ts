@@ -66,6 +66,8 @@ export const UsageBucket = Schema.Struct({
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
   cacheSavingsUsd: Schema.Number,
+  /** Cached input with a known rate, even when the provider supplies the total. Absent on older servers. */
+  pricedCachedInputTokens: Schema.optional(NonNegativeInt),
   categoryCostUsd: Schema.optional(UsageCategoryCost),
   fastCostUsd: Schema.optional(Schema.Number),
   ultrafastCostUsd: Schema.optional(Schema.Number),

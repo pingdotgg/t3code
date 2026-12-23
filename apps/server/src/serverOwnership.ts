@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +34,7 @@ import {
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { lockOwnerMachine } from "./serverOwnerMachine.ts";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,
@@ -290,6 +292,22 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
     Effect.sync(() => db.close()),
   );
 });
+
+/** Name this machine as the owner's until the scope closes. Only a server does: a command holds the home briefly. */
+export const claimServerOwnerMachine = Effect.fn("claimServerOwnerMachine")(function* (
+  statePath: string,
+) {
+  const hostname = yield* HostProcess.Hostname;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => lockOwnerMachine(NodePath.dirname(statePath), hostname)),
+    (lock) => Effect.sync(() => lock?.close()),
+  );
+});
+
+export class ServerOwnership extends Context.Service<
+  ServerOwnership,
+  Effect.Success<ReturnType<typeof acquireServerOwnership>>
+>()("t3/serverOwnership") {}
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
