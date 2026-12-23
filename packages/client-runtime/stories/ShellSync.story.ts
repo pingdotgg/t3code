@@ -519,17 +519,20 @@ describe("Spec: Environment Shell Synchronization", () => {
   const answerShellChanges = (
     relay: ReturnType<typeof Shell.familyBox>,
     changes: ReadonlyArray<OrchestrationV2ShellStreamItem>,
-    released: Effect.Effect<void> = Effect.void,
+    options: { readonly released?: Effect.Effect<void>; readonly eventLogId?: string } = {},
   ) =>
     Story.do("host answers what changed over HTTP", (state) =>
       Effect.sync(() => {
         state.host(relay).setHttpHandler("/api/orchestration/shell/changes", ({ url }) =>
-          released.pipe(
+          (options.released ?? Effect.void).pipe(
             Effect.as(
               Response.json(
                 encodeShellChanges({
                   changes:
-                    url.searchParams.get("after") === String(CACHED_SEQUENCE) ? changes : null,
+                    url.searchParams.get("after") === String(CACHED_SEQUENCE) &&
+                    url.searchParams.get("eventLogId") === (options.eventLogId ?? null)
+                      ? changes
+                      : null,
                 }),
               ),
             ),
@@ -546,20 +549,32 @@ describe("Spec: Environment Shell Synchronization", () => {
         name: "shell-early-changes",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [relay],
-        seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN),
+        seedStorage: (storage) =>
+          Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN, "run-held"),
       })(
         Shell.setClock(NOW),
-        answerShellChanges(relay, [
-          Shell.threadRemoved(CACHED_SEQUENCE + 1, "deleted-while-away"),
-          Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed while away" }),
-          Shell.cursor(CACHED_SEQUENCE + 3),
-        ]),
+        answerShellChanges(
+          relay,
+          [
+            Shell.threadRemoved(CACHED_SEQUENCE + 1, "deleted-while-away"),
+            Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed while away" }),
+            Shell.cursor(CACHED_SEQUENCE + 3),
+          ],
+          { eventLogId: "run-held" },
+        ),
         Shell.open(relay, { transport: "relay", holdConfig: true, http: "resumable" }),
-        Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),
+        // The early rows move neither half of the cursor, so the socket resumes from the held pair.
+        Shell.acceptSub(relay, {
+          match: { afterSequence: CACHED_SEQUENCE, eventLogId: "run-held" },
+        }),
         Shell.expectState(relay, "shows the change but is not live", (current) => {
           expect(current.status).toBe("synchronizing");
           expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed while away");
           expect(current.earlySequence).toBe(CACHED_SEQUENCE + 3);
+          expect(Option.getOrThrow(current.snapshot)).toMatchObject({
+            snapshotSequence: CACHED_SEQUENCE,
+            eventLogId: "run-held",
+          });
           // Search and family reads from before the removal must not bring the thread back.
           expect(current.removedAt.get(ThreadId.make("deleted-while-away"))).toBe(
             CACHED_SEQUENCE + 1,
@@ -645,7 +660,7 @@ describe("Spec: Environment Shell Synchronization", () => {
       answerShellChanges(
         relay,
         [Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Older read" })],
-        Deferred.await(release),
+        { released: Deferred.await(release) },
       ),
       Shell.open(relay, { transport: "relay", http: "resumable" }),
       Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),

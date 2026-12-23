@@ -708,6 +708,8 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
 export const EnvironmentOrchestrationShellChangesQuery = Schema.Struct({
   /** The cursor of rows the client holds, loaded with the same omissions. */
   after: Schema.String,
+  /** The `eventLogId` that came with the `after` cursor. */
+  eventLogId: Schema.optionalKey(Schema.String),
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
   compactShell: Schema.optionalKey(Schema.String),

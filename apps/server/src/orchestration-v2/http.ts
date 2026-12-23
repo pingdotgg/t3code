@@ -271,6 +271,7 @@ export const layer = HttpApiBuilder.group(
           if (!Number.isSafeInteger(after) || after < 0) return { changes: null };
           return yield* loadShellChanges({
             afterSequence: after,
+            ...(query.eventLogId === undefined ? {} : { eventLogId: query.eventLogId }),
             omitIdleSubagents: query.omitIdleSubagents === "1",
             omitOlderSettled: query.omitOlderSettled === "1",
             compactShell: query.compactShell === "1",

@@ -932,9 +932,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ) {
       return false;
     }
-    const after = held.snapshot.value.snapshotSequence;
+    const { snapshotSequence: after, eventLogId } = held.snapshot.value;
     const answer = yield* snapshotLoader.loadChanges(prepared, {
       after,
+      eventLogId,
       omitIdleSubagents: identity.omitIdleSubagents,
       omitOlderSettled: identity.omitOlderSettled,
     });

@@ -465,10 +465,12 @@ export const Shell = {
     box: HostRef,
     snapshotSequence: number,
     origin?: Persistence.ShellCacheOrigin,
+    eventLogId?: string,
   ) {
     storage.shellCache.set(box.environmentId, {
       ...v2ShellSnapshot,
       snapshotSequence,
+      ...(eventLogId === undefined ? {} : { eventLogId }),
       ...(origin === undefined ? {} : { origin }),
     });
   },

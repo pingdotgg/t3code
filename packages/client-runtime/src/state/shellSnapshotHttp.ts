@@ -128,6 +128,8 @@ const decodeShellSnapshotResponse = (
 
 export interface ShellChangesOptions {
   readonly after: number;
+  /** The `eventLogId` that came with that cursor; older servers send none. */
+  readonly eventLogId: string | undefined;
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
 }
@@ -140,6 +142,7 @@ const fetchEnvironmentShellChanges = Effect.fn("clientRuntime.state.fetchEnviron
     const endpoint = {
       query: {
         after: String(input.after),
+        ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
         ...(input.omitIdleSubagents ? { omitIdleSubagents: "1" } : {}),
         ...(input.omitOlderSettled ? { omitOlderSettled: "1" } : {}),
         compactShell: "1",

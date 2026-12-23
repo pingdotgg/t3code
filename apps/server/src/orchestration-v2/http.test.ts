@@ -480,6 +480,52 @@ it.effect("streams the full snapshot with the endpoint's errors", () =>
   }),
 );
 
+it.effect("refuses early list changes after a cursor that a restored backup does not hold", () =>
+  Effect.gen(function* () {
+    // Both start from the backed-up thread. The live server ran on after the backup, and the
+    // restored one reused the sequence the client holds for something else.
+    const live = yield* serveOrchestrationHttp(() => true);
+    const restored = yield* serveOrchestrationHttp(() => true);
+    const create = (name: string) => ({
+      id: EventId.make(`create-${name}`),
+      type: "thread.created" as const,
+      threadId: ThreadId.make(name),
+      occurredAt: now,
+      payload: {
+        ...thread,
+        id: ThreadId.make(name),
+        lineage: { ...thread.lineage, rootThreadId: ThreadId.make(name) },
+      },
+    });
+    yield* live.eventSink.write({ events: [create("lost")] });
+    yield* restored.eventSink.write({ events: [create("reused"), create("newer")] });
+    const read = (server: typeof live, query: string) =>
+      Effect.promise(async () => {
+        const response = await server.handler(
+          new Request(`http://localhost/api/orchestration/shell${query}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        );
+        return (await response.json()) as {
+          readonly snapshotSequence: number;
+          readonly eventLogId: string;
+          readonly changes: ReadonlyArray<{ readonly kind: string }> | null;
+        };
+      });
+    const held = yield* read(live, "");
+    const own = yield* read(restored, "");
+    const after = (eventLogId: string) =>
+      read(restored, `/changes?after=${held.snapshotSequence}&eventLogId=${eventLogId}`);
+
+    expect(own.snapshotSequence).toBe(held.snapshotSequence + 1);
+    expect(yield* after(held.eventLogId)).toEqual({ changes: null });
+    expect((yield* after(own.eventLogId)).changes?.map((item) => item.kind)).toEqual([
+      "thread.updated",
+      "cursor",
+    ]);
+  }),
+);
+
 it.effect("leaves older settled threads out of the HTTP shell only when asked", () =>
   Effect.gen(function* () {
     const { eventSink, handler } = yield* serveOrchestrationHttp(() => true);
