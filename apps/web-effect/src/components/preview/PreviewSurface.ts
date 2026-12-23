@@ -753,7 +753,16 @@ export const PreviewSurfaceNoDeps = Html.component({
       if (viewport === null) return $;
       if (lockedRatio($.props, $.model) !== null) return $.evolve({ aspectRatio: null });
       const typed = draftSize(viewport, $.model.sizeDraft, null);
-      return typed.valid ? $.evolve({ aspectRatio: typed.width / typed.height }) : $;
+      if (!typed.valid) return $;
+      const aspectRatio = typed.width / typed.height;
+      // A typed size is applied with the lock; otherwise the lock would fall back to the old ratio.
+      return typed.width === viewport.width && typed.height === viewport.height
+        ? $.evolve({ aspectRatio })
+        : commitViewportEdit(
+            $,
+            { width: typed.width, height: typed.height, direction: "east" },
+            { sizeDraft: null, aspectRatio },
+          );
     },
     PressedResizeKey: ($, { direction, key, shift }) => {
       const locked = lockedRatio($.props, $.model);
@@ -1922,7 +1931,9 @@ type PreviewStep = Component.Update<
 const commitViewportEdit = (
   $: PreviewStep,
   size: { readonly width: number; readonly height: number; readonly direction: ResizeDirection },
-  patch: Partial<Pick<PreviewSurfaceModel, "sizeDraft" | "keyboardResizePending">> = {},
+  patch: Partial<
+    Pick<PreviewSurfaceModel, "sizeDraft" | "keyboardResizePending" | "aspectRatio">
+  > = {},
 ) => {
   const version = $.model.editVersion + 1;
   const key = viewportSettingKey({ _tag: "freeform", width: size.width, height: size.height });
