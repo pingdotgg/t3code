@@ -10,6 +10,7 @@ import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
+import { useFileCopy } from "../files/useFileCopy";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -39,6 +40,7 @@ import {
 } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
+const COPY_FILE = "copy-file";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
@@ -102,6 +104,7 @@ export function WorkflowsPage() {
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
   const fileMenu = useFileContextMenu(fileEnvironmentId);
+  const copyFile = useFileCopy(fileEnvironmentId);
   /** What a right click on the open file's name offers: its path, and the editors on that machine. */
   const showFileMenu = (event: MouseEvent) => {
     const api = readLocalApi();
@@ -115,12 +118,17 @@ export function WorkflowsPage() {
       workspaceRoot: directory,
     };
     void api.contextMenu
-      .show([{ id: COPY_PATH, label: gt("Copy path") }, ...fileMenu.buildItems(target)], {
-        x: event.clientX,
-        y: event.clientY,
-      })
+      .show(
+        [
+          { id: COPY_PATH, label: gt("Copy path") },
+          ...(copyFile ? [{ id: COPY_FILE, label: gt("Copy file") }] : []),
+          ...fileMenu.buildItems(target),
+        ],
+        { x: event.clientX, y: event.clientY },
+      )
       .then((picked) => {
         if (picked === null) return;
+        if (picked === COPY_FILE) return copyFile?.(directory, path);
         if (picked === COPY_PATH) {
           return void writeTextToClipboard(path).catch((error: unknown) => {
             toastManager.add(

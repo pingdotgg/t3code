@@ -24,6 +24,7 @@ import { readLocalApi } from "~/localApi";
 
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
+import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 
 interface ContextMenuPointerSnapshot {
@@ -42,6 +43,7 @@ async function handleEntryContextMenuSelection(input: {
   readonly composer: NonNullable<ComposerHandleRef>["current"] | undefined;
   readonly downloadPaths: readonly string[];
   readonly downloadFile: ReturnType<typeof useFileDownload>;
+  readonly copyFile: ReturnType<typeof useFileCopy>;
   readonly onOpenFilePreview?: ((relativePath: string) => void) | undefined;
   readonly onUploadFiles: (targetDirectory: string) => void;
   readonly onUploadFolder: (targetDirectory: string) => void;
@@ -51,6 +53,7 @@ async function handleEntryContextMenuSelection(input: {
   if (clicked === "upload-files") return input.onUploadFiles(relativePath);
   if (clicked === "upload-folder") return input.onUploadFolder(relativePath);
   if (clicked === "download") return void input.downloadFile?.(cwd, input.downloadPaths);
+  if (clicked === "copy-file") return input.copyFile?.(cwd, panelPath);
   if (clicked === "copy-path" || clicked === "copy-mention") {
     const copyingPath = clicked === "copy-path";
     try {
@@ -99,6 +102,7 @@ export function useFileBrowserEntryContextMenu(input: {
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(input.environmentId);
   const downloadFile = useFileDownload(input.environmentId);
+  const copyFile = useFileCopy(input.environmentId);
   const pointerRef = useRef<ContextMenuPointerSnapshot | null>(null);
 
   const captureContextMenuPointer = useStableCallback((event: ReactMouseEvent<HTMLElement>) => {
@@ -173,6 +177,9 @@ export function useFileBrowserEntryContextMenu(input: {
                   },
                 ]
               : []),
+            ...(copyFile && item.kind !== "directory"
+              ? [{ id: "copy-file", label: gt("Copy file") }]
+              : []),
             { id: "copy-path", label: gt("Copy path") },
             { id: "copy-mention", label: gt("Copy mention") },
             { id: "add-to-chat", label: gt("Add to chat") },
@@ -194,6 +201,7 @@ export function useFileBrowserEntryContextMenu(input: {
           composer: composerRef?.current,
           downloadPaths: downloadPaths.map(panelPathOf),
           downloadFile,
+          copyFile,
           onOpenFilePreview: input.onOpenFilePreview,
           onUploadFiles: input.onUploadFiles,
           onUploadFolder: input.onUploadFolder,
