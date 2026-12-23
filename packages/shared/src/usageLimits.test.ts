@@ -821,6 +821,40 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("weights pooled Claude session quota and resets by each account's plan capacity", () => {
+    const subscription = (id: string, label: string, usedPercent: number) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", label },
+        usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
+      });
+    const providers = [
+      subscription("ultra", "Claude Ultra Subscription", 100),
+      subscription("max", "Claude Max Subscription", 100),
+      subscription("pro", "Claude Pro Subscription", 0),
+    ];
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers } }]]),
+      ),
+      now,
+    );
+    const [pooledSession] = pool?.windows ?? [];
+    // Ultra (20x) + Max (5x) spent out of 26 total parts leaves 1/26 (~4%) remaining.
+    expect(pooledSession?.remainingPercent).toBe(4);
+    expect(
+      pooledSession?.resets.map(({ member, restoresPercent }) => [
+        member.account.plan,
+        restoresPercent,
+      ]),
+    ).toEqual([
+      ["Claude Max Subscription", 19],
+      ["Claude Pro Subscription", 0],
+      ["Claude Ultra Subscription", 77],
+    ]);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
