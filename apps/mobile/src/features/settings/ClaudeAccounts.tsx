@@ -1,27 +1,28 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, useGT } from "gt-react-native";
+import { msg, useMessages, useGT } from "gt-react-native";
 import {
   type ClaudeAccountDraft,
   planClaudeAccount,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderInstanceMutation } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceMutation } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { Keyboard } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { SettingsTarget } from "./settings-environment-filter";
 
-function useProviderInstanceMutation(environment: SettingsTarget) {
+function useProviderInstanceMutation() {
   const m = useMessages();
   const gt = useGT();
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
@@ -31,13 +32,16 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run(providerInstanceMutation: ProviderInstanceMutation) {
+  async function run(
+    environmentId: EnvironmentId,
+    providerInstanceMutation: ProviderInstanceMutation,
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
     const result = await mutate({
-      environmentId: environment.environmentId,
+      environmentId,
       input: { patch: {}, providerInstanceMutation },
     });
     pendingRef.current = false;
@@ -56,7 +60,12 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
-export function AddClaudeAccount({ environment }: { readonly environment: SettingsTarget }) {
+/** Adds one to an environment, which the sheet asks for when there are several. */
+export function AddClaudeAccount({
+  environments,
+}: {
+  readonly environments: ReadonlyArray<ProvidersEnvironment>;
+}) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
   return (
@@ -68,33 +77,40 @@ export function AddClaudeAccount({ environment }: { readonly environment: Settin
         onPress={() => setAdding(true)}
       />
       {adding ? (
-        <ClaudeAccountSheet environment={environment} onClose={() => setAdding(false)} />
+        <ClaudeAccountSheet environments={environments} onClose={() => setAdding(false)} />
       ) : null}
     </>
   );
 }
 
 function ClaudeAccountSheet({
-  environment,
+  environments,
   onClose,
 }: {
-  readonly environment: SettingsTarget;
+  readonly environments: ReadonlyArray<ProvidersEnvironment>;
   readonly onClose: () => void;
 }) {
   const m = useMessages();
   const gt = useGT();
   const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
-  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+  const [environmentId, setEnvironmentId] = useState(environments[0]?.environmentId);
+  // One that disconnects while the sheet is open leaves none selected.
+  const environment = environments.find((entry) => entry.environmentId === environmentId);
+  const { run, pending, error, setError } = useProviderInstanceMutation();
   const change = (patch: Partial<ClaudeAccountDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
     setError(null);
   };
   function save() {
     Keyboard.dismiss();
+    if (!environment?.config) {
+      setError(m(msg("The environment is not connected. Reconnect it and try again.")));
+      return;
+    }
     const plan = planClaudeAccount(
       {
-        providerInstances: environment.serverConfig.settings.providerInstances,
-        policy: environment.serverConfig.managedPolicy,
+        providerInstances: environment.config.settings.providerInstances,
+        policy: environment.config.managedPolicy,
         draft,
       },
       m,
@@ -103,7 +119,7 @@ function ClaudeAccountSheet({
       setError(plan.error);
       return;
     }
-    void run(plan.mutation).then((saved) => {
+    void run(environment.environmentId, plan.mutation).then((saved) => {
       if (saved) onClose();
     });
   }
@@ -115,10 +131,30 @@ function ClaudeAccountSheet({
       onClose={onClose}
     >
       <SheetFormScrollView>
+        {environments.length > 1 ? (
+          <ListSection separated title={gt({ context: "filter menu heading" })`Environment`}>
+            {environments.map((entry) => (
+              <ListChoiceRow
+                key={entry.environmentId}
+                label={entry.label}
+                selected={entry.environmentId === environmentId}
+                disabled={pending}
+                onPress={() => {
+                  setEnvironmentId(entry.environmentId);
+                  setError(null);
+                }}
+              />
+            ))}
+          </ListSection>
+        ) : null}
         <ListSection
           separated
           problem={error ?? undefined}
-          footer={gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
+          footer={
+            environment === undefined
+              ? undefined
+              : gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`
+          }
         >
           <ListInputRow
             label={gt`Name`}

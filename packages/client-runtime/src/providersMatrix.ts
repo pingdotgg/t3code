@@ -351,7 +351,7 @@ function accountRows(
       name,
       // Two accounts with one name, such as each machine's own Claude, are told apart by place.
       detail:
-        names.filter((other) => other === name).length > 1
+        environments.length > 1 && names.filter((other) => other === name).length > 1
           ? match.cells.map(({ environment }) => environment.label).join(", ")
           : undefined,
       states,
@@ -366,17 +366,24 @@ function accountRows(
   });
 }
 
-/** A row by its key, which can name any of its instances: signing in can regroup them. */
-export const findProviderRow = (
+/**
+ * An account page's row. `keys` names its instances, the one it was opened from first: signing in
+ * can regroup them, and any of them can be deleted while the page is open.
+ */
+export function findProviderRow(
   rows: ReadonlyArray<ProviderAccountRow>,
-  key: string,
-): ProviderAccountRow | undefined =>
-  rows.find(({ cells }) =>
-    cells.some(
-      ({ environment, instance }) =>
-        cellKey(environment.environmentId, instance.instanceId) === key,
-    ),
-  );
+  keys: ReadonlyArray<string>,
+): { readonly row: ProviderAccountRow; readonly keys: ReadonlyArray<string> } | null {
+  for (const key of keys) {
+    for (const row of rows) {
+      const own = row.cells.map(({ environment, instance }) =>
+        cellKey(environment.environmentId, instance.instanceId),
+      );
+      if (own.includes(key)) return { row, keys: [key, ...own.filter((other) => other !== key)] };
+    }
+  }
+  return null;
+}
 
 /** The environments a selected project is on; all of them while none is selected. */
 export const providersEnvironmentsInScope = (

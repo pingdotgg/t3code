@@ -26,7 +26,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { FieldRow, SettingsPage } from "./controls.tsx";
+import { ChoiceRow, FieldRow, SettingsPage } from "./controls.tsx";
 
 function useProviderInstanceMutation(environmentId: EnvironmentId) {
   const m = useMessages();
@@ -60,14 +60,15 @@ function useProviderInstanceMutation(environmentId: EnvironmentId) {
   return { run, pending, error, setError };
 }
 
-export function AddClaudeAccount(props: { readonly environmentId: EnvironmentId }) {
+/** Adds one to an environment, which the sheet asks for when there are several. */
+export function AddClaudeAccount(props: { readonly environmentIds: ReadonlyArray<EnvironmentId> }) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
     <Pressable
-      onPress={() => navigation.push("ClaudeAccount", { environmentId: props.environmentId })}
+      onPress={() => navigation.push("ClaudeAccount", { environmentIds: props.environmentIds })}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -96,8 +97,10 @@ export function AddClaudeAccount(props: { readonly environmentId: EnvironmentId 
 
 /** apps/mobile's ClaudeAccountSheet: adds a second account from a signed-in config folder. */
 export function ClaudeAccountScreen() {
-  const { environmentId } = useRoute().params as SettingsRoutes["ClaudeAccount"];
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const { environmentIds } = useRoute().params as SettingsRoutes["ClaudeAccount"];
+  const [environmentId, setEnvironmentId] = useState(environmentIds[0]!);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const presentation = presentations.get(environmentId);
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
@@ -141,6 +144,26 @@ export function ClaudeAccountScreen() {
         }}
       />
       <SettingsPage lazy>
+        {environmentIds.length > 1 ? (
+          <GroupedSection
+            key="environment"
+            separated
+            title={m(msg({ context: "filter menu heading" })`Environment`)}
+          >
+            {environmentIds.map((id) => (
+              <ChoiceRow
+                key={id}
+                title={presentations.get(id)?.entry.target.label ?? id}
+                selected={id === environmentId}
+                disabled={pending}
+                onPress={() => {
+                  setEnvironmentId(id);
+                  setError(null);
+                }}
+              />
+            ))}
+          </GroupedSection>
+        ) : null}
         <GroupedSection
           key="account"
           separated

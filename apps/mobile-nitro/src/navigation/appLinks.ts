@@ -102,6 +102,7 @@ export type SettingsLinkScreen =
         | "Environment"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
         | "Provider"
         | "ProviderSecret"
         | "ProviderVariable"

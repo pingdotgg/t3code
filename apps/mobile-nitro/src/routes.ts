@@ -340,6 +340,8 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  /** One provider account on several environments, by the key of its row. */
+  ProviderEnvironments: { readonly accountKey: string };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
   /** Forms over the Provider page, which holds the instance they save to. */
   ProviderSecret: {
@@ -353,7 +355,8 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
-  ClaudeAccount: { readonly environmentId: EnvironmentId };
+  /** Asks which of these environments to add it to when there are several. */
+  ClaudeAccount: { readonly environmentIds: ReadonlyArray<EnvironmentId> };
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

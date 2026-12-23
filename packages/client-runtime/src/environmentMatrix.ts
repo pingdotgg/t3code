@@ -1,6 +1,7 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./state/runtime.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
 import { msg, part, plural, type M, type Msg } from "gt-i18n";
 
@@ -38,6 +39,15 @@ export interface MatrixRow {
   /** The environments that have it, on or off. */
   readonly added: ReadonlySet<EnvironmentId>;
 }
+
+/** The environments the filter counts, offline ones included and ones switched off left out. */
+export const matrixEnvironmentIds = (
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+  selected: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] =>
+  [...presentations].flatMap(([id, { entry }]) =>
+    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
+  );
 
 const NONE: MatrixState = { kind: "none" };
 const OFFLINE: MatrixState = { kind: "offline" };

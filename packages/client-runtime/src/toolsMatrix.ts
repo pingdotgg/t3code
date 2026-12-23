@@ -182,15 +182,6 @@ export function refreshToolsEnvironment(
   }
 }
 
-/** The environments the filter counts, offline ones included and ones switched off left out. */
-export const toolsEnvironmentIds = (
-  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
-  selected: ReadonlySet<EnvironmentId> | null,
-): EnvironmentId[] =>
-  [...presentations].flatMap(([id, { entry }]) =>
-    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
-  );
-
 export interface ToolsProjectGroup {
   readonly key: string;
   readonly label: string;
