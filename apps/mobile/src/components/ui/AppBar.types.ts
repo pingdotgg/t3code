@@ -54,6 +54,8 @@ export interface AppBarMenu {
 
 export interface AppBarConfirm {
   readonly label: string;
+  /** Goes on to another page. iOS then draws an arrow, as a checkmark says it is done. */
+  readonly forward?: boolean;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
