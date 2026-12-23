@@ -42,6 +42,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { makeUnbatchedReadTurns } from "./unbatchedReadTurns.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 
@@ -530,6 +531,7 @@ export const make = Effect.gen(function* () {
   const missing = new Set<string>();
   // Pause per project and host because credentials are project-specific; leave paused PRs due until reset.
   const pausedUntil = new Map<string, number>();
+  const unbatchedReadTurns = makeUnbatchedReadTurns();
 
   const isDue = (key: string, entries: ReadonlyArray<LinkEntry>, nowMs: number): boolean => {
     if ((failedReads.get(key)?.retryAtMs ?? 0) > nowMs) return false;
@@ -836,33 +838,48 @@ export const make = Effect.gen(function* () {
       Array.from(groups).filter(([key]) => scope === "all" || requested.has(key)),
       ([, entries]) => pauseKeyOf(entries[0]!),
     );
-    yield* Effect.forEach(
+    const hosts = yield* Effect.forEach(
       groupsByHost,
-      ([pauseKey, hostGroups]) => {
+      ([pauseKey, hostGroups]) =>
         // A host paused or with nothing due skips the lookup. Stack retries only flag groups on
         // the flagging group's own host, so nothing on it becomes due this sweep.
-        if (
-          isPaused(pauseKey, nowMs) ||
-          !hostGroups.some(([key, entries]) => isDue(key, entries, nowMs))
-        ) {
-          return Effect.void;
-        }
-        return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
-          Effect.flatMap((batches) => {
-            const { width, reads } = batches ? pools.batched : pools.unbatched;
-            return Effect.forEach(
-              hostGroups,
-              ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
-              {
-                concurrency: width,
-                discard: true,
-              },
-            );
-          }),
+        isPaused(pauseKey, nowMs) ||
+        !hostGroups.some(([key, entries]) => isDue(key, entries, nowMs))
+          ? Effect.succeed(null)
+          : pullRequests
+              .batchesReads(referenceOf(hostGroups[0]![1][0]!))
+              .pipe(Effect.map((batches) => ({ pauseKey, hostGroups, batches }))),
+      { concurrency: "unbounded" },
+    );
+    // A read someone asked for is never put off; only the scheduled ones take turns.
+    const turns =
+      scope === "all"
+        ? unbatchedReadTurns.select(
+            hosts.flatMap((host) =>
+              host === null || host.batches
+                ? []
+                : host.hostGroups.flatMap(([key, entries]) =>
+                    !requested.has(key) && isDue(key, entries, nowMs) ? [key] : [],
+                  ),
+            ),
+          )
+        : null;
+    yield* Effect.forEach(
+      hosts,
+      (host) => {
+        if (host === null) return Effect.void;
+        const { width, reads } = host.batches ? pools.batched : pools.unbatched;
+        return Effect.forEach(
+          host.batches || turns === null
+            ? host.hostGroups
+            : host.hostGroups.filter(([key]) => requested.has(key) || turns.has(key)),
+          ([key, entries]) => readIfDue(key, entries, host.pauseKey, reads),
+          { concurrency: width, discard: true },
         );
       },
       { concurrency: "unbounded", discard: true },
     );
+    if (scope === "all") unbatchedReadTurns.retain(groups);
     for (const [reason, { count, key }] of skips) {
       yield* Effect.logWarning("pull request sync skipped", { count, key, reason });
     }

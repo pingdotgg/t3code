@@ -499,6 +499,41 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("reads a few links per sweep on a host that answers one per request", () =>
+    Effect.gen(function* () {
+      const numbers = [1, 2, 3, 4, 5, 6, 7];
+      const fixture = yield* makeHarness({
+        threads: numbers.map((number) =>
+          makeSyncThread(`thread-${number}`, { pullRequests: [makeLink(number, {})] }),
+        ),
+        batchesReads: () => false,
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 5);
+
+        yield* sweepAgain(fixture, reactor);
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number).sort(),
+          numbers,
+        );
+
+        // A read someone asked for does not wait for a turn.
+        for (const number of numbers) {
+          yield* reactor.requestSync({
+            host: "github.com",
+            repository: "owner/repository",
+            number,
+          });
+        }
+        yield* Queue.take(fixture.snapshotReads);
+        yield* reactor.drain;
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 14);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("keeps the known mergeability while the host recomputes it", () =>
     Effect.gen(function* () {
       const answers = yield* Ref.make<ReadonlyArray<"unknown" | "mergeable">>([

@@ -4,7 +4,10 @@ import {
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
 import * as Schema from "effect/Schema";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import {
   parseGitRemoteHost,
@@ -195,9 +198,46 @@ export const discovery = {
     "Install the GitLab command-line tool (`glab`) from https://gitlab.com/gitlab-org/cli or your package manager (for example `brew install glab`).",
 } satisfies SourceControlCliDiscoverySpec;
 
+/** A project moves or is renamed in its settings, which nobody does between branch lookups. */
+const PROJECT_TTL = Duration.minutes(15);
+const PROJECT_CACHE_CAPACITY = 256;
+
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const { git, process } = yield* SourceControlHost.SourceControlHost;
+
+  const readProject = (cwd: string, project: string) =>
+    gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
+      Effect.flatMap((result) => decodeProject(result.stdout.trim())),
+      Effect.option,
+    );
+  // Keyed on the checkout's remote settings as well, which are what glab resolves `:fullpath`
+  // from: a remote added or re-pointed during a turn reads the project again at once.
+  const projects = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd, project] = JSON.parse(key) as [string, string];
+      return readProject(cwd, project);
+    },
+    {
+      capacity: PROJECT_CACHE_CAPACITY,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && Option.isSome(exit.value) ? PROJECT_TTL : Duration.zero,
+    },
+  );
+  const readRemoteSettings = (cwd: string) =>
+    process
+      .run({
+        operation: "GitLabSourceControlProvider.createsChangeRequestsIn.remotes",
+        command: "git",
+        args: ["config", "--get-regexp", "^remote\\."],
+        cwd,
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      })
+      .pipe(
+        Effect.map((result) => result.stdout),
+        Effect.orElseSucceed(() => null),
+      );
 
   const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
     function* ({ cwd }: { readonly cwd: string }) {
@@ -366,18 +406,18 @@ export const make = Effect.gen(function* () {
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
       function* ({ cwd, repository }) {
         if (repository === null) return true;
-        const readProject = (project: string) =>
-          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
-            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
-            Effect.option,
-          );
-        const target = yield* readProject(":fullpath");
+        const remotes = yield* readRemoteSettings(cwd);
+        const project = (path: string) =>
+          remotes === null
+            ? readProject(cwd, path)
+            : Cache.get(projects, JSON.stringify([cwd, path, remotes]));
+        const target = yield* project(":fullpath");
         if (Option.isNone(target)) return true;
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
           return true;
         }
         // A remote that still names a renamed project reaches it through GitLab's redirect.
-        const remote = yield* readProject(encodeURIComponent(repository));
+        const remote = yield* project(encodeURIComponent(repository));
         return Option.isSome(remote) && remote.value.id === target.value.id;
       },
     ),

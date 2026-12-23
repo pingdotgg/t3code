@@ -50,6 +50,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { makeUnbatchedReadTurns } from "./unbatchedReadTurns.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
@@ -400,6 +401,7 @@ export const make = Effect.gen(function* () {
     { at: number; pendingWrites: number; waiting: boolean }
   >();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const unbatchedReadTurns = makeUnbatchedReadTurns();
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
@@ -654,6 +656,7 @@ export const make = Effect.gen(function* () {
         else if (!matchesMerge && quietOpenReadAt.has(readKey)) {
           return { state: "open", closedAt: null, mergedAt: null } satisfies SettlementPullRequest;
         }
+        if (!shellClosed && putOffReads.has(readKey)) return undefined;
         const summary = matchesMerge
           ? ({
               state: "merged",
@@ -752,6 +755,41 @@ export const make = Effect.gen(function* () {
                 activityAtMs: Math.max(...group.map(threadActivityAtMs)),
               })),
           );
+
+    // A scheduled sweep's summary reads take turns on a host that answers one pull request per
+    // request. A deferred thread settles on this answer, so its read is never put off.
+    const putOffReads = new Set<string>();
+    if (scheduledLookups !== null) {
+      const unbatched = new Map<string, boolean>();
+      const readKeys = new Set<string>();
+      const due: Array<string> = [];
+      for (const group of groups.values()) {
+        const thread = group[0]!;
+        const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
+        if (reference == null) continue;
+        const readKey = quietReadKey(reference);
+        readKeys.add(readKey);
+        if (
+          quietOpenReadAt.has(readKey) ||
+          !projects.has(reference.projectId) ||
+          group.some((member) => deferred.has(member.id) || shellClosedThreads.has(member.id)) ||
+          (thread.linkedPullRequest == null &&
+            explicitlyLinked.has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference))))
+        ) {
+          continue;
+        }
+        const hostKey = `${reference.projectId}\0${reference.repository.toLowerCase()}`;
+        let isUnbatched = unbatched.get(hostKey);
+        if (isUnbatched === undefined) {
+          isUnbatched = !(yield* pullRequests.batchesReads(reference));
+          unbatched.set(hostKey, isUnbatched);
+        }
+        if (isUnbatched) due.push(readKey);
+      }
+      const turns = unbatchedReadTurns.select(due);
+      for (const readKey of due) if (!turns.has(readKey)) putOffReads.add(readKey);
+      unbatchedReadTurns.retain(readKeys);
+    }
 
     const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
       Effect.forEach(

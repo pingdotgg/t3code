@@ -13,16 +13,22 @@ export function makeNoPullRequestRechecks() {
     /**
      * The branches a scheduled sweep looks up now: every one that last had a pull request, and
      * the few longest unread that had none and are due. One idle a day is due every two hours.
+     * A `saved` branch is one whose thread already holds its pull request, so on a host that
+     * answers one branch per request it waits its turn like a branch without one.
      */
     select: (
       nowMs: number,
-      branches: ReadonlyArray<{ readonly key: string; readonly activityAtMs: number }>,
+      branches: ReadonlyArray<{
+        readonly key: string;
+        readonly activityAtMs: number;
+        readonly saved?: boolean;
+      }>,
     ): ReadonlySet<string> => {
       const selected = new Set<string>();
       const due: Array<{ key: string; activityAtMs: number; readAtMs: number }> = [];
       for (const branch of branches) {
         const read = reads.get(branch.key);
-        if (read?.found === true) {
+        if (read?.found === true && branch.saved !== true) {
           selected.add(branch.key);
           continue;
         }

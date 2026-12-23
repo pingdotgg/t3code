@@ -299,15 +299,35 @@ export const make = Effect.gen(function* () {
       JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
     );
 
+    // GitHub answers a sweep's branches in one request. A host that takes one request per branch
+    // is asked again about a branch whose pull request is already saved only when its turn comes.
+    const unbatched = new Map<string, boolean>();
+    const savedOnUnbatchedHost = new Set<string>();
+    if (request.threadId === null) {
+      for (const [key, group] of groups) {
+        const saved = group.find((thread) => thread.branchPullRequest != null)?.branchPullRequest;
+        if (saved == null) continue;
+        const hostKey = `${saved.projectId}\0${saved.repository.toLowerCase()}`;
+        let isUnbatched = unbatched.get(hostKey);
+        if (isUnbatched === undefined) {
+          isUnbatched = !(yield* pullRequests.batchesReads(saved));
+          unbatched.set(hostKey, isUnbatched);
+        }
+        if (isUnbatched) savedOnUnbatchedHost.add(key);
+      }
+    }
+
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
     const scheduled = new Map(
       request.threadId !== null
         ? []
         : [...groups].filter(
-            ([, group]) =>
+            ([key, group]) =>
               group[0]!.branch !== null &&
               group.every(
-                (thread) => thread.branchPullRequest == null && !pendingBackfill.has(thread.id),
+                (thread) =>
+                  (thread.branchPullRequest == null || savedOnUnbatchedHost.has(key)) &&
+                  !pendingBackfill.has(thread.id),
               ),
           ),
     );
@@ -316,6 +336,7 @@ export const make = Effect.gen(function* () {
       Array.from(scheduled, ([key, group]) => ({
         key,
         activityAtMs: Math.max(...group.map((thread) => DateTime.toEpochMillis(thread.updatedAt))),
+        saved: savedOnUnbatchedHost.has(key),
       })),
     );
 

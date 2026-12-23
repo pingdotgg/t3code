@@ -325,6 +325,74 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
+  it.effect(
+    "looks up saved branch pull requests in turn on a host that answers one per request",
+    () =>
+      Effect.gen(function* () {
+        const branches = ["one", "two", "three", "four", "five", "six"];
+        const pullRequestOf = (branch: string) => {
+          const number = branches.indexOf(branch) + 1;
+          return {
+            projectId: ProjectId.make("project-1"),
+            repository: "acme/project",
+            number,
+            url: `https://github.com/acme/project/pull/${number}`,
+          };
+        };
+        const threads = branches.map((branch) =>
+          makeThread(`saved-${branch}`, { branch, branchPullRequest: pullRequestOf(branch) }),
+        );
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const lookups: Array<string> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [defaultProject({ id: ProjectId.make("project-1") })],
+          threads,
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          gitManager: {
+            branchPullRequest: ({ branch }) =>
+              Effect.sync(() => {
+                lookups.push(branch);
+                const { number, url } = pullRequestOf(branch);
+                return {
+                  number,
+                  url,
+                  title: branch,
+                  baseRef: "main",
+                  headRef: branch,
+                  state: "open" as const,
+                  updatedAt: null,
+                  closedAt: null,
+                  mergedAt: null,
+                  repositoryKey: "github.com/acme/project",
+                };
+              }),
+          },
+          pullRequestService: { batchesReads: () => Effect.succeed(false) },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+          expect(lookups.length).toBe(4);
+
+          yield* TestClock.adjust("1 minute");
+          yield* service.drain;
+          expect(lookups.toSorted()).toEqual(branches.toSorted());
+
+          // The answer rarely changes, so a branch is not asked about again for a while.
+          yield* TestClock.adjust("5 minutes");
+          yield* service.drain;
+          expect(lookups.length).toBe(6);
+        }).pipe(Effect.provide(dependencies));
+      }),
+  );
+
   it.effect("refreshes linked-thread readers at most every 10s while activity reorders them", () =>
     Effect.gen(function* () {
       const link = {
