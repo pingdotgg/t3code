@@ -1031,8 +1031,11 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<
     {
       readonly matched: ReadonlyArray<string>;
-      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
-      readonly unmatchedKind?: "finished" | "never_listed";
+      /**
+       * Why nothing matched. `foreground_subagent`: the tasks run, but stop when the subagent that
+       * owns them ends. The others are for analytics: whether this session ever listed one of the ids.
+       */
+      readonly unmatchedKind?: "finished" | "never_listed" | "foreground_subagent";
     },
     ProviderAdapterError
   >;

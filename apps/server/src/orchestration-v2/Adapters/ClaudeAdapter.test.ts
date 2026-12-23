@@ -8612,6 +8612,39 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         })).matched,
         ["root-shell", "background-owned-shell"],
       );
+
+      const waitOnForegroundOwned = h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds: ["foreground-owned-shell"],
+        awaited: true,
+      });
+      const refused = { matched: [], unmatchedKind: "foreground_subagent" as const };
+      assert.deepStrictEqual(yield* waitOnForegroundOwned, refused);
+
+      // A steer moves the subagent to the background, but its tasks still stop with it.
+      yield* h.claude.emitAndWait(
+        F.raw({
+          type: "system",
+          subtype: "task_updated",
+          task_id: "foreground-agent",
+          patch: { is_backgrounded: true },
+        }),
+      );
+      assert.deepStrictEqual(yield* waitOnForegroundOwned, refused);
+
+      // A resumed subagent runs in the background, so its tasks outlive its turn.
+      yield* h.claude.emitAndWait(
+        F.taskStarted({
+          taskId: "foreground-agent",
+          toolUseId: "toolu_resume_agent",
+          subagentType: "general-purpose",
+          taskType: "local_agent",
+          isBackgrounded: true,
+        }),
+      );
+      assert.deepStrictEqual(yield* waitOnForegroundOwned, {
+        matched: ["foreground-owned-shell"],
+      });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

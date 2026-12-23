@@ -7444,6 +7444,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >;
         }>({ userTurns: new Map(), reports: new Map() });
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        // By launch: Claude Code stops these subagents' tasks when they end, even after a later move
+        // to the background.
+        const foregroundLaunchedSubagentTaskIds = new Set<string>();
         // Nested subagent completions notify their owner and never wake the root.
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
@@ -13088,6 +13091,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               current.has(message.task_id) ? current : new Set(current).add(message.task_id),
             );
           }
+          // Update before routing because a wait can arrive while the start is buffered for a wake.
+          if (message.type === "system" && message.subtype === "task_started") {
+            if (message.is_backgrounded === false && !isClaudeNonSubagentTask(message)) {
+              foregroundLaunchedSubagentTaskIds.add(message.task_id);
+            } else {
+              foregroundLaunchedSubagentTaskIds.delete(message.task_id);
+            }
+          } else if (message.type === "system" && message.subtype === "task_notification") {
+            foregroundLaunchedSubagentTaskIds.delete(message.task_id);
+          }
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
             if (!rateLimitInfo) return;
@@ -18654,8 +18667,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* Ref.get(pendingBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
-              const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
+              const running = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
+              const matched = awaited
+                ? running.filter((taskId) => {
+                    const owner = roster.get(taskId)?.parentTaskId;
+                    return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
+                  })
+                : running;
               if (matched.length === 0) {
+                if (running.length > 0) {
+                  return { matched, unmatchedKind: "foreground_subagent" as const };
+                }
                 const listed = yield* Ref.get(listedBackgroundTaskIds);
                 if (taskIds.some((taskId) => listed.has(taskId))) {
                   return { matched, unmatchedKind: "finished" as const };
