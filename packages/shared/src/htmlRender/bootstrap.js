@@ -1,11 +1,8 @@
-import { trackFormState } from "./formState.js";
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
-  FORM_STATE_FRAGMENT_KEY,
-  FORM_STATE_RESTORE_METHOD,
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
   SIZE_CHANGED_METHOD,
@@ -118,8 +115,6 @@ function reportSize() {
 const sheet = document.getElementById("t3-theme");
 if (sheet) {
   const containScroll = new RegExp(`[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
-  // Only a host that keeps what the reader types asks for it, so other frames do none of the work.
-  const keepFormState = new RegExp(`[#&]${FORM_STATE_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
   installTheme(sheet);
   listenForLinks();
   document.addEventListener(
@@ -144,17 +139,5 @@ if (sheet) {
     reportSize();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
-    if (keepFormState) {
-      const restore = trackFormState((message) => window.parent.postMessage(message, "*"));
-      window.addEventListener("message", ({ source, data }) => {
-        if (
-          source === window.parent &&
-          data?.jsonrpc === "2.0" &&
-          data.method === FORM_STATE_RESTORE_METHOD
-        ) {
-          restore(data.params?.fields);
-        }
-      });
-    }
   }
 }

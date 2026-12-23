@@ -14,7 +14,7 @@ import {
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
-  HTML_RENDER_FORM_STATE_FRAGMENT,
+  HTML_RENDER_FORM_STATE_FRAME_NAME,
   htmlRenderRestoreFormMessage,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -387,7 +387,7 @@ export function HtmlRenderDocument(props: {
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}${props.formKey === undefined ? "" : HTML_RENDER_FORM_STATE_FRAGMENT}`,
+      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
@@ -548,6 +548,8 @@ export function HtmlRenderDocument(props: {
         ref={frameRef}
         src={src}
         title={props.title}
+        // The page reports the reader's edits only in a frame of this name.
+        name={props.formKey === undefined ? undefined : HTML_RENDER_FORM_STATE_FRAME_NAME}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.

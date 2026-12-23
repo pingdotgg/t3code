@@ -17,7 +17,7 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
-  FORM_STATE_FRAGMENT_KEY,
+  FORM_STATE_FRAME_NAME,
   FORM_STATE_GLOBAL,
   FORM_STATE_MAX_VALUE_LENGTH,
   FORM_STATE_METHOD,
@@ -27,6 +27,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  frameFormState,
   nativeFormState,
   nativeOpenImage,
   filePreviewScroll,
@@ -529,10 +530,13 @@ export function htmlRenderFormFieldSize([, signature, value]: HtmlRenderFormFiel
   return value.reduce((sum, item) => sum + item.length + 1, signature.length);
 }
 
-/** Appended to an inline frame's URL: the page then reports the fields the reader edits. */
-export const HTML_RENDER_FORM_STATE_FRAGMENT = `&${FORM_STATE_FRAGMENT_KEY}`;
+/** The `name` of a frame whose page reports the fields the reader edits. */
+export const HTML_RENDER_FORM_STATE_FRAME_NAME = FORM_STATE_FRAME_NAME;
 
-/** Puts `saved` back into a framed page that was loaded with `HTML_RENDER_FORM_STATE_FRAGMENT`. */
+/** The server appends this to a page it serves into a frame; it runs only in a frame of that name. */
+export const HTML_RENDER_FORM_STATE_SCRIPT = `<script>${frameFormState}</script>`;
+
+/** Puts `saved` back into the page of a frame named `HTML_RENDER_FORM_STATE_FRAME_NAME`. */
 export function htmlRenderRestoreFormMessage(saved: ReadonlyArray<HtmlRenderFormField>) {
   return { jsonrpc: "2.0", method: FORM_STATE_RESTORE_METHOD, params: { fields: saved } };
 }
@@ -542,7 +546,8 @@ export function htmlRenderRestoreFormMessage(saved: ReadonlyArray<HtmlRenderForm
  * fields that `readHtmlRenderFormFields` reads from its messages. `saved` is put back into the page.
  */
 export function htmlRenderNativeFormScript(saved: ReadonlyArray<HtmlRenderFormField>): string {
-  return `window.${FORM_STATE_GLOBAL}=${JSON.stringify(saved)};${nativeFormState}true;`;
+  // The script leaves `true` in the global once it has run, and does nothing when it finds that.
+  return `window.${FORM_STATE_GLOBAL}=window.${FORM_STATE_GLOBAL}===true||${JSON.stringify(saved)};${nativeFormState}true;`;
 }
 
 /** The fields a page says the reader changed. Any page script can send these. */

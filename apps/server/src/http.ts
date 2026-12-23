@@ -18,6 +18,7 @@ import {
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_FORM_STATE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -353,6 +354,37 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       fs
         .stream(asset.path)
         .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+      { headers },
+    );
+  }
+  // The script that reports a reader's form edits is added here, not at publication, so pages
+  // published before it existed have it too. It does nothing outside a frame that asks for it.
+  if (
+    isFrameNavigation &&
+    asset.renderIntent === undefined &&
+    !asset.download &&
+    !asset.file &&
+    headers["Content-Type"] === "text/html; charset=utf-8"
+  ) {
+    const script = new TextEncoder().encode(HTML_RENDER_FORM_STATE_SCRIPT);
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(asset.path);
+    const size = info.size + BigInt(script.byteLength);
+    const modifiedAt = Option.getOrUndefined(info.mtime);
+    if (modifiedAt !== undefined) {
+      headers["Last-Modified"] = modifiedAt.toUTCString();
+      headers.ETag = weakFileEtag(size, modifiedAt.getTime());
+      if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+        return HttpServerResponse.empty({
+          status: 304,
+          headers: { ...headers, Vary: "Accept-Encoding" },
+        });
+      }
+    }
+    return HttpServerResponse.stream(
+      method === "HEAD"
+        ? Stream.empty
+        : fs.stream(asset.path).pipe(Stream.concat(Stream.make(script))),
       { headers },
     );
   }

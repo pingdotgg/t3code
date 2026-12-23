@@ -16,6 +16,6 @@ export const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "t3/notifications/file-previe
 
 export const FORM_STATE_METHOD = "t3/notifications/form-state";
 export const FORM_STATE_RESTORE_METHOD = "t3/form-state/restore";
-export const FORM_STATE_FRAGMENT_KEY = "t3-form-state";
+export const FORM_STATE_FRAME_NAME = "t3-form-state";
 export const FORM_STATE_GLOBAL = "t3HtmlRenderForm";
 export const FORM_STATE_MAX_VALUE_LENGTH = 100_000;

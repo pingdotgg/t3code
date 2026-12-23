@@ -43,7 +43,10 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import {
+  FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_FORM_STATE_SCRIPT,
+} from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -115,6 +118,35 @@ describe("MCP app asset responses", () => {
           expect(yield* Effect.promise(() => response.text())).toBe(html);
         }
       }).pipe(Effect.provide(layerFileResponse)),
+  );
+});
+
+describe("HTML pages served into a frame", () => {
+  it.effect("get the form state script, also when they were published without it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-html-form-" });
+      const page = path.join(directory, "thread-render-html.html");
+      const html = "<!doctype html><html><body><textarea></textarea>☃</body></html>";
+      yield* fs.writeFileString(page, html);
+      const asset = { path: page, mimeType: "text/html" };
+      const read = (...args: Parameters<typeof assetFileResponse>) =>
+        assetFileResponse(...args).pipe(Effect.map(HttpServerResponse.toWeb));
+
+      const framed = yield* read(asset, undefined, undefined, "GET", true);
+      expect(yield* Effect.promise(() => framed.text())).toBe(html + HTML_RENDER_FORM_STATE_SCRIPT);
+      const etag = framed.headers.get("etag");
+      expect(etag).not.toBeNull();
+      const again = yield* read(asset, undefined, undefined, "GET", true, { ifNoneMatch: etag! });
+      expect(again.status).toBe(304);
+
+      // A native WebView loads the page as its top document and injects its own copy.
+      const top = yield* read(asset);
+      expect(yield* Effect.promise(() => top.text())).toBe(html);
+      const download = yield* read({ ...asset, download: true }, undefined, undefined, "GET", true);
+      expect(yield* Effect.promise(() => download.text())).toBe(html);
+    }).pipe(Effect.provide(layerFileResponse)),
   );
 });
 

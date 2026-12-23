@@ -1,6 +1,7 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_FORM_STATE_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -450,7 +451,8 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 
 describe("HtmlRenderFrame", () => {
   it("keeps text typed into a render after switching threads and back", async () => {
-    // The sandbox is an opaque origin, so the page reports its note to the host instead.
+    // The sandbox is an opaque origin, so the page reports its note to the host instead. The page
+    // is as published, by this build or an earlier one, with the script the server adds on the way out.
     const html = injectHtmlRenderBootstrap(
       `<!doctype html><html><body><label>Note <textarea></textarea></label><script>
         const note = document.querySelector("textarea");
@@ -461,7 +463,9 @@ describe("HtmlRenderFrame", () => {
         });
       </script></body></html>`,
     );
-    htmlRenderAssets.url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    htmlRenderAssets.url = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_FORM_STATE_SCRIPT], { type: "text/html" }),
+    );
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(htmlRenderAssets.url) };
     const notes: Array<{ source: MessageEventSource | null; note: string }> = [];
     const onMessage = (event: MessageEvent) => {
@@ -518,11 +522,13 @@ describe("native form script", () => {
         <script>
           window.ReactNativeWebView = { postMessage: (data) => parent.postMessage({ native: data }, "*") };
           addEventListener("message", (event) => {
+            if (event.data === "run-again") (0, eval)(injected);
             if (event.data !== "read-form") return;
             const [secret, note, urgent, priority] = document.querySelectorAll("input,select,textarea");
             parent.postMessage({ form: [secret.value, note.value, urgent.checked, priority.value] }, "*");
           });
-          ${htmlRenderFormScript(key)}
+          const injected = ${JSON.stringify(htmlRenderFormScript(key))};
+          (0, eval)(injected);
         </script></body>`;
       const loaded = new Promise((resolve) => frame.addEventListener("load", resolve));
       document.body.append(frame);
@@ -556,6 +562,15 @@ describe("native form script", () => {
       second.contentWindow?.postMessage("read-form", "*");
       expect(shown).toEqual(["", "My answer", true, "High"]);
     });
+
+    // Android runs the injected script again after an in-page navigation.
+    await fields.getByLabelText("Note").fill("My answer, finished");
+    second.contentWindow?.postMessage("run-again", "*");
+    await vi.waitFor(() => {
+      second.contentWindow?.postMessage("read-form", "*");
+      expect(shown).toEqual(["", "My answer, finished", true, "High"]);
+    });
+    expect(htmlRenderFormScript(key)).toContain('"My answer, finished"');
   });
 });
 
