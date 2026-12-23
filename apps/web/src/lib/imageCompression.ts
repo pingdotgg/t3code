@@ -3,6 +3,7 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
@@ -62,9 +63,9 @@ export function isHeicImageFile(file: Pick<File, "name" | "type">): boolean {
   if (HEIC_IMAGE_MIME_TYPE.test(file.type)) {
     return true;
   }
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   return (
-    (file.type === "" || file.type.toLowerCase() === "application/octet-stream") &&
-    HEIC_IMAGE_EXTENSION.test(file.name)
+    (mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && HEIC_IMAGE_EXTENSION.test(file.name)
   );
 }
 
