@@ -2045,6 +2045,7 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  nativeGoalEnded: boolean;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -4297,6 +4298,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (reopened !== -1) closing.splice(reopened, 1);
             closing.push(segment);
+            if (NATIVE_GOAL_TERMINAL_MARKER.test(segment.text)) context.nativeGoalEnded = true;
           }
           stream.current = null;
         });
@@ -10263,9 +10265,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const terminalizeOpenRunOwnedItems = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          options: { readonly terminalizeSubagents: boolean },
+          options: {
+            readonly terminalizeSubagents: boolean;
+            readonly keepUnawaitedTools?: boolean;
+          },
         ) {
           for (const tool of context.tools.values()) {
+            if (options.keepUnawaitedTools && context.unawaitedToolCallIds.has(tool.toolCallId)) {
+              continue;
+            }
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
               yield* emitTool(context, tool, "interrupted");
@@ -10407,6 +10415,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (context.finalized) return;
           const keepsHeldWork =
             options?.keepsBackgroundWork === true && hasDeferredBackgroundWork(context);
+          if (keepsHeldWork) {
+            yield* keepAwaitingTools(
+              context,
+              (tool) =>
+                toolStatus(tool.status) === "running" && flavor.toolOutlivesPrompt?.(tool) === true,
+            );
+          }
           const settledStatus = context.interrupted ? "interrupted" : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
@@ -10446,6 +10461,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
             yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
+              keepUnawaitedTools: keepsHeldWork,
             });
           }
           if (directStopQuarantine) {
@@ -10539,7 +10555,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           const activeGoal = (previousProviderThread ?? context.input.providerThread).goal ?? null;
           const pendingBackgroundTasks: Array<OrchestrationV2PendingBackgroundTask> =
-            settledStatus === "completed" && !directStopQuarantine
+            (settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine
               ? [
                   ...(yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)),
                   ...(context.nativeThreadId === (yield* Ref.get(activeSessionId))
@@ -10554,9 +10570,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const goalContinues =
             activeGoal !== null &&
             !directStopQuarantine &&
-            !context.closingAssistantSegments.some((segment) =>
-              NATIVE_GOAL_TERMINAL_MARKER.test(segment.text),
-            ) &&
+            !context.nativeGoalEnded &&
             (settledStatus === "completed" || options?.keepsBackgroundWork === true) &&
             (keepsHeldWork ||
               pendingBackgroundTasks.length > 0 ||
@@ -10644,7 +10658,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* Ref.set(activeTurn, null);
           yield* reportRuntimeGone;
-          if (settledStatus === "completed" && !directStopQuarantine) {
+          if ((settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine) {
             yield* detachUnawaitedTools(context);
           }
           steerInjections.clear();
@@ -10784,6 +10798,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        /** Lists tools that outlive this turn as pending work until they end. */
+        const keepAwaitingTools = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          outlivesTurn: (tool: AcpToolCallState) => boolean,
+        ) {
+          const toolCallIds = [...context.tools.values()].flatMap((tool) =>
+            outlivesTurn(tool) && !context.unawaitedToolCallIds.has(tool.toolCallId)
+              ? [tool.toolCallId]
+              : [],
+          );
+          if (toolCallIds.length === 0) return;
+          const awaitedAt = yield* Clock.currentTimeMillis;
+          for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
+          yield* Ref.update(
+            detachedAwaitedToolIds,
+            (current) =>
+              new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
+          );
+          yield* releaseSilentDetachedAwaitedCommands(toolCallIds).pipe(
+            Effect.forkIn(sessionScope),
+          );
+        });
+
         // agy can answer a steer in one reply, with no step boundary that releases it.
         const pendingPromptSteersSent = (context: ActiveAcpTurn) =>
           context.pendingPromptSteers.every(
@@ -10855,34 +10892,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
                   return "skipped" as const;
                 }
-                const detachableCommands = canDetachOpenPromptCommands
-                  ? [...context.tools.values()].filter(isDetachableOpenPromptCommand)
-                  : [];
-                const hasPriorDetachedCommands =
+                if (
                   canDetachOpenPromptCommands &&
-                  (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId));
-                if (detachableCommands.length > 0 || hasPriorDetachedCommands) {
+                  (context.tools.values().some(isDetachableOpenPromptCommand) ||
+                    (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId)))
+                ) {
                   context.unsettledReplyVerifyFiber = undefined;
-                  if (detachableCommands.length > 0) {
-                    const newlyAwaited: Array<string> = [];
-                    for (const tool of detachableCommands) {
-                      if (!context.unawaitedToolCallIds.has(tool.toolCallId)) {
-                        newlyAwaited.push(tool.toolCallId);
-                        context.unawaitedToolCallIds.add(tool.toolCallId);
-                      }
-                    }
-                    if (newlyAwaited.length > 0) {
-                      const awaitedAt = yield* Clock.currentTimeMillis;
-                      yield* Ref.update(detachedAwaitedToolIds, (current) => {
-                        const next = new Map(current);
-                        for (const toolCallId of newlyAwaited) next.set(toolCallId, awaitedAt);
-                        return next;
-                      });
-                      yield* releaseSilentDetachedAwaitedCommands(newlyAwaited).pipe(
-                        Effect.forkIn(sessionScope),
-                      );
-                    }
-                  }
+                  yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
                   // queued turns send a new prompt without cancelling background work.
                   yield* Deferred.succeed(context.foregroundIdle, undefined);
@@ -11987,6 +12003,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
+              nativeGoalEnded: false,
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),

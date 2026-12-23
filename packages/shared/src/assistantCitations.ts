@@ -151,7 +151,11 @@ export function neutralizeAssistantCitationSlashCommands(
   prompt: string,
   commandNames: ReadonlyArray<string>,
 ): string {
-  const names = commandNames.map((name) => name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
+  const names = commandNames
+    .filter((name) => name.trim() !== "")
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"))
+    .join("|");
+  if (names === "") return prompt;
   // The fields are JSON, so an escape such as \n or \u003e can also precede a command.
   const command = new RegExp(
     String.raw`(?<=\\[nrt]|\\u003e|\\u0026|(?<![\p{L}\p{N}/.\\]|\b[a-z]:|(?<!~)~))/(?=(?:${names})(?![\p{L}\p{N}/-]|[._][\p{L}\p{N}]))`,
