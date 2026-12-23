@@ -74,16 +74,37 @@ export function isSameOrInsideProjectPath(root: string, target: string): boolean
   return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
+/** `relative` read from the folder `base` with `.` and `..` applied, or null at a drive's root. */
+export function joinDirectory(base: string, relative: string): string | null {
+  if (isNetworkPath(base)) return null;
+  const isWindows = isWindowsAbsolutePath(base);
+  const separators = isWindows ? /[\\/]+/ : /\/+/;
+  const [root = "", ...rest] = base.split(separators);
+  const folders = rest.filter(Boolean);
+  for (const segment of relative.split(separators)) {
+    if (segment === "..") folders.pop();
+    else if (segment !== "" && segment !== ".") folders.push(segment);
+  }
+  return folders.length === 0 ? null : [root, ...folders].join(isWindows ? "\\" : "/");
+}
+
 /**
- * The `cwd` a command row keeps: the folder the command ran in, only when it is a full path
+ * The `cwd` a command row keeps: the folder the command ran in as a full path, only when it is
  * outside `workspace`, the thread's own folder. Most commands run inside it and add nothing.
+ * A relative folder is read from `workspace`.
  */
 export function commandCwdOutside(
   cwd: unknown,
   workspace: string | null | undefined,
 ): { readonly cwd?: string } {
-  const folder = typeof cwd === "string" ? cwd.trim() : "";
-  if (!isAbsolutePath(folder)) return {};
+  const given = typeof cwd === "string" ? cwd.trim() : "";
+  if (given === "") return {};
+  const folder = isAbsolutePath(given)
+    ? given
+    : workspace == null || given.startsWith("~")
+      ? null
+      : joinDirectory(workspace, given);
+  if (folder === null) return {};
   return workspace != null && isSameOrInsideProjectPath(workspace, folder) ? {} : { cwd: folder };
 }
 

@@ -5,6 +5,7 @@ import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
+  joinDirectory,
   isSameOrInsideProjectPath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
@@ -298,20 +299,6 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
   return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
 }
 
-/** `relative` read from the folder `base` with `.` and `..` applied, or null at a drive's root. */
-function joinDirectory(base: string, relative: string): string | null {
-  if (isNetworkPath(base)) return null;
-  const isWindows = isWindowsAbsolutePath(base);
-  const separators = isWindows ? /[\\/]+/ : /\/+/;
-  const [root = "", ...rest] = base.split(separators);
-  const folders = rest.filter(Boolean);
-  for (const segment of relative.split(separators)) {
-    if (segment === "..") folders.pop();
-    else if (segment !== "" && segment !== ".") folders.push(segment);
-  }
-  return folders.length === 0 ? null : [root, ...folders].join(isWindows ? "\\" : "/");
-}
-
 /** The folder a shell word names from `base`: a full path, or a relative one the shell leaves as is. */
 function operandDirectory(
   operand: string,
@@ -566,9 +553,9 @@ type AgentDirectoryRoots = () => ReadonlyArray<string> | Promise<ReadonlyArray<s
 export type AgentDirectoryGroup = AgentDirectoryRoots | { readonly paths: AgentDirectoryRoots };
 
 /**
- * The lookup order for a reply: where the agent changed into, where else it ran commands, its
- * delegates' worktrees, then the folders it only named. A named folder is a guess from an argument,
- * so a file there never wins over a delegate's.
+ * The lookup order for a reply: where the agent changed into, then its delegates' worktrees, as
+ * before any other evidence counted, then where else it ran commands, then the folders it only
+ * named. A command's folder or a named path can predate the delegate that wrote the file.
  */
 export function agentDirectoryGroups(
   directories: AgentDirectories,
@@ -576,19 +563,10 @@ export function agentDirectoryGroups(
 ): ReadonlyArray<AgentDirectoryGroup> {
   return [
     () => directories.changed,
-    () => directories.ran,
     delegates,
+    () => directories.ran,
     { paths: () => directories.named },
   ];
-}
-
-/**
- * The agent's folders a lookup has been through by the time it reaches the delegates, for
- * {@link agentDelegateWorktrees} to leave out. A `ran` folder past the search limit was never
- * searched, so a delegate working there is still looked in.
- */
-export function agentSearchedDirectories(directories: AgentDirectories): ReadonlyArray<string> {
-  return [...directories.changed, ...directories.ran.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)];
 }
 
 /**

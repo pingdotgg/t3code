@@ -12,7 +12,6 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
-  agentSearchedDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
@@ -90,7 +89,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                   agentDelegateWorktrees(
                     items,
                     reply,
-                    [markdownCwd, ...agentSearchedDirectories(visited)],
+                    [markdownCwd, ...visited.changed],
                     await readEnvironmentThreadsWithFamily(
                       threadRef.environmentId,
                       reply.sourceThreadId,

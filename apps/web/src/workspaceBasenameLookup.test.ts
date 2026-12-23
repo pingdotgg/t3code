@@ -6,7 +6,6 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
-  agentSearchedDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -319,7 +318,11 @@ describe("agentReplyDirectories", () => {
     items: ReadonlyArray<ReturnType<typeof command>>,
     searched: Array<string>,
   ) => {
-    const files = new Set(["/work/docs/setup.md", "/delegate/docs/setup.md"]);
+    const files = new Set([
+      "/work/docs/setup.md",
+      "/work/old/docs/setup.md",
+      "/delegate/docs/setup.md",
+    ]);
     const directories = read(...items);
     return findAgentReplyFile(
       relativePath,
@@ -327,7 +330,7 @@ describe("agentReplyDirectories", () => {
         agentDelegateWorktrees(
           [{ ...reply, item: { type: "assistant_message", completedAt: null } }],
           reply,
-          ["/work/app", ...agentSearchedDirectories(directories)],
+          ["/work/app", ...directories.changed],
           [
             {
               worktreePath: "/delegate",
@@ -370,13 +373,12 @@ describe("agentReplyDirectories", () => {
     );
   });
 
-  it("still searches a delegate's folder the agent ran in but the search never reached", async () => {
+  it("opens a delegate's file before one where a command only ran", async () => {
     const searched: Array<string> = [];
-    const visits = ["/delegate", "/a", "/b", "/c", "/d"].map((folder) =>
-      command(`git -C ${folder} status`),
-    );
-    expect(await find("setup.md", visits, searched)).toBe("/delegate/docs/setup.md");
-    expect(searched).toEqual(["/d", "/c", "/b", "/a", "/delegate"]);
+    const stale = [command("git -C /work/old status")];
+    expect(await find("docs/setup.md", stale, searched)).toBe("/delegate/docs/setup.md");
+    expect(await find("setup.md", stale, searched)).toBe("/delegate/docs/setup.md");
+    expect(searched).toEqual(["/delegate"]);
   });
 });
 
