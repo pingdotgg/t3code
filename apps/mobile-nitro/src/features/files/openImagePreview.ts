@@ -3,8 +3,8 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
-import { watchAssetUrlState } from "../../state/assets.ts";
-import { storedImageFile } from "../../ui/assetImages.ts";
+import { type AssetUrlState, signedAsset, watchAssetUrlState } from "../../state/assets.ts";
+import { storedImage } from "../../ui/assetImages.ts";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
@@ -58,17 +58,19 @@ export function openImagePreview(
   // takes the first URL, and a later one after that fails.
   for (const [index, item] of nearestFirst(items, selectedIndex)) {
     if (!("resource" in item)) continue;
-    void storedImageFile(params.environmentId, item.resource).then((file) => {
+    const onUrlState = (state: AssetUrlState) => {
+      if (presentation !== token || state._tag === "Loading") return;
+      // A cached URL can outlive its signature; the refresh after mount brings a live one.
+      if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
+      updateImageViewer(index, state._tag === "Success" ? state.url : "");
+    };
+    const shown = signedAsset(params.environmentId, item.resource);
+    void storedImage(params.environmentId, item.resource).then((stored) => {
       if (presentation !== token) return;
-      if (file) updateImageViewer(index, file);
-      stops.push(
-        watchAssetUrlState(params.environmentId, item.resource, (state) => {
-          if (presentation !== token || state._tag === "Loading") return;
-          // A cached URL can outlive its signature; the refresh after mount brings a live one.
-          if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
-          updateImageViewer(index, state._tag === "Success" ? state.url : "");
-        }),
-      );
+      if (stored) updateImageViewer(index, stored.file);
+      // The connection was lost, and its route with it, but a download may still work.
+      else if (stored === undefined && shown !== null) onUrlState(shown);
+      stops.push(watchAssetUrlState(params.environmentId, item.resource, onUrlState));
     });
   }
 }

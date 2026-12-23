@@ -8,9 +8,8 @@ import { imageStore } from "../connection/cache.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
-import { refreshAssetUrlSuccess, signedAsset } from "../state/assets.ts";
+import { confirmAsset, signedAsset } from "../state/assets.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
-import { environmentPresentations } from "../state/environments.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 
@@ -139,23 +138,29 @@ export function useAssetImageLoader(
   return image === null ? imageLoaderFor(asset.url) : image.loader;
 }
 
+/** An image's file on the phone, with the URL and the revision it was found under. */
+export interface StoredImage {
+  readonly file: string;
+  readonly url: string;
+  readonly fileRevision: string | undefined;
+}
+
 /**
- * The file of an image that is already on the phone, or null when it has to be downloaded. The URL
- * it was shown from can be half an hour old, so the server first confirms that the file may be read
- * and names its revision. Undefined when it cannot answer, as a download may still work then.
+ * An image that is already on the phone, or null when it has to be downloaded. The URL it was shown
+ * from can be half an hour old, so the server first confirms that the file may be read and names
+ * its revision. Undefined when it cannot answer, as a download may still work then.
  */
-export async function storedImageFile(
+export async function storedImage(
   environmentId: EnvironmentId,
   resource: AssetResource,
-): Promise<string | null | undefined> {
-  const phase = appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId));
-  if (phase !== "connected") return undefined;
-  const find = async (asset: { readonly fileRevision?: string }) => {
+): Promise<StoredImage | null | undefined> {
+  const find = async (asset: { readonly url: string; readonly fileRevision?: string }) => {
     const key = assetImageCacheKey(environmentId, resource, asset.fileRevision);
-    return key === undefined ? null : imageStore.fileUrl(environmentId, key);
+    const file = key === undefined ? null : await imageStore.fileUrl(environmentId, key);
+    return file === null ? null : { file, url: asset.url, fileRevision: asset.fileRevision };
   };
   const shown = signedAsset(environmentId, resource);
   if (shown === null || (await find(shown)) === null) return null;
-  const current = await refreshAssetUrlSuccess(environmentId, resource);
-  return current === null ? undefined : find(current);
+  const current = await confirmAsset(environmentId, resource, shown);
+  return current ? find(current) : current;
 }

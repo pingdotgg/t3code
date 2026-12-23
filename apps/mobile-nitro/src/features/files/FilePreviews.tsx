@@ -11,8 +11,8 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { signedAsset, useAssetUrl } from "../../state/assets.ts";
-import { storedImageFile } from "../../ui/assetImages.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
+import { type StoredImage, storedImage } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -530,31 +530,38 @@ export function MediaMenu(props: {
 }
 
 // By signed URL, as the gallery keeps its decoded pictures, so an image opened again shows at once.
-const viewedFiles = new Map<string, string>();
-const MAX_VIEWED_FILES = 256;
+const viewedImages = new Map<string, StoredImage>();
+const MAX_VIEWED_IMAGES = 256;
 
 /** `source` is what the viewer draws: the stored file, or `url`. Null until that is known. */
 function useViewerImage(environmentId: EnvironmentId, resource: AssetResource) {
-  const url = useAssetUrl(environmentId, resource);
-  const [file, setFile] = useState<string | null | undefined>(() =>
-    url === null ? undefined : viewedFiles.get(url),
+  const state = useImageAssetUrlState(environmentId, resource);
+  const asset = state._tag === "Success" ? state : null;
+  const [stored, setStored] = useState<StoredImage | null | undefined>(() =>
+    asset === null ? undefined : viewedImages.get(asset.url),
   );
   useEffect(() => {
     let current = true;
-    void storedImageFile(environmentId, resource).then((stored) => {
-      const confirmed = signedAsset(environmentId, resource);
-      if (stored && confirmed !== null) {
-        if (viewedFiles.size >= MAX_VIEWED_FILES)
-          viewedFiles.delete(viewedFiles.keys().next().value!);
-        viewedFiles.set(confirmed.url, stored);
+    void storedImage(environmentId, resource).then((image) => {
+      if (image) {
+        if (viewedImages.size >= MAX_VIEWED_IMAGES)
+          viewedImages.delete(viewedImages.keys().next().value!);
+        viewedImages.set(image.url, image);
       }
-      if (current) setFile((viewed) => (stored === undefined ? (viewed ?? null) : stored));
+      if (current) setStored((viewed) => (image === undefined ? (viewed ?? null) : image));
     });
     return () => {
       current = false;
     };
   }, [environmentId, resource]);
-  return { url, source: url === null || file === undefined ? null : (file ?? url) };
+  if (asset === null) return { url: null, source: null };
+  const { url, fileRevision } = asset;
+  if (stored === undefined) return { url, source: null };
+  // A file that changes while it is open is downloaded once its new URL arrives.
+  return {
+    url,
+    source: stored !== null && stored.fileRevision === fileRevision ? stored.file : url,
+  };
 }
 
 function ImagePreview(params: {

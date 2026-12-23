@@ -11,9 +11,16 @@ import {
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import {
+  executeAtomQuery,
+  isAtomCommandOutcomeUnknown,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
@@ -23,6 +30,8 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
+
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
@@ -167,10 +176,7 @@ export function useNewSession(environmentId: EnvironmentId, onSession: () => voi
 }
 
 /** Mints `resource`'s URL again; null when it cannot. */
-export async function refreshAssetUrlSuccess(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-) {
+async function refreshAssetUrlSuccess(environmentId: EnvironmentId, resource: AssetResource) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -180,6 +186,34 @@ export async function refreshAssetUrlSuccess(
     reportFailure: false,
   });
   return result._tag === "Failure" ? null : signedAsset(environmentId, resource);
+}
+
+/**
+ * Asks the server about an asset that is already shown: the asset as it is now, null when it cannot
+ * be had, or undefined without an answer. The shared URL is minted again only when the answer
+ * differs, as a connection lost on the way would fail it for every image that shows it.
+ */
+export async function confirmAsset(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  shown: NonNullable<ReturnType<typeof signedAsset>>,
+) {
+  const phase = appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId));
+  if (phase !== "connected") return undefined;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    assetEnvironment.mintUrl,
+    { environmentId, input: { resource } },
+    { reportFailure: false },
+  );
+  if (
+    isAtomCommandOutcomeUnknown(result) ||
+    (result._tag === "Failure" && isEnvironmentRpcUnavailable(squashAtomCommandFailure(result)))
+  ) {
+    return undefined;
+  }
+  if (result._tag === "Success" && result.value.fileRevision === shown.fileRevision) return shown;
+  return refreshAssetUrlSuccess(environmentId, resource);
 }
 
 /** {@link refreshAssetUrlSuccess}'s URL, as apps/mobile's refreshAssetUrl. */
