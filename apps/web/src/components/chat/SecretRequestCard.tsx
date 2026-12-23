@@ -341,10 +341,8 @@ function PendingSecretRequestForm(props: {
         {reason.length > 0 ? (
           <p className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
             {reason.map(({ start, text, marks, link }) => {
-              if (link !== null)
-                return <HostLink key={link.href} href={link.href} host={link.host} />;
-              if (marks.length === 0) return text;
-              let content: ReactNode = text;
+              let content: ReactNode =
+                link === null ? text : <HostLink href={link.href} host={link.host} />;
               if (marks.includes("code"))
                 content = (
                   <code className="rounded bg-muted px-1 font-mono text-foreground">{content}</code>

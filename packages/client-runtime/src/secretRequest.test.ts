@@ -17,6 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
+  secretRequestReasonLines,
   secretRequestReasonSpans,
   configuredSecretSources,
 } from "./secretRequest.ts";
@@ -204,6 +205,16 @@ describe("secretRequestReasonSpans", () => {
         { text: reason, marks: [], link: null },
       ]);
     }
+  });
+});
+
+describe("secretRequestReasonLines", () => {
+  it("keeps every character and each style across words and lines", () => {
+    const lines = secretRequestReasonLines("Open **the\nSettings**.\n\n请复制 `KEY`。");
+    expect(
+      lines.map(({ words }) => words.map((word) => word.map((span) => span.text).join(""))),
+    ).toEqual([["Open ", "the"], ["Settings."], [""], ["请", "复", "制 ", "KEY。"]]);
+    expect(lines[1]!.words[0]!.map((span) => span.marks)).toEqual([["bold"], []]);
   });
 });
 

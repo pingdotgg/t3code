@@ -17,7 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
-  secretRequestReasonSpans,
+  secretRequestReasonLines,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -317,32 +317,35 @@ function PendingSecretRequest(props: {
         <RequestTitle title={item.label} singleLine />
         {item.reason.trim() ? (
           <View>
-            {/* Nitro labels cannot nest. Keep the Open button as the only link. */}
-            {Array.from(item.reason.replaceAll("\r\n", "\n").matchAll(/^.*$/gm), (line) => (
-              <View
-                key={line.index}
-                layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}
-              >
-                {secretRequestReasonSpans(line[0]).map(({ start, text, marks }) => (
-                  <Text
-                    key={start}
-                    fontSize={14}
-                    lineHeight={20}
-                    fontWeight={
-                      marks.includes("bold")
-                        ? "bold"
-                        : marks.includes("italic")
-                          ? "medium"
-                          : "regular"
-                    }
-                    font={marks.includes("code") ? monoFont : undefined}
-                    color={marks.includes("code") ? theme.foreground : theme.muted}
-                  >
-                    {text}
-                  </Text>
-                ))}
-              </View>
-            ))}
+            {secretRequestReasonLines(item.reason.replaceAll("\r\n", "\n")).map(
+              ({ start: line, words }) => (
+                <View key={line} layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}>
+                  {words.map((word) => (
+                    <View key={word[0]?.start} layout={{ flexDirection: "row", flexWrap: "wrap" }}>
+                      {word.map(({ start, text, marks }) => (
+                        <Text
+                          key={start}
+                          fontSize={14}
+                          lineHeight={20}
+                          // Nitro labels have no italic, so medium weight carries that emphasis.
+                          fontWeight={
+                            marks.includes("bold")
+                              ? "bold"
+                              : marks.includes("italic")
+                                ? "medium"
+                                : "regular"
+                          }
+                          font={marks.includes("code") ? monoFont : undefined}
+                          color={marks.includes("code") ? theme.foreground : theme.muted}
+                        >
+                          {text}
+                        </Text>
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              ),
+            )}
           </View>
         ) : null}
       </View>

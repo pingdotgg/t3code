@@ -181,6 +181,14 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
 
 type ReasonParts = ReturnType<typeof secretRequestReasonParts>;
 
+interface SecretRequestReasonSpan {
+  /** Offset in the parsed text; unique, so it can key the rendered span. */
+  readonly start: number;
+  readonly text: string;
+  readonly marks: readonly RichTextMark[];
+  readonly link: ReasonParts["link"];
+}
+
 /** Mobile keeps the URL in the text and opens it separately. Web embeds only the validated host. */
 export function secretRequestReasonSpans(reason: string | ReasonParts) {
   const { before, link, after } =
@@ -188,13 +196,15 @@ export function secretRequestReasonSpans(reason: string | ReasonParts) {
   // Parse across the host as one object so **Open https://example.org** closes its emphasis.
   const text = before + (link ? "\uFFFC" : "") + after;
   const at = before.length;
-  const spans: { start: number; text: string; marks: RichTextMark[]; link: ReasonParts["link"] }[] =
-    [];
+  const spans: SecretRequestReasonSpan[] = [];
   // A URL still shown as text may itself contain Markdown delimiters. Mask its UTF-16
   // units for parsing only, then take the visible text from the original offsets.
   // Keep strikethrough literal so no part of a secret instruction is obscured.
   const source = text.replaceAll("~", "\uFFFC").split("");
-  for (const { start, end } of reasonLinks(text)) source.fill("\uFFFC", start, end);
+  for (const { start, end } of reasonLinks(text)) {
+    const ticks = text[start] === "`" ? 1 : 0;
+    source.fill("\uFFFC", start + ticks, end - ticks);
+  }
   for (const { start, end, marks } of parseInlineMarkdownPieces(source.join(""))) {
     if (link !== null && start <= at && at < end) {
       if (start < at) spans.push({ start, text: text.slice(start, at), marks, link: null });
@@ -206,6 +216,42 @@ export function secretRequestReasonSpans(reason: string | ReasonParts) {
     }
   }
   return spans;
+}
+
+// Chinese and Japanese wrap between characters, not at spaces.
+const WRAPS_BEFORE = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+const WORD_START = /(?<=\s)(?=\S)|(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/u;
+
+/**
+ * The reason as lines of words of spans, for a renderer that cannot style part of a label and
+ * lays out each word itself. A line in one style stays whole, so its label wraps it.
+ */
+export function secretRequestReasonLines(reason: string) {
+  const lines: { start: number; spans: SecretRequestReasonSpan[] }[] = [{ start: 0, spans: [] }];
+  for (const span of secretRequestReasonSpans(reason)) {
+    let start = span.start;
+    for (const [index, text] of span.text.split("\n").entries()) {
+      if (index > 0) lines.push({ start, spans: [] });
+      if (text !== "") lines.at(-1)!.spans.push({ ...span, start, text });
+      start += text.length + 1;
+    }
+  }
+  return lines.map(({ start: lineStart, spans }) => {
+    if (spans.length < 2) return { start: lineStart, words: [spans] };
+    const words: SecretRequestReasonSpan[][] = [];
+    let previous = " ";
+    for (const span of spans) {
+      let start = span.start;
+      for (const text of span.text.split(WORD_START)) {
+        const piece = { ...span, start, text };
+        if (/\s$/.test(previous) || WRAPS_BEFORE.test(text)) words.push([piece]);
+        else words.at(-1)!.push(piece);
+        previous = text;
+        start += text.length;
+      }
+    }
+    return { start: lineStart, words };
+  });
 }
 
 export type SecretRequestDisplay =
