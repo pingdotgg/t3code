@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -35,6 +36,7 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
+import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
@@ -99,27 +101,34 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  if (thread === null) return { ...IDLE, queuedCount };
-  const { projection } = thread;
-  const runtime = deriveThreadStructureRuntime(projection);
-  const busy = threadRuntimeIsActive(runtime);
-  const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
-  return {
-    busy,
-    interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
-      ? (runtime?.activeRunId ?? null)
-      : null,
-    canSteer: canSteerRun(projection, workflow, activeRunId),
-    canResume: canResumeThread(
-      projection,
-      deriveResumableRunId(projection, runtime),
-      workflow?.isHeld === true,
-    ),
-    queuedCount,
-  };
+  const canPromoteToSteer = workflow?.canPromoteToSteer === true;
+  const queueHeld = workflow?.isHeld === true;
+  // Read as one held value, so a tool call's start and finish does not render the screen.
+  const select = useMemo(
+    () => (projection: ThreadStructure | null) => {
+      if (projection === null) return null;
+      const runtime = deriveThreadStructureRuntime(projection);
+      const busy = threadRuntimeIsActive(runtime);
+      const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      return {
+        busy,
+        interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
+          ? (runtime?.activeRunId ?? null)
+          : null,
+        canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
+        canResume: canResumeThread(
+          projection,
+          deriveResumableRunId(projection, runtime),
+          queueHeld,
+        ),
+      };
+    },
+    [canPromoteToSteer, queueHeld],
+  );
+  const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
+  return { ...(controls ?? IDLE), queuedCount };
 }
 
 function canSteerRun(
