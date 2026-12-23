@@ -303,6 +303,8 @@ interface ThreadState {
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
+  /** Left-behind children's approvals that have had their decline note; both load and events see them. */
+  readonly declineNotes: Set<string>;
   subagent:
     | {
         call: SubagentCall;
@@ -1068,6 +1070,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       policy: input.runtimePolicy,
       grants: [],
       calls: new Map(),
+      declineNotes: new Set(),
       subagent,
       wakes: [],
       reports: new Map(),
@@ -2949,6 +2952,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ownerOf(sessionId) !== undefined || latestLoads.get(owner.sessionId) !== owner.loadedAt;
         if (answerable()) return;
         if (asked.type === "permission") {
+          const notes = owner.declineNotes;
+          if (notes.has(request.id)) return;
+          notes.add(request.id);
+          if (notes.size > 128) notes.delete(notes.keys().next().value!);
           yield* noteDecline(sessionId, asked.request);
           if (answerable()) return;
         }
@@ -2957,30 +2964,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       Effect.ignore({ log: true }),
     );
 
-    // Only the loading thread's: for others these reads can be ahead of the event that hands a child back.
-    const releaseLeftoverChildren = Effect.fnUntraced(function* (state: ThreadState) {
-      if (connection.external) return;
-      const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-      yield* Effect.forEach(
-        Object.keys(active).filter((id) => ownerOf(id) === undefined),
-        Effect.fnUntraced(function* (id) {
-          const sessionID = Session.ID.make(id);
-          const permissions = yield* client.permission
-            .list({ sessionID })
-            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
-          const forms = yield* client.session.form
-            .list({ sessionID })
-            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
-          for (const request of Option.getOrElse(permissions, () => [])) {
-            yield* releaseRequest({ type: "permission", request }, state);
-          }
-          for (const form of Option.getOrElse(forms, () => [])) {
-            yield* releaseRequest({ type: "form", form }, state);
-          }
-        }),
-        { concurrency: 4, discard: true },
-      );
-    });
+    // Only the loading thread's, and only what was asked before the load returned: a later read can be
+    // ahead of the event that hands a child back.
+    const releaseLeftoverChildren = Effect.fnUntraced(
+      function* (state: ThreadState, loading: () => boolean) {
+        if (connection.external) return;
+        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+        const asked = new Map<string, Array<AskedRequest>>();
+        yield* Effect.forEach(
+          Object.keys(active).filter((id) => ownerOf(id) === undefined),
+          Effect.fnUntraced(function* (id) {
+            const sessionID = Session.ID.make(id);
+            if (!loading()) return;
+            const permissions = yield* client.permission
+              .list({ sessionID })
+              .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+            if (!loading()) return;
+            const requests = Option.getOrElse(permissions, () => []).map(
+              (request): AskedRequest => ({ type: "permission", request }),
+            );
+            asked.set(id, requests);
+            const forms = yield* client.session.form
+              .list({ sessionID })
+              .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+            if (!loading()) return;
+            for (const form of Option.getOrElse(forms, () => [])) {
+              requests.push({ type: "form", form });
+            }
+          }),
+          // One that does not respond must not keep the others from being read in time.
+          { concurrency: "unbounded", discard: true },
+        );
+        yield* Effect.forEach(
+          asked.values(),
+          (requests) =>
+            Effect.forEach(requests, (request) => releaseRequest(request, state), {
+              discard: true,
+            }),
+          { concurrency: 4, discard: true },
+        );
+      },
+      Effect.ignore({ log: true }),
+    );
 
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
@@ -5707,11 +5732,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
             yield* stopLeftoverRequests(state);
+            let loading = true;
             // Bounds the load, not the work: a slow server finishes answering after it.
-            yield* releaseLeftoverChildren(state).pipe(
+            yield* releaseLeftoverChildren(state, () => loading).pipe(
               Effect.forkIn(sessionScope),
               Effect.flatMap(Fiber.join),
               Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  loading = false;
+                }),
+              ),
               Effect.ignore({ log: true }),
             );
           }
