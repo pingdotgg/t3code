@@ -622,8 +622,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /WATCHER_STARTED/),
       Story.emit(Provider.turnCompleted(parent)),
+      // The parent has the result, so the sweep settles the child.
+      Story.when(Thread.autoSettle(child, { keepDelegateSession: true })),
       Story.advance("5 minutes"),
       Story.projection(child, (p) => {
+        assert.isNotNull(p.thread.settledAt);
         assert.lengthOf(p.providerSessions, 1);
         assert.notEqual(p.providerSessions[0]?.status, "stopped");
         jobRunning = false;

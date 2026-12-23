@@ -469,7 +469,10 @@ export const Thread = {
     }),
   }),
 
-  autoSettle: (threadId: ThreadId): CommandBuilder => ({
+  autoSettle: (
+    threadId: ThreadId,
+    options: { readonly keepDelegateSession?: boolean } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.auto-settle",
     threadId,
@@ -480,6 +483,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("auto-settle"),
         threadId: tid,
         snapshotAt: thread.updatedAt,
+        ...options,
       };
     }),
   }),
