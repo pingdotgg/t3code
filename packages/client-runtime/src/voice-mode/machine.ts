@@ -256,12 +256,13 @@ function onTurn(state: OnState, turn: VoiceModeTurn, at: number): VoiceModeTrans
     case "working":
       if (started) return followRun(context, started, at);
       if (state.settled) return stay({ ...state, turn });
-      return followRun(context, state.runId, at);
+      // After a reconnect the latest run can be a newer one that already ended.
+      return followRun(context, turn.runId ?? state.runId, at);
     case "paused":
       if (started) return followRun(context, started, at);
       if (state.reason === "approval" || state.reason === "input")
         return turn.request === null
-          ? followRun(context, state.runId, at)
+          ? followRun(context, turn.runId ?? state.runId, at)
           : stay({ ...state, turn, reason: turn.request });
       return stay({ ...state, turn });
     case "speaking":

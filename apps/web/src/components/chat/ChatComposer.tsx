@@ -2997,8 +2997,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
       options?: { readonly afterDictation?: boolean },
-    ) => void
-  >(() => {});
+    ) => boolean
+  >(() => false);
   const turnActive = phase === "running" || phase === "connecting";
   const draftHasContent = composerDraftHasUserContent(composerDraft);
   const followUpDraftKeyRef = useRef<string | null>(null);
@@ -3043,11 +3043,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         hasMessageToSend &&
         voiceModeThreadRef !== null &&
-        voiceModeSendsTyped(voiceModeThreadRef)
-      ) {
-        submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+        voiceModeSendsTyped(voiceModeThreadRef, () =>
+          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true }),
+        )
+      )
         return false;
-      }
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;

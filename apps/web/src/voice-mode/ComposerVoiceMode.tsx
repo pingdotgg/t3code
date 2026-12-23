@@ -169,7 +169,6 @@ export function ComposerVoiceModeButton(props: {
           disabled={!on && props.disabled}
           onPointerDown={keepFocus}
           onClick={() => toggleVoiceMode(props.threadRef)}
-          className="shrink-0"
         />
       }
       label={
@@ -222,7 +221,7 @@ export function ComposerVoiceModeStatus(props: {
     props.voiceMode.phase === "paused" &&
     (props.voiceMode.reason === "failed" || props.voiceMode.reason === "interrupted");
   return (
-    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(26rem,100%)] rounded-full bg-popover shadow-lg">
       <VoiceInputPill>
         <span role="status" className="flex min-w-0 items-center gap-2 ps-3">
           <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -237,7 +236,6 @@ export function ComposerVoiceModeStatus(props: {
             variant="ghost"
             onPointerDown={keepFocus}
             onClick={() => toggleVoiceMode(props.threadRef)}
-            className="shrink-0"
           >
             {gt({ context: "verb, resumes voice mode" })`Resume`}
           </Button>
@@ -251,7 +249,6 @@ export function ComposerVoiceModeStatus(props: {
               aria-label={gt`End voice mode`}
               onPointerDown={keepFocus}
               onClick={() => disableVoiceMode(props.threadRef)}
-              className="shrink-0"
             />
           }
           label={gt`End voice mode`}

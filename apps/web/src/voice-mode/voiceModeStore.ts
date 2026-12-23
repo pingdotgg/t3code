@@ -448,13 +448,14 @@ export function voiceModeTakesEscape(ref: ScopedThreadRef): boolean {
 }
 
 /**
- * Send pressed by hand while voice mode listens and nothing was said yet: closes the recording so
- * the typed draft is sent on its own. False when the recording has speech to send with it.
+ * Send pressed by hand while voice mode listens and nothing was said yet: sends the typed draft on
+ * its own and closes the recording, which stays open when the draft could not be sent. False when
+ * the recording has speech to send with it.
  */
-export function voiceModeSendsTyped(ref: ScopedThreadRef): boolean {
+export function voiceModeSendsTyped(ref: ScopedThreadRef, send: () => boolean): boolean {
   if (state.phase !== "listening" || state.threadKey !== hostKey(ref)) return false;
   if (state.endpointer.lastSpeechAt !== null || state.submittedAt !== null) return false;
-  dispatch({ type: "send-typed", at: Date.now() });
+  if (send()) dispatch({ type: "send-typed", at: Date.now() });
   return true;
 }
 
