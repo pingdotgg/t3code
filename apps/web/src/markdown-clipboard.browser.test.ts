@@ -258,6 +258,21 @@ describe("copying rendered links", () => {
   });
 });
 
+describe("copying adjacent inline spans", () => {
+  it.each([
+    ["bold spans", "<strong>one</strong><b>two</b>", "**onetwo**"],
+    ["code spans", "<code>a</code><code>b</code>", "`ab`"],
+    ["a skipped node between spans", "<em>a</em><!-- x --><i>b</i>", "*ab*"],
+    ["different markers", "<strong>a</strong><em>b</em>", "**a***b*"],
+    ["text between spans", "<del>a</del> <s>b</s>", "~~a~~ ~~b~~"],
+    ["paragraphs inside one span", "<strong>a<br><br>b</strong>", "**a**\n\n**b**"],
+  ])("writes %s", (_case, html, expected) => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>${html}</p>`;
+    expect(serializeRenderedMarkdownFragment(root)).toBe(expected);
+  });
+});
+
 describe("copying a selection with a diagram at its edge", () => {
   const diagramSource = "```mermaid\ngraph TD\n```";
   it.each([
