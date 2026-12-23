@@ -139,6 +139,34 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository from any page of an Azure DevOps repository", () => {
+    for (const repositoryUrl of [
+      "https://dev.azure.com/org/My%20Project/_git/repo",
+      "https://org.visualstudio.com/_git/repo",
+      "https://tfs.example.test:8443/tfs/Collection/Project/_git/repo",
+    ]) {
+      for (const page of [
+        "",
+        "?path=/README.md&version=GBmain",
+        "/commits",
+        "/branches?_a=all",
+        "/pullrequests?_a=active",
+        "/pullrequest/12",
+        "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ]) {
+        const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
+        expect.soft(cloneUrl, page).toBe(repositoryUrl);
+        expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
+      }
+    }
+    for (const cloneUrl of [
+      "https://dev.azure.com/org/project/_git/_full/repo",
+      "https://dev.azure.com/org/project/_git/_optimized/repo",
+    ]) {
+      expect.soft(normalizePastedCloneUrl(cloneUrl)).toBe(cloneUrl);
+    }
+  });
+
   it("derives the clone folder name from any pasted clone URL", () => {
     expect(getCloneDirectoryName("https://github.com/owner/repo.git")).toBe("repo");
     expect(getCloneDirectoryName("https://github.com/owner/repo")).toBe("repo");
