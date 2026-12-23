@@ -537,6 +537,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
+   selectors never match the dark variant, so these keep the colours text matches really show. */
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg {
+  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+}
+
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="active"],
+[data-thread-find-highlights]
+  [data-markdown-math="display"][data-thread-find-match="active"]
+  > svg {
+  color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(
+    --app-theme-search-match-active-background,
+    oklch(0.774202 0.151946 74.331)
+  );
+}
+
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
 :root[data-read-aloud-highlights] ::highlight(t3-read-aloud-block) {
@@ -704,35 +723,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
@@ -813,6 +803,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility live-activity-focus-aligned {
   width: calc(100% - var(--live-activity-focus-width) - var(--live-activity-focus-width));
   margin-inline-start: var(--live-activity-focus-width);
+}
+
+@utility live-tool-shine {
+  & > .live-activity-focus {
+    width: calc(100% + var(--live-activity-focus-width));
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+  }
+
+  .live-activity-focus-aligned {
+    /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
+    width: calc(100% - var(--live-activity-focus-width));
+    margin-inline: 0;
+    margin-left: var(--live-activity-focus-width);
+  }
 }
 
 @property --assistant-citation-highlight-opacity {
