@@ -2055,13 +2055,13 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
-      activeStateKeys.add(key);
-      yield* loads.report("thread", key, true);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           activeStateKeys.delete(key);
         }).pipe(Effect.andThen(loads.report("thread", key, false))),
       );
+      activeStateKeys.add(key);
+      yield* loads.report("thread", key, true);
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
