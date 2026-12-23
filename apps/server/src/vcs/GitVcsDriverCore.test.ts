@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6507,7 +6508,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // Git rewrites an index with racily clean entries even if the refreshed bytes match.
         yield* fileSystem.utimes(indexPath, 1_000_000_000, 1_000_000_000);
         const before = NodeFS.statSync(indexPath, { bigint: true });
-        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        // A slow project disk must hold up this read, not the server's event loop. The driver's
+        // node:fs calls follow this object.
+        const nodeFs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+        const syncCalls = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const spies = [vi.spyOn(nodeFs, "statSync"), vi.spyOn(nodeFs, "utimesSync")];
+            NodeModule.syncBuiltinESMExports();
+            return spies;
+          }),
+          (spies) =>
+            driver
+              .statusDetailsLocal(cwd, { includeBranchChanges: true })
+              .pipe(Effect.map(() => spies.flatMap((spy) => spy.mock.calls.map(([file]) => file)))),
+          (spies) =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        assert.deepStrictEqual(
+          syncCalls.filter((file) => String(file).startsWith(indexPath)),
+          [],
+        );
         const after = NodeFS.statSync(indexPath, { bigint: true });
         assert.strictEqual(after.mtimeNs, before.mtimeNs);
         assert.strictEqual(after.ino, before.ino);
