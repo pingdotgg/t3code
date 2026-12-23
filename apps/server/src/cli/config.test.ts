@@ -442,6 +442,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         baseDir,
         ...derivedPaths,
         host: undefined,
+        loopbackByDefault: true,
         staticDir: resolved.staticDir,
         devUrl: undefined,
         noBrowser: true,
@@ -532,6 +533,35 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         expect(selected).toEqual([expected]);
       }
       expect(resolveLocalOrigin("::1", 50_123)).toBe("http://[::1]:50123");
+    }),
+  );
+  it.effect("reads env log levels in the spellings --log-level accepts", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-log-level-" })),
+      );
+      const resolveLevels = (env: Record<string, string>) =>
+        resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
+          Effect.map((config) => [config.logLevel, config.traceMinLevel] as const),
+          Effect.provide(
+            Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          ),
+        );
+
+      for (const [value, level] of [
+        ["debug", "Debug"],
+        ["Debug", "Debug"],
+        ["WARN", "Warn"],
+        ["warning", "Warn"],
+        [" trace ", "Trace"],
+      ] as const) {
+        expect(
+          yield* resolveLevels({ T3CODE_LOG_LEVEL: value, T3CODE_TRACE_MIN_LEVEL: value }),
+        ).toEqual([level, level]);
+      }
+
+      const error = yield* resolveLevels({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
+      expect(String(error)).toContain("Invalid log level. Use one of:");
     }),
   );
 
@@ -656,7 +686,11 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         readonly env?: Record<string, string>;
       }) =>
         resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
-          Effect.map(({ host, privateNetworkOnly }) => ({ host, privateNetworkOnly })),
+          Effect.map(({ host, privateNetworkOnly, loopbackByDefault }) => ({
+            host,
+            privateNetworkOnly,
+            loopbackByDefault,
+          })),
           Effect.provide(
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env ?? {} })),
@@ -681,25 +715,30 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(yield* resolveHost({ connected: true })).toEqual({
         host: "0.0.0.0",
         privateNetworkOnly: true,
+        loopbackByDefault: undefined,
       });
       // `service.env` reaches the server as its environment.
       expect(yield* resolveHost({ connected: true, env: { T3CODE_HOST: "127.0.0.1" } })).toEqual({
         host: "127.0.0.1",
         privateNetworkOnly: undefined,
+        loopbackByDefault: undefined,
       });
       expect(yield* resolveHost({ connected: true, env: { T3CODE_LAN: "false" } })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,
+        loopbackByDefault: true,
       });
       expect(yield* resolveHost({ connected: false, env: { T3CODE_LAN: "true" } })).toEqual({
         host: "0.0.0.0",
         privateNetworkOnly: true,
+        loopbackByDefault: undefined,
       });
       // Without the launcher's IPC channel the context was inherited, e.g. by
       // `t3 serve` started from an agent inside the service.
       expect(yield* resolveHost({ connected: false })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,
+        loopbackByDefault: true,
       });
     }),
   );
