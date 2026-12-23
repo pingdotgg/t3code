@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
 import {
+  SHELL_EVENT_BATCH_SIZE,
   coalesceShellApplicationEvents,
   planShellResume,
   shouldPublishShellApplicationEvent,
@@ -109,6 +110,7 @@ describe("planShellResume", () => {
   ) =>
     planShellResume(
       {
+        holdsCursor: () => true,
         prunedThroughSequence: Effect.succeed(0),
         getReplayStats: () => Effect.succeed({ eventCount: head - after, rawPayloadBytes }),
         shellChangesAfter: (afterSequence) => Effect.sync(() => log.changesAfter(afterSequence)),
@@ -117,7 +119,7 @@ describe("planShellResume", () => {
       head,
     );
 
-  it.effect("replays changed rows across a long gap with few keys", () =>
+  it.effect("replays changed rows across short and long gaps with few keys", () =>
     Effect.gen(function* () {
       // A reconstructed 89-minute gap: mostly subagent transcript, over few chats.
       const log = makeShellChangeLog();
@@ -141,8 +143,11 @@ describe("planShellResume", () => {
       expect(resume.throughSequence).toBe(head);
       expect(resume.changes).toHaveLength(45);
 
-      // Small gaps keep replaying their events.
-      expect((yield* plan(log, head - 1_000, head)).kind).toBe("events");
+      const after = head - SHELL_EVENT_BATCH_SIZE;
+      expect((yield* plan(log, after, head)).kind).toBe("changes");
+      // Preserve parent updates across batch boundaries and commits the log has not seen.
+      expect((yield* plan(log, after - 1, head)).kind).toBe("events");
+      expect((yield* plan(log, after + 1, head + 1)).kind).toBe("events");
     }),
   );
 

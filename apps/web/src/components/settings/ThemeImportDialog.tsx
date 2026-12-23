@@ -8,11 +8,11 @@ import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
   installCustomTheme,
-  isReservedThemeId,
   removeCustomTheme,
   renameTheme,
   themeIdFromName,
   updateCustomTheme,
+  withInstalledThemeId,
   type ThemeDefinition,
 } from "../../themePalette";
 import {
@@ -22,13 +22,13 @@ import {
   parseThemeImport,
   resolveThemeLabelCollisions,
   truncateThemeName,
-} from "../../vscodeThemeImport";
+} from "@t3tools/shared/vscodeThemeImport";
+import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
-import { msg, T, useGT } from "gt-react";
-import { m } from "../../i18n/messages";
+import { type M, useMessages, msg, T, useGT } from "gt-react";
 
 /**
  * The guard runs on the size before the bytes are ever read: a large file
@@ -40,7 +40,7 @@ const MAX_THEME_FILE_BYTES = 256 * 1024;
 /** Highlighting rebuilds markup per keystroke; fall back to plain text for oversized pastes. */
 const MAX_HIGHLIGHTED_JSON_LENGTH = 20_000;
 
-function describeOversizedThemeFile(bytes: number): string | null {
+function describeOversizedThemeFile(bytes: number, m: M): string | null {
   if (bytes <= MAX_THEME_FILE_BYTES) return null;
   return m(
     msg`That file is ${{ size: formatBytes(bytes) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES) }}).`,
@@ -49,6 +49,11 @@ function describeOversizedThemeFile(bytes: number): string | null {
 
 function isThemeIdTaken(themeId: string): boolean {
   return getCustomThemes().some((existing) => existing.id === themeId);
+}
+
+// A copy's name can belong to a theme installed under the id that name used to derive.
+function isCopyNameTaken(copy: ThemeDefinition): boolean {
+  return isThemeIdTaken(withInstalledThemeId(copy, getCustomThemes()).id);
 }
 
 function escapeJsonHtml(value: string): string {
@@ -67,7 +72,7 @@ function escapeJsonHtml(value: string): string {
 
 function highlightJson(value: string): string {
   const tokenPattern =
-    /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
+    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
   let highlighted = "";
   let cursor = 0;
 
@@ -75,6 +80,12 @@ function highlightJson(value: string): string {
     const token = match[0];
     const index = match.index ?? 0;
     highlighted += escapeJsonHtml(value.slice(cursor, index));
+    cursor = index + token.length;
+    // Comments are matched only so quotes inside them cannot open a string; they stay unstyled.
+    if (token.startsWith("/")) {
+      highlighted += escapeJsonHtml(token);
+      continue;
+    }
 
     let tokenClass = "text-[var(--app-theme-secondary-foreground,var(--color-amber-600))]";
     if (token.startsWith('"')) {
@@ -85,7 +96,6 @@ function highlightJson(value: string): string {
       tokenClass = "text-[var(--app-theme-accent-surface-foreground,var(--color-violet-600))]";
     }
     highlighted += `<span class="${tokenClass}">${escapeJsonHtml(token)}</span>`;
-    cursor = index + token.length;
   }
 
   return highlighted + escapeJsonHtml(value.slice(cursor));
@@ -103,7 +113,10 @@ function ThemeJsonEditor({
   const gt = useGT();
   const highlightRef = useRef<HTMLPreElement>(null);
   const isPlainText = value.length > MAX_HIGHLIGHTED_JSON_LENGTH;
-  const highlightedJson = isPlainText ? "" : highlightJson(value);
+  // Browsers collapse one trailing newline in <pre><code>, whereas <textarea> renders a blank line box;
+  // a lone trailing \r needs two \n so HTML doesn't fold \r\n into a single newline.
+  const trailingNewline = value.endsWith("\r") ? "\n\n" : value.endsWith("\n") ? "\n" : "";
+  const highlightedJson = isPlainText ? "" : `${highlightJson(value)}${trailingNewline}`;
 
   const syncScroll = (event: UIEvent<HTMLTextAreaElement>) => {
     const highlightElement = highlightRef.current;
@@ -225,6 +238,7 @@ function ThemeImportBody({
   session: AbortController;
   onClose: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { signal } = session;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -242,7 +256,7 @@ function ThemeImportBody({
 
   const readThemeFile = async (file: ImportableThemeFile) => {
     const requestId = ++importRequestRef.current;
-    const oversized = describeOversizedThemeFile(file.size);
+    const oversized = describeOversizedThemeFile(file.size, m);
     if (oversized) {
       setIsReading(false);
       setError(oversized);
@@ -277,7 +291,7 @@ function ThemeImportBody({
     const failures: string[] = [];
     const parsed: Array<{ theme: ThemeDefinition; sourceName: string }> = [];
     for (const file of files) {
-      const oversized = describeOversizedThemeFile(file.size);
+      const oversized = describeOversizedThemeFile(file.size, m);
       if (oversized) {
         failures.push(`${file.name}: ${oversized}`);
         continue;
@@ -285,7 +299,7 @@ function ThemeImportBody({
       try {
         parsed.push({
           sourceName: file.name,
-          theme: parseThemeImport(await file.text()),
+          theme: parseThemeImport(await file.text(), m),
         });
       } catch (cause) {
         failures.push(
@@ -296,7 +310,9 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const theme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    const paired = pairVsCodeThemes(resolveThemeLabelCollisions(parsed));
+    for (const parsedTheme of resolveThemeLabelCollisions(paired.map((theme) => ({ theme })))) {
+      const theme = withInstalledThemeId(parsedTheme, getCustomThemes());
       if (isThemeIdTaken(theme.id)) {
         conflicting.push(theme);
         continue;
@@ -368,12 +384,12 @@ function ThemeImportBody({
         !isReservedThemeId(themeIdFromName(name))
       ) {
         const candidate = renameTheme(theme, name);
-        if (!isThemeIdTaken(candidate.id)) return candidate;
+        if (!isCopyNameTaken(candidate)) return candidate;
       }
     }
     for (let copy = 1; copy < 100; copy += 1) {
       const candidate = renameTheme(theme, numberedThemeName(theme.label, ` (${copy})`));
-      if (!isThemeIdTaken(candidate.id)) return candidate;
+      if (!isCopyNameTaken(candidate)) return candidate;
     }
     throw new Error(m(msg`Too many copies of "${{ label: theme.label }}".`));
   };
@@ -418,13 +434,13 @@ function ThemeImportBody({
   };
 
   const handleSubmit = () => {
-    const oversized = describeOversizedThemeFile(new TextEncoder().encode(json).byteLength);
+    const oversized = describeOversizedThemeFile(new TextEncoder().encode(json).byteLength, m);
     if (oversized) {
       setError(oversized);
       return;
     }
     try {
-      const theme = parseThemeImport(json);
+      const theme = withInstalledThemeId(parseThemeImport(json, m), getCustomThemes());
       if (isThemeIdTaken(theme.id)) {
         setError(null);
         setConflictFileName(fileName);
@@ -551,7 +567,7 @@ function ThemeImportBody({
                 <p className="text-sm font-medium">
                   <T>Theme file</T>
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p dir="ltr" className="truncate text-xs text-muted-foreground">
                   {fileName ?? gt`Drop T3 Code or VS Code .json files`}
                 </p>
               </div>

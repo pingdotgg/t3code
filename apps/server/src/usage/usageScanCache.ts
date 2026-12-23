@@ -10,7 +10,7 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 18 as const;
+const USAGE_SCAN_CACHE_VERSION = 22 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,8 +18,16 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v18.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v22.json";
+/** Older versions that saved a `.changes` file next to their snapshot. */
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v21.json",
+  "usage-scan-cache-v20.json",
+] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
+  "usage-scan-cache-v19.json",
+  "usage-scan-cache-v18.json",
   "usage-scan-cache-v17.json",
   "usage-scan-cache-v16.json",
   "usage-scan-cache-v15.json",
@@ -86,6 +94,8 @@ interface SerializedFile {
 }
 
 interface SerializedCache {
+  readonly grokTurnFallback?: boolean;
+  readonly piCacheWrite1h?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -171,6 +181,8 @@ export function makeScanCacheWriter(): (
     const tail = JSON.stringify({
       ...extra,
       version: USAGE_SCAN_CACHE_VERSION,
+      grokTurnFallback: true,
+      piCacheWrite1h: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -178,6 +190,72 @@ export function makeScanCacheWriter(): (
   }
   // Snapshot now: the encoding runs later, while the file is written.
   return (cache, extra) => encode([...cache], extra);
+}
+
+type PathRange = [start: number, count: number];
+const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
+
+function rowCount(entry: CachedFile) {
+  return 1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+}
+
+/**
+ * File order carries dedupe precedence, so a changes file saves it as ranges over the base paths
+ * followed by the paths the changes add. A path in no range was removed.
+ */
+export function scanCacheBase(id: string, files: ScanCache, paths = [...files.keys()]) {
+  const indexes = new Map(paths.map((path, index) => [path, index]));
+  const entries = new WeakSet(files.values());
+  let baseRows = 0;
+  for (const entry of files.values()) baseRows += rowCount(entry);
+  return {
+    id,
+    /** Undefined when the base must be rewritten: a quarter of either side is new or obsolete. */
+    changes(current: ScanCache) {
+      const changes: ScanCache = new Map();
+      const order: PathRange[] = [];
+      let next = indexes.size;
+      let totalRows = 0;
+      let unchangedRows = 0;
+      for (const [path, entry] of current) {
+        const baseIndex = indexes.get(path);
+        const index = baseIndex ?? next++;
+        const last = order.at(-1);
+        if (last !== undefined && last[0] + last[1] === index) last[1] += 1;
+        else order.push([index, 1]);
+        const rows = rowCount(entry);
+        totalRows += rows;
+        if (baseIndex !== undefined && entries.has(entry)) unchangedRows += rows;
+        else changes.set(path, entry);
+      }
+      if (
+        (totalRows - unchangedRows) * 4 >= totalRows ||
+        (baseRows - unchangedRows) * 4 >= baseRows
+      ) {
+        return undefined;
+      }
+      const appendOnly = order.length === 1 && current.size === next;
+      return { files: changes, order: appendOnly ? undefined : order };
+    },
+    /** Undefined when the saved order does not fit this base. */
+    restoreOrder(
+      overlaid: ScanCache,
+      patch: { readonly paths: readonly string[]; readonly order?: unknown },
+    ): ScanCache | undefined {
+      if (patch.order === undefined) return overlaid;
+      if (!isPathOrder(patch.order)) return undefined;
+      const ordered = [...paths, ...patch.paths.filter((path) => !indexes.has(path))];
+      const restored: ScanCache = new Map();
+      for (const [start, count] of patch.order) {
+        if (start < 0 || count <= 0 || start + count > ordered.length) return undefined;
+        for (const path of ordered.slice(start, start + count)) {
+          const entry = overlaid.get(path);
+          if (entry !== undefined) restored.set(path, entry);
+        }
+      }
+      return restored;
+    },
+  };
 }
 
 function isRecordArray(value: unknown): value is readonly unknown[] {
@@ -363,12 +441,14 @@ export function decodeScanCache(
     ) {
       continue;
     }
-    // Keep history for deleted rollouts, but re-parse incompatible reducer state:
-    // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
-    // v17 time-keyed Grok turns, v18 Grok modelCalls for per-call context tiers.
+    // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
+    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
-      (entry.p === "claude" && version < 13) ||
-      (entry.p === "grok" && version < 18) ||
+      (entry.p === "claude" && version < 19) ||
+      (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
+      (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));

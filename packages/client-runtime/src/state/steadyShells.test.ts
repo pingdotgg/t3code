@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   RuntimeRequestId,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -16,11 +17,12 @@ import {
 } from "../connection/model.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
 import {
   createSteadyShellAtoms,
   EMPTY_STEADY_SHELLS_STATE,
   stepSteadyShells,
+  SYNCING_SHOW_DELAY_MS,
   type SteadyShellInput,
   type SteadyShellSignals,
   type SteadyShellsState,
@@ -600,5 +602,133 @@ describe("createSteadyShellAtoms", () => {
     vi.advanceTimersByTime(TRAILING);
     expect(registry.get(steady.snapshotAtom(B))).toBe(freshB);
     release();
+  });
+
+  it("keeps unconfirmed rows stale through a missed probe's retries, after a delay", () => {
+    const catalog = Atom.make<EnvironmentCatalogState>({
+      isReady: true,
+      entries: new Map([
+        [A, entry(A)],
+        [B, entry(B)],
+      ]),
+    });
+    const cached = new Map([
+      [A, snapshot(1)],
+      [B, snapshot(2)],
+    ]);
+    const connections = Atom.family((_: EnvironmentId) => Atom.make(connected));
+    const shellStates = Atom.family((_: EnvironmentId) =>
+      Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "cached" }),
+    );
+    const foreground = Atom.make(0);
+    const configs = Atom.family((_: EnvironmentId) => Atom.make<ServerConfig | null>(null));
+    const steady = createSteadyShellAtoms({
+      catalogValueAtom: catalog,
+      snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
+        Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
+      ),
+      shellStateAtom: shellStates,
+      rowActionsAtom: Atom.family((_: EnvironmentId) => Atom.make(0)),
+      connectionStateAtom: connections,
+      serverConfigValueAtom: configs,
+      foregroundAtom: foreground,
+    });
+    const registry = AtomRegistry.make();
+    const releaseRows = registry.mount(steady.staleRowEnvironmentIdsAtom);
+    const releaseHeader = registry.mount(steady.syncingEnvironmentIdsAtom);
+    // Stale rows, then the environments the header syncs for.
+    const shown = () => [
+      [...registry.get(steady.staleRowEnvironmentIdsAtom)],
+      [...registry.get(steady.syncingEnvironmentIdsAtom)],
+    ];
+    const setA = (
+      connection: Partial<SupervisorConnectionState>,
+      status: EnvironmentShellState["status"] = "cached",
+    ) => {
+      registry.set(
+        connections(A),
+        AsyncResult.success<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          ...connection,
+        }),
+      );
+      registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status });
+    };
+
+    // A cold start shows the device cache while the first connection checks in.
+    expect(shown()).toEqual([[], []]);
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([
+      [A, B],
+      [A, B],
+    ]);
+    // A shell error shows as an error, not as a sync that never ends.
+    registry.set(shellStates(B), {
+      ...EMPTY_SHELL_STATE,
+      status: "cached",
+      error: Option.some(new ShellSyncError({ cause: new Error("stream failed") })),
+    });
+    expect(shown()).toEqual([[A], [A]]);
+    registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "live" });
+    registry.set(shellStates(B), { ...EMPTY_SHELL_STATE, status: "live" });
+    expect(shown()).toEqual([[], []]);
+
+    // The app returns. B's socket answers at once; A's does not.
+    registry.set(foreground, 1);
+    registry.set(
+      connections(B),
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        confirmedResumes: 1,
+      }),
+    );
+    expect(registry.get(steady.unconfirmedAtom(A))).toBe(true);
+    expect(registry.get(steady.unconfirmedAtom(B))).toBe(false);
+    expect(shown()).toEqual([[], []]);
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], [A]]);
+
+    // A's probe times out, as traced on a device: a first attempt, a backoff, then a second
+    // attempt. Its rows stay stale throughout; the header falls back to the reconnect statuses.
+    const lastFailure = new ConnectionTransientError({ reason: "timeout", detail: "no answer" });
+    setA({ phase: "connecting", stage: "preparing", attempt: 1 });
+    expect(shown()).toEqual([[A], [A]]);
+    setA({ phase: "backoff", attempt: 1, lastFailure, retryAt: 60_000 });
+    expect(shown()).toEqual([[A], []]);
+    setA({ phase: "connecting", stage: "preparing", attempt: 2, lastFailure }, "synchronizing");
+    expect(shown()).toEqual([[A], []]);
+
+    // The app returns again while A still retries. B gets its own delay, and answers within it.
+    registry.set(foreground, 2);
+    expect(shown()).toEqual([[A], []]);
+    registry.set(
+      connections(B),
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        confirmedResumes: 2,
+      }),
+    );
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], []]);
+
+    // Fresh rows from the new socket end the doubt.
+    setA({ phase: "connected" }, "live");
+    expect(shown()).toEqual([[], []]);
+
+    // A sleeping laptop keeps its stale row, but B has caught up.
+    registry.set(configs(A), { environment: { alwaysOn: false } } as ServerConfig);
+    setA({ phase: "connecting", stage: "preparing", attempt: 1 });
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], []]);
+    setA({ phase: "connected" }, "synchronizing");
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], [A]]);
+    releaseRows();
+    releaseHeader();
   });
 });

@@ -1,6 +1,7 @@
 import type {
   AssetResource,
   OrchestrationV2FileSearchResult,
+  OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -15,6 +16,7 @@ import {
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
+  THREAD_ACTION_TOOLS,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
@@ -39,18 +41,7 @@ export function threadReadTarget(
   const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
   if (threadId === null) return null;
   const thread = returned?.threadId === threadId ? returned : undefined;
-  let linkedEnvironmentId: EnvironmentId | null = null;
-  if (thread?.link) {
-    replaceThreadLinks(thread.link, (link) => {
-      if (
-        link.environmentId !== null &&
-        threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
-      ) {
-        linkedEnvironmentId ??= link.environmentId;
-      }
-      return undefined;
-    });
-  }
+  const linkedEnvironmentId = threadLinkEnvironment(thread?.link, threadId, sourceEnvironmentId);
   const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
   const environmentId = inputEnvironment
     ? EnvironmentId.make(inputEnvironment)
@@ -62,6 +53,57 @@ export function threadReadTarget(
         ? (thread?.title ?? null)
         : null,
   };
+}
+
+/** The environment `markdown`'s link to `threadId` names, if it names one. */
+function threadLinkEnvironment(
+  markdown: string | undefined,
+  threadId: ThreadId,
+  sourceEnvironmentId: EnvironmentId,
+): EnvironmentId | null {
+  let environmentId: EnvironmentId | null = null;
+  replaceThreadLinks(markdown ?? "", (link) => {
+    if (
+      link.environmentId !== null &&
+      threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+    ) {
+      environmentId ??= link.environmentId;
+    }
+    return undefined;
+  });
+  return environmentId;
+}
+
+/** The other thread a finished tool call wrote to, launched or stopped. */
+export function threadActionReference(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+): OrchestrationV2ThreadReference | null {
+  if (item?.type !== "dynamic_tool" || item.status !== "completed") return null;
+  const tool = resolveT3McpToolId(item.toolName) ?? "";
+  if (!THREAD_ACTION_TOOLS.has(tool)) return null;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError || output?.threadId === undefined) return null;
+  const threadId = ThreadId.make(output.threadId);
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const named = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  // An older server returns no link, and a long input is cut down to a summary without the
+  // environment. Attachments only go to threads here.
+  if (
+    !named &&
+    output.link === undefined &&
+    input?.truncated === true &&
+    tool !== "t3_thread_send_attachments"
+  ) {
+    return null;
+  }
+  const environmentId = named
+    ? EnvironmentId.make(named)
+    : (threadLinkEnvironment(output.link, threadId, sourceEnvironmentId) ?? sourceEnvironmentId);
+  // Attachments sent without a target go to the calling thread itself.
+  if (threadId === item.threadId && environmentId === sourceEnvironmentId) return null;
+  return { threadId, environmentId };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -129,6 +171,7 @@ function parseJson(text: string): unknown {
 export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
   const trimmed = text.trim();
+  if (!/^[[{"\dntf-]/.test(trimmed)) return false;
   const documents = trimmed.split(/\n\s*\n/);
   if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
     return true;
@@ -224,11 +267,14 @@ function prettyJsonText(text: string): string {
   if (whole !== undefined) {
     return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
-  const lines = trimmed.split("\n").filter((line) => line.trim());
-  const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
-    return text;
+  const documents: unknown[] = [];
+  for (const line of trimmed.split("\n")) {
+    if (!line.trim()) continue;
+    const document = parseJson(line.trim());
+    if (document === undefined) return text;
+    documents.push(document);
   }
+  if (hasLossyJson(trimmed)) return text;
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 
@@ -287,7 +333,13 @@ export function toolCallLines(input: {
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson:
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "number" ||
+            (key === "include" &&
+              Array.isArray(value) &&
+              value.every((item) => typeof item === "string")),
         },
       ];
     });
@@ -508,9 +560,12 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   }
   if (!path) return null;
 
-  const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
+  const eof =
+    /\r?\n\r?\n\(End of file - total (\d+) lines\)(?:\r?\n\r?\n(<system-reminder>[\s\S]*<\/system-reminder>))?\r?\n?$/.exec(
+      raw,
+    );
   const continuation =
-    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\])\r?\n?$/.exec(
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*<\/system-reminder>)?)\r?\n?$/.exec(
       raw,
     );
   const note = continuation?.[1] ?? eof?.[2]?.trim();
@@ -523,6 +578,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof input?.filePath === "string";
   const prefix =
     eof ||
+    continuation?.[3] ||
     openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||

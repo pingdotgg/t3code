@@ -1,3 +1,5 @@
+import { VcsProcessExitError } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -119,7 +121,7 @@ it.effect.each(["merge"] as const)(
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
       });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
 it.effect(
@@ -351,7 +353,7 @@ it.effect(
       expect(
         yield* Effect.result(provider.rerunChecks({ ...reference, checks: [limited] })),
       ).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
 describe("getChangeRequest base freshness", () => {
@@ -447,7 +449,7 @@ describe("merge request reads", () => {
 
   const countingProvider = Effect.gen(function* () {
     const calls = { detail: 0, mergeCapabilities: 0 };
-    const host = { viewerCanMerge: true, isDraft: false };
+    const host = { viewerCanMerge: true, isDraft: false, headSha: "a".repeat(40) };
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -461,6 +463,7 @@ describe("merge request reads", () => {
                 number: input.number,
                 isDraft: host.isDraft,
                 viewerCanMerge: host.viewerCanMerge,
+                headSha: host.headSha,
               };
             }),
           getProjectMergeCapabilities: () =>
@@ -546,7 +549,7 @@ describe("merge request reads", () => {
     }),
   );
 
-  it.effect("answers viewer permissions from the host, not the page's read", () =>
+  it.effect("answers viewer permissions and the head from the host, not the page's read", () =>
     Effect.gen(function* () {
       const { provider, host } = yield* countingProvider;
 
@@ -555,10 +558,12 @@ describe("merge request reads", () => {
       host.viewerCanMerge = true;
       const granted = yield* provider.getViewerPermissions(reference);
       host.viewerCanMerge = false;
+      host.headSha = "b".repeat(40);
       const revoked = yield* provider.getViewerPermissions(reference);
 
       expect(granted.actions).toContain("merge");
       expect(revoked.actions).not.toContain("merge");
+      expect(revoked.headSha).toBe(host.headSha);
     }),
   );
 
@@ -581,6 +586,41 @@ describe("merge request reads", () => {
       expect(calls.detail).toBe(5);
     }),
   );
+
+  it.effect("reports a merge request the host answers 404 for as not found", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            getMergeRequestDetail: () =>
+              Effect.fail(
+                new GitLabCli.GitLabCliCommandError({
+                  operation: "execute",
+                  command: "glab",
+                  cwd: "/w",
+                  cause: new VcsProcessExitError({
+                    operation: "GitLabCli.execute",
+                    command: "glab",
+                    cwd: "/w",
+                    exitCode: 1,
+                    detail: "glab: 404 Not Found (HTTP 404)",
+                    failureKind: "not-found",
+                  }),
+                }),
+              ),
+            getProjectMergeCapabilities: () =>
+              Effect.succeed({ merge: true, squash: true, rebase: true }),
+            listMergeRequestStats: () => Effect.succeed([]),
+          }),
+        ),
+      );
+
+      expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
+        _tag: "Failure",
+        failure: { operation: "getChangeRequest", reason: "not-found" },
+      });
+    }),
+  );
 });
 
 describe("optional activity reads", () => {
@@ -596,7 +636,7 @@ describe("optional activity reads", () => {
     reviewState: null,
   };
   const commit = {
-    oid: "abc",
+    oid: "head2",
     messageHeadline: "Keep this commit",
     committedDate: "2026-07-01T00:00:00Z",
   };
@@ -646,6 +686,8 @@ describe("optional activity reads", () => {
         reactionsByNoteId: new Map(),
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
+        approvers: new Map([["julius", { login: "Julius", name: null, avatarUrl: null }]]),
+        approvalHeadSha: currentRefs.headSha,
       }),
   };
   const context = {
@@ -686,6 +728,48 @@ describe("optional activity reads", () => {
           },
         });
       }),
+  );
+
+  it.effect("keeps approval history when a push resets only some approvals", () =>
+    Effect.gen(function* () {
+      let commits = [commit];
+      let truncated = false;
+      const approvals = ["Julius", "Sasha", "Julius"].map((login, index) => ({
+        ...comment,
+        id: String(index),
+        kind: "review" as const,
+        author: { login, name: null, avatarUrl: null },
+        body: "",
+        reviewState: "APPROVED",
+        createdAt: `2026-07-02T00:00:0${index}Z`,
+      }));
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            ...reads,
+            listNotes: () => Effect.succeed({ comments: approvals, truncated }),
+            listCommits: () => Effect.succeed(commits),
+          }),
+        ),
+      );
+      const { comments } = yield* provider.getChangeRequestActivity(reference);
+      expect(comments).toMatchObject([
+        { id: "0", reviewState: "APPROVED", approvalConfirmed: false },
+        { id: "1", reviewState: "APPROVED", approvalConfirmed: false },
+        { id: "2", reviewState: "APPROVED", approvalConfirmed: true },
+      ]);
+      truncated = true;
+      const partial = yield* provider.getChangeRequestActivity(reference);
+      expect(partial.currentApprovers?.map((actor) => actor.login)).toEqual(["Julius"]);
+      expect(partial.comments.some((entry) => entry.approvalConfirmed)).toBe(false);
+      commits = [commit, { ...commit, oid: "head3" }];
+      const moved = yield* provider.getChangeRequestActivity(reference);
+      expect(moved.currentApprovers).toBeUndefined();
+      truncated = false;
+      expect(
+        (yield* provider.getChangeRequestActivity(reference)).comments[2]?.approvalConfirmed,
+      ).toBe(false);
+    }),
   );
 
   it.effect(

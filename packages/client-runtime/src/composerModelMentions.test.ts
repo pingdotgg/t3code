@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   collectComposerModelMentions,
+  composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -43,16 +44,28 @@ describe("rankComposerModelMentions", () => {
     expect(rank("gpt").toSorted()).toEqual(["opencode:traex-gpt", "traex:gpt"]);
   });
 
+  it("finds a model by its provider-qualified slug even when the display name omits it", () => {
+    const candidate = {
+      name: "Kimi K2.5",
+      slug: "moonshotai/kimi-k2.5",
+      driverKind: "pi",
+      providerDisplayName: "Pi",
+    };
+    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toEqual([
+      candidate,
+    ]);
+  });
+
   it("matches accents by meaning, not encoding, and keeps marks inside words", () => {
     const accented = [
       { id: "cafe", name: "Caf\u00e9 Pro", driverKind: "pi", providerDisplayName: "Pi" },
-      // x + combining diaeresis has no precomposed form, so the mark stays inside the word.
-      { id: "xyz", name: "X\u0308yz", driverKind: "pi", providerDisplayName: "Pi" },
+      // Cyrillic х + combining diaeresis has no precomposed form and is not folded, so the mark stays inside the word.
+      { id: "cyrillic", name: "Х\u0308уз", driverKind: "pi", providerDisplayName: "Pi" },
     ];
     const rankAccented = (query: string) =>
       rankComposerModelMentions(accented, query, (model) => model).map((model) => model.id);
     expect(rankAccented("cafe\u0301")).toEqual(["cafe"]);
-    expect(rankAccented("yz")).toEqual([]);
+    expect(rankAccented("уз")).toEqual([]);
   });
 
   it("splits words a mention joins with :, / or -", () => {
@@ -84,6 +97,9 @@ describe("collectComposerModelMentions", () => {
   it.each([
     ["(model:codex/gpt-6.1).", ["codex/gpt-6.1"]],
     ["(model:codex/GPT-6.1-Sol[1m]).", ["codex/GPT-6.1-Sol[1m]"]],
+    ["[model:codex/gpt-5.4](https://example.com)", ["codex/gpt-5.4"]],
+    ["(model:codex/gpt-5.4)(fast)", ["codex/gpt-5.4"]],
+    ["(model:codex/gpt-5.4)[1]", ["codex/gpt-5.4"]],
   ])("bounds the reference in %s", (text, expected) => {
     const { mentions, rescans } = (() => {
       using split = vi.spyOn(String.prototype, "split");
@@ -92,5 +108,17 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+});
+
+describe("composerModelMentionsToPlainText", () => {
+  it("writes known models as their labels and leaves unknown ones raw", () => {
+    const labels = new Map([["model:codex/gpt-6.1", "GPT-6.1"]]);
+    expect(
+      composerModelMentionsToPlainText(
+        "Compare model:codex/gpt-6.1. with model:pi/other",
+        (source) => labels.get(source),
+      ),
+    ).toBe("Compare GPT-6.1. with model:pi/other");
   });
 });

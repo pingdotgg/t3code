@@ -1,8 +1,22 @@
+import {
+  draftProblem,
+  draftProblemCopy,
+  initialDraft,
+  keepsSavedValue,
+  newVariableDraft,
+  saveServerDraft,
+  takenServerNames,
+  type McpServerDraft,
+  type McpServerDraftProblem,
+  type McpServerFormMode,
+  type McpVariableDraft,
+} from "@t3tools/client-runtime/mcp-server-form";
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,21 +36,6 @@ import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
-import {
-  configOf,
-  draftOf,
-  draftProblem,
-  keepsSavedValue,
-  newVariableDraft,
-  type McpServerDraft,
-  type McpServerDraftProblem,
-  type McpVariableDraft,
-} from "./mcpServerForm.logic";
-
-type Mode =
-  | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
-  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -46,10 +45,13 @@ export function useMcpServerDialog(options: {
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
 }) {
-  const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
+  const [session, setSession] = useState<{
+    readonly mode: McpServerFormMode;
+    readonly id: number;
+  } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
   const sessions = useRef(0);
-  const open = (mode: Mode) => setSession({ mode, id: ++sessions.current });
+  const open = (mode: McpServerFormMode) => setSession({ mode, id: ++sessions.current });
   const dialog = (
     <Dialog
       open={session !== null}
@@ -80,17 +82,6 @@ export function useMcpServerDialog(options: {
   };
 }
 
-function initialDraft(mode: Mode): McpServerDraft {
-  switch (mode.kind) {
-    case "add":
-      return draftOf("");
-    case "edit":
-      return draftOf(mode.name, mode.config.transport);
-    case "import":
-      return draftOf(mode.name, mode.server.transport);
-  }
-}
-
 function McpServerForm({
   mode,
   environmentId,
@@ -98,7 +89,7 @@ function McpServerForm({
   onAdded,
   onClose,
 }: {
-  readonly mode: Mode;
+  readonly mode: McpServerFormMode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
@@ -113,7 +104,11 @@ function McpServerForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+  const taken = takenServerNames(mode, names);
+  // Another client or an agent can remove the server while this is open, and saving would add it
+  // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
+  const [removed, setRemoved] = useState(false);
+  if (!removed && mode.kind === "edit" && !names.has(mode.name)) setRemoved(true);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
   const update = (patch: Partial<McpServerDraft>) =>
@@ -127,26 +122,23 @@ function McpServerForm({
 
   const submit = async () => {
     setAttempted(true);
-    if (draftProblem(draft, taken) !== undefined) return;
-    const name = draft.name.trim();
-    const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
+    if (removed || draftProblem(draft, taken) !== undefined) return;
     setSaving(true);
     setFailure(null);
-    // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of
-    // reach of Sign out and Remove, and moving back would revive it. So it goes first.
-    const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-    const moved =
-      previous?.type === "http" &&
-      (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
-    const result =
-      signedOut?._tag === "Failure"
-        ? signedOut
-        : await save({
-            environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
-          });
+    const { name, config, result } = await saveServerDraft(mode, draft, {
+      signOut: (input) => signOut({ environmentId, input }),
+      save: (patch) => save({ environmentId, input: { patch } }),
+      hasServer: (server) =>
+        Object.hasOwn(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          server,
+        ),
+    });
     setSaving(false);
+    if (result === null) {
+      setRemoved(true);
+      return;
+    }
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
@@ -234,6 +226,7 @@ function McpServerForm({
                 problem={problem?.field === "command" ? problem : undefined}
               >
                 <Input
+                  dir="ltr"
                   value={draft.command}
                   autoComplete="off"
                   spellCheck={false}
@@ -244,6 +237,7 @@ function McpServerForm({
               </Field>
               <Field label={<T>Arguments, one per line</T>}>
                 <Textarea
+                  dir="ltr"
                   value={draft.args}
                   rows={3}
                   spellCheck={false}
@@ -253,8 +247,8 @@ function McpServerForm({
             </>
           )}
           <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label render={<span />}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label render={<span />} className="grow basis-0">
                 {http ? <T>Headers</T> : <T>Environment variables</T>}
               </Label>
               <Button
@@ -398,6 +392,11 @@ function McpServerForm({
               {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
             </p>
           ) : null}
+          {removed ? (
+            <p role="alert" className="text-sm text-destructive-foreground">
+              <T>This MCP server no longer exists.</T>
+            </p>
+          ) : null}
           {failure !== null ? (
             <p role="alert" className="text-sm text-destructive-foreground">
               {failure}
@@ -409,7 +408,7 @@ function McpServerForm({
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" form={formId} disabled={saving} aria-busy={saving}>
+        <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
           {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
         </Button>
       </DialogFooter>
@@ -436,40 +435,10 @@ function Field({
 }
 
 function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
-  const message = (() => {
-    switch (problem.field) {
-      case "name":
-        return problem.reason === "taken" ? (
-          <T>T3 Code already has a server with this name.</T>
-        ) : (
-          <T>Use lowercase letters, digits, - and _, starting with a letter.</T>
-        );
-      case "command":
-        return <T>Enter the command that starts the server.</T>;
-      case "url":
-        return problem.reason === "missing" ? (
-          <T>Enter the server's URL.</T>
-        ) : (
-          <T>Enter an http:// or https:// URL.</T>
-        );
-      case "clientId":
-        return <T>Enter the client ID you registered.</T>;
-      case "issuer":
-      case "tokenEndpoint":
-        return <T>Enter an http:// or https:// URL.</T>;
-      case "variable":
-        return problem.reason === "name" ? (
-          <T>Give it a name without spaces.</T>
-        ) : problem.reason === "duplicate" ? (
-          <T>This name is already used above.</T>
-        ) : (
-          <T>Enter a value, or remove it.</T>
-        );
-    }
-  })();
+  const m = useMessages();
   return (
     <span role="alert" className="text-xs text-destructive-foreground">
-      {message}
+      {m(draftProblemCopy(problem))}
     </span>
   );
 }
@@ -505,6 +474,7 @@ function VariableRow({
           onChange={(event) => onChange({ name: event.target.value })}
         />
         <Input
+          dir="ltr"
           size="sm"
           className="min-w-0 flex-1"
           type={variable.sensitive ? "password" : "text"}

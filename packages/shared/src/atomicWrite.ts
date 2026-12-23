@@ -18,6 +18,8 @@ const LOCKED_RENAME_RETRIES = 20;
 const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
+export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
   fs.stat(targetPath).pipe(
@@ -28,15 +30,12 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
     ),
   );
 
-const isUnsupportedSync = (error: PlatformError.PlatformError) => {
-  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
-};
-
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
-export const writeFileStringAtomically = (input: {
+export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
   readonly contents: string | Iterable<string>;
+  /** Runs once the new contents are on disk; a failure leaves the target untouched. */
+  readonly beforeRename?: Effect.Effect<void, E, R>;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -51,7 +50,7 @@ export const writeFileStringAtomically = (input: {
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: "t3-write-",
+          prefix: ATOMIC_WRITE_TEMP_PREFIX,
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );
@@ -86,17 +85,15 @@ export const writeFileStringAtomically = (input: {
           yield* file.sync;
         }),
       );
+      if (input.beforeRename !== undefined) yield* input.beforeRename;
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
-        // Persists the rename. A directory without read access cannot be opened to sync, and
-        // replacing in one needs only write and search access, so that save stands.
+        // Persists the rename. The file has already been replaced, so a failure here must not
+        // report the write as failed: callers undo their other changes when a write fails.
         return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
           Effect.flatMap((directory) => directory.sync),
           Effect.scoped,
-          Effect.catchIf(
-            (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
-            (error) => Effect.logWarning(error),
-          ),
+          Effect.catch((error) => Effect.logWarning(error)),
         );
       }
 
