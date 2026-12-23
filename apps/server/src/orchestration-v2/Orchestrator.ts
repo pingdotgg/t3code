@@ -499,9 +499,17 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
-type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+type MessageDispatchCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" }
+> & {
+  /** The session whose own work asked for this run. */
+  readonly wakingProviderThreadId?: ProviderThreadId;
+};
+export type DispatchCommand =
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | RunInterruptCommand
+  | MessageDispatchCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -1814,21 +1822,32 @@ function conversationProviderThread(
 }
 
 /**
- * Wakes and fresh starts act on the active session; a message continues the conversation. A
- * delegated task's completion goes back to the session its dispatching run ran on.
+ * A provider's wake goes to the session that woke; other notifications and fresh starts act on the
+ * active session; a message continues the conversation. A delegated task's completion goes back to
+ * the session its dispatching run ran on.
  */
 function dispatchProviderThread(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
-  message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
+  message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion"> &
+    Pick<MessageDispatchCommand, "wakingProviderThreadId">,
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
+    const active = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
+    const waking = projection.providerThreads.find(
+      (candidate) => candidate.id === message.wakingProviderThreadId,
+    );
+    // Another instance's session would make this wake a provider switch.
+    return waking !== undefined &&
+      waking.providerInstanceId === active?.providerInstanceId &&
+      !providerThreadPredatesBoundary(waking, contextBoundaryOrdinal(projection))
+      ? waking
+      : active;
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
   const parentProviderThreadId =
@@ -8642,7 +8661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: MessageDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: { readonly preserveQueueHold: boolean },
