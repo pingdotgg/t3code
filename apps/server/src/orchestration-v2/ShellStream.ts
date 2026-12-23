@@ -63,11 +63,15 @@ export type ShellResumePlan =
 export const planShellResume = Effect.fnUntraced(function* (
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter"
+    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "holdsCursor"
   >,
   afterSequence: number,
   headSequence: number,
+  eventLogId?: string,
 ) {
+  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+    return { kind: "snapshot" } satisfies ShellResumePlan;
+  }
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === headSequence) {
     return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
@@ -112,9 +116,14 @@ export const planShellResume = Effect.fnUntraced(function* (
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
   readonly events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "latestApplicationSequence"
+    | "prunedThroughSequence"
+    | "getReplayStats"
+    | "shellChangesAfter"
+    | "holdsCursor"
+    | "latestApplicationSequence"
   >;
   readonly resumeFrom: number | undefined;
+  readonly eventLogId: string | undefined;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
@@ -123,6 +132,7 @@ export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(in
       input.events,
       input.resumeFrom,
       yield* input.events.latestApplicationSequence,
+      input.eventLogId,
     )).kind !== "snapshot"
   ) {
     return { resumable: true as const };
@@ -232,27 +242,32 @@ interface ShellTrimFacts {
 
 const NEWEST_SETTLED_KEPT = 25;
 
+/** With fewer than 25 settled, the oldest one is the cut, so nothing is older. */
+function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefined {
+  const settledTimes = rows
+    .flatMap((row) =>
+      isListedThreadLineage(row.lineage) &&
+      row.settledOverride === "settled" &&
+      row.settledAt !== null
+        ? [DateTime.toEpochMillis(row.settledAt)]
+        : [],
+    )
+    .sort((left, right) => right - left);
+  return settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+}
+
 function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
-  const settledTimes: Array<number> = [];
   for (const row of rows) {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-    } else if (
-      isListedThreadLineage(row.lineage) &&
-      row.settledOverride === "settled" &&
-      row.settledAt !== null
-    ) {
-      settledTimes.push(DateTime.toEpochMillis(row.settledAt));
     }
   }
-  settledTimes.sort((left, right) => right - left);
-  // With fewer than 25, the oldest one is the cut, so nothing is older.
-  const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+  const olderSettledBeforeMs = newestSettledCutMs(rows);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
   for (const row of rows) {
@@ -432,14 +447,24 @@ function selectSubscriberThreads(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
+  // Settled steps are trimmed too, but by a cut that counts them: many can settle after the 25th
+  // newest listed thread, and every one of them would be sent.
+  const asListed = (entry: ActiveShellIndexEntry): ActiveShellIndexEntry =>
+    entry.lineage.workflowStep === true
+      ? { ...entry, lineage: { ...entry.lineage, workflowStep: false } }
+      : entry;
+  const stepBeforeMs = newestSettledCutMs(index.map(asListed));
+  const isOlderSettled = (entry: ActiveShellIndexEntry) => {
+    const cutMs = entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs;
+    return cutMs !== undefined && isOlderSettledThreadShell(asListed(entry), cutMs);
+  };
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
       : !options.omitOlderSettled ||
-          beforeMs === undefined ||
-          !isOlderSettledThreadShell(entry, beforeMs) ||
+          !isOlderSettled(entry) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||

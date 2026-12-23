@@ -54,6 +54,8 @@ export function WorkLogList({ children }: { children: ReactNode }) {
 type RowContent = {
   icon?: ReactNode;
   label: ReactNode;
+  /** Links right after the label. They sit outside a toggle, which would hide them from assistive tech. */
+  beside?: ReactNode;
   trailing?: ReactNode;
   wrapLabel?: boolean;
   surface?: WorkLogSurface;
@@ -124,25 +126,29 @@ function WorkLogIcon({
 function WorkLogLine({
   icon,
   label,
+  beside,
   trailing,
   wrapLabel,
   surface = "plain",
   status = "idle",
   ...lineProps
 }: Omit<RowContent, "expanded"> & LineProps) {
+  const toggleRing = lineProps.role === "button" && focusRingClassName;
   return (
     <div
-      {...lineProps}
+      {...(beside ? {} : lineProps)}
       className={cn(
         "flex min-h-6 min-w-0 text-sm leading-relaxed select-none [&_*]:select-none",
         surface === "plain" ? "gap-1.5" : "gap-2",
         wrapLabel ? "items-start" : "items-center",
-        lineProps.role === "button" && focusRingClassName,
+        !beside && toggleRing,
       )}
     >
       <div
+        {...(beside ? lineProps : {})}
         className={cn(
-          "flex min-w-0 flex-1",
+          "flex min-w-0",
+          beside ? toggleRing : "flex-1",
           surface === "plain"
             ? "items-baseline gap-1.5"
             : cn("gap-2", wrapLabel ? "items-start" : "items-center"),
@@ -160,6 +166,11 @@ function WorkLogLine({
           {label}
         </div>
       </div>
+      {beside ? (
+        <div className="mr-auto flex max-w-1/2 shrink-0 flex-wrap items-baseline gap-x-1.5">
+          {beside}
+        </div>
+      ) : null}
       {trailing}
     </div>
   );
@@ -275,6 +286,7 @@ type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
 export function WorkLogRow({
   icon,
   label,
+  beside,
   trailing,
   wrapLabel = false,
   surface = "plain",
@@ -303,6 +315,7 @@ export function WorkLogRow({
           {...toggle}
           icon={icon}
           label={label}
+          beside={beside}
           trailing={trailing}
           wrapLabel={wrapLabel}
           surface={surface}
