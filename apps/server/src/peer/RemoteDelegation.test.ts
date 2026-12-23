@@ -137,6 +137,8 @@ interface BoxThread {
   readonly executedModel: Ref.Ref<string | null>;
   /** The run each wait asked for, in order. */
   readonly waitedFor: Ref.Ref<ReadonlyArray<RunId | undefined>>;
+  /** The run each wait for a later run looks after, while it is open there. */
+  readonly watches: SubscriptionRef.SubscriptionRef<ReadonlyArray<RunId | undefined>>;
   /** The thread's run ends with a task of its own still running, whose result wakes it again. */
   readonly nested: Ref.Ref<boolean>;
   /** Completed once a wait there blocks on that task. */
@@ -187,6 +189,7 @@ const makeBoxThread = Effect.gen(function* () {
     nestedRunId: yield* Ref.make(boxWakeRunId),
     executedModel: yield* Ref.make<string | null>(null),
     waitedFor: yield* Ref.make<ReadonlyArray<RunId | undefined>>([]),
+    watches: yield* SubscriptionRef.make<ReadonlyArray<RunId | undefined>>([]),
     nested: yield* Ref.make(false),
     nestedWaiting: yield* Deferred.make<void>(),
     nestedSettled: yield* Deferred.make<void>(),
@@ -394,6 +397,17 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       requireThreadRecords(threadId).pipe(Effect.map((projection) => projection.runs.length)),
     waitForThread: (input) =>
       Effect.gen(function* () {
+        if (input.nextRun === true) {
+          return yield* Effect.acquireUseRelease(
+            SubscriptionRef.update(thread.watches, (open) => [...open, input.runId]),
+            () => Effect.never,
+            () =>
+              SubscriptionRef.update(thread.watches, (open) => {
+                const index = open.indexOf(input.runId);
+                return open.filter((_, at) => at !== index);
+              }),
+          );
+        }
         yield* Ref.update(thread.waitedFor, (seen) => [...seen, input.runId]);
         // A thread with no run has nothing to wait for.
         if (yield* Ref.get(thread.runless)) {
@@ -2163,6 +2177,52 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       expect(yield* stoppedThere(a, delegated.taskId, 2)).toMatchObject({ status: "completed" });
       expect(yield* stoppedThere(a, followUpId, 1)).toMatchObject({ status: "interrupted" });
       expect(yield* Ref.get(thread.interrupted)).toBe(4);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("finished tasks that share a thread there share one watch of it, also after a Stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({
+        startRemote: true,
+        box: { nextRunWait: true },
+      });
+      const watchedAfter = (...runIds: ReadonlyArray<RunId>) =>
+        SubscriptionRef.changes(thread.watches).pipe(
+          Stream.filter((open) => JSON.stringify(open) === JSON.stringify(runIds)),
+          Stream.runHead,
+        );
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "All green.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+      yield* watchedAfter(boxRunId);
+
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Now run the slow suite too.",
+      });
+      const followUpId = (sent.structuredContent as { taskId: NodeId }).taskId;
+      yield* Ref.set(thread.laterReply, "The slow suite passes too.");
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+      yield* taskResult(a, followUpId);
+      // The follow-up takes the watch over, so the first task's wait there ends.
+      yield* watchedAfter(boxLaterRunId);
+
+      yield* a.threads.stopDelegatedTasks({
+        threadId: parentThreadId,
+        commandId: CommandId.make("command:stop:laptop-parent-shared-watch"),
+      });
+      yield* stoppedThere(a, delegated.taskId);
+      yield* stoppedThere(a, followUpId);
+      yield* watchedAfter(boxLaterRunId);
+      // Each task's follower has ended by the time the box answers these.
+      yield* a.call("task_status", { taskId: delegated.taskId });
+      yield* a.call("task_status", { taskId: followUpId });
+      expect(yield* SubscriptionRef.get(thread.watches)).toEqual([boxLaterRunId]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -15,6 +15,10 @@ import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import {
+  CONTINUABLE_REMOTE_DELEGATED_TASK,
+  REMOTE_DELEGATED_TASK_COMPLETED_AT,
+} from "../orchestration-v2/remoteDelegatedTask.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
@@ -171,6 +175,30 @@ describe("runMigrations", () => {
         details.some((detail) => detail.includes("TEMP B-TREE")),
         details.join("\n"),
       );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeks lately finished remote tasks and their parents, past older ones", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql.unsafe<{ readonly detail: string }>(`
+        EXPLAIN QUERY PLAN
+        SELECT subagent_id FROM orchestration_v2_projection_subagents
+          INDEXED BY orchestration_v2_projection_subagents_continuable_idx
+        WHERE ${CONTINUABLE_REMOTE_DELEGATED_TASK}
+          AND ${REMOTE_DELEGATED_TASK_COMPLETED_AT} > '2026-01-01'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS parent
+            WHERE parent.thread_id = orchestration_v2_projection_subagents.thread_id
+              AND parent.deleted_at IS NULL AND parent.archived_at IS NULL
+          )
+        ORDER BY ${REMOTE_DELEGATED_TASK_COMPLETED_AT} DESC
+      `);
+      const details = rows.map((row) => row.detail).join("\n");
+      assert.match(details, /SEARCH .*subagents_continuable_idx \(<expr>>\?\)/);
+      assert.match(details, /SEARCH parent .*\(thread_id=\?\)/);
+      assert.notMatch(details, /SCAN (?!CONSTANT)|TEMP B-TREE/);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

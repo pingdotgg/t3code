@@ -140,7 +140,9 @@ import {
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
+  CONTINUABLE_REMOTE_DELEGATED_TASK,
   OPEN_REMOTE_DELEGATED_TASK,
+  REMOTE_DELEGATED_TASK_COMPLETED_AT,
   REMOTE_DELEGATED_TASK_CONDITION,
 } from "./remoteDelegatedTask.ts";
 import {
@@ -874,6 +876,15 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+export interface ContinuableRemoteDelegatedTask {
+  readonly parentThreadId: ThreadId;
+  readonly taskId: NodeId;
+  readonly environmentId: EnvironmentId;
+  /** The task's thread there. */
+  readonly threadId: ThreadId;
+  readonly completedAt: DateTime.Utc;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -1096,15 +1107,13 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /**
-   * The last finished task on each thread in a linked environment that a later message there may
-   * continue, for parents that can still be woken: all of them, or `parentThreadId` alone.
+   * Tasks in linked environments that finished after `completedAfter` and that a later run there
+   * may continue, newest first, for parents that can still be woken: all, or `parentThreadId` alone.
    */
-  readonly getContinuableRemoteDelegatedTasks: (
-    parentThreadId?: ThreadId,
-  ) => Effect.Effect<
-    ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
-    ProjectionStoreV2Error
-  >;
+  readonly getContinuableRemoteDelegatedTasks: (input: {
+    readonly completedAfter: DateTime.Utc;
+    readonly parentThreadId?: ThreadId | undefined;
+  }) => Effect.Effect<ReadonlyArray<ContinuableRemoteDelegatedTask>, ProjectionStoreV2Error>;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -13633,30 +13642,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getContinuableRemoteDelegatedTasks: ProjectionStoreV2Shape["getContinuableRemoteDelegatedTasks"] =
       Effect.fn("ProjectionStore.getContinuableRemoteDelegatedTasks")(
-        function* (parentThreadId) {
-          // SQLite takes the bare columns from the row that holds MAX.
+        function* ({ completedAfter, parentThreadId }) {
           const rows = yield* sql<{
             readonly thread_id: string;
             readonly subagent_id: string;
+            readonly environment_id: string;
+            readonly remote_thread_id: string;
+            readonly completed_at: string;
           }>`
-            SELECT thread_id, subagent_id, MAX(json_extract(payload_json, '$.completedAt'))
-            FROM orchestration_v2_projection_subagents
-              ${parentThreadId === undefined ? sql`INDEXED BY orchestration_v2_projection_subagents_remote_idx` : sql``}
-            WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
-              ${parentThreadId === undefined ? sql`` : sql`AND thread_id = ${parentThreadId}`}
-              AND json_type(payload_json, '$.remoteChild.followsAfterRunId') = 'text'
-              AND thread_id IN (
-                SELECT thread_id FROM orchestration_v2_projection_threads
-                WHERE deleted_at IS NULL AND archived_at IS NULL
-              )
-            GROUP BY
+            SELECT
               thread_id,
-              json_extract(payload_json, '$.remoteChild.environmentId'),
-              json_extract(payload_json, '$.remoteChild.threadId')
+              subagent_id,
+              json_extract(payload_json, '$.remoteChild.environmentId') AS environment_id,
+              json_extract(payload_json, '$.remoteChild.threadId') AS remote_thread_id,
+              ${sql.literal(REMOTE_DELEGATED_TASK_COMPLETED_AT)} AS completed_at
+            FROM orchestration_v2_projection_subagents
+              INDEXED BY orchestration_v2_projection_subagents_continuable_idx
+            WHERE ${sql.literal(CONTINUABLE_REMOTE_DELEGATED_TASK)}
+              AND ${sql.literal(REMOTE_DELEGATED_TASK_COMPLETED_AT)} > ${DateTime.formatIso(completedAfter)}
+              ${parentThreadId === undefined ? sql`` : sql`AND thread_id = ${parentThreadId}`}
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads AS parent
+                WHERE parent.thread_id = orchestration_v2_projection_subagents.thread_id
+                  AND parent.deleted_at IS NULL AND parent.archived_at IS NULL
+              )
+            ORDER BY ${sql.literal(REMOTE_DELEGATED_TASK_COMPLETED_AT)} DESC
           `;
           return rows.map((row) => ({
             parentThreadId: ThreadId.make(row.thread_id),
             taskId: NodeId.make(row.subagent_id),
+            environmentId: EnvironmentId.make(row.environment_id),
+            threadId: ThreadId.make(row.remote_thread_id),
+            completedAt: DateTime.makeUnsafe(row.completed_at),
           }));
         },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
@@ -14827,8 +14844,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
-      getContinuableRemoteDelegatedTasks: (parentThreadId) =>
-        getContinuableRemoteDelegatedTasks(parentThreadId).pipe(NodeSqliteClient.readOnly),
+      getContinuableRemoteDelegatedTasks: (input) =>
+        getContinuableRemoteDelegatedTasks(input).pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),

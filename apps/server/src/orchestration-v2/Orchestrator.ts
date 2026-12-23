@@ -12612,12 +12612,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { continues } = command;
     if (
       continues !== undefined &&
-      !parentProjection.subagents.some(
+      (!parentProjection.subagents.some(
         (task) =>
           task.id === continues.taskId &&
           task.remoteChild?.followsAfterRunId === continues.followsAfterRunId &&
           !owesStopThere(task),
-      )
+      ) ||
+        // Stop commits this effect with itself; until it has run, no task shows the stop it owes.
+        (yield* effectOutbox
+          .hasUnsettledDelegatedTasksStop(command.parentThreadId)
+          .pipe(mapDispatchError(command))))
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

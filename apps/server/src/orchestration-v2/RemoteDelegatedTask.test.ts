@@ -350,16 +350,36 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       // Nothing is left for the follower to pick up after a restart, but a later message there
       // may still continue it.
       assert.deepEqual(yield* openFor, []);
+      const completedAfter = DateTime.subtract(yield* DateTime.now, { days: 7 });
       const continuable = Effect.all([
-        projections.getContinuableRemoteDelegatedTasks(parent.threadId),
+        projections.getContinuableRemoteDelegatedTasks({
+          completedAfter,
+          parentThreadId: parent.threadId,
+        }),
         projections
-          .getContinuableRemoteDelegatedTasks()
+          .getContinuableRemoteDelegatedTasks({ completedAfter })
           .pipe(
             Effect.map((tasks) => tasks.filter((task) => task.parentThreadId === parent.threadId)),
           ),
       ]);
-      const finished = [{ parentThreadId: parent.threadId, taskId: taskId! }];
+      const finished = [
+        {
+          parentThreadId: parent.threadId,
+          taskId: taskId!,
+          environmentId: remoteChild.environmentId,
+          threadId: remoteChild.threadId,
+          completedAt: task!.completedAt!,
+        },
+      ];
       assert.deepEqual(yield* continuable, [finished, finished]);
+      // One that finished before the window is not read.
+      assert.deepEqual(
+        yield* projections.getContinuableRemoteDelegatedTasks({
+          completedAfter: task!.completedAt!,
+          parentThreadId: parent.threadId,
+        }),
+        [],
+      );
       const item = projection.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === taskId,
       );
@@ -450,6 +470,12 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const dispositionNow = orchestrator
         .getThreadProjection(parent.threadId)
         .pipe(Effect.map(({ runs }) => runs[0]?.delegatedCompletion?.disposition));
+      // Stop has committed, but the effect that marks each task as owing a stop has not run.
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runTask("before-stop-effect", looked))));
+      assert.equal(yield* dispositionNow, "stopped");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'
+        WHERE thread_id = ${parent.threadId} AND effect_type = 'delegated-tasks.stop'`;
       yield* orchestrator.dispatch({
         type: "delegated_task.remote.stop",
         commandId: CommandId.make("command:remote-stop:stopped"),

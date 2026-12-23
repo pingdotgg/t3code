@@ -25,3 +25,11 @@ export const OPEN_REMOTE_DELEGATED_TASK = `(
   )
   OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
 )`;
+
+/**
+ * A finished remote delegated task whose thread there a later run may continue. A partial index
+ * on when these finished lets startup seek the recent ones; it is used only for this same text.
+ */
+export const CONTINUABLE_REMOTE_DELEGATED_TASK = `${REMOTE_DELEGATED_TASK_CONDITION}
+  AND json_type(payload_json, '$.remoteChild.followsAfterRunId') = 'text'`;
+export const REMOTE_DELEGATED_TASK_COMPLETED_AT = `json_extract(payload_json, '$.completedAt')`;

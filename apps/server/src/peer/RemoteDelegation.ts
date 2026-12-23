@@ -29,6 +29,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,12 +77,13 @@ const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
 /**
- * A finished task's thread there is watched for as long as its parent can be woken, so the watch
- * thins out: one wait after another at first, then a look every 1/20 of the time since the result.
+ * A finished task's thread there is watched for a week, so the watch thins out: one wait after
+ * another at first, then a look every 1/20 of the time since the result.
  */
 const WATCH_WAIT_MS = 45 * 1_000;
 const WATCH_AGE_PER_GAP = 20;
 const WATCH_MAX_GAP_MS = 30 * 60 * 1_000;
+const WATCH_MAX_AGE = Duration.days(7);
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -504,8 +506,8 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Records a run there on the thread of a finished task of this parent as a new task, and
-   * follows it. Undefined when it is no such run, or the parent has no run to bind it to.
+   * Records a run there on the thread of a finished task of this parent as a new task, for the
+   * caller to follow. Undefined when it is no such run, or the parent has no run to bind it to.
    */
   const recordFollowUp = Effect.fn("RemoteDelegation.recordFollowUp")(function* (
     parentThreadId: ThreadId,
@@ -585,8 +587,6 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => undefined),
             );
     }
-    if (taskId === undefined) return undefined;
-    yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
     return taskId;
   });
 
@@ -619,7 +619,9 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      return taskId === undefined ? sent : { ...sent, taskId };
+      if (taskId === undefined) return sent;
+      yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
+      return { ...sent, taskId };
     },
   );
 
@@ -1245,7 +1247,7 @@ const make = Effect.gen(function* () {
             if (following.get(taskId) === state) following.delete(taskId);
           }),
         ),
-        Effect.andThen(watchNext(parentThreadId, taskId).pipe(Effect.forkIn(followers))),
+        Effect.andThen(watchAfter(parentThreadId, taskId).pipe(Effect.forkIn(followers))),
         Effect.asVoid,
       );
     });
@@ -1279,6 +1281,7 @@ const make = Effect.gen(function* () {
     parentThreadId: ThreadId,
     taskId: NodeId,
     refused: Set<RunId>,
+    release: () => void,
   ) {
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     const remote = task?.remoteChild;
@@ -1296,6 +1299,7 @@ const make = Effect.gen(function* () {
     const age =
       DateTime.toEpochMillis(yield* DateTime.now) -
       DateTime.toEpochMillis(task.completedAt ?? task.updatedAt);
+    if (age > Duration.toMillis(WATCH_MAX_AGE)) return true;
     const gapMs = Math.min(Math.max(0, age) / WATCH_AGE_PER_GAP, WATCH_MAX_GAP_MS);
     const scope = followScope(
       { threadId: parentThreadId, providerInstanceId: thread.providerInstanceId },
@@ -1349,46 +1353,111 @@ const make = Effect.gen(function* () {
           cause,
         });
       }),
+      Effect.tap((recordedId) => {
+        if (recordedId === undefined) return Effect.void;
+        // Released first: when that task has ended already, it is watched next in turn.
+        release();
+        return followOne(parentThreadId, recordedId).pipe(Effect.forkIn(followers));
+      }),
+      // A newer task takes this watch over at any point, but not between a record and its follower.
+      Effect.uninterruptible,
     );
     return true;
   });
 
-  const watching = new Set<NodeId>();
+  const watching = new Map<
+    string,
+    {
+      task: ProjectionStore.ContinuableRemoteDelegatedTask;
+      /** Done once a newer finished task took the watch over. */
+      replaced: Deferred.Deferred<void>;
+    }
+  >();
 
   /**
    * Watches a finished task's thread there, whose environment never calls back, for the next run
    * a message or a wake starts, which wakes the parent as one of a finished child here does.
+   * Tasks that share the thread share the watch, which looks after the last one that finished.
    */
-  const watchNext = (parentThreadId: ThreadId, taskId: NodeId): Effect.Effect<void> =>
+  const watchNext = (task: ProjectionStore.ContinuableRemoteDelegatedTask): Effect.Effect<void> =>
     Effect.suspend(() => {
-      if (watching.has(taskId)) return Effect.void;
-      watching.add(taskId);
-      const refused = new Set<RunId>();
-      return watchOnce(parentThreadId, taskId, refused).pipe(
-        Effect.catchTags({
-          OrchestratorMcpFailure: (error) =>
-            finalReason(parentThreadId, taskId, error).pipe(
-              Effect.flatMap((reason) =>
-                reason === undefined ? Effect.fail(error) : Effect.succeed(true),
+      const { parentThreadId } = task;
+      const key = canonicalJsonDigest([parentThreadId, task.environmentId, task.threadId]);
+      const running = watching.get(key);
+      if (running !== undefined) {
+        if (DateTime.isLessThan(task.completedAt, running.task.completedAt)) return Effect.void;
+        const { replaced } = running;
+        running.task = task;
+        running.replaced = Deferred.makeUnsafe();
+        return Deferred.succeed(replaced, undefined).pipe(Effect.asVoid);
+      }
+      const watch = { task, replaced: Deferred.makeUnsafe<void>() };
+      watching.set(key, watch);
+      const release = () => {
+        if (watching.get(key) === watch) watching.delete(key);
+      };
+      return Effect.suspend(() => {
+        const { replaced } = watch;
+        const { taskId } = watch.task;
+        const refused = new Set<RunId>();
+        return watchOnce(parentThreadId, taskId, refused, () => {
+          if (watch.replaced === replaced) release();
+        }).pipe(
+          Effect.catchTags({
+            OrchestratorMcpFailure: (error) =>
+              finalReason(parentThreadId, taskId, error).pipe(
+                Effect.flatMap((reason) =>
+                  reason === undefined ? Effect.fail(error) : Effect.succeed(true),
+                ),
               ),
-            ),
+          }),
+          failOnDefect,
+          Effect.retry(followRetry),
+          Effect.repeat({ while: (done) => !done }),
+          Effect.ignoreCause({ log: true }),
+          Effect.raceFirst(Deferred.await(replaced)),
+          Effect.as(replaced),
+        );
+      }).pipe(
+        // Checked and released in one step, so a task that takes over between them is never lost.
+        Effect.repeat({
+          while: (replaced) => {
+            if (watch.replaced !== replaced) return true;
+            release();
+            return false;
+          },
         }),
-        failOnDefect,
-        Effect.retry(followRetry),
-        Effect.repeat({ while: (done) => !done }),
-        Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Effect.sync(() => watching.delete(taskId))),
+        Effect.ensuring(Effect.sync(release)),
+        Effect.asVoid,
       );
     });
 
+  /** `watchNext` for a task whose follower is done. */
+  const watchAfter = (parentThreadId: ThreadId, taskId: NodeId) =>
+    readTask(parentThreadId, taskId).pipe(
+      Effect.flatMap(({ task }) => {
+        const remote = task?.remoteChild;
+        if (task == null || task.completedAt === null || remote?.followsAfterRunId === undefined)
+          return Effect.void;
+        const { environmentId, threadId } = remote;
+        const { completedAt } = task;
+        return watchNext({ parentThreadId, taskId, environmentId, threadId, completedAt });
+      }),
+      Effect.ignoreCause({ log: true }),
+    );
+
   const watchFinished = (parentThreadId?: ThreadId) =>
-    projections.getContinuableRemoteDelegatedTasks(parentThreadId).pipe(
+    DateTime.now.pipe(
+      Effect.flatMap((now) =>
+        projections.getContinuableRemoteDelegatedTasks({
+          completedAfter: DateTime.subtractDuration(now, WATCH_MAX_AGE),
+          parentThreadId,
+        }),
+      ),
       Effect.flatMap((tasks) =>
-        Effect.forEach(
-          tasks,
-          (task) => watchNext(task.parentThreadId, task.taskId).pipe(Effect.forkIn(followers)),
-          { discard: true },
-        ),
+        Effect.forEach(tasks, (task) => watchNext(task).pipe(Effect.forkIn(followers)), {
+          discard: true,
+        }),
       ),
       Effect.ignoreCause({ log: true }),
     );
