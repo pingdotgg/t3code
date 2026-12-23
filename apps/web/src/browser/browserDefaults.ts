@@ -2,19 +2,20 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type BrowserProfile,
-  type DesktopPreviewTabDefaults,
-  type EnvironmentId,
-  type PreviewAppearancePreference,
-  type PreviewViewportSetting,
-  type PreviewZoomFactor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPreviewTabDefaults } from "@t3tools/contracts/ipc";
+import type {
+  PreviewAppearancePreference,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "@t3tools/contracts/preview";
 
 import {
   ensureClientSettingsHydrated,
   getClientSettings,
   useClientSettings,
 } from "~/hooks/useSettings";
-
 import { useEnvironmentSupportsBrowserProfileCatalog } from "~/state/entities";
 import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentQuery } from "~/state/query";

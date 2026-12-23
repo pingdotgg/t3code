@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- relative labels default to the wall clock.
-import { msg, part, select, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, select, type M, type Msg } from "gt-i18n";
 
 /** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
 export type RelativeTimeParts = { value: string; suffix: string | null; label: string };
@@ -232,3 +232,85 @@ export const workflowStartedAgo =
         other: part`${{ count }}d ago`,
       },
     )}`;
+
+const secondsLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "seconds, abbreviated" })`${{ count }}s`);
+const minutesLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "minutes, abbreviated" })`${{ count }}m`);
+const hoursLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "hours, abbreviated" })`${{ count }}h`);
+const daysLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "days, abbreviated" })`${{ count }}d`);
+
+export function formatElapsedDurationLabel(
+  isoDate: string,
+  nowMs: number = Date.now(),
+  resolve: M = mSource,
+): string {
+  const timestamp = Date.parse(isoDate);
+  if (Number.isNaN(timestamp)) return "";
+  const diffMs = nowMs - timestamp;
+  if (diffMs <= 0) return resolve(msg("just now"));
+
+  const seconds = Math.floor(diffMs / 1000);
+  if (seconds < 5) return resolve(msg("just now"));
+  if (seconds < 60) return secondsLabel(seconds, resolve);
+
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutesLabel(minutes, resolve);
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hoursLabel(hours, resolve);
+
+  const days = Math.floor(hours / 24);
+  return daysLabel(days, resolve);
+}
+
+/** Pass nowMs to match a parent-driven render tick. */
+export function formatExpiresInLabel(
+  isoDate: string,
+  nowMs: number = Date.now(),
+  resolve: M = mSource,
+): string {
+  const timestamp = Date.parse(isoDate);
+  if (Number.isNaN(timestamp)) return "";
+  const diffMs = timestamp - nowMs;
+  if (diffMs <= 0) return resolve(msg("Expired"));
+
+  const totalSeconds = Math.floor(diffMs / 1000);
+  if (totalSeconds < 5) return resolve(msg("Expires in a moment"));
+  const expiresIn = (parts: string[]) => resolve(msg`Expires in ${{ duration: parts.join(" ") }}`);
+  if (totalSeconds < 60) return expiresIn([secondsLabel(totalSeconds, resolve)]);
+
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return seconds === 0
+      ? expiresIn([minutesLabel(minutes, resolve)])
+      : expiresIn([minutesLabel(minutes, resolve), secondsLabel(seconds, resolve)]);
+  }
+
+  if (totalSeconds < 86_400) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const rem = totalSeconds % 3600;
+    const minutes = Math.floor(rem / 60);
+    const seconds = rem % 60;
+    const parts = [hoursLabel(hours, resolve)];
+    if (minutes > 0) parts.push(minutesLabel(minutes, resolve));
+    if (seconds > 0) parts.push(secondsLabel(seconds, resolve));
+    return expiresIn(parts);
+  }
+
+  const days = Math.floor(totalSeconds / 86_400);
+  const remAfterDays = totalSeconds % 86_400;
+  if (remAfterDays === 0) return expiresIn([daysLabel(days, resolve)]);
+  const hours = Math.floor(remAfterDays / 3600);
+  const rem = remAfterDays % 3600;
+  const minutes = Math.floor(rem / 60);
+  const seconds = rem % 60;
+  const parts = [daysLabel(days, resolve)];
+  if (hours > 0) parts.push(hoursLabel(hours, resolve));
+  if (minutes > 0) parts.push(minutesLabel(minutes, resolve));
+  if (seconds > 0) parts.push(secondsLabel(seconds, resolve));
+  return expiresIn(parts);
+}
