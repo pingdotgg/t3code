@@ -208,13 +208,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   placementProfile: Schema.optional(
     Schema.String.annotate({
       description:
-        "A profile's id or label from `orchestrator_capabilities.placement.profiles`: the scheduler picks the model and moves the child between accounts. Not with `target.model`, which pins that model and no profile. Omit both for yours.",
+        "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `target.model`, which pins a model, no profile. Omit both for yours.",
     }),
   ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': prepared checkout of the parent commit, no uncommitted edits. Avoid absolute paths in `task` and paste outside files: a less busy machine can then take it.",
     }),
   ),
   mode: Schema.optional(
@@ -224,7 +224,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
+    description: "Mode 'wait' only. At most 45 s. Never cancels the child.",
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
