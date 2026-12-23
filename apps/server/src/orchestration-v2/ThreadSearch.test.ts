@@ -508,23 +508,34 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         });
         assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
         assert.deepEqual(yield* messageHits("部署"), [delegate]);
-        // Delegates pinned before an upgrade are indexed by its migration.
+        // Delegates pinned before an upgrade are indexed by its migration, which replaces any
+        // rows they already have. Search hides outdated rows, so look for those in the index.
         const sql = yield* SqlClient.SqlClient;
-        for (const index of [
-          "orchestration_v2_message_search",
-          "orchestration_v2_message_cjk_search",
-        ]) {
+        const indexes = ["orchestration_v2_message_search", "orchestration_v2_message_cjk_search"];
+        const outdatedRows = Effect.forEach(indexes, (index) =>
+          sql`SELECT rowid FROM ${sql(index)} WHERE ${sql(index)} MATCH 'outdated'`.pipe(
+            Effect.map((rows) => rows.length),
+          ),
+        );
+        for (const index of indexes) {
           yield* sql`
             DELETE FROM ${sql(index)} WHERE rowid IN (
               SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${delegate}
             )
           `;
+          yield* sql`
+            INSERT INTO ${sql(index)} (rowid, text)
+            SELECT rowid, 'outdated' FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${delegate}
+          `;
         }
         assert.deepEqual(yield* messageHits(), [listed]);
         assert.deepEqual(yield* messageHits("部署"), []);
+        assert.deepEqual(yield* outdatedRows, [1, 1]);
         yield* indexPinnedDelegateMessages(sql);
         assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
         assert.deepEqual(yield* messageHits("部署"), [delegate]);
+        assert.deepEqual(yield* outdatedRows, [0, 0]);
         yield* projections.apply({
           ...created,
           id: EventId.make("unpinned:delegate-pelican"),
