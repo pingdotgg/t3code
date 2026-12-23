@@ -283,6 +283,29 @@ let halfA = String(repeating: "A", count: 20_000)
 let halfB = String(repeating: "B", count: 20_000)
 check(interceptedPaste([halfA, halfB]) == halfA + halfB, "Text items that together reach the threshold must fold")
 
+// An attachment copied beside a text item: the attachment loads and only the text item's text pastes.
+func pasteBesideText(_ attachment: [String: Any]) -> (loading: Int, text: String) {
+  let savedItems = UIPasteboard.general.items
+  defer { UIPasteboard.general.items = savedItems }
+  let editor = ComposerTextView()
+  editor.text = "draft "
+  editor.selectedRange = NSRange(location: 6, length: 0)
+  var loading = 0
+  editor.onPasteImagesPending = { if $0 > 0 { loading += $0 } }
+  // Discards this paste's result, so its files never reach the later checks.
+  defer { editor.imagePasteGeneration += 1 }
+  UIPasteboard.general.items = [attachment, [UTType.utf8PlainText.identifier: "hello"]]
+  editor.paste(nil)
+  return (loading, editor.text)
+}
+private let imageBesideText = pasteBesideText([
+  UTType.png.identifier: image.pngData()!,
+  UTType.url.identifier: URL(string: "https://example.com/image.png")!,
+])
+check(imageBesideText == (1, "draft hello"), "An image copied beside text must attach and keep only the text: \(imageBesideText)")
+private let movieBesideText = pasteBesideText([UTType.mpeg4Movie.identifier: Data([0, 1, 2])])
+check(movieBesideText == (1, "draft hello"), "A file copied beside text must attach and keep the text: \(movieBesideText)")
+
 // Two-frame animated GIF: a mixed paste keeps the GIF's original bytes and the still image's PNG, in order.
 private let gifBytes = Data(base64Encoded: "R0lGODlhAQABAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAAIBAABBAQAIfkEAAoAAAAsAAAAAAEAAQCBAP8AAAAAAAAAAAAACAQAAQQEADs=")!
 private let gifProvider = NSItemProvider()

@@ -294,9 +294,20 @@ final class ComposerTextView: UITextView {
   override func paste(_ sender: Any?) {
     guard isEditable else { return }
     let pasteboard = UIPasteboard.general
-    let imageProviders = pasteboard.itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+    let providers = pasteboard.itemProviders
+    let imageProviders = providers.filter { $0.canLoadObject(ofClass: UIImage.self) }
     if !imageProviders.isEmpty {
       loadImages(from: imageProviders)
+      // Text and link items copied beside the images paste too. A native paste of the whole
+      // pasteboard would also insert what an image's own item offers as text.
+      let text = Self.pastedText(
+        in: pasteboard,
+        items: providers.indices.filter { !providers[$0].canLoadObject(ofClass: UIImage.self) })
+      if !bypassTextPasteInterception, shouldInterceptTextPaste(text) {
+        onPasteText?(text)
+      } else if !text.isEmpty {
+        insertText(text)
+      }
       return
     }
     let images = pasteboard.images ?? []
@@ -315,6 +326,21 @@ final class ComposerTextView: UITextView {
       return
     }
     super.paste(sender)
+  }
+
+  /// What a native paste inserts for these pasteboard items: each one's text, or else its link.
+  private static func pastedText(in pasteboard: UIPasteboard, items: [Int]) -> String {
+    let types: [UTType] = [.utf8PlainText, .utf16PlainText, .plainText, .text, .url]
+    return items.compactMap { index -> String? in
+      for type in types {
+        let value = pasteboard.values(
+          forPasteboardType: type.identifier, inItemSet: IndexSet(integer: index)
+        )?.first
+        if let text = value as? String { return text }
+        if let url = value as? URL, !url.isFileURL { return url.absoluteString }
+      }
+      return nil
+    }.joined()
   }
 
   private func shouldInterceptTextPaste(_ text: String) -> Bool {

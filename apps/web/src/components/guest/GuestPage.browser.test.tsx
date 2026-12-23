@@ -275,6 +275,42 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
   });
 
+  it("attaches a pasted image and lets the text copied with it paste", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+    const composer = screen.getByRole("textbox");
+    await expect.element(composer).toBeVisible();
+    // Returns whether the browser's own text paste was left to run.
+    const paste = (name: string, text: Record<string, string>) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(["png"], name, { type: "image/png" }));
+      for (const [type, value] of Object.entries(text)) clipboardData.setData(type, value);
+      return composer
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+    };
+
+    // Copy Image: the text is only the image's URL, so the image attaches and nothing pastes.
+    expect(paste("copied.png", { "text/plain": "https://example.com/copied.png" })).toBe(false);
+    await expect.element(screen.getByAltText("copied.png")).toBeVisible();
+    // A message copied with its picture: the image attaches and the text pastes.
+    expect(
+      paste("message.png", {
+        "text/plain": "Look at this",
+        "text/html": '<p>Look at this</p><img src="https://example.com/message.png">',
+      }),
+    ).toBe(true);
+    await expect.element(screen.getByAltText("message.png")).toBeVisible();
+  });
+
   it("keeps the same text retyped while the send is pending", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const post = Promise.withResolvers<Response>();

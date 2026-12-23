@@ -702,7 +702,26 @@ class ComposerEditText(context: Context) : EditText(context) {
     }
     if (urls.isEmpty() && !failed) return false
     onImagePaste?.invoke(urls, failed)
+    pasteTextBesideImages(clip)
     return true
+  }
+
+  // Native paste would also insert the images' URIs, so insert only the separate text items.
+  private fun pasteTextBesideImages(clip: ClipData) {
+    val pasted = (0 until clip.itemCount)
+      .map(clip::getItemAt)
+      .filter { it.uri == null }
+      .mapNotNull { it.coerceToText(context) }
+      .joinToString("\n")
+    if (pasted.isEmpty()) return
+    if (hasTextPasteHandler && shouldInterceptLargeTextPaste(pasted)) {
+      onLargeTextPaste?.invoke(pasted)
+      return
+    }
+    val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+    val end = maxOf(selectionStart, selectionEnd).coerceAtLeast(start)
+    setSelection(end)
+    text.replace(start, end, pasted)
   }
 
   private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {

@@ -41,6 +41,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
+import { clipboardHtmlImageContent } from "../chat/composerAttachmentFiles";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -693,10 +694,15 @@ function GuestComposer({
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = Array.from(event.clipboardData.files);
     const hasImage = pasted.some((file) => file.type.startsWith("image/"));
-    if (pasted.length === 0 || (!hasImage && event.clipboardData.getData("text/plain") !== "")) {
+    const plainText = event.clipboardData.getData("text/plain");
+    if (pasted.length === 0 || (!hasImage && plainText !== "")) {
       return;
     }
-    event.preventDefault();
+    // A message copied with its picture pastes its text too; a lone image's text is only its URL.
+    const textBesideImage =
+      plainText !== "" &&
+      clipboardHtmlImageContent(event.clipboardData.getData("text/html")) === "image-and-text";
+    if (!textBesideImage) event.preventDefault();
     addFiles(pasted);
   };
   return (
