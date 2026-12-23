@@ -1,14 +1,11 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
+  ProviderSetupError,
+} from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -95,11 +92,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId,
             operation,
             detail: "Could not read provider installation settings.",
+            cause,
           }),
       ),
     );

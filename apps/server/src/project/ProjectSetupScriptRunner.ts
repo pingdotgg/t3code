@@ -1,4 +1,6 @@
-import { linkOriginIsFenced, ProjectId, type ProjectScript, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   projectScriptRuntimeEnv,
@@ -23,6 +25,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export interface ProjectSetupScriptRunnerResultNoScript {
   readonly status: "no-script";
@@ -182,7 +185,7 @@ function resolveCompletionShell(shell: string): CompletionShell | null {
   if (name === "cmd") return null;
   if (name === "fish") return "fish";
   if (name === "nu") return "nushell";
-  if (name === "pwsh" || name === "powershell") return "powershell";
+  if (name === "pwsh" || name === "pwsh-preview" || name === "powershell") return "powershell";
   return "posix";
 }
 
@@ -244,8 +247,22 @@ function wrapCommandForCompletion(
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
-    case "powershell":
-      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__t3c = $LASTEXITCODE } elseif ($?) { $__t3c = 0 } else { $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
+    case "powershell": {
+      // PowerShell also reads typographic apostrophes as single quotes.
+      const script = `\r${body}\r`.replace(/['\u2018-\u201b]/g, "$&$&");
+      return [
+        `$global:LASTEXITCODE = $null; $global:__t3ok = $null; $__t3s = '${script}'`,
+        // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
+        // Only the script itself sees its `$?`: record it at the end of its last block, inside a named block's braces.
+        // A native success leaves `$LASTEXITCODE` at 0 through a later cmdlet failure, so a zero code defers to `$?`.
+        // `exit` ends this shell, so a script with one that fits a Windows command line runs in a child.
+        "try { $__t3a = [scriptblock]::Create($__t3s).Ast; $__t3e = @($__t3a.EndBlock, $__t3a.ProcessBlock, $__t3a.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__t3e) { $__t3s = $__t3s.Insert($__t3e.Extent.EndOffset - [int](-not $__t3e.Unnamed), [char]13 + '$global:__t3ok = $?' + [char]13) };\r" +
+          // On macOS the terminal holds a line over 1,023 bytes until the shell reads raw. PowerShell then
+          // waits for a cursor reply and garbles the line when no viewer sends one, so keep each line shorter.
+          "$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt 10000 -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
+        `Write-Host "${sentinel}$__t3c"`,
+      ].join("; ");
+    }
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
@@ -282,7 +299,10 @@ export const make = Effect.gen(function* () {
       readonly terminalId: string;
       readonly sentinel: string;
       readonly sentinelPattern: RegExp;
-      /** The shell echoes typed input; lines ending with these are the wrapper, not output. */
+      /**
+       * The shell echoes typed input after its prompt or indent; a line ending with one of these
+       * there is the wrapper. Output that only ends like a script line (`}`, `end`) is not.
+       */
       readonly echoedWrapperLines: ReadonlyArray<string>;
       readonly onOutputLine: ((line: string) => Effect.Effect<void>) | undefined;
     }) {
@@ -325,19 +345,15 @@ export const make = Effect.gen(function* () {
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
-            input.echoedWrapperLines.some((echoed) => cleaned.endsWith(echoed)) ||
+            input.echoedWrapperLines.some(
+              (echoed) =>
+                cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
+            ) ||
             input.onOutputLine === undefined
           ) {
             return Effect.void;
           }
-          return input.onOutputLine(
-            cleaned.slice(
-              0,
-              splitsSurrogatePair(cleaned, OUTPUT_LINE_MAX_LENGTH)
-                ? OUTPUT_LINE_MAX_LENGTH - 1
-                : OUTPUT_LINE_MAX_LENGTH,
-            ),
-          );
+          return input.onOutputLine(graphemePrefix(cleaned, OUTPUT_LINE_MAX_LENGTH));
         });
 
       const unsubscribe = yield* terminalManager.subscribe((event) => {
@@ -589,11 +605,11 @@ export const make = Effect.gen(function* () {
           { closeOnInterrupt: true },
         )
         .pipe(
-          Effect.flatMap((snapshot) =>
-            terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
-              Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
-              Effect.map((shell) => ({ shell, pid: snapshot.pid })),
-            ),
+          Effect.zipWith(
+            terminalManager
+              .getShell({ threadId: input.threadId, terminalId })
+              .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
+            (snapshot, shell) => ({ shell, pid: snapshot.pid }),
           ),
           Effect.mapError(
             (cause) =>
@@ -652,12 +668,12 @@ export const make = Effect.gen(function* () {
             terminalId,
             // A shell that exited before this write would otherwise drop it without an error.
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
-            // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
-            data: projectScriptTerminalInput(
-              shell === "ready" && completionShell === "posix" && commandLine.includes("\r")
-                ? `\x1b[200~${commandLine.replaceAll("\r", "\n")}\x1b[201~`
-                : commandLine,
-            ),
+            // A live line editor takes the whole line as one paste, so line-editor plugins
+            // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
+            data:
+              shell === "ready" && completionShell === "posix"
+                ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
+                : projectScriptTerminalInput(commandLine),
           };
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);
@@ -683,26 +699,40 @@ export const make = Effect.gen(function* () {
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
-          Effect.andThen(terminalManager.close({ threadId: input.threadId, terminalId })),
+          Effect.andThen(
+            shellPid === null
+              ? Effect.void
+              : terminalManager.close({
+                  threadId: input.threadId,
+                  terminalId,
+                  expectedPid: shellPid,
+                }),
+          ),
           Effect.ignore,
         ),
       ),
       Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0) return Effect.void;
+        if (exitCode !== 0 || shellPid === null) return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {
-          return terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("failed to close settle script terminal", {
-                ...errorContext,
-                terminalId,
-                error: error.message,
-              }),
-            ),
-          );
+          return terminalManager
+            .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("failed to close settle script terminal", {
+                  ...errorContext,
+                  terminalId,
+                  error: error.message,
+                }),
+              ),
+            );
         }
-        return terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+        return terminalManager.closeIdle({
+          threadId: input.threadId,
+          terminalId,
+          expectedPid: shellPid,
+        });
       }),
     );
 

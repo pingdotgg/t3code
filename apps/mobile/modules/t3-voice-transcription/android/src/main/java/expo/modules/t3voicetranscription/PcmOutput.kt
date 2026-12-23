@@ -16,12 +16,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 internal interface PcmOutput : AutoCloseable {
   suspend fun write(buffer: ByteArray, count: Int)
+
   fun finish()
+
   fun verifyConsumed()
 }
 
@@ -158,20 +161,25 @@ private suspend fun FlowCollector<SpeechRecognizerResponse>.emitLivePcmResponses
     output.finish()
   }
   try {
-    withTimeout(330000) {
+    coroutineScope {
+      // Recordings have no length limit, and the basic-mode fallback replays one in real time after
+      // the microphone stops, so only the time after all audio is sent is bounded.
+      val watchdog = launch {
+        sender.join()
+        delay(30000)
+        throw VoiceTranscriptionException(
+          "incomplete-audio",
+          "Speech recognition did not finish the complete recording. No transcript was added. Retry dictation."
+        )
+      }
       responses().collect { emit(it) }
       requireCompleteAudio(exhausted.get()) {
         "Speech recognition ended before receiving the complete recording."
       }
       sender.await()
       output.verifyConsumed()
+      watchdog.cancel()
     }
-  } catch (e: TimeoutCancellationException) {
-    throw VoiceTranscriptionException(
-      "incomplete-audio",
-      "Speech recognition did not finish the complete recording. No transcript was added. Retry dictation.",
-      e
-    )
   } finally {
     sender.cancel()
     try {

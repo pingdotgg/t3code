@@ -8,7 +8,7 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "./codexMarkdownDirectives.ts";
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 interface TestNode {
   readonly type: string;
@@ -41,6 +41,39 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
+  it("still renders directives when the file carries no source", () => {
+    const processor = unified().use(remarkParse).use(remarkCodexDirectives);
+    const tree = processor.runSync(processor.parse(FILE_CITATION)) as TestNode;
+    expect(tree.children?.[0]?.children?.[0]).toMatchObject({ type: "link" });
+  });
+
+  it("resolves a sandbox drive citation written with backslashes", () => {
+    const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
+    const link = parse(source).children?.[0]?.children?.[0];
+    expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(
+      "C:\\Users\\test\\report.md:7",
+    );
+  });
+
+  it.each([
+    ["sandbox:C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:/C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:C:%2FUsers%2Freport.md", "C:/Users/report.md:7", "report.md"],
+    ["sandbox:C:\\src\\C#\\report#1.md", "C:\\src\\C#\\report#1.md:7", "report#1.md"],
+    ["sandbox:/tmp/a?b.md", "/tmp/a?b.md:7", "a?b.md"],
+    ["C:\\Users\\my%20report.md", "C:\\Users\\my%20report.md:7", "my%20report.md"],
+  ])(
+    "preserves the file target when rendering and copying a citation to %s",
+    (path, target, label) => {
+      const source = `:codex-file-citation{path="${path}" line_range_start="7"}`;
+      for (const markdown of [source, renderCodexInlineDirectivesAsMarkdown(source)]) {
+        const link = parse(markdown).children?.[0]?.children?.[0];
+        expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(target);
+        expect(link?.children).toMatchObject([{ type: "text", value: label }]);
+      }
+    },
+  );
+
   it("renders a file citation as a link without changing its source position", () => {
     const markdown = `Created ${FILE_CITATION}.`;
     const link = parse(markdown).children?.[0]?.children?.[1];
@@ -101,6 +134,21 @@ describe("native Markdown adapters", () => {
         `- ${FOLLOW_UP}\n- :codex-followup[Review **document**]{prompt="Review it."}`,
       ),
     ).toBe("- Prepare print version\n- Review **document**");
+  });
+
+  it("renders citations where chat does with gfm, and as written in native footnote code", () => {
+    const citation = ':codex-file-citation{path="src/app.ts" line_range_start="12"}';
+    const link = "[app.ts](<src/app.ts#L12>)";
+    const gfm = (markdown: string) =>
+      renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true });
+    const footnote = `[^1]: Summary\n\n    Updated ${citation}.`;
+    expect(gfm(footnote)).toBe(`[^1]: Summary\n\n    Updated ${link}.`);
+    expect(renderCodexInlineDirectivesAsMarkdown(footnote)).toBe(footnote);
+    expect(gfm(`\uFEFF参考 https://example.com。${citation}`)).toBe(
+      `\uFEFF参考 https://example.com。${link}`,
+    );
+    const code = `[^1]: Summary\n\n        code ${citation}`;
+    expect(gfm(code)).toBe(code);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {

@@ -1,10 +1,10 @@
 import { it as effectIt } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  WS_METHODS,
+  TerminalWriteInput,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
@@ -12,17 +12,19 @@ import {
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
-  type TerminalWriteInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -80,6 +82,7 @@ it("reopens an ended terminal on an explicit visit, once until it runs again", (
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("thread");
+const isTerminalWriteInput = Schema.is(TerminalWriteInput);
 
 type CommandInput =
   | TerminalOpenInput
@@ -259,6 +262,28 @@ it("writes the launch's initial input once, after the measured resize lands", as
   expect(calls.map((call) => call.command)).toEqual(["resize", "resize", "write", "write"]);
 });
 
+it("splits launch input longer than one write into framed writes", async () => {
+  const command = `printf '%s\\n' '${"a".repeat(70_000)}'\r`;
+  const ended = Promise.withResolvers<void>();
+  const { session, attached, emit, mount, of } = setup({
+    initialInput: command,
+    beforeCommand: async (name, input) => {
+      // The last write either ends the framed sequence or, unsplit, is the whole command.
+      if (name === "write" && (!("plainWrite" in input) || input.plainWrite === "end")) {
+        ended.resolve();
+      }
+    },
+  });
+  session.reportGridSize({ cols: 120, rows: 40 });
+  mount(attached);
+  emit({ status: "running", version: 1 });
+  await ended.promise;
+  const writes = of("write") as TerminalWriteInput[];
+  expect(writes.map((write) => write.plainWrite)).toEqual(["start", "end"]);
+  expect(writes.every(isTerminalWriteInput)).toBe(true);
+  expect(writes.map((write) => write.data).join("")).toBe(command);
+});
+
 it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
   "keeps launch input pending after a %s until a running shell is successfully resized",
   async (scenario) => {
@@ -398,6 +423,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     attempt: number,
   ) => Stream.Stream<TerminalAttachStreamEvent>;
   readonly onEmit?: (value: unknown) => Effect.Effect<void>;
+  readonly open?: (input: TerminalOpenInput) => Effect.Effect<TerminalSessionSnapshot>;
 }) {
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
@@ -406,6 +432,8 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   let observeAttempt = 0;
   const makeClient = () =>
     ({
+      [WS_METHODS.terminalOpen]: (input: TerminalOpenInput) =>
+        options?.open?.(input) ?? Effect.succeed(makeSnapshot()),
       [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) => {
         const attempt = ++attachAttempt;
         return Stream.fromEffect(Queue.offer(attachInputs, input)).pipe(
@@ -502,6 +530,58 @@ function makeSnapshot(overrides: Partial<TerminalSessionSnapshot> = {}): Termina
     ...overrides,
   };
 }
+
+effectIt.effect("attach waits for a pending open of the same terminal", () =>
+  Effect.gen(function* () {
+    const order: Array<string> = [];
+    const openReceived = yield* Deferred.make<void>();
+    const releaseOpen = yield* Deferred.make<void>();
+    const harness = yield* makeTerminalAtomsHarness({
+      open: () =>
+        Effect.gen(function* () {
+          order.push("open received");
+          yield* Deferred.succeed(openReceived, undefined);
+          yield* Deferred.await(releaseOpen);
+          order.push("open answered");
+          return makeSnapshot();
+        }),
+      attachStream: () => {
+        order.push("attach");
+        return Stream.never;
+      },
+    });
+    const registry = AtomRegistry.make();
+    const opened = runAtomCommand(registry, harness.atoms.open, {
+      environmentId,
+      input: { threadId, terminalId: "term-1", cwd: "/repo" },
+    });
+    yield* Deferred.await(openReceived);
+    const unmount = registry.subscribe(
+      harness.atoms.attach({ environmentId, input: { threadId, terminalId: "term-1" } }),
+      () => {},
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unmount();
+        registry.dispose();
+      }),
+    );
+    // Another terminal's attach is not held, and completes while the open is still pending.
+    const unmountOther = registry.subscribe(
+      harness.atoms.attach({ environmentId, input: { threadId, terminalId: "term-2" } }),
+      () => {},
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(unmountOther));
+    expect((yield* Queue.take(harness.attachInputs)).terminalId).toBe("term-2");
+
+    yield* Deferred.succeed(releaseOpen, undefined);
+    expect((yield* Effect.promise(() => opened))._tag).toBe("Success");
+    expect((yield* Queue.take(harness.attachInputs)).terminalId).toBe("term-1");
+    expect(order).toEqual(["open received", "attach", "open answered", "attach"]);
+  }),
+);
 
 effectIt.effect(
   "attach resumes cached live sessions incrementally across remounts and stream generations, and clears resume after close",

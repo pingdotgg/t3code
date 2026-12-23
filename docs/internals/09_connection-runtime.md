@@ -10,14 +10,17 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
   offline and auth failures wait for an explicit wakeup.
+- A better route connects beside the live session, which ends only once the new one is ready. That
+  is what makes it safe to reconnect over the last working route first, whatever the saved order:
+  otherwise a LAN address the device has left delays every reconnect.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
-  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins. On mobile, a passed probe also keeps
-  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
-  update.
+  one exception: a socket that died during suspension can give no close event. On mobile resume
+  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
+  changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
@@ -66,6 +69,8 @@ active connections stay manageable without extending the credential's lifetime.
   `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
   connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
   version), a device that is offline itself, and environments the user opened stay as they are.
+- Automatic update downloads do the opposite with an absent value: they run only on `true`,
+  because a wrong guess spends a traveler's data.
 
 ## Subscriptions, caching, and mutations
 
@@ -75,5 +80,21 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
+- A replay cursor is a sequence number plus the `eventLogId` it came with. A database restored from
+  a backup hands out the same numbers again, so a number alone can name a history the server no
+  longer has. Keep, save and send the two together; the server answers a pair it does not hold
+  with a snapshot.
+- Loading a thread nobody is reading must not subscribe to it. The server counts each thread
+  subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
+  load fetches the bounded snapshot over HTTP
+  ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
+- A background load writes the saved copy and nothing else. It never installs its page in memory
+  and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
+  the next open, and a reader saves it without a sequence check when it leaves, so a page the
+  store refused could be written over a newer copy. The store replaces only an absent or older
+  copy, checked at the write, because another tab can save in between.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
