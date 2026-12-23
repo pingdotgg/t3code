@@ -201,35 +201,37 @@ export function providerModelCounts(
     .join(" · ");
 }
 
+type SavedModelLists = Pick<ServerSettings, "favorites" | "providerModelPreferences">;
+
 /** A change to the saved lists, shown at once and until the environment's settings catch up. */
 export interface ModelPreferenceWrite {
   readonly patch: ServerSettingsPatch;
-  readonly before: Pick<ServerSettings, "favorites" | "providerModelPreferences">;
-  readonly replied: boolean;
+  /** The settings as they were when the environment took it, or null while it's on its way. */
+  readonly saved: SavedModelLists | null;
 }
 
-/** Drops the writes the environment has answered and shown. */
-export const outstandingModelWrites = (
+/** Drops what the settings have shown since. Returns `writes` itself when nothing did. */
+export function outstandingModelWrites(
   writes: ReadonlyArray<ModelPreferenceWrite>,
-  settings: ServerSettings,
-): ReadonlyArray<ModelPreferenceWrite> =>
-  writes.some((write) => isShown(write, settings))
-    ? writes.filter((write) => !isShown(write, settings))
-    : writes;
+  settings: SavedModelLists,
+): ReadonlyArray<ModelPreferenceWrite> {
+  const waiting = writes.filter(
+    ({ saved }) =>
+      saved === null ||
+      (saved.favorites === settings.favorites &&
+        saved.providerModelPreferences === settings.providerModelPreferences),
+  );
+  return waiting.length === writes.length ? writes : waiting;
+}
 
-const isShown = ({ replied, before }: ModelPreferenceWrite, settings: ServerSettings) =>
-  replied &&
-  (before.favorites !== settings.favorites ||
-    before.providerModelPreferences !== settings.providerModelPreferences);
-
-/** Notes the reply to a write. One that failed is dropped, which shows the saved lists again. */
+/** Notes the reply. A write that failed, with null settings, is dropped: the old lists show again. */
 export const settleModelWrite = (
   writes: ReadonlyArray<ModelPreferenceWrite>,
   patch: ServerSettingsPatch,
-  saved: boolean,
+  saved: SavedModelLists | null,
 ): ReadonlyArray<ModelPreferenceWrite> =>
   writes.flatMap((write) =>
-    write.patch !== patch ? [write] : saved ? [{ ...write, replied: true }] : [],
+    write.patch !== patch ? [write] : saved === null ? [] : [{ patch, saved }],
   );
 
 export interface ProviderModelsInput {
