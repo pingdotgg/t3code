@@ -335,33 +335,36 @@ export function AgentTree({ threadRef }: { threadRef: ScopedThreadRef }) {
   const context = { environmentId, viewedRef: threadRef, spawners, kept };
   const title = gt`Agent tree`;
   return (
-    <section
-      aria-label={title}
-      className="dropdown-glass isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
-      data-agent-tree
-      // Themes style the details card by this attribute; the tree is its second card.
-      data-thread-details-card
-    >
-      <h3 className="shrink-0 px-4 pt-3 pb-1 text-2xs font-medium text-muted-foreground select-none">
-        {title}
-      </h3>
-      <ScrollArea scrollFade className="min-h-0 flex-1">
-        <div className="px-3 pt-1 pb-3">
-          <AgentCard
-            context={context}
-            threadId={rootId}
-            role="orchestrator"
-            task={root?.title ?? projection.thread.title}
-            status={
-              root && isThreadWaiting(root.source)
-                ? "waiting"
-                : (root?.source.activityRunStatus ?? root?.source.status ?? null)
-            }
-            providerInstanceId={projection.thread.providerInstanceId}
-          />
-          <SpawnedAgents context={context} threadId={rootId} ancestors={[rootId]} />
-        </div>
-      </ScrollArea>
-    </section>
+    // Shrinks far faster than the usage card: the tree only gets the height left free.
+    <div className="flex min-h-0 flex-[1_9999_auto] flex-col">
+      <section
+        aria-label={title}
+        className="dropdown-glass pointer-events-auto isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
+        data-agent-tree
+        // Themes style the details card by this attribute; the tree is its second card.
+        data-thread-details-card
+      >
+        <h3 className="shrink-0 px-4 pt-3 pb-1 text-2xs font-medium text-muted-foreground select-none">
+          {title}
+        </h3>
+        <ScrollArea scrollFade className="min-h-0 flex-1">
+          <div className="px-3 pt-1 pb-3">
+            <AgentCard
+              context={context}
+              threadId={rootId}
+              role="orchestrator"
+              task={root?.title ?? projection.thread.title}
+              status={
+                root && isThreadWaiting(root.source)
+                  ? "waiting"
+                  : (root?.source.activityRunStatus ?? root?.source.status ?? null)
+              }
+              providerInstanceId={projection.thread.providerInstanceId}
+            />
+            <SpawnedAgents context={context} threadId={rootId} ancestors={[rootId]} />
+          </div>
+        </ScrollArea>
+      </section>
+    </div>
   );
 }
