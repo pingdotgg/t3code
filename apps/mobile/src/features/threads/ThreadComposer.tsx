@@ -557,6 +557,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
+    acceptsAudio,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
         ? (uri, { signal, durationMillis }) =>

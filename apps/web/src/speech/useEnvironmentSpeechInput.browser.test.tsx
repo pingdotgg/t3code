@@ -835,3 +835,31 @@ it("transcribes a raw recording when the model stops accepting audio before it e
     localStorage.removeItem(key);
   }
 });
+
+it("keeps a raw recording out of a queued send when nothing can transcribe it", async () => {
+  setup();
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  const submit = vi.fn();
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.submitAfterDictation(submit));
+    await vi.waitFor(() => expect(mocks.voice.state.errorCode).toBe("unavailable"));
+    expect(mocks.committed).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+
+    // The clip is kept: back on a model that takes audio, the next press attaches it.
+    await screen.rerender(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.committed.mock.calls[0]?.[0]).toBeInstanceOf(Uint8Array);
+    expect(mocks.microphoneRequests).toHaveLength(1);
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});

@@ -200,6 +200,61 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).toBeNull();
 });
 
+it("transcribes a finished raw recording in one batch on a destination that streams", async () => {
+  using microphone = capture();
+  const requests: Uint8Array[] = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/status`) return Response.json(status);
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
+      requests.push(decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer())).pcm);
+      return Response.json({ text: "bonjour" });
+    }
+    return fetch(input, init);
+  });
+  const platform = createBrowserVoiceInputPlatform({
+    prepared,
+    hasAudioConsent: () => true,
+    getStreamingEnabled: () => true,
+    getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    getMicrophoneId: () => "",
+    onLevel() {},
+    onText() {},
+    onError() {},
+  });
+  const attach = vi.fn(async () => undefined);
+  const commitDraft = vi.fn();
+  const controller = new VoiceInputController({
+    recorder: platform.recorder,
+    getRecordingHandler: () => attach,
+    canAttachRecording: () => false,
+    getTranscriber: () => platform.transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => platform.cancelRecording(),
+    deleteRecording: platform.deleteRecording,
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft,
+    onStateChange() {},
+  });
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await controller.start();
+  expect(controller.currentState.phase).toBe("recording");
+  microphone.feed(new Float32Array([0.1, 0.2]));
+  await controller.stop();
+  expect(controller.currentState.phase).toBe("idle");
+  expect(attach).not.toHaveBeenCalled();
+  expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
+    "bonjour",
+    { start: 7, end: 7 },
+    expect.any(Function),
+  );
+  expect(requests.map((pcm) => [...new Float32Array(pcm.slice().buffer)])).toEqual([
+    [Math.fround(0.1), Math.fround(0.2)],
+  ]);
+});
+
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
   const feed = vi.fn();

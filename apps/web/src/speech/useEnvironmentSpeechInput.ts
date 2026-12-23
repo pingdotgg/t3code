@@ -108,7 +108,7 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
-  /** Model support gates starting a recording. The same draft can still finish it after a switch. */
+  /** Model support decides between a raw recording and dictation, at the start and again at the end. */
   readonly acceptsAudio?: boolean;
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
@@ -441,6 +441,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             await current.attachAudio(encodeSpeechWav(samples));
           }
         : null,
+      // An editor showing another draft cannot say which model this one has now.
+      acceptsRecording: () => !live() || latestRef.current.input.acceptsAudio === true,
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,

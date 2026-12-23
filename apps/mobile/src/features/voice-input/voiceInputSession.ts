@@ -27,6 +27,8 @@ export type VoiceInputTarget = {
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  /** Read when the recording ends: false once the draft's model no longer takes audio. */
+  readonly acceptsRecording?: () => boolean;
 };
 
 export type VoiceInputSnapshot = {
@@ -55,6 +57,7 @@ export type VoiceInputSessionDependencies = Omit<
   | "onDraftCommitted"
   | "onStateChange"
   | "getRecordingHandler"
+  | "canAttachRecording"
   | "canStart"
 > & {
   readonly canStart: (rawAudio: boolean) => boolean;
@@ -130,6 +133,7 @@ export class VoiceInputSession {
       retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      canAttachRecording: () => this.target?.acceptsRecording?.() !== false,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {

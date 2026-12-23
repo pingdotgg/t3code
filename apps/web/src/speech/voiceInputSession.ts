@@ -65,6 +65,8 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly attachRecording?: VoiceRecordingHandler | null;
+  /** Read when the recording ends: false once the draft's model no longer takes audio. */
+  readonly acceptsRecording?: () => boolean;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -266,6 +268,7 @@ export class VoiceInputSession {
           }
         };
       },
+      canAttachRecording: () => this.target?.acceptsRecording?.() !== false,
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
