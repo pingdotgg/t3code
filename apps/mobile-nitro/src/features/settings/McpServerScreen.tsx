@@ -1,23 +1,30 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type EnvironmentWriteOutcome,
+  environmentWriteFailure,
+} from "@t3tools/client-runtime/environment-matrix";
+import {
   draftProblemCopy,
   draftProblemSection,
   keepsSavedValue,
   newVariableDraft,
+  transportHasStoredSecrets,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
+import {
+  toggleToolFormEnvironment,
+  type ToolsEnvironment,
+} from "@t3tools/client-runtime/tools-matrix";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import { useEffect, useState } from "react";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { formatQueryError } from "../../state/forge.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -26,27 +33,23 @@ import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./contr
 import {
   closeMcpServerEditor,
   dropBlankVariable,
-  editorProblem,
+  editorTargets,
   mcpServerEditorAtom,
   patchMcpServerEditor,
   saveMcpServerEditor,
   updateMcpServerDraft,
 } from "./mcpServerEditor.ts";
+import { useAllToolsEnvironments } from "./tools.ts";
 
 type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
-type FormSection = ReturnType<typeof draftProblemSection>;
+type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
 const useMcpServerEditor = () => useAtomValue(mcpServerEditorAtom);
-
-const useServerNames = (editor: Editor) =>
-  Object.keys(
-    useAtomValue(serverEnvironment.settingsValueAtom(editor.environmentId))?.mcpServers ?? {},
-  );
 
 // UIKit can't present the sign-in sheet while this one slides away.
 const SHEET_CLOSE_MS = 600;
 
-/** apps/mobile's McpServerSheet: adds, edits or imports one of an environment's MCP servers. */
+/** apps/mobile's McpServerSheet: adds, edits or imports an MCP server on the chosen environments. */
 export function McpServerScreen() {
   const editor = useMcpServerEditor();
   return editor === null ? <SettingsPage>{null}</SettingsPage> : <McpServerForm editor={editor} />;
@@ -56,15 +59,23 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { id, mode, draft, saving } = editor;
-  const names = useServerNames(editor);
-  const [failure, setFailure] = useState<string | null>(null);
+  const { id, mode, draft, saved } = editor;
+  const saving = editor.saving.size > 0;
+  const targets = editorTargets(editor, useAllToolsEnvironments());
+  const { listed, chosen } = targets;
+  const several = listed.length > 1;
+  const [outcome, setOutcome] = useState<EnvironmentWriteOutcome<ToolsEnvironment> | null>(null);
+  const failed = outcome === null ? null : environmentWriteFailure(outcome, m);
+  // With several environments, the title counts the ones that are missing.
+  const failure =
+    failed === null ? undefined : several ? `${failed.title}\n${failed.message}` : failed.message;
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
-  if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
-  const problem = editor.attempted ? editorProblem(editor, names) : undefined;
+  if (!removed && targets.removed) setRemoved(true);
+  const problem = editor.attempted ? targets.problem : undefined;
+  const nowhere = editor.attempted && !saving && chosen.length === 0;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
@@ -74,27 +85,37 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const submit = async () => {
     dismissKeyboard();
     if (saving || removed) return;
-    const found = editorProblem(editor, names);
-    if (found !== undefined) {
+    if (chosen.length === 0) {
       patchMcpServerEditor(id, { attempted: true });
-      setScrollTo({ key: draftProblemSection(found) });
+      setScrollTo({ key: several ? "environments" : "server" });
       return;
     }
-    patchMcpServerEditor(id, { attempted: true, saving: true });
-    setFailure(null);
-    const { name, config, result } = await saveMcpServerEditor(editor);
-    if (result?._tag === "Success") {
+    if (targets.problem !== undefined) {
+      patchMcpServerEditor(id, { attempted: true });
+      setScrollTo({ key: draftProblemSection(targets.problem) });
+      return;
+    }
+    patchMcpServerEditor(id, {
+      attempted: true,
+      saving: new Set(chosen.map(({ environmentId }) => environmentId)),
+    });
+    setOutcome(null);
+    const next = await saveMcpServerEditor(editor, chosen);
+    const reached = new Set([...saved, ...next.saved.map(({ environmentId }) => environmentId)]);
+    if (next.failed.length === 0) {
       const open = navigation.isFocused();
       if (open) navigation.goBack();
       if (mode.kind !== "edit") {
-        setTimeout(() => editor.onAdded(name, config), open ? SHEET_CLOSE_MS : 0);
+        setTimeout(
+          () => editor.onAdded(draft.name.trim(), [...reached]),
+          open ? SHEET_CLOSE_MS : 0,
+        );
       }
       return;
     }
-    patchMcpServerEditor(id, { saving: false });
-    if (result === null) setRemoved(true);
-    else setFailure(formatQueryError(result.cause, mNow));
-    setScrollTo({ key: "server" });
+    patchMcpServerEditor(id, { saving: new Set(), saved: reached });
+    setOutcome(next);
+    setScrollTo({ key: several ? "environments" : "server" });
   };
 
   const http = draft.kind === "http";
@@ -144,12 +165,27 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           problem={
             removed
               ? m(msg("This MCP server no longer exists."))
-              : (problemIn("server") ?? failure ?? undefined)
+              : (problemIn("server") ??
+                (several
+                  ? undefined
+                  : (failure ??
+                    (nowhere ? m(msg("The environment is not connected.")) : undefined))))
           }
           footer={[
             mode.kind === "import"
               ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
-              : m(msg("Every agent in this environment gets it.")),
+              : several
+                ? m(msg("Every agent on the environments you choose gets it."))
+                : m(msg("Every agent in this environment gets it.")),
+            ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
+              ? [
+                  m(
+                    msg(
+                      "Secrets stay on the environment that has them, so enter them again for this one.",
+                    ),
+                  ),
+                ]
+              : []),
             ...(mode.kind === "import" && mode.server.dropped.length > 0
               ? [
                   m(
@@ -189,6 +225,38 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             />
           )}
         </GroupedSection>
+        {several ? (
+          <GroupedSection
+            key="environments"
+            title={m(msg("Environments"))}
+            separated
+            problem={failure ?? (nowhere ? m(msg("Choose at least one environment.")) : undefined)}
+          >
+            {listed.map(({ environmentId, label }) => {
+              const done = saved.has(environmentId);
+              return (
+                <ChoiceRow
+                  key={environmentId}
+                  title={label}
+                  {...(done
+                    ? {
+                        description: m(
+                          msg({ context: "an environment a form was saved on" })`Saved`,
+                        ),
+                      }
+                    : {})}
+                  selected={done || editor.picked.has(environmentId)}
+                  disabled={saving || done}
+                  onPress={() =>
+                    patchMcpServerEditor(id, {
+                      picked: toggleToolFormEnvironment(editor.picked, environmentId),
+                    })
+                  }
+                />
+              );
+            })}
+          </GroupedSection>
+        ) : null}
         {http ? null : (
           <GroupedSection
             key="arguments"
@@ -341,10 +409,10 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { editor, variable } = props;
-  const names = useServerNames(editor);
+  const { problem: found } = editorTargets(editor, useAllToolsEnvironments());
   const http = editor.draft.kind === "http";
   const saved = keepsSavedValue(variable);
-  const problem = editor.attempted ? editorProblem(editor, names) : undefined;
+  const problem = editor.attempted ? found : undefined;
   const editorId = editor.id;
   const variableId = variable.id;
   useEffect(() => () => dropBlankVariable(editorId, variableId), [editorId, variableId]);

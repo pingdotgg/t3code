@@ -351,6 +351,8 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   Tools: undefined;
+  /** One MCP server, by its row's key. */
+  ToolsServer: { readonly serverKey: string };
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };

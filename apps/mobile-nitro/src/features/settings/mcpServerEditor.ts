@@ -4,29 +4,36 @@ import {
   isBlankVariable,
   type McpServerDraft,
   type McpServerFormMode,
-  saveServerDraft,
   takenServerNames,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import {
+  saveServerDraftTo,
+  type ToolFormChoice,
+  toolFormTargets,
+  toolNames,
+  type ToolsEnvironment,
+} from "@t3tools/client-runtime/tools-matrix";
+import { configOf } from "@t3tools/client-runtime/tools-settings";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { toolCommands } from "./tools.ts";
 
 interface McpServerEditorTarget {
-  readonly environmentId: EnvironmentId;
   readonly mode: McpServerFormMode;
-  /** After a server is added, by hand or from an agent's config. */
-  readonly onAdded: (name: string, config: McpServerConfig) => void;
+  /** The environments it saves to until the user picks others. An edit stays within them. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** After a server was added everywhere it was meant to go. */
+  readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
 }
 
-interface McpServerEditor extends McpServerEditorTarget {
+interface McpServerEditor extends McpServerEditorTarget, ToolFormChoice {
   /** Tells a save that finishes late from the form opened after it. */
   readonly id: number;
   readonly draft: McpServerDraft;
   readonly attempted: boolean;
-  readonly saving: boolean;
 }
 
 /** The open form's draft, which the form and the variable page pushed over it both edit. */
@@ -35,6 +42,7 @@ export const mcpServerEditorAtom = Atom.make<McpServerEditor | null>(null).pipe(
   Atom.withLabel("nitro:mcp-server-editor"),
 );
 
+const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
 let editors = 0;
 
 /** Starts a draft; the caller then opens the McpServer route. */
@@ -44,7 +52,9 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
     id: ++editors,
     draft: initialDraft(target.mode),
     attempted: false,
-    saving: false,
+    picked: new Set(target.environmentIds),
+    saved: NO_ENVIRONMENTS,
+    saving: NO_ENVIRONMENTS,
   });
 }
 
@@ -55,7 +65,7 @@ const read = (id: number) => {
 
 export function patchMcpServerEditor(
   id: number,
-  patch: Partial<Pick<McpServerEditor, "attempted" | "saving">>,
+  patch: Partial<Pick<McpServerEditor, "attempted" | keyof ToolFormChoice>>,
 ): void {
   const editor = read(id);
   if (editor !== null) appAtomRegistry.set(mcpServerEditorAtom, { ...editor, ...patch });
@@ -87,34 +97,25 @@ export function dropBlankVariable(id: number, variableId: number): void {
   }));
 }
 
-/** What stops a save, once one was tried. */
-export function editorProblem(editor: McpServerEditor, names: Iterable<string>) {
-  return draftProblem(editor.draft, takenServerNames(editor.mode, names));
+/** The environments the form lists, and what stops a save on the chosen ones. */
+export function editorTargets(
+  editor: McpServerEditor,
+  environments: ReadonlyArray<ToolsEnvironment>,
+) {
+  const targets = toolFormTargets(editor.mode, environments, editor.environmentIds, editor);
+  return {
+    ...targets,
+    problem: draftProblem(editor.draft, takenServerNames(editor.mode, toolNames(targets.chosen))),
+  };
 }
 
-const quiet = { reportFailure: false, reportDefect: false } as const;
-
-/** Saves the draft. A failure's cause can hold what was typed, so it isn't logged. */
-export function saveMcpServerEditor({ environmentId, mode, draft }: McpServerEditor) {
-  return saveServerDraft(mode, draft, {
-    signOut: (input) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.mcpGatewaySignOut,
-        { environmentId, input },
-        quiet,
-      ),
-    save: (patch) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        quiet,
-      ),
-    hasServer: (server) =>
-      Object.hasOwn(
-        appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
-        server,
-      ),
-  });
-}
+export const saveMcpServerEditor = (
+  { mode, draft }: McpServerEditor,
+  environments: ReadonlyArray<ToolsEnvironment>,
+) =>
+  saveServerDraftTo(environments, mode, draft, toolCommands, (environmentId, name) =>
+    configOf(
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+      name,
+    ),
+  );
