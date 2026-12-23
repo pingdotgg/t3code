@@ -843,20 +843,23 @@ export function newProviderCloseQuestion(
   view: NewProviderView | null,
   environments: ReadonlyArray<ProvidersEnvironment>,
 ) {
-  if (view?.targets.complete === true || !hasNewProviderInput(form, environments)) return null;
-  return form.choice.saving.size > 0 && view?.downloads === true
+  if (view?.targets.complete === true) return null;
+  if (form.choice.saving.size > 0) {
+    return {
+      title: msg("Close while it's being added?"),
+      message: msg("It's still added once that finishes."),
+      stay: msg("Keep open"),
+      leave: msg("Close"),
+    };
+  }
+  return hasNewProviderInput(form, environments)
     ? {
-        title: msg("Close while it downloads?"),
-        message: msg("The agent is still added once its download finishes."),
-        stay: msg("Keep open"),
-        leave: msg("Close"),
-      }
-    : {
         title: msg("Discard changes?"),
         message: msg("Your unsaved changes will be lost."),
         stay: msg("Keep editing"),
         leave: msg("Discard changes"),
-      };
+      }
+    : null;
 }
 
 /** What to say when a save fails after its sheet was closed, or null when all of it worked. */
@@ -905,10 +908,10 @@ function applySecrets(
   picked: ReadonlyArray<ProvidersEnvironment>,
   resolve: M,
 ) {
-  let { config } = draft;
+  let { config, environment } = draft;
   const secretProblems: ProviderTextId[] = [];
   for (const [id, typed] of Object.entries(secrets)) {
-    const description = describe({ ...draft, config });
+    const description = describe({ ...draft, config, environment });
     const setting = description && providerSecretSettings(description).find((s) => s.id === id);
     if (setting === undefined) continue;
     const settled = settleProviderSecret(
@@ -920,9 +923,10 @@ function applySecrets(
     if ("problem" in settled) secretProblems.push(id as ProviderTextId);
     else if (settled.next !== null) {
       config = settled.next.config as NewProviderDraft["config"];
+      environment = settled.next.environment;
     }
   }
-  return { withSecrets: { ...draft, config }, secretProblems };
+  return { withSecrets: { ...draft, config, environment }, secretProblems };
 }
 
 /** Puts a command's typed variables into the draft, and tells what is wrong with the others. */
@@ -1007,11 +1011,10 @@ export function newProviderView(
   const { texts, secrets, variables } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
-  const suggestedName =
-    !chatGpt && taken.has(defaultInstanceIdForDriver(driver)) ? "" : entry.draft.label;
+  const needsName = !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
   const draft: NewProviderDraft = {
     ...shown.draft,
-    label: shown.named ? shown.draft.label : suggestedName,
+    label: shown.named || !needsName ? shown.draft.label : "",
   };
   const describe = (edited: NewProviderDraft) =>
     // An environment that is away doesn't take the details with it.
@@ -1076,8 +1079,8 @@ export function newProviderView(
     /** Adding it downloads the agent first, which can take minutes. */
     downloads: edited !== null && acpAgentToPrepare(edited) !== null,
     draft,
-    /** Changes when the name does without being typed. */
-    suggestedName,
+    /** Whether the provider has an account there, so that a name of its own is needed. */
+    needsName,
     nameProblem,
     texts,
     secrets,
@@ -1101,6 +1104,16 @@ export function newProviderView(
     added: environments.filter(({ environmentId }) => targets.reached.has(environmentId)),
   };
 }
+
+/** Whether an account that was just added can still be signed in to, now or later. */
+export const newProviderAwaitsSignIn = (
+  added: ReadonlyArray<Pick<ProvidersEnvironment, "providers">>,
+  sent: SentProvider,
+): boolean =>
+  added.some((environment) => {
+    const step = newProviderSignIn(environment, sent);
+    return step.kind === "account" && step.provider.auth.status !== "authenticated";
+  });
 
 export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
 

@@ -34,7 +34,7 @@ import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Keyboard, View, type ScrollViewInstance } from "react-native";
+import { Keyboard, View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -44,8 +44,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { SHEET_BAR_OVERLAP } from "../../components/ui/useBarInset";
+import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { toolCommands, useAllToolsEnvironments } from "./tools";
@@ -85,10 +84,10 @@ export function McpServerSheet(props: {
   const problem = attempted ? draftProblem(draft, taken) : undefined;
   const [variableId, setVariableId] = useState<number | null>(null);
   const variable = draft.variables.find(({ id }) => id === variableId);
-  const scroll = useRef<ScrollViewInstance | null>(null);
+  const scroll = useRef<SheetFormHandle | null>(null);
   const sectionTops = useRef(new Map<FormSection, number>());
   const showSection = (section: FormSection) =>
-    scroll.current?.scrollTo({ y: (sectionTops.current.get(section) ?? 0) - SHEET_BAR_OVERLAP });
+    scroll.current?.scrollToSection(sectionTops.current.get(section) ?? 0);
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));

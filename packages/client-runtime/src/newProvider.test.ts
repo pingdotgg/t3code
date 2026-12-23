@@ -141,6 +141,8 @@ describe("new provider", () => {
     const id = "config.serverPassword";
     let form = chooseNewProvider(newProviderForm([mac]), openCode, uuid);
     expect(hasNewProviderInput(form, [mac])).toBe(false);
+    // Typing a name must not look like the environment asking for one, which mounts the field again.
+    expect(view(updateNewProvider(form, { label: "O" }), mac).needsName).toBe(false);
     form = updateNewProviderSecret(form, id, { sourceId: null, text: "typed" });
     expect(hasNewProviderInput(form, [mac])).toBe(true);
     expect(newProviderSecret(view(form, mac), id)).toMatchObject({ draft: { text: "typed" } });

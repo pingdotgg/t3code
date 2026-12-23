@@ -3,8 +3,8 @@ import {
   addProviderTo,
   type NewProviderForm,
   type newProviderCloseQuestion,
-  newProviderLateFailure,
   newProviderForm,
+  newProviderLateFailure,
   type NewProviderView,
   sameSentProvider,
 } from "@t3tools/client-runtime/new-provider";
@@ -32,8 +32,8 @@ interface AddProviderEditor {
   readonly id: number;
   readonly form: NewProviderForm;
   readonly onAdded: OnAdded;
-  /** Presents the sheet again, on the pages it had. */
-  readonly reopen: (pages: ReadonlyArray<AddProviderPage>) => void;
+  /** Pushes pages of the sheet, the first of which presents it. */
+  readonly open: (pages: ReadonlyArray<AddProviderPage>) => void;
 }
 
 /** A route of the sheet with its params, as `push` takes them. */
@@ -51,13 +51,13 @@ let editors = 0;
 export function startAddProvider(
   environments: ReadonlyArray<ProvidersEnvironment>,
   onAdded: OnAdded,
-  reopen: AddProviderEditor["reopen"],
+  open: AddProviderEditor["open"],
 ): void {
   appAtomRegistry.set(addProviderEditorAtom, {
     id: ++editors,
     form: newProviderForm(environments),
     onAdded,
-    reopen,
+    open,
   });
 }
 
@@ -96,7 +96,17 @@ export async function askToCloseAddProvider(
     { title: m(question.leave), style: "destructive" },
   ]);
   if (choice === 1) closeAddProvider(id);
-  else read(id)?.reopen(pages);
+  else read(id)?.open(pages);
+}
+
+/** Moves on to sign-in, also when the user went back a page while the provider was saved. */
+export function showAddProviderSignIn(id: number, pages: ReadonlyArray<string>): void {
+  // Both a reply and the environment's own report can say it was added.
+  if (!pages.includes("AddProvider") || pages.includes("AddProviderSignIn")) return;
+  read(id)?.open([
+    ...(pages.includes("AddProviderDetails") ? [] : [["AddProviderDetails"] as AddProviderPage]),
+    ["AddProviderSignIn"],
+  ]);
 }
 
 /** Adds the provider where it is still missing. True once every chosen environment has it. */

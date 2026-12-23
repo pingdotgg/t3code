@@ -23,6 +23,7 @@ import {
   newProviderEnvironmentNote,
   newProviderForm,
   newProviderOptions,
+  newProviderAwaitsSignIn,
   newProviderSignIn,
   type NewProviderProblem,
   newProviderView,
@@ -47,7 +48,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { acpAgentSearchAtom } from "./providers";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, type ScrollViewInstance, View } from "react-native";
+import { Keyboard, View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -60,8 +61,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import type { SheetPage } from "../../components/ui/Sheet.types";
-import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { SHEET_BAR_OVERLAP } from "../../components/ui/useBarInset";
+import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { uuidv4 } from "../../lib/uuid";
@@ -88,17 +88,17 @@ function sheetClosing() {
 
 /** Brings the first problem of the details into view, or their top. */
 function detailsScroller() {
-  let view: ScrollViewInstance | null = null;
+  let view: SheetFormHandle | null = null;
   const tops = new Map<NewProviderProblem, number>();
   return {
-    attach: (next: ScrollViewInstance | null) => {
+    attach: (next: SheetFormHandle | null) => {
       view = next;
     },
     place: (id: NewProviderProblem, top: number) => {
       tops.set(id, top);
     },
     show: (id: NewProviderProblem | undefined) =>
-      view?.scrollTo({ y: (id === undefined ? 0 : (tops.get(id) ?? 0)) - SHEET_BAR_OVERLAP }),
+      view?.scrollToSection(id === undefined ? 0 : (tops.get(id) ?? 0)),
   };
 }
 
@@ -148,7 +148,16 @@ export function AddProviderSheet(props: {
   const back = (step: Step) => () => setSteps((current) => current.slice(0, current.indexOf(step)));
   // Both a reply and the environment's own report can say it was added.
   const showSignIn = () =>
-    setSteps((open) => (open.at(-1) === "details" ? [...open, "sign-in"] : open));
+    setSteps((open) => {
+      if (open.at(-1) === "sign-in") return open;
+      // Also when the user went back a page while it was saved.
+      return [
+        ...(environments.length > 1 ? (["environments"] as const) : []),
+        ...(form.option?.searches ? (["agent"] as const) : []),
+        "details",
+        "sign-in",
+      ];
+    });
   const save = async (current: NewProviderView) => {
     Keyboard.dismiss();
     if (saving) return;
@@ -802,9 +811,11 @@ function SignInPage({ view }: { readonly view: NewProviderView }) {
           </ListSection>
         );
       })}
-      <Text textRole="footnote" className="px-4 text-foreground-muted">
-        {gt`You can also sign in later from the provider's page.`}
-      </Text>
+      {newProviderAwaitsSignIn(added, sent) ? (
+        <Text textRole="footnote" className="px-4 text-foreground-muted">
+          {gt`You can also sign in later from the provider's page.`}
+        </Text>
+      ) : null}
     </SheetFormScrollView>
   );
 }

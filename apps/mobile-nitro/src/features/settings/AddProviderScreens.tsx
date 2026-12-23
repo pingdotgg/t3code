@@ -20,6 +20,7 @@ import {
   newProviderOptions,
   type NewProviderProblem,
   newProviderSecret,
+  newProviderAwaitsSignIn,
   newProviderSignIn,
   newProviderView,
   type NewProviderView,
@@ -49,10 +50,12 @@ import {
   askToCloseAddProvider,
   closeAddProvider,
   saveAddProvider,
+  showAddProviderSignIn,
   updateAddProvider,
 } from "./addProviderEditor.ts";
 import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
@@ -210,6 +213,7 @@ function EnvironmentChoices({ view, form, saving, change }: StepProps) {
           <ChoiceRow
             key={environment.environmentId}
             title={environment.label}
+            icon={MACHINE_SYMBOLS[environment.machine]}
             {...(note === null ? {} : { description: m(note) })}
             dimmed={blocked !== null}
             selected={saved || picked}
@@ -331,11 +335,14 @@ function ProviderDetails(
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
 
-  const signIn = () => {
-    // Both a reply and the environment's own report can say it was added.
-    if (navigation.isFocused()) navigation.push("AddProviderSignIn");
-  };
-  const showLanded = useEffectEvent(signIn);
+  const signIn = () =>
+    showAddProviderSignIn(
+      id,
+      navigation.getState().routes.map(({ name }) => name),
+    );
+  const showLanded = useEffectEvent(() => {
+    if (navigation.isFocused()) signIn();
+  });
   const landed = targets.complete && targets.landed;
   // A save whose reply was lost completes when its environment reconnects and reports the provider.
   useEffect(() => {
@@ -402,7 +409,7 @@ function ProviderDetails(
       )}
     >
       <FieldRow
-        key={`name:${view.suggestedName}:${sentName}`}
+        key={`name:${view.needsName}:${sentName}`}
         label={m(msg("Name"))}
         placeholder={m(msg("Name, e.g. Work"))}
         defaultValue={draft.label}
@@ -713,7 +720,9 @@ export function AddProviderSignInScreen() {
             </GroupedSection>
           );
         }),
-        <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>,
+        newProviderAwaitsSignIn(added, sent) ? (
+          <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>
+        ) : null,
       ]}
     </SheetPage>
   );
