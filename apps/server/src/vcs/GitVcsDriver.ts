@@ -650,6 +650,7 @@ const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
 const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
+const EARLIER_EDITS_START_SUBJECT = "t3 checkpoint earlier edits start ";
 // A file's times can trail the clock: by a timer tick, or by two seconds on FAT.
 const FILE_TIME_SLACK_MS = 20;
 const COARSE_FILE_TIME_SLACK_MS = 2_000;
@@ -1303,8 +1304,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
-  // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
-  // the switch applied, which is where that turn started. Other ranges start at `from` itself.
+  // A checkpoint's second parent is where its turn started, when that is not the checkpoint
+  // before it: after a branch switch, or after edits made before the message was sent. Other
+  // ranges start at `from` itself, and a range of several turns never starts after such edits.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveTurnStart",
@@ -1314,7 +1316,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log.showSignature=false",
         "log",
         "--no-walk=unsorted",
-        "--format=%H %P",
+        "--format=%H %P%x09%s",
         `${input.fromCheckpointRef}^{commit}`,
         `${input.toCheckpointRef}^2`,
       ],
@@ -1322,8 +1324,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }).pipe(
       Effect.map((result): string => {
         const [fromLine = "", startLine = ""] = result.stdout.trimEnd().split("\n");
-        const [start = "", , startedFrom] = startLine.split(" ");
-        return result.exitCode === 0 && startedFrom === fromLine.split(" ")[0]
+        const [commits = "", subject = ""] = startLine.split("\t");
+        const [start = "", , startedFrom] = commits.split(" ");
+        return result.exitCode === 0 &&
+          startedFrom === fromLine.split(/[ \t]/)[0] &&
+          !(input.spansTurns === true && subject.startsWith(EARLIER_EDITS_START_SUBJECT))
           ? start
           : input.fromCheckpointRef;
       }),
@@ -3105,7 +3110,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             range.from,
             "-m",
-            `t3 checkpoint turn start ref=${input.scratchRef}`,
+            `${EARLIER_EDITS_START_SUBJECT}ref=${input.scratchRef}`,
           ],
           // listAuthoredPaths reads commits newer than the start as the turn's own.
           env: { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${range.fromCapturedAt} +0000` },

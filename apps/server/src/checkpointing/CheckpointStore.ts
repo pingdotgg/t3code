@@ -57,6 +57,8 @@ export interface DiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** Asked for as several turns: edits made before the last of them began stay in. */
+  readonly spansTurns?: boolean;
 }
 
 export interface ListAuthoredPathsInput {
@@ -65,6 +67,8 @@ export interface ListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** Asked for as several turns: edits made before the last of them began stay in. */
+  readonly spansTurns?: boolean;
 }
 
 export interface DeleteCheckpointRefsInput {

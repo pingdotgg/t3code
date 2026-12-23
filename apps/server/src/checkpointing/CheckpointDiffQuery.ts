@@ -132,6 +132,8 @@ export const make = Effect.gen(function* () {
     readonly fallbackFromToHead: false;
     readonly ignoreWhitespace: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
+    /** A repository's refs alone cannot tell several turns from the last of them. */
+    readonly spansTurns: boolean;
   }
 
   // What a pull or rebase brought in is not the turn's work. Null keeps every changed file.
@@ -228,6 +230,7 @@ export const make = Effect.gen(function* () {
           toCheckpointRef: range.to.ref,
           fallbackFromToHead: false,
           ignoreWhitespace: input.ignoreWhitespace,
+          spansTurns: input.toTurnCount - input.fromTurnCount > 1,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         };
         return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
@@ -516,6 +519,7 @@ export const make = Effect.gen(function* () {
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,
           ignoreWhitespace,
+          spansTurns: input.toTurnCount - input.fromTurnCount > 1,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         },
         CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,

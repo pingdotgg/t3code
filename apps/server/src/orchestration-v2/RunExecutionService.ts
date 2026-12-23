@@ -1296,11 +1296,14 @@ export const layer: Layer.Layer<
         input.sourceOrdinalWithinScope !== undefined ||
         input.run.restartContinuationOfRunId !== undefined
           ? Effect.void
-          : checkpointService.forkTurnStart({
-              scope: input.checkpointScope,
-              ordinalWithinScope: input.run.ordinal,
-              thread: input.appThread,
-            })
+          : Effect.flatMap(DateTime.now, (sentAt) =>
+              checkpointService.forkTurnStart({
+                scope: input.checkpointScope,
+                ordinalWithinScope: input.run.ordinal,
+                thread: input.appThread,
+                sentAt,
+              }),
+            )
         ).pipe(
           Effect.andThen(captureRunBaseline(input)),
           Effect.forkChild({ startImmediately: true }),

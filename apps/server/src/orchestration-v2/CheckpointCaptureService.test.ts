@@ -17,7 +17,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -658,8 +657,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly turn: (
         ordinal: number,
         edits: Effect.Effect<void>,
-        /** A person sent the turn's message, and the folder's turn start was taken before `edits`. */
-        sent?: true,
+        /**
+         * A person sent the turn's message, and the folders' turn start was taken before `edits`.
+         * File times cannot be set back, so the send is dated a minute after or before now to
+         * stand for one that followed the files' last changes or came before them.
+         */
+        sent?: "after the files changed" | "before the files changed",
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly type: string;
@@ -807,7 +810,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number, sent?: true) => {
+        const seedRun = (ordinal: number, sent?: string) => {
           const runId = RunId.make(`run:${name}:${ordinal}`);
           const nodeId = NodeId.make(`node:${name}:${ordinal}`);
           const messageId = MessageId.make(`message:${runId}`);
@@ -860,17 +863,26 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               scopeId: repositoryRootScopeId,
             })
             .pipe(Effect.orDie);
-        const turn = (ordinal: number, edits: Effect.Effect<void>, sent?: true) =>
+        const turn = (
+          ordinal: number,
+          edits: Effect.Effect<void>,
+          sent?: "after the files changed" | "before the files changed",
+        ) =>
           Effect.gen(function* () {
             yield* seedRun(ordinal, sent);
-            if (sent) {
+            if (sent !== undefined) {
               // File times are compared with the real clock.
               yield* yield* TestClock.withLive(
-                checkpoints.forkTurnStart({
-                  scope: rootScope,
-                  ordinalWithinScope: ordinal,
-                  thread: { projectId, worktreePath: null },
-                }),
+                Effect.flatMap(DateTime.now, (realNow) =>
+                  checkpoints.forkTurnStart({
+                    scope: rootScope,
+                    ordinalWithinScope: ordinal,
+                    thread: { projectId, worktreePath: null },
+                    sentAt: DateTime.add(realNow, {
+                      minutes: sent === "after the files changed" ? 1 : -1,
+                    }),
+                  }),
+                ),
               );
             }
             yield* checkpoints.captureBaseline({
@@ -1129,22 +1141,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           `# ${intro}\n\n${"body\n".repeat(12)}\n${footer}\n`;
         const ownFiles = (recorded: Effect.Success<ReturnType<typeof thread.turn>>) =>
           recorded.flatMap((entry) => (entry.run === true ? entry.files : []));
-        // A file's change time cannot be set back, and the clock a file is stamped with can trail
-        // the one a message is, so a save and a send need a few real milliseconds between them.
-        const sendAfterSaving = Effect.gen(function* () {
-          const saved = yield* TestClock.withLive(Clock.currentTimeMillis);
-          while ((yield* TestClock.withLive(Clock.currentTimeMillis)) - saved < 60) {
-            yield* thread.git(root, "status");
-          }
-        });
         yield* thread.turn(1, thread.write(`${root}/README.md`, readme("start", "footer")));
 
-        // By hand while the thread is idle, and sent at once: an edit to a file the agent then
+        // By hand while the thread is idle: an edit to a file the agent then
         // edits elsewhere, one beside a file it edits, and a rename beside a file it creates.
         yield* thread.write(`${root}/README.md`, readme("by hand", "footer"));
         yield* thread.write(`${root}/src/ui/hand.ts`, "export const hand = 2;\n");
         yield* fileSystem.rename(`${root}/old.txt`, `${root}/new.txt`);
-        yield* sendAfterSaving;
         assert.deepEqual(
           ownFiles(
             yield* thread.turn(
@@ -1158,7 +1161,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   .pipe(Effect.orDie);
                 yield* thread.write(`${root}/agent.txt`, "new\n");
               }),
-              true,
+              "after the files changed",
             ),
           ),
           ["agent.txt", "README.md", "src/ui/agent.ts"],
@@ -1181,14 +1184,21 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.include(wholeThread.diff, "b/src/ui/hand.ts");
         assert.include(wholeThread.diff, "b/new.txt");
 
+        // A file that changed again once the message was sent may hold the turn's own write: a
+        // prompt hook's, or a tool's that ran before the snapshot looked. It stays the turn's.
+        yield* thread.write(`${root}/hook.txt`, "after the send\n");
+        assert.deepEqual(ownFiles(yield* thread.turn(3, Effect.void, "before the files changed")), [
+          "hook.txt",
+        ]);
+
         // A run that was stopped can still be writing after its checkpoint, so what changes
         // before the next turn stays that turn's.
         const store = yield* ProjectionStore.ProjectionStoreV2;
         const stopped = yield* store.getRun(
           thread.threadId,
-          RunId.make("run:capture-earlier-edits:2"),
+          RunId.make("run:capture-earlier-edits:3"),
         );
-        if (stopped?.status !== "completed") return assert.fail("The second run did not settle.");
+        if (stopped?.status !== "completed") return assert.fail("The third run did not settle.");
         yield* store.apply(
           runEvent(
             "event:capture-earlier-edits:stop",
@@ -1198,8 +1208,70 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ),
         );
         yield* thread.write(`${root}/late.txt`, "after Stop\n");
-        yield* sendAfterSaving;
-        assert.deepEqual(ownFiles(yield* thread.turn(3, Effect.void, true)), ["late.txt"]);
+        assert.deepEqual(ownFiles(yield* thread.turn(4, Effect.void, "after the files changed")), [
+          "late.txt",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("leaves edits made before a turn out of its tracked repositories too", () =>
+    withTrackedRepositories("capture-earlier-edits-repositories", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        yield* Effect.forEach(["api", "web"], (name) => thread.initRepository(`${root}/${name}`));
+        yield* Ref.set(
+          thread.folders,
+          ["api", "web"].map((name) => ({
+            name,
+            path: `${root}/${name}`,
+            isGitRepository: true,
+          })),
+        );
+        yield* thread.turn(1, thread.write(`${root}/api/README.md`, "# first\n"));
+
+        // By hand while the thread is idle: in the repository the thread has changed, and in
+        // one it has not, whose baseline is only the clean HEAD it was last seen on.
+        yield* thread.write(`${root}/api/hand.txt`, "by hand\n");
+        yield* thread.write(`${root}/web/README.md`, "# by hand\n");
+        const recorded = yield* thread.turn(
+          2,
+          thread.write(`${root}/api/agent.ts`, "export {};\n"),
+          "after the files changed",
+        );
+        assert.deepEqual(
+          recorded.flatMap((entry) =>
+            entry.run === true ? [{ label: entry.label, files: entry.files }] : [],
+          ),
+          [
+            { label: "api", files: ["agent.ts"] },
+            // Recorded with no file, so that the whole thread still has its edit to show.
+            { label: "web", files: [] },
+            { label: "root", files: [] },
+          ],
+        );
+        const lastTurn = yield* thread.diffs.getTurnDiff({
+          threadId: thread.threadId,
+          fromTurnCount: 1,
+          toTurnCount: 2,
+        });
+        assert.deepEqual(
+          lastTurn.repositories?.map((repository) => repository.name),
+          ["api"],
+        );
+        assert.include(lastTurn.repositories?.[0]?.diff, "b/agent.ts");
+        assert.notInclude(lastTurn.repositories?.[0]?.diff, "hand.txt");
+        // `web` has only this turn on record, so both ranges name the same two checkpoints.
+        const wholeThread = yield* thread.diffs.getFullThreadDiff({
+          threadId: thread.threadId,
+          toTurnCount: 2,
+        });
+        assert.deepEqual(
+          wholeThread.repositories?.map((repository) => repository.name),
+          ["api", "web"],
+        );
+        assert.include(wholeThread.repositories?.[0]?.diff, "b/hand.txt");
+        assert.include(wholeThread.repositories?.[1]?.diff, "+# by hand");
       }),
     ),
   );

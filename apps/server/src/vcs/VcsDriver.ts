@@ -104,6 +104,8 @@ export interface VcsDiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** See `VcsListAuthoredPathsInput.spansTurns`. */
+  readonly spansTurns?: boolean;
 }
 
 export interface VcsListAuthoredPathsInput {
@@ -112,6 +114,12 @@ export interface VcsListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /**
+   * The range was asked for as several turns. A repository records only the turns that changed
+   * it, so such a range can name the same two refs as its last turn; edits made before that turn
+   * began are then part of the range.
+   */
+  readonly spansTurns?: boolean;
 }
 
 export interface VcsDeleteCheckpointRefsInput {
@@ -142,7 +150,7 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
@@ -151,7 +159,7 @@ export interface VcsCheckpointOps {
    * without a capture.
    */
   readonly copyCheckpointRefIfUnchanged: (
-    input: Omit<VcsListAuthoredPathsInput, "range"> & {
+    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns"> & {
       /** Folders below `cwd` left out, as in a capture. */
       readonly excludePaths?: ReadonlyArray<string>;
     },

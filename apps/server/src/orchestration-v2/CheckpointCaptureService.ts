@@ -171,8 +171,16 @@ export const layer: Layer.Layer<
           );
         }).pipe(Effect.orElseSucceed(() => false)),
       );
-      const earlierEdits =
-        sideChat || run.restartContinuationOfRunId !== undefined ? {} : { agentWasIdle };
+      const turnStarts = yield* checkpoints.takeTurnStarts({
+        rootScopeId: scope.id,
+        ordinalWithinScope: run.ordinal,
+      });
+      const earlierEdits = (target: OrchestrationV2CheckpointScope) => {
+        const turnStart = turnStarts.get(target.id);
+        return turnStart === undefined || sideChat || run.restartContinuationOfRunId !== undefined
+          ? {}
+          : { agentWasIdle, turnStart };
+      };
       // Each scope is checked on its own, so a retried capture fills only what is missing.
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
@@ -192,7 +200,7 @@ export const layer: Layer.Layer<
           forceMissing: sideChat,
           capturesBeforeLock,
           ...excluded(scope),
-          ...earlierEdits,
+          ...earlierEdits(scope),
         });
         return { threadStartCheckpoint, baselineCheckpoint, checkpoint };
       });
@@ -228,6 +236,7 @@ export const layer: Layer.Layer<
           baselineCapturedAt: run.requestedAt,
           baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
           ...excluded(target),
+          ...earlierEdits(target),
         });
         // Only a repository with something to show is recorded, so the rest cost no events,
         // rows or bytes on the wire.
