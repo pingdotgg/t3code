@@ -2518,6 +2518,7 @@
   "f3ccff9ed3620d1d": ["No se pudo abrir en ", ["editor"]],
   "2ecc2a03a970aa21": "No se pudo abrir el archivo",
   "b493dfbf4be54572": "No se puede mostrar el archivo",
+  "b703a07bf0c84227": "Copiar archivo",
   "1526b2291263031f": "No se puede abrir el enlace.",
   "0e9bcadb0926d4dd": "No se puede abrir Ajustes del Sistema.",
   "1fa5fc7da32a345d": "Open VSX devolvió detalles del tema con formato incorrecto.",
@@ -4236,6 +4237,7 @@
   "0c4ec0d50bf9f420": ["Aprobar ", ["level"]],
   "64a47e3d433dc74c": "Denegando…",
   "1017e5f07acb58b8": "Cierra esta página y vuelve a iniciar sesión desde tu agente.",
+  "6bb3737f6cec520c": ["En un dispositivo ya conectado a este entorno, abre Ajustes → Compartir y acceso y aprueba el código. O ejecuta", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " en la máquina del entorno. Después, recarga esta página."],
   "dfcb681be96b3254": ["Este agente quiere usar los hilos de todos los proyectos de", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Este agente quiere usar los hilos de todos los proyectos de", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",
@@ -6480,6 +6482,9 @@
   "6040bfe66c32b5d2": "Falló la consulta al espacio de trabajo.",
   "ba30c99f384b47e2": ["'", ["path"], "' no existe."],
   "889dc706634b035f": "No se puede cargar la carpeta.",
+  "354e20c203638cd8": "Descargando el archivo…",
+  "11ac2059c450348e": "Podrás pegarlo cuando termine la descarga.",
+  "21394636104a9b95": "Copiando el archivo…",
   "fd0322cdd77dacec": "Preparando la descarga del archivo…",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
@@ -6732,8 +6737,10 @@
   "b8c60be2df7aa20e": "No se pudo decodificar este contenido en línea.",
   "314c87d544d027f4": ["No se pudo obtener el archivo (HTTP ", ["status"], ")."],
   "9fa58f15744d91b3": "No se pudo obtener el archivo. Comprueba la conexión y vuelve a intentarlo.",
+  "cde589a75b36d8bb": "Archivo copiado",
   "e015c4babeb9ea41": "No se pudo obtener el archivo. Puede que el host bloquee el acceso desde el navegador (CORS) o que la conexión no esté disponible.",
   "da0bbcbc9e959289": "Este enlace devolvió una página web en lugar de contenido multimedia. Abre la URL original.",
+  "aed6bdfce1106a08": "No se pudo guardar el archivo en este equipo. Comprueba el espacio libre en disco.",
   "7d9ccc7743329c4f": "El navegador no pudo decodificar esta imagen para copiarla. Prueba a guardarla.",
   "c437138069a08cb9": "Esta imagen es demasiado grande o no tiene dimensiones utilizables. Prueba a guardarla.",
   "4f4ef19ac038646d": "Este navegador no puede copiar imágenes.",
@@ -7584,7 +7591,16 @@
   "3d6039f3e56f6448": "Esperando el estado del host",
   "e1a0ce2e00552177": "Siguiendo",
   "ec8cd2e1f02440f1": ["Pila de ", ["size"], " en ", ["host"], ": fusionar una capa integra las que están debajo."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Acciones para #", ["number"]],
   "37cf0f199f9afac1": "Dejar de seguir",
   "7d81dfc4935197f7": "Seguir los cambios",
