@@ -63,6 +63,7 @@ import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
+import { savedUserInputDrafts } from "./state/threadRequests.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -169,7 +170,10 @@ export function App() {
     // iOS can suspend the app before a debounced draft save runs.
     const stopDraftFlush = onAppStateChange((state) => {
       if (state === "active") void restoreUnsentNewChats();
-      else void flushComposerDrafts();
+      else {
+        void flushComposerDrafts();
+        savedUserInputDrafts.save();
+      }
     });
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();

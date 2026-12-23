@@ -10,6 +10,7 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { clearThreadComposerErrorsForEnvironment } from "../state/thread-composer-error";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
+import { savedUserInputDrafts } from "../state/user-input-drafts";
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 
 class EnvironmentOwnedDataClearError extends Schema.TaggedError<EnvironmentOwnedDataClearError>()(
@@ -43,6 +44,7 @@ export const layer = Layer.succeed(
           settle("outbox", clearThreadOutboxEnvironment),
           settle("drafts", clearComposerDraftsEnvironment),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
+          Effect.sync(() => savedUserInputDrafts.removeEnvironment(environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ],

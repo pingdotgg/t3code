@@ -1,7 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   setPendingUserInputCustomAnswer,
-  type PendingUserInputDraftAnswer,
   type PendingUserInputQuestion,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -34,13 +33,13 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
+import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "./pendingUserInputDraftStore";
 import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
 
-/** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
-export const usePendingUserInputAnswers = create<
-  Record<string, Record<string, PendingUserInputDraftAnswer>>
->(() => ({}));
-export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
+export { usePendingUserInputAnswers, usePendingUserInputQuestionIndex };
 
 // Tracks pending question requests observed open so off-screen voice commits ignore requests
 // that resolved after the user switched threads.

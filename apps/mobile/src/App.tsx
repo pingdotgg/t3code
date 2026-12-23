@@ -57,6 +57,7 @@ import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLa
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
+import { savedUserInputDrafts } from "./state/user-input-drafts";
 import {
   moveComposerDraftContent,
   subscribeComposerDraftModelReconciliation,
@@ -258,6 +259,8 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 function installForegroundReturns(): () => void {
   let backgrounded = AppState.currentState === "background";
   const subscription = AppState.addEventListener("change", (state) => {
+    // Android stops timers in the background, so answers are saved from this event.
+    if (state !== "active") savedUserInputDrafts.save();
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;

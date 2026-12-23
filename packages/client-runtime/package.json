@@ -186,6 +186,7 @@
     "./state/thread-execution": "./src/state/threadExecution.ts",
     "./state/pending-user-input": "./src/state/pendingUserInput.ts",
     "./state/thread-requests": "./src/state/threadRequests.ts",
+    "./state/saved-user-input-drafts": "./src/state/savedUserInputDrafts.ts",
     "./state/thread-workflows": "./src/state/threadWorkflows.ts",
     "./state/composer-dispatch": "./src/state/composerDispatch.ts",
     "./state/context-window": "./src/state/contextWindow.ts",

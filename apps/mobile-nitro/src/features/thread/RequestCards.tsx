@@ -30,6 +30,7 @@ import {
   submitUserInput,
   userInputDrafts,
   userInputDraftsAtom,
+  userInputDraftsRestoredAtom,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -336,6 +337,7 @@ export function PendingUserInputCard(props: {
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
+  const restored = useAtomValue(userInputDraftsRestoredAtom);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
@@ -496,6 +498,8 @@ export function PendingUserInputCard(props: {
                 </GroupedSection>
                 {question.allowCustomAnswer !== false ? (
                   <TextInput
+                    // The field owns its text, so saved answers read after it mounted need a new one.
+                    key={restored}
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
                     placeholder={m(msg("Or type a custom answer"))}

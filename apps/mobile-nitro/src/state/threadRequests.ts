@@ -5,6 +5,7 @@ import {
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { makeSavedUserInputDrafts } from "@t3tools/client-runtime/state/saved-user-input-drafts";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
@@ -26,6 +27,8 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
@@ -40,6 +43,23 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 export const userInputDraftsAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive);
+
+/** Counts saved answers arriving, so an answer field that mounted before them shows them. */
+export const userInputDraftsRestoredAtom = Atom.make(0).pipe(Atom.keepAlive);
+
+const SAVED_ANSWERS_FILE = "question-answers.json";
+
+/** Open questions' answers, kept across a relaunch. Saved as the app leaves the foreground. */
+export const savedUserInputDrafts = makeSavedUserInputDrafts({
+  read: () => t3Platform().readCacheFile(SAVED_ANSWERS_FILE),
+  write: (text) => t3Platform().writeCacheFile(SAVED_ANSWERS_FILE, text),
+  get: () => ({ answers: appAtomRegistry.get(userInputDraftsAtom) }),
+  set: ({ answers }) => {
+    appAtomRegistry.set(userInputDraftsAtom, { ...answers });
+    appAtomRegistry.update(userInputDraftsRestoredAtom, (count) => count + 1);
+  },
+});
+clearWhenEnvironmentRemoved(savedUserInputDrafts.removeEnvironment);
 
 /** The request a response is in flight for, so its buttons disable until the server answers. */
 export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
