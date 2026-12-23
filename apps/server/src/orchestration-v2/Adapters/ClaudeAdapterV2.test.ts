@@ -23363,6 +23363,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("keeps a remote subagent running after its launch returns", () =>
+    Effect.gen(function* () {
+      const task = { taskId: "task-remote", toolUseId: "toolu-remote" };
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-remote-subagent"),
+          text: "Audit on a remote machine.",
+          attachments: [],
+        }),
+      );
+      const statuses = () =>
+        harness.events.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent.status] : [],
+        );
+      for (const frame of [
+        makeSubagentTaskStartedFrame({ ...task, uuid: "00000000-0000-4000-8000-000000000a61" }),
+        claudeSdkFrame({
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: task.toolUseId,
+                content: "Remote agent launched.",
+              },
+            ],
+          },
+          parent_tool_use_id: null,
+          tool_use_result: { status: "remote_launched", taskId: task.taskId },
+          uuid: "00000000-0000-4000-8000-000000000a62",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000a63",
+          result: "Auditing remotely.",
+        }),
+      ]) {
+        yield* Queue.offer(harness.sdkMessages, frame);
+      }
+      yield* harness.awaitTerminal(1);
+      assert.equal(statuses().at(-1), "running");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps a background subagent's card on the turn that launched it", () =>
     Effect.gen(function* () {
       const FIRST_TASK = "task-card-turn-a";
