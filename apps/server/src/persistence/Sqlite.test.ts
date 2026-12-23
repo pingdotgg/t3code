@@ -296,12 +296,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.provide(layerT3Home)),
   );
 
-  it.effect("opens a current T3 home while a running server owns it", () =>
+  it.effect("opens a current T3 home a running server owns without workers or clearing stats", () =>
     Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
       yield* migrateTo();
+      yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql`ANALYZE`).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+      );
       yield* ownT3Home();
 
-      yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+      const startedBefore = workerData.length;
+      const [stats] = yield* Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM sqlite_stat1`,
+      ).pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+      assert.isAbove(stats!.count, 0);
+      assert.lengthOf(workerData, startedBefore);
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
