@@ -104,6 +104,10 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "Provider":
+    case "ProviderSecret":
+    case "ProviderVariable":
+    case "ClaudeAccount":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
@@ -392,6 +396,9 @@ function settingsSections(input: {
             "opencode",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
+            msg({ context: "settings search keyword" })`environment variables`,
+            msg({ context: "settings search keyword" })`API key`,
+            msg({ context: "settings search keyword" })`binary path`,
           ],
           open: openPage("Providers"),
         },
