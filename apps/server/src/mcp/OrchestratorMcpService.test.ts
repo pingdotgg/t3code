@@ -2848,6 +2848,91 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("Auto may place a review whose agent wrote out the default isolation", () =>
+    Effect.gen(function* () {
+      const offered: Array<string | undefined> = [];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+      });
+      let dispatched = false;
+      const layerRemote = Layer.effect(
+        RemoteDelegation.RemoteDelegation,
+        Effect.map(RemoteDelegation.RemoteDelegation, (real) =>
+          RemoteDelegation.RemoteDelegation.of({
+            ...real,
+            delegateToLeastBusy: (_scope, input, run) =>
+              Effect.sync(() => {
+                offered.push(`${input.clientRequestId} ${run.copyOf?.cwd}`);
+                return null;
+              }),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const review = {
+          task: "Review the change.",
+          role: "review",
+          isolation: "shared",
+          mode: "async",
+        } as const;
+        const free = yield* service.delegateTask(scope, { ...review, clientRequestId: "free" });
+        assert.deepEqual(offered, ["free /work/parent"]);
+        assert.isUndefined(free.placement);
+
+        const pinned = yield* service.delegateTask(scope, {
+          ...review,
+          target: { environmentId: scope.environmentId },
+          clientRequestId: "pinned",
+        });
+        assert.lengthOf(offered, 1);
+        assert.include(pinned.placement, "target.environmentId");
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: { autoPlacement: { enabled: true, weights: {}, changedAt: 1 } },
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) => {
+                  if (threadId !== parentThreadId) return Effect.succeed(childProjection);
+                  const parent = parentProjection(dispatched ? [task] : []);
+                  return Effect.succeed({
+                    ...parent,
+                    thread: { ...parent.thread, worktreePath: "/work/parent" },
+                  });
+                },
+                dispatch: () =>
+                  Effect.sync(() => {
+                    dispatched = true;
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+            wrapThreadLaunch: (real) =>
+              ThreadLaunchService.ThreadLaunchService.of({
+                ...real,
+                isSingleRepository: () => Effect.succeed(true),
+              }),
+          }).pipe(Layer.provide(layerRemote)),
+        ),
+      );
+    }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
   it.effect(
