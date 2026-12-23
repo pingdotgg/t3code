@@ -26,7 +26,7 @@ https://relay.example.com/new?pr=owner/name/123&prompt=Fix%20the%20failing%20che
 
 ## How links open
 
-In a hosted web UI, the link first asks whether to use the desktop or mobile app, or this browser when connected to a machine (**Remember my choice** skips this next time).
+In a hosted web UI, the link first asks whether to use the desktop or mobile app, or this browser when connected to a machine (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).
