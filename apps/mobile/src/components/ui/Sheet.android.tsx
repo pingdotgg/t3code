@@ -15,11 +15,11 @@ export type { SheetProps } from "./Sheet.types";
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
-  const [isOpen, setIsOpen] = useState(true);
-  const open = isOpen && props.open !== false;
+  const [kept, setKept] = useState(true);
+  const isOpen = kept && props.open !== false;
   const { height } = useWindowDimensions();
   const { confirm, page } = props;
-  const close = props.dismissDisabled ? undefined : () => setIsOpen(false);
+  const close = props.dismissDisabled ? undefined : () => setKept(false);
   const appBar = page ? (
     <AppBar sheet title={page.title} onBack={page.onBack} hideBottomBorder />
   ) : (
@@ -36,7 +36,7 @@ export function Sheet(props: SheetProps) {
                   label={props.closeLabel}
                   tone="text"
                   disabled={props.dismissDisabled}
-                  onPress={() => setIsOpen(false)}
+                  onPress={() => setKept(false)}
                 />
               ),
             }
@@ -45,14 +45,14 @@ export function Sheet(props: SheetProps) {
   );
   return (
     <FormSheet
-      isOpen={open}
+      isOpen={isOpen}
       detents={props.fitToContents ? "fitToContents" : props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
       // Back and a swipe leave the pushed page first.
       preventNativeDismiss={props.dismissDisabled || page !== undefined}
       onNativeDismissPrevented={page?.onBack}
       nativeContainerStyle={containerStyle}
-      onDidAppear={props.onDidAppear}
+      onDidAppear={props.onShown}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >
@@ -66,7 +66,7 @@ export function Sheet(props: SheetProps) {
               style={{ maxHeight: height * 0.92 }}
             >
               <ScreenContent fitToContents>
-                <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+                <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
               </ScreenContent>
               {appBar}
               <SheetGrabber />
@@ -76,7 +76,7 @@ export function Sheet(props: SheetProps) {
             <View collapsable={false} className="absolute inset-0 bg-header">
               {appBar}
               <ScreenContent avoidsKeyboard={confirm !== undefined}>
-                <SheetOpenContext value={open}>
+                <SheetOpenContext value={isOpen}>
                   {/* Stays mounted under a page, so the form keeps its scroll position. */}
                   <View collapsable={false} className={page ? "hidden" : "flex-1"}>
                     {props.children}

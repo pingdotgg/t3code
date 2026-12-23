@@ -68,7 +68,7 @@ export function AssistantCitationSheet(props: {
       fitToContents
       onClose={close}
       // autoFocus fires before a fit-to-content Android sheet is on screen, so the keyboard never opens.
-      onDidAppear={editable ? () => commentInput.current?.focus() : undefined}
+      onShown={editable ? () => commentInput.current?.focus() : undefined}
       dismissDisabled={commentTooLong}
     >
       {/* The sheet itself rides above the keyboard, so the scroll view must not inset for it too. */}

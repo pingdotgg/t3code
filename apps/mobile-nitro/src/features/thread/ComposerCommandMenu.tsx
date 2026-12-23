@@ -998,7 +998,7 @@ function MenuPopover(props: {
             {items.map((item, index) => (
               <View key={item.id}>
                 {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
+                  <View layout={{ height: 1 }} style={{ background: theme.border }} />
                 )}
                 <Row
                   item={item}

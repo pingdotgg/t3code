@@ -36,10 +36,10 @@ export function Sheet(props: SheetProps) {
   const { colors } = useControlTheme();
   const screenId = useId();
   const { height } = useWindowDimensions();
-  const [isOpen, setIsOpen] = useState(true);
-  const open = isOpen && props.open !== false;
+  const [kept, setKept] = useState(true);
+  const isOpen = kept && props.open !== false;
   const close = () => {
-    if (!props.dismissDisabled) setIsOpen(false);
+    if (!props.dismissDisabled) setKept(false);
   };
   const closeAccessibilityLabel = props.closeLabel ?? gt`Close ${{ title: props.title }}`;
 
@@ -58,13 +58,13 @@ export function Sheet(props: SheetProps) {
   if (props.fitToContents) {
     return (
       <FormSheet
-        isOpen={open}
+        isOpen={isOpen}
         detents="fitToContents"
         prefersGrabberVisible
         preventNativeDismiss={props.dismissDisabled}
         prefersHorizontalBars
         nativeContainerStyle={containerStyle}
-        onDidAppear={props.onDidAppear}
+        onDidAppear={props.onShown}
         onDismiss={props.onClose}
         onNativeDismiss={props.onClose}
       >
@@ -97,7 +97,7 @@ export function Sheet(props: SheetProps) {
               )}
             </View>
           </View>
-          <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+          <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
         </View>
       </FormSheet>
     );
@@ -105,15 +105,15 @@ export function Sheet(props: SheetProps) {
 
   return (
     <FormSheet
-      isOpen={open}
+      isOpen={isOpen}
       detents={props.fullHeight ? [1] : formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
       preventNativeDismiss={props.dismissDisabled}
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onShown}
       onDismiss={props.onClose}
-      onDidAppear={props.onDidAppear}
       onNativeDismiss={props.onClose}
     >
       {/* Flex children are not bounded by the FormSheet host, so pin to its edges. */}
@@ -127,7 +127,7 @@ export function Sheet(props: SheetProps) {
             scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
             className="flex-1 bg-sheet"
           >
-            <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+            <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
             <NativeHeader
               {...HEADER_PROPS}
               hideBackButton
@@ -176,7 +176,7 @@ export function Sheet(props: SheetProps) {
               className="absolute inset-0 bg-sheet"
               onDismissed={page.onBack}
             >
-              <SheetOpenContext value={open}>{page.children}</SheetOpenContext>
+              <SheetOpenContext value={isOpen}>{page.children}</SheetOpenContext>
               <NativeHeader {...HEADER_PROPS} title={page.title} backButtonDisplayMode="minimal" />
             </NativeScreen>
           ) : null}

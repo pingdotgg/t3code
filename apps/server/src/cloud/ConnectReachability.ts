@@ -58,6 +58,9 @@ const NETWORK_RECHECK_DELAY = Duration.seconds(15);
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
+// The runtime restarts a connector that is not ready for this long, so one still
+// unconnected by then is stuck, not starting.
+const STALLED_CONNECTOR_AFTER = Duration.minutes(3);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -75,6 +78,8 @@ export interface ReachabilityFacts {
   readonly endpoint: EndpointProbe | null;
   readonly edgeReachable: boolean | null;
   readonly exitNode: TailscaleExitNode | null;
+  /** The edge has been reachable without a tunnel connection for STALLED_CONNECTOR_AFTER. */
+  readonly connectorStalled: boolean;
 }
 
 type Unreachable = Extract<EnvironmentConnectReachability, { status: "unreachable" }>;
@@ -154,6 +159,14 @@ export function classifyReachability(
       "Restart T3 Code so the tunnel uses the port the server listens on.",
     );
   }
+  if (facts.connectorStalled) {
+    return fail(
+      "connector_not_ready",
+      `cloudflared can reach Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}), but has not connected for over 3 minutes.`,
+      "Check relay-client.ndjson in T3 Code's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
+      "Cloudflare may be rejecting the tunnel, or this machine may be stuck verifying Cloudflare's certificate.",
+    );
+  }
   if (endpoint === null || connector.readyConnections === 0) {
     return fail(
       "connector_not_ready",
@@ -217,6 +230,22 @@ export function classifyReachability(
     "Check the network, VPN, or proxy on this machine.",
     exitNodeHint(exitNode),
   );
+}
+
+/** When the current run of checks that reached the edge but found no tunnel connection began. */
+function nextNotConnectedSince(
+  { managedTunnelConfigured, connector, endpoint, edgeReachable }: ReachabilityFacts,
+  connectedOrConfiguredAt: number,
+  previous: number | null,
+  now: number,
+): number | null {
+  // A stuck connector is restarted every few minutes; that does not end the run.
+  if (connector === null) return managedTunnelConfigured ? previous : null;
+  const answered = endpoint?.kind === "status" && endpoint.status !== 530;
+  if ((connector.readyConnections ?? 0) > 0 || edgeReachable !== true || answered) return null;
+  if (previous !== null && previous >= connectedOrConfiguredAt) return previous;
+  // An unknown count can continue a run but not begin one.
+  return connector.readyConnections === 0 ? now : null;
 }
 
 /** The loud diagnosis the CLI prints and the server logs. */
@@ -315,6 +344,7 @@ const make = Effect.gen(function* () {
       readonly tunnel: CheckedTunnel;
       readonly hostname: string | null;
       readonly result: EnvironmentConnectReachability;
+      readonly notConnectedSince: number | null;
     }>(),
   );
   const checkCounter = yield* Ref.make(0);
@@ -461,6 +491,7 @@ const make = Effect.gen(function* () {
       endpoint,
       edgeReachable: null,
       exitNode: null,
+      connectorStalled: false,
     };
     if (
       connector === null ||
@@ -556,7 +587,32 @@ const make = Effect.gen(function* () {
       configured: facts.managedTunnelConfigured,
       connectorPid: facts.connector?.pid ?? null,
     };
-    const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
+    const hostname = facts.connector?.hostname ?? null;
+    const now = yield* DateTime.now;
+    // The tunnel can connect and drop again while the probes above wait.
+    const connectedOrConfiguredAt = facts.connector
+      ? yield* facts.connector.connectedOrConfiguredAt
+      : 0;
+    const { previous, result } = yield* SubscriptionRef.modify(latestRef, (current) => {
+      const nowMillis = DateTime.toEpochMillis(now);
+      const last = Option.getOrNull(current);
+      const since = nextNotConnectedSince(
+        facts,
+        connectedOrConfiguredAt,
+        last?.notConnectedSince ?? null,
+        nowMillis,
+      );
+      const connectorStalled =
+        since !== null && nowMillis - since >= Duration.toMillis(STALLED_CONNECTOR_AFTER);
+      const result = classifyReachability({ ...facts, connectorStalled }, DateTime.formatIso(now));
+      const superseded = last !== null && last.order > order;
+      return [
+        { previous: superseded ? null : current, result },
+        superseded
+          ? current
+          : Option.some({ order, tunnel, result, hostname, notConnectedSince: since }),
+      ];
+    });
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
     }
@@ -565,12 +621,6 @@ const make = Effect.gen(function* () {
     if (result.status === "reachable" || result.cause === "not_linked") {
       yield* saveUptime(secrets);
     }
-    const hostname = facts.connector?.hostname ?? null;
-    const previous = yield* SubscriptionRef.modify(latestRef, (current) =>
-      Option.isSome(current) && current.value.order > order
-        ? [null, current]
-        : [current, Option.some({ order, tunnel, result, hostname })],
-    );
     if (previous === null) return result;
     const dead =
       result.status === "unreachable" &&
@@ -603,7 +653,8 @@ const make = Effect.gen(function* () {
         last.status !== result.status ||
         (last.status === "unreachable" &&
           result.status === "unreachable" &&
-          last.cause !== result.cause),
+          (last.cause !== result.cause ||
+            (result.cause === "connector_not_ready" && last.reason !== result.reason))),
     });
     if (!changed || (result.status === "unreachable" && result.cause === "not_linked")) {
       return result;
