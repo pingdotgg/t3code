@@ -593,8 +593,14 @@ export class GitVcsDriver extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
+     * when its folder is missing.
+     */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
+      readonly path: string;
+      readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listWorktreePaths: (cwd: string) => Effect.Effect<string[], GitCommandError>;
     readonly deleteLocalBranch: (
