@@ -4072,6 +4072,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.include(moved.diff, "+AAA");
             assert.isUndefined(moved.fingerprint);
           }
+
+          // An orphan checkout leaves no HEAD to diff again; the patch still answers.
+          yield* writeTextFile(cwd, "a.txt", "DDD\n");
+          const checkoutOrphan = git(cwd, ["checkout", "--orphan", "unborn"]).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+            Effect.orDie,
+            Effect.asVoid,
+          );
+          race.current = { before: Effect.void, after: checkoutOrphan };
+          const orphaned = yield* readPatch();
+          race.current = undefined;
+          assert.include(orphaned.diff, "+DDD");
+          assert.isUndefined(orphaned.fingerprint);
         }),
     );
 

@@ -9256,6 +9256,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       const rawArgs = [...diffArgs, "--raw", "--no-abbrev", "-z"];
       const args = [...rawArgs, "--numstat"];
+      const statError = (exitCode: number) =>
+        new GitCommandError({
+          operation: "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          command: "git diff --numstat",
+          detail: "Could not read complete diff statistics.",
+          exitCode,
+        });
       const attach = Effect.fnUntraced(function* (statRef: string, stdout: string) {
         const parsed = parseReviewNumstatWithMeta(stdout);
         const options = { comparesWorktree: true, env };
@@ -9266,11 +9274,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "GitVcsDriver.getReviewDiffPreview.restat",
             cwd,
             [...rawArgs, statRef, "--", ...pathArgs],
-            { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+            { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
           ),
           env,
         ).pipe(
           Effect.flatMap((result) => {
+            if (result.exitCode !== 0) {
+              // An orphan checkout during the read leaves no HEAD to confirm against.
+              return statRef === "HEAD" && isUnbornHeadStderr(result.stderr)
+                ? Effect.succeed([])
+                : Effect.fail(statError(result.exitCode));
+            }
             const { rawByPath } = parseReviewNumstatWithMeta(result.stdout);
             const files = parsed.files.filter(
               (file) => rawByPath.get(file.path)?.previousPath === file.previousPath,
@@ -9304,13 +9318,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         return yield* attach(emptyTree, stdout);
       }
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
-        command: "git diff --numstat",
-        detail: "Could not read complete diff statistics.",
-        exitCode: result.exitCode,
-      });
+      return yield* statError(result.exitCode);
     });
     // A file the preview did not list as new is stat-ed against the real index first. `git diff`
     // lists an indexed path as anything but deleted, and `ls-files --others` never lists one.
