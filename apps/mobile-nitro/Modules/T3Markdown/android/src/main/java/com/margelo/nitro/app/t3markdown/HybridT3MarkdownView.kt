@@ -1694,7 +1694,9 @@ private constructor(
                 url = imgUrl,
                 alt = imgAlt?.takeIf { it.isNotEmpty() } ?: "image",
                 bitmap = bitmap,
-                block = allowBlockImage && match.value.length == input.trim().length,
+                block = allowBlockImage &&
+                  match.value.length == input.trim().length &&
+                  bitmap?.isBadge(density) != true,
                 maxHeightPx = style.imageMaxHeight * density,
                 inlineSizePx = style.inlineImageSize * density,
                 density = density,

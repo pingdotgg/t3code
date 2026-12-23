@@ -10,6 +10,7 @@ import kotlin.math.ceil
 
 private const val MAX_SIDE = 2048f
 private const val EMBEDDED_SIDE = 64
+private const val MAX_BADGE_HEIGHT = 32
 private const val EMBEDDED_SVG = "data:image/svg+xml;base64,"
 private val EMBEDDED_SVG_RE = Regex(Regex.escape(EMBEDDED_SVG) + "([A-Za-z0-9+/=]++)")
 
@@ -49,5 +50,11 @@ private inline fun renderSvg(source: String, scaleFor: (longSide: Float) -> Floa
     Bitmap.Config.ARGB_8888,
   )
   svg.renderToCanvas(Canvas(bitmap), RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()))
+  // Tells an SVG, drawn at the screen density, from a raster image (see isBadge).
+  bitmap.density = Bitmap.DENSITY_NONE
   return bitmap
 }
+
+/** Whether an image is an SVG no taller than a badge at its own size, so it reads as part of its line. */
+internal fun Bitmap.isBadge(screenDensity: Float): Boolean =
+  density == Bitmap.DENSITY_NONE && height <= MAX_BADGE_HEIGHT * screenDensity
