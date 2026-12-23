@@ -1,4 +1,6 @@
 import { Button } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
+import { Menu } from "../../components/ui/Menu";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -10,6 +12,7 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  isPrimaryApprovalOption,
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
@@ -28,6 +31,8 @@ export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
+  /** In a height-capped parent, the text scrolls as one and the answers stay below it. */
+  readonly bodyScrolls?: boolean;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -50,13 +55,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const offered = options.filter((option) => option.scope !== "project" || canRememberApproval);
+  const more = offered.filter((option) => !isPrimaryApprovalOption(option));
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+  const DetailText = props.bodyScrolls ? ApprovalTextParts : ApprovalTextScroll;
+  const body = (
+    <>
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
         {gt`Approval needed`.toUpperCase()}
       </Text>
@@ -80,7 +88,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll parts={detail.parts} />
+          <DetailText parts={detail.parts} />
           {detail.hiddenLength > 0 ? (
             <>
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
@@ -92,7 +100,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   },
                 )} The text ends with:`}
               </Text>
-              <ApprovalTextScroll parts={detail.tail} fromEnd />
+              <DetailText parts={detail.tail} fromEnd />
             </>
           ) : null}
         </>
@@ -129,25 +137,55 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
-      <View className="gap-2">
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
+    </>
+  );
+  return (
+    <View className="shrink gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+      {props.bodyScrolls ? (
+        <ScrollView
+          className="shrink grow-0"
+          contentContainerClassName="gap-2.5"
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          alwaysBounceVertical={false}
+        >
+          {body}
+        </ScrollView>
+      ) : (
+        body
+      )}
+      <View className="flex-row items-center gap-2">
+        {offered.filter(isPrimaryApprovalOption).map((option) => (
+          <View key={option.decision} className="flex-1">
             <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
+              label={option.label}
+              tone={option.decision === "accept" ? "primary" : "danger"}
               disabled={disabled || !props.canOperateThread}
               onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
               fullWidth
             />
-          ))}
+          </View>
+        ))}
+        {more.length > 0 ? (
+          <Menu
+            actions={more.map((option) => ({
+              id: option.decision,
+              title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
+              attributes: { disabled: disabled || !props.canOperateThread },
+            }))}
+            onPressAction={({ nativeEvent }) => {
+              const option = more.find(({ decision }) => decision === nativeEvent.event);
+              if (option) void props.onRespond(props.approval.requestId, option.decision);
+            }}
+          >
+            <IconButton
+              icon="ellipsis"
+              variant="tonal"
+              accessibilityLabel={gt`More approval options`}
+              disabled={disabled || !props.canOperateThread}
+            />
+          </Menu>
+        ) : null}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

@@ -23,8 +23,8 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-bold text-sm text-foreground">
+    <View className="mx-3.5 my-2 shrink gap-2">
+      <AppText numberOfLines={2} className="font-t3-bold text-sm text-foreground">
         <T>
           Approval from <Var>{entry.title}</Var>
         </T>
@@ -33,6 +33,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
         approval={entry.approval}
+        bodyScrolls
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
           if (!canRespond || responding) return;
@@ -73,20 +74,30 @@ export function ChildThreadApprovals({
   maxHeight: DerivedValue<number>;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
+  // Below 220 the answers no longer fit under the title, so a short screen gives up more than half.
+  const heightStyle = useAnimatedStyle(() => ({
+    maxHeight: Math.min(maxHeight.value, 320, Math.max(220, maxHeight.value / 2)),
+  }));
   if (approvals.length === 0) return null;
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">
-      <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        scrollEnabled={approvals.length > 1}
+        style={{ flexShrink: 1 }}
+      >
         {approvals.map((entry) => (
-          <ChildApproval
+          <Animated.View
             key={JSON.stringify([
               entry.thread.environmentId,
               entry.thread.threadId,
               entry.approval.requestId,
             ])}
-            entry={entry}
-          />
+            style={heightStyle}
+          >
+            <ChildApproval entry={entry} />
+          </Animated.View>
         ))}
       </ScrollView>
     </Animated.View>
