@@ -160,6 +160,50 @@ it.effect("reports that a fork as origin does not receive the merge requests gla
   }),
 );
 
+// GitManager asks this before every branch lookup, so each uncached read counts against the user's
+// GitLab rate limit once per open thread and minute.
+it.effect("reads the project glab targets once for repeated lookups in a checkout", () =>
+  Effect.gen(function* () {
+    const projectReads: ReadonlyArray<string>[] = [];
+    const provider = yield* GitLabSourceControlProvider.make.pipe(
+      Effect.provide(
+        GitLabCli.layer.pipe(
+          Layer.provideMerge(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) =>
+                  Effect.sync(() => {
+                    if (input.args[0] === "api") projectReads.push(input.args);
+                    return TestSourceControlHost.processOutput(
+                      JSON.stringify({ id: 100, path_with_namespace: "group/repo" }),
+                    );
+                  }),
+              },
+            }),
+          ),
+          Layer.provide(FileSystem.layerNoop({})),
+        ),
+      ),
+    );
+    const lookup = provider.createsChangeRequestsIn!({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("gitlab"),
+          name: "GitLab",
+          baseUrl: "https://gitlab.com",
+        },
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/group/repo.git",
+      },
+      repository: "group/repo",
+    });
+    expect(yield* lookup).toBe(true);
+    expect(yield* lookup).toBe(true);
+    expect(projectReads.length).toBeLessThanOrEqual(1);
+  }),
+);
+
 const withRepository = <A, E>(
   test: (input: {
     readonly git: (...args: string[]) => Effect.Effect<string, GitCommandError>;
