@@ -1,4 +1,3 @@
-import { setBoundedMapEntry } from "~/lib/lruCache";
 import { useEffect, useEffectEvent, useId } from "react";
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
@@ -42,7 +41,6 @@ function shouldRefreshOnInterval(input: {
 }
 
 // Survive remounts so returning to a view does not make fresh reads look overdue.
-const MAX_LIVE_REFRESH_VIEWS = 256;
 const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
@@ -94,12 +92,8 @@ export function useLiveRefresh(
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
   } = options;
-  const runRefresh = useEffectEvent((viewId: string, now: number): boolean => {
-    if (refresh !== null && refresh() !== false) {
-      setBoundedMapEntry(lastRefreshedAtByView, viewId, now, MAX_LIVE_REFRESH_VIEWS);
-      return true;
-    }
-    return false;
+  const runRefresh = useEffectEvent((viewId: string, now: number) => {
+    if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
   });
   const fallbackViewId = useId();
   const viewId = key ?? fallbackViewId;
@@ -107,30 +101,24 @@ export function useLiveRefresh(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
   useEffect(() => {
     if (!enabled) return;
-    let activeLastRefreshedAt = lastRefreshedAtByView.get(viewId);
-    const read = (now: number) => {
-      if (runRefresh(viewId, now)) activeLastRefreshedAt = now;
-    };
+    const read = (now: number) => runRefresh(viewId, now);
     const visible = () => document.visibilityState === "visible";
     const onArrival = () => {
       const now = Date.now();
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
-      const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? activeLastRefreshedAt;
+      const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined) {
         // A refreshOnShow view's first read may have been skipped; seeding here would fake one.
         if (refreshOnShow) {
           if (visible()) read(now);
-        } else {
-          activeLastRefreshedAt = now;
-          setBoundedMapEntry(lastRefreshedAtByView, viewId, now, MAX_LIVE_REFRESH_VIEWS);
-        }
+        } else lastRefreshedAtByView.set(viewId, now);
         return;
       }
       if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
     };
     const onInterval = () => {
       const now = Date.now();
-      const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? activeLastRefreshedAt ?? now;
+      const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? now;
       if (shouldRefreshOnInterval({ visible: visible(), now, lastRefreshedAt, lastInteractedAt })) {
         read(now);
       }

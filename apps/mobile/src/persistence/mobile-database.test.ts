@@ -149,7 +149,7 @@ describe("offline pull request cache", () => {
         expect(countRow.count).toBe(256);
 
         // Saved threads have their own limit.
-        for (let index = 0; index < 200; index += 1) {
+        for (let index = 0; index < THREAD_CACHE_LIMITS.rows + 10; index += 1) {
           insert.run(environmentId, "thread", `thread-${index}`, "x", now - 1_000);
         }
         yield* database.saveCache(environmentId, "thread", "newest", 8, "x");

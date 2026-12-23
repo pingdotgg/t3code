@@ -27,6 +27,7 @@ import {
 } from "@t3tools/client-runtime/platform";
 import {
   recordThreadCacheSave,
+  THREAD_CACHE_LIMITS,
   ThreadCacheLedger,
 } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
@@ -347,10 +348,62 @@ function writeDatabaseValueOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
 }
 
+interface MeasuredThreads {
+  readonly ledger: ThreadCacheLedger;
+  /** The first key that did not fit; it and those after it have no measured size. */
+  readonly unfit: string | undefined;
+}
+
+/**
+ * Lists the threads saved before the ledger. Sizes are known only by loading each one, so this
+ * stops at the cache limits, and it only reads, so threads can open meanwhile.
+ */
+function measureSavedThreads(database: IDBDatabase, environmentId: EnvironmentId, savedAt: number) {
+  return Effect.callback<MeasuredThreads, ConnectionTransientError>((resume) => {
+    try {
+      const ledger: Array<ThreadCacheLedger[number]> = [];
+      let total = 0;
+      const request = database
+        .transaction(THREAD_STORE_NAME, "readonly")
+        .objectStore(THREAD_STORE_NAME)
+        .openCursor(environmentThreadKeys(environmentId));
+      request.addEventListener("error", () => {
+        resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
+      });
+      request.addEventListener("success", () => {
+        const cursor = request.result;
+        if (cursor === null) {
+          resume(Effect.succeed({ ledger, unfit: undefined }));
+          return;
+        }
+        const key = String(cursor.key);
+        if (key !== threadLedgerKey(environmentId)) {
+          const stored: unknown = cursor.value;
+          const bytes = isPackedThread(stored)
+            ? packedThreadBytes(stored)
+            : typeof stored === "string"
+              ? stored.length
+              : 0;
+          total += bytes;
+          if (ledger.length === THREAD_CACHE_LIMITS.rows || total > THREAD_CACHE_LIMITS.bytes) {
+            resume(Effect.succeed({ ledger, unfit: key }));
+            return;
+          }
+          ledger.push({ key, savedAt, bytes });
+        }
+        cursor.continue();
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.measureSavedThreads"));
+}
+
 /**
  * Saves a thread and deletes the oldest ones past the cache limits, or does nothing when
  * `replaces` rejects the stored copy. One transaction covers the ledger and both reads, so
- * another tab cannot write between them.
+ * another tab cannot write between them. Without a ledger it writes nothing and answers
+ * "unmeasured" until it is given the `measured` threads.
  */
 function saveThreadOnConnection(
   database: IDBDatabase,
@@ -358,15 +411,16 @@ function saveThreadOnConnection(
   threadId: ThreadId,
   payload: typeof PackedThread.Type,
   savedAt: number,
-  replaces?: (stored: unknown) => boolean,
+  replaces: ((stored: unknown) => boolean) | undefined,
+  measured?: MeasuredThreads,
 ) {
-  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+  return Effect.callback<boolean | "unmeasured", ConnectionTransientError>((resume) => {
     try {
       const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
       const store = transaction.objectStore(THREAD_STORE_NAME);
       const key = threadCacheKey(environmentId, threadId);
       const ledgerKey = threadLedgerKey(environmentId);
-      let wrote = false;
+      let wrote: boolean | "unmeasured" = false;
       transaction.addEventListener("abort", () => {
         resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
       });
@@ -374,19 +428,23 @@ function saveThreadOnConnection(
         resume(Effect.succeed(wrote));
       });
       const write = () => {
-        wrote = true;
         const read = store.get(ledgerKey);
         read.addEventListener("success", () => {
-          let saved: ThreadCacheLedger = [];
-          if (isThreadCacheLedger(read.result)) saved = read.result;
-          // Threads from before the ledger have no known size, and measuring them would load
-          // every one, so they go. Each loads from the server the next time it is opened.
-          else store.delete(IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`));
+          const stored = isThreadCacheLedger(read.result) ? read.result : undefined;
+          const saved = stored ?? measured?.ledger;
+          if (saved === undefined) {
+            wrote = "unmeasured";
+            return;
+          }
+          if (stored === undefined && measured?.unfit !== undefined) {
+            store.delete(environmentThreadKeys(environmentId, measured.unfit));
+          }
+          wrote = true;
           store.put(payload, key);
           const { ledger, evicted } = recordThreadCacheSave(saved, {
             key,
             savedAt,
-            bytes: payload.head.length + payload.gzip.byteLength,
+            bytes: packedThreadBytes(payload),
           });
           store.put(ledger, ledgerKey);
           for (const evictedKey of evicted) store.delete(evictedKey);
@@ -591,6 +649,14 @@ function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
 
 function threadLedgerKey(environmentId: EnvironmentId) {
   return `${environmentId}:\u0000ledger`;
+}
+
+function environmentThreadKeys(environmentId: EnvironmentId, from = `${environmentId}:`) {
+  return IDBKeyRange.bound(from, `${environmentId}:\uffff`);
+}
+
+function packedThreadBytes(thread: typeof PackedThread.Type) {
+  return thread.head.length + thread.gzip.byteLength;
 }
 
 function queryCacheKey(environmentId: EnvironmentId, key: string) {
@@ -888,9 +954,23 @@ export const layer = Layer.effectContext(
       replaces?: (stored: unknown) => boolean,
     ) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        withDatabase(database, (opened) =>
-          saveThreadOnConnection(opened, environmentId, threadId, payload, now, replaces),
-        ),
+        withDatabase(database, (opened) => {
+          const save = (measured?: MeasuredThreads) =>
+            saveThreadOnConnection(
+              opened,
+              environmentId,
+              threadId,
+              payload,
+              now,
+              replaces,
+              measured,
+            );
+          return Effect.gen(function* () {
+            const wrote = yield* save();
+            if (wrote !== "unmeasured") return wrote;
+            return (yield* save(yield* measureSavedThreads(opened, environmentId, now))) === true;
+          });
+        }),
       );
 
     const targetStore = Persistence.ConnectionTargetStore.of({

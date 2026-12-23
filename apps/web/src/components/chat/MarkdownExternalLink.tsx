@@ -1,4 +1,3 @@
-import { addBoundedSetEntry } from "~/lib/lruCache";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
 import { Children, memo, useState, type ReactNode } from "react";
@@ -11,7 +10,6 @@ import { sourceControlIcon } from "../../sourceControlPresentation";
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
 
-const MAX_FAILED_FAVICON_HOSTS = 512;
 const failedFaviconHosts = new Set<string>();
 
 function sourceControlHostIcon(host: string): ReactNode {
@@ -39,7 +37,7 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
           draggable={false}
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
           onError={() => {
-            addBoundedSetEntry(failedFaviconHosts, host, MAX_FAILED_FAVICON_HOSTS);
+            failedFaviconHosts.add(host);
             setFailedHost(host);
           }}
         />

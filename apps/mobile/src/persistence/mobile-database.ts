@@ -279,17 +279,24 @@ const makeLazy = Effect.gen(function* () {
               if (kind === "pull-request" || kind === "thread") {
                 const limits = kind === "thread" ? THREAD_CACHE_LIMITS : PULL_REQUEST_CACHE_LIMITS;
                 await transaction.runAsync(
-                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
+                  // Sizes come first: a window over the table would copy every payload.
+                  // The limit spreads a large old cache over several saves.
+                  `WITH sizes AS MATERIALIZED (
+                   -- octet_length counts UTF-8 bytes without copying each diff like CAST(payload AS BLOB).
+                   SELECT cache_key, updated_at, octet_length(payload) AS bytes
+                   FROM client_cache WHERE environment_id = ? AND kind = ?
+                 )
+                 DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
                  AND cache_key IN (
                    SELECT cache_key FROM (
                      SELECT cache_key, updated_at,
                        ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
-                       -- octet_length counts UTF-8 bytes without copying each diff like CAST(payload AS BLOB).
-                       SUM(octet_length(payload)) OVER (
+                       SUM(bytes) OVER (
                          ORDER BY updated_at DESC, cache_key
                        ) AS total_bytes
-                     FROM client_cache WHERE environment_id = ? AND kind = ?
+                     FROM sizes
                    ) WHERE position > ? OR total_bytes > ? OR updated_at < ?
+                   ORDER BY position DESC LIMIT 16
                  )`,
                   environmentId,
                   kind,
