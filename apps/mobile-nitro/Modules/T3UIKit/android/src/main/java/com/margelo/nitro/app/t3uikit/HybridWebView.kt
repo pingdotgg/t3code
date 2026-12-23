@@ -84,7 +84,8 @@ private constructor(
 
   override fun postToPage(json: String) {
     mainHandler.post {
-      val script = "window.dispatchEvent(new MessageEvent('message', { data: $json }));"
+      // Page scripts check the source, which window.postMessage would set.
+      val script = "window.dispatchEvent(new MessageEvent('message', { data: $json, source: window }));"
       webView.evaluateJavascript(script, null)
     }
   }

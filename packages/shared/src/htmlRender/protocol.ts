@@ -6,9 +6,10 @@ export const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 export const KEY_DOWN_METHOD = "t3/notifications/keydown";
 export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
-// `state` is null when the page has just loaded and asks for what it last reported.
-export const FORM_STATE_METHOD = "t3/notifications/form-state";
-export const RESTORE_FORM_STATE_METHOD = "t3/html-render/restore-form-state";
+export const FORM_FIELD_METHOD = "t3/notifications/form-field";
+export const RESTORE_FORM_METHOD = "t3/html-render/restore-form";
+/** The most text kept for one page's fields, as JSON. */
+export const MAX_FORM_LENGTH = 100_000;
 
 export const THEME_FRAGMENT_KEY = "t3-theme";
 

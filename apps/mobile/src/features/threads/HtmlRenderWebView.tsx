@@ -1,6 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
-import { answerHtmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
+import { type HtmlRenderForm, htmlRenderForm } from "@t3tools/client-runtime/html-render-forms";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_FORM_STATE_SCRIPT,
@@ -103,8 +103,8 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
-  /** Sees every message from the page and returns the one to post back, if any. */
-  readonly onPageMessage?: (message: unknown) => unknown;
+  /** Keeps what the reader enters, for a page that goes away under them. */
+  readonly form?: HtmlRenderForm;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -183,6 +183,8 @@ export function HtmlRenderWebView(props: {
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
+          const saved = props.form?.restoreMessage();
+          if (saved !== undefined) postToPage(webView.current, saved);
         }}
         onError={props.onLoadError}
         onHttpError={props.onLoadError}
@@ -197,8 +199,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const reply = props.onPageMessage?.(message);
-          if (reply !== undefined) postToPage(webView.current, reply);
+          props.form?.keep(message);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
@@ -310,9 +311,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
-            onPageMessage={(message) =>
-              answerHtmlRenderForm(props.environmentId, attachmentId, message)
-            }
+            form={htmlRenderForm(props.environmentId, attachmentId)}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

@@ -444,59 +444,75 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 );
 
 describe("HtmlRenderFrame", () => {
-  it("keeps text typed into a render after switching threads and back", async () => {
-    // The sandbox is an opaque origin, so the page reports its note to the host instead.
-    const html = injectHtmlRenderBootstrap(
-      `<!doctype html><html><body><label>Note <textarea></textarea></label><script>
-        const note = document.querySelector("textarea");
-        const report = () => parent.postMessage({ note: note.value }, "*");
-        note.addEventListener("input", report);
+  it.each([
+    { name: "built while parsing", build: "build()" },
+    { name: "built in a load handler", build: "window.onload = build" },
+  ])(
+    "keeps text typed into a form $name after switching threads and back",
+    async ({ name, build }) => {
+      // The sandbox is an opaque origin, so the page reports its note to the host instead.
+      const html = injectHtmlRenderBootstrap(
+        `<!doctype html><html><body><div id="root"></div><script>
+        const report = () =>
+          parent.postMessage({ note: document.querySelector("textarea")?.value }, "*");
+        const build = () => {
+          document.getElementById("root").innerHTML = "<label>Note <textarea></textarea></label>";
+        };
+        ${build};
+        addEventListener("input", report);
         addEventListener("message", (event) => {
           if (event.data === "read-note") report();
         });
       </script></body></html>`,
-    );
-    htmlRenderAssets.url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(htmlRenderAssets.url) };
-    const notes: Array<{ source: MessageEventSource | null; note: string }> = [];
-    const onMessage = (event: MessageEvent) => {
-      if (typeof event.data?.note === "string")
-        notes.push({ source: event.source, note: event.data.note });
-    };
-    window.addEventListener("message", onMessage);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
-    const environmentId = EnvironmentId.make("local");
-    const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
-    const formThread = (
-      <HtmlRenderFrame
-        environmentId={environmentId}
-        threadRef={threadRef}
-        htmlRender={{ attachmentId: "render-question-form", title: "Question form", height: 200 }}
-      />
-    );
-    await using screen = await render(formThread);
-    const iframe = () => screen.container.querySelector("iframe")!;
-    await page
-      .frameLocator(screen.getByTitle("Question form"))
-      .getByRole("textbox")
-      .fill("My answer");
-    await vi.waitFor(() => expect(notes.at(-1)?.note).toBe("My answer"));
+      );
+      htmlRenderAssets.url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(htmlRenderAssets.url) };
+      const notes: Array<{ source: MessageEventSource | null; note: string }> = [];
+      const onMessage = (event: MessageEvent) => {
+        if (typeof event.data?.note === "string")
+          notes.push({ source: event.source, note: event.data.note });
+      };
+      window.addEventListener("message", onMessage);
+      using _listener = {
+        [Symbol.dispose]: () => window.removeEventListener("message", onMessage),
+      };
+      const environmentId = EnvironmentId.make("local");
+      const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
+      const formThread = (
+        <HtmlRenderFrame
+          environmentId={environmentId}
+          threadRef={threadRef}
+          htmlRender={{
+            attachmentId: `render-question-form ${name}`,
+            title: "Question form",
+            height: 200,
+          }}
+        />
+      );
+      await using screen = await render(formThread);
+      const iframe = () => screen.container.querySelector("iframe")!;
+      await page
+        .frameLocator(screen.getByTitle("Question form"))
+        .getByRole("textbox")
+        .fill("My answer");
+      await vi.waitFor(() => expect(notes.at(-1)?.note).toBe("My answer"));
 
-    // Switching threads unmounts the chat timeline, then going back mounts the render again.
-    await screen.rerender(<p>Other thread</p>);
-    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).toBeNull());
-    await screen.rerender(formThread);
-    await vi.waitFor(() => expect(iframe()).not.toBeNull());
-    const shown = iframe().contentWindow;
+      // Switching threads unmounts the chat timeline, then going back mounts the render again.
+      await screen.rerender(<p>Other thread</p>);
+      await vi.waitFor(() => expect(screen.container.querySelector("iframe")).toBeNull());
+      await screen.rerender(formThread);
+      await vi.waitFor(() => expect(iframe()).not.toBeNull());
+      const shown = iframe().contentWindow;
 
-    await vi.waitFor(() => {
-      shown?.postMessage("read-note", "*");
-      expect(
-        notes.filter((entry) => entry.source === shown).map((entry) => entry.note),
-        "the reopened render lost the typed note",
-      ).toContain("My answer");
-    });
-  });
+      await vi.waitFor(() => {
+        shown?.postMessage("read-note", "*");
+        expect(
+          notes.filter((entry) => entry.source === shown).map((entry) => entry.note),
+          "the reopened render lost the typed note",
+        ).toContain("My answer");
+      });
+    },
+  );
 });
 
 describe("BrowserDocumentFrame", () => {

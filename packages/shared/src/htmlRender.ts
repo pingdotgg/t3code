@@ -12,8 +12,8 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
-  FORM_STATE_METHOD,
-  RESTORE_FORM_STATE_METHOD,
+  FORM_FIELD_METHOD,
+  RESTORE_FORM_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   FILE_PREVIEW_SCROLL_METHOD,
@@ -29,6 +29,8 @@ import {
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
+
+export { MAX_FORM_LENGTH as HTML_RENDER_MAX_FORM_LENGTH } from "./htmlRender/protocol.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
@@ -463,22 +465,26 @@ export function readHtmlRenderKeyDown(data: unknown):
   };
 }
 
-const MAX_FORM_STATE_LENGTH = 100_000;
+const MAX_FORM_FIELDS = 1_000;
 
-/** The values of the page's form fields, for the same page only. Null asks for the last ones. */
-export function readHtmlRenderFormState(data: unknown): string | null | undefined {
+export type HtmlRenderFormField = readonly [index: number, field: string, value: string | boolean];
+
+/** A form field the reader changed: its place in the page, its identity and its value. */
+export function readHtmlRenderFormField(data: unknown): HtmlRenderFormField | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
-  if (jsonrpc !== "2.0" || method !== FORM_STATE_METHOD) return undefined;
+  if (jsonrpc !== "2.0" || method !== FORM_FIELD_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { state } = params as Record<string, unknown>;
-  return state === null || (typeof state === "string" && state.length <= MAX_FORM_STATE_LENGTH)
-    ? state
+  const { index, field, value } = params as Record<string, unknown>;
+  if (typeof index !== "number" || !Number.isInteger(index)) return undefined;
+  if (index < 0 || index >= MAX_FORM_FIELDS || typeof field !== "string") return undefined;
+  return typeof value === "string" || typeof value === "boolean"
+    ? [index, field, value]
     : undefined;
 }
 
-export function htmlRenderRestoreFormStateMessage(state: string) {
-  return { jsonrpc: "2.0", method: RESTORE_FORM_STATE_METHOD, params: { state } } as const;
+export function htmlRenderRestoreFormMessage(fields: ReadonlyArray<HtmlRenderFormField>) {
+  return { jsonrpc: "2.0", method: RESTORE_FORM_METHOD, params: { fields } } as const;
 }
 
 export interface HtmlRenderShortcut {
@@ -528,7 +534,7 @@ function rootRule(theme: HtmlRenderTheme): string {
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 
-/** The same for form fields; read its messages with `readHtmlRenderFormState`. */
+/** The same for form fields; read its messages with `readHtmlRenderFormField`. */
 export const HTML_RENDER_NATIVE_FORM_STATE_SCRIPT = `${nativeFormState}true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
