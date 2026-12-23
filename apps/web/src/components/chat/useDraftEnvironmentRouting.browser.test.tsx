@@ -465,7 +465,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it("starts a project's thread on its only machine when no other can take it", async () => {
+it("starts a project's thread in its own checkout when no other machine can take it", async () => {
   const { a, b, draftId, input, store } = setup();
   store.setDraftThreadContext(draftId, {
     environmentSelection: "auto",
@@ -473,7 +473,9 @@ it("starts a project's thread on its only machine when no other can take it", as
   });
   const stays: typeof input = {
     ...input,
-    logicalProjectEnvironments: input.logicalProjectEnvironments.slice(0, 1),
+    logicalProjectEnvironments: input.logicalProjectEnvironments
+      .slice(0, 1)
+      .map((machine) => ({ ...machine, projectId: ProjectId.make("another-checkout") })),
     cloneTargets: [{ environmentId: b, label: b, machine: "desktop" }],
     loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
   };
@@ -493,7 +495,10 @@ it("starts a project's thread on its only machine when no other can take it", as
   );
   await screen.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    projectId: input.draftThread!.projectId,
+  });
   expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
 });
 
@@ -673,6 +678,79 @@ it("clones the project onto a machine without it and moves the draft there", asy
   );
   expect(store.getDraftSession(draftId)?.projectId).toBe(cloned);
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+});
+
+it("sends once the clone has made its machine the project's first", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: input.draftThread!.environmentId,
+  });
+  const cloned = ProjectId.make("cloned-project");
+  const [source, target] = input.logicalProjectEnvironments;
+  const draftThread = store.getDraftSession(draftId);
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread,
+        logicalProjectEnvironments: [{ ...source!, isPrimary: false }],
+        cloneTargets: [target!],
+      }}
+      onPrepared={prepared}
+    />,
+  );
+  resources.cloneProjectOverSsh.mockImplementation(async () => {
+    await screen.rerender(
+      <Harness
+        input={{
+          ...input,
+          draftThread,
+          logicalProjectEnvironments: [
+            { ...target!, projectId: cloned, isPrimary: true },
+            { ...source!, isPrimary: false },
+          ],
+        }}
+        onPrepared={prepared}
+      />,
+    );
+    return cloned;
+  });
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)).toMatchObject({ environmentId: b, projectId: cloned });
+});
+
+it("does not clone onto a machine whose own checkout is not grouped with the project", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  resources.projects = resources.projects.map((project) => ({
+    ...project,
+    repositoryIdentity: {
+      canonicalKey: "github.com/octocat/hello-world",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:octocat/Hello-World.git",
+      },
+    },
+  }));
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        logicalProjectEnvironments: input.logicalProjectEnvironments.slice(0, 1),
+        cloneTargets: [{ environmentId: b, label: b, machine: "desktop" }],
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => resources.refreshSelection.mock.calls).toEqual([[[a]]]);
 });
 
 it.each([
