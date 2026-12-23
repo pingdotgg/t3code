@@ -21,7 +21,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { GraphQLClient, GraphQLClientError, GraphQLGroup, GraphQLResolver } from "effect/graphql";
+import {
+  GraphQL,
+  GraphQLClient,
+  GraphQLClientError,
+  GraphQLGroup,
+  GraphQLResolver,
+} from "effect/graphql";
 import { HttpClient } from "effect/http";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
@@ -1231,9 +1237,19 @@ interface MergeRuleRef {
   readonly refUpdateRule?: { readonly requiresLinearHistory: boolean } | null | undefined;
 }
 
+// graphqlgen omits introspection fields. GHES 3.12 added this type alongside review
+// minimization, so its absence identifies the older PR schema without querying a repository.
+const PullRequestSchema = GraphQL.query("PullRequestSchema", {
+  document: 'query PullRequestSchema{__type(name:"RemovedFromMergeQueueEvent"){name}}',
+  result: Schema.Struct({
+    __type: Schema.NullOr(Schema.Struct({ name: Schema.Literal("RemovedFromMergeQueueEvent") })),
+  }),
+});
+
 const PullRequestGraphQLGroup = GraphQLGroup.merge(
   PullRequestBatchesGraphQLGroup,
   GraphQLGroup.make(
+    PullRequestSchema,
     LenientPullRequestSearch,
     LenientPullRequestSearchLegacy,
     LenientPullRequestSearchWithStacks,
@@ -1782,29 +1798,36 @@ export const make = Effect.gen(function* () {
     ),
   );
   const legacyHosts = yield* Cache.makeWith(
-    (host: string) =>
-      api.rest({ host, operation: "getGitHubVersion", path: "meta" }).pipe(
-        Effect.map(({ headers, body }) => {
-          const version =
+    Effect.fn("GitHubPullRequestApi.detectLegacySchema")(function* (host: string) {
+      const version = yield* api.rest({ host, operation: "getGitHubVersion", path: "meta" }).pipe(
+        Effect.map(
+          ({ headers, body }) =>
             headers["x-github-enterprise-version"] ??
-            Option.getOrUndefined(decodeMeta(body))?.installed_version;
-          return version === undefined ? undefined : /^3\.(?:[0-9]|10|11)\./.test(version);
-        }),
-      ),
+            Option.getOrUndefined(decodeMeta(body))?.installed_version,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const release = version?.trim().match(/^(\d+)\.(\d+)(?:\.|$)/);
+      if (release) return Number(release[1]) === 3 && Number(release[2]) < 12;
+
+      // A proxy may block /meta while allowing GraphQL.
+      const schema = yield* client
+        .PullRequestSchema({})
+        .pipe(GitHubGraphQlClient.call({ host, operation: "getPullRequestSchema" }));
+      return schema.__type === null;
+    }),
     {
       capacity: 128,
-      timeToLive: (exit) =>
-        exit._tag === "Failure" ? 0 : exit.value === undefined ? "1 minute" : "1 hour",
+      timeToLive: (exit) => (exit._tag === "Failure" ? 0 : "1 hour"),
     },
   );
-  const isLegacy = (host: string) =>
-    isCloud(host)
-      ? Effect.succeed(false)
-      : Cache.get(legacyHosts, normalizeHost(host)).pipe(
-          Effect.map((value) => value === true),
-          // A proxy may block /meta even though GraphQL works. Don't cache a failed probe.
-          Effect.orElseSucceed(() => false),
-        );
+  const isLegacy = Effect.fn("GitHubPullRequestApi.isLegacy")(function* (host: string) {
+    if (isCloud(host)) return false;
+    // If both probes fail, preserve the existing modern behavior without caching that guess.
+    return yield* Cache.get(legacyHosts, normalizeHost(host)).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+  });
 
   const compareEnterpriseBase = Effect.fn("GitHubPullRequestApi.compareEnterpriseBase")(function* (
     input: {

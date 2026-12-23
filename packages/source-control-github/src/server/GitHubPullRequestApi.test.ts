@@ -2116,6 +2116,41 @@ layer("GitHubPullRequestApi.layer", (it) => {
     },
   });
 
+  it.effect.each([true, false])(
+    "detects the PR schema when a proxy blocks /meta (legacy: %s)",
+    (legacy) =>
+      Effect.gen(function* () {
+        const host = legacy ? "old-proxy.example.com" : "new-proxy.example.com";
+        mockedMeta.mockReturnValue(
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host,
+              operation: "getGitHubVersion",
+              status: 403,
+            }),
+          ),
+        );
+        const baseRef = { target: { __typename: "Commit", oid: "live" } };
+        route(
+          [
+            '__type(name:"RemovedFromMergeQueueEvent")',
+            { data: { __type: legacy ? null : { name: "RemovedFromMergeQueueEvent" } } },
+          ],
+          legacy
+            ? ["PullRequestCoreLegacy", coreResponse({ baseRef })]
+            : ["PullRequestCoreEnterprise", coreResponse()],
+          ["compare/live...abc123?per_page=1", { behind_by: 1 }],
+        );
+        const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        for (const number of [7, 8]) {
+          const detail = yield* api.getPullRequestDetail({ ...pullRequestInput, host, number });
+          expect(detail.comparison?.behindBy).toBe(legacy ? 1 : 2);
+        }
+        expect(mockedMeta).toHaveBeenCalledTimes(1);
+        expect(variablesOf("PullRequestSchema")).toHaveLength(1);
+      }),
+  );
+
   it.effect("reads GitHub Enterprise Server 3.9 and rechecks the live base before updating", () =>
     Effect.gen(function* () {
       const input = { ...pullRequestInput, host: "old.example.com" };
