@@ -3186,15 +3186,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               reportLaunch: true,
               summarize: isCompressCommand(turnInput.message),
             });
-            const compactionFailure = (reason: string | undefined, cause?: unknown) =>
-              agent.modelSelection.model === turnInput.modelSelection.model
-                ? undefined
-                : new CursorCompactionKeptModelError({
-                    model: agent.modelSelection.model,
-                    selected: turnInput.modelSelection.model,
-                    reason,
-                    cause,
-                  });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const known = yield* Ref.get(told);
             // A conversation this process has not sent to was told on its first run.
@@ -3234,6 +3225,17 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 providerThreadId: turnInput.providerThread.id,
               });
             }
+            const compactionFailure = (reason: string | undefined, cause?: unknown) =>
+              resume !== undefined ||
+              !isCompressCommand(turnInput.message) ||
+              agent.modelSelection.model === turnInput.modelSelection.model
+                ? undefined
+                : new CursorCompactionKeptModelError({
+                    model: agent.modelSelection.model,
+                    selected: turnInput.modelSelection.model,
+                    reason,
+                    cause,
+                  });
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
@@ -3306,15 +3308,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                 })
-                .pipe(
-                  Effect.mapError(
-                    (error) =>
-                      (compacted
-                        ? compactionFailure(CursorAgentSdk.cursorSdkFailureMessage(error), error)
-                        : undefined) ??
-                      classifyCursorModelRejection(turnInput.modelSelection)(error),
-                  ),
-                );
+                .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
               return {
                 sdkRun,
                 mcpServers,
@@ -3341,7 +3335,17 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             } = yield* sendWithout(skipped).pipe(
               Effect.catch((error) => {
                 const servers = CursorAgentSdk.blockedInlineMcpServers(error);
-                if (servers.length === 0) return Effect.fail(error);
+                if (servers.length === 0) {
+                  const reason =
+                    error._tag === "CursorAgentSdkRunnerError"
+                      ? CursorAgentSdk.cursorSdkFailureMessage(error)
+                      : error._tag === "CursorModelUnavailableError"
+                        ? `Grok Build cannot run "${agent.modelSelection.model}".`
+                        : undefined;
+                  return Effect.fail(
+                    (reason === undefined ? undefined : compactionFailure(reason, error)) ?? error,
+                  );
+                }
                 const blocked = new Set([...skipped, ...servers]);
                 return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
                   providerSessionId: input.providerSessionId,
@@ -3454,7 +3458,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             }
 
             const failureMessage = (message: string | undefined) =>
-              (compacted ? compactionFailure(message)?.message : undefined) ?? message;
+              compactionFailure(message)?.message ?? message;
 
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>

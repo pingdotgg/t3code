@@ -152,6 +152,7 @@ function curatedCauseMessages(cause: unknown): {
             known: new ContextHandoffBackgroundWorkError().message,
             category: categoryMessage(),
           };
+        case "CursorCompactionKeptModelError":
         case "AcpModelSelectionError":
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":
@@ -162,7 +163,6 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
-        case "CursorCompactionKeptModelError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
