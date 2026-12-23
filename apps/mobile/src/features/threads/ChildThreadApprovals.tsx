@@ -13,6 +13,7 @@ import { ScrollView, type ViewStyle } from "react-native";
 import Animated, {
   type AnimatedStyle,
   useAnimatedStyle,
+  useDerivedValue,
   type DerivedValue,
 } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
@@ -90,12 +91,16 @@ export function ChildThreadApprovals({
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   // Half of a short screen leaves the request no room above its answers, so it gives up more.
-  const heightStyle = useAnimatedStyle(() => ({
-    maxHeight: Math.min(maxHeight.value, 320, Math.max(220, maxHeight.value / 2)),
-  }));
+  const height = useDerivedValue(() =>
+    Math.min(maxHeight.value, 320, Math.max(220, maxHeight.value / 2)),
+  );
+  const listHeightStyle = useAnimatedStyle(() => ({ maxHeight: height.value }));
+  // Two lines of the request need 180 at the largest text size. On a shorter list that only cuts
+  // off the padding under the answers, and the list scrolls.
+  const itemHeightStyle = useAnimatedStyle(() => ({ maxHeight: Math.max(180, height.value) }));
   if (approvals.length === 0) return null;
   return (
-    <Animated.View style={heightStyle} className="overflow-hidden">
+    <Animated.View style={listHeightStyle} className="overflow-hidden">
       <ScrollView
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
@@ -110,7 +115,7 @@ export function ChildThreadApprovals({
               entry.approval.requestId,
             ])}
             entry={entry}
-            heightStyle={heightStyle}
+            heightStyle={itemHeightStyle}
           />
         ))}
       </ScrollView>
