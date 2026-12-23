@@ -187,7 +187,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     placementProfile: Schema.optional(
       Schema.String.annotate({
         description:
-          "A profile's id or label from `orchestrator_capabilities.placement.profiles`: the scheduler picks the model now and moves the thread between accounts later. Not with `modelSelection`.",
+          "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `modelSelection`.",
       }),
     ),
     runtimeMode: Schema.optional(RuntimeMode),
