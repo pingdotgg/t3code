@@ -315,7 +315,9 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
+    /** Closes DevTools when they are already open. */
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly closeDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, PreviewManagerError>;
@@ -612,6 +614,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     ),
     openDevTools: Effect.fn("PreviewManager.openDevTools")((tabId) =>
       Effect.flatMap(loadOperations, (ops) => ops.openDevTools(tabId)),
+    ),
+    closeDevTools: Effect.fn("PreviewManager.closeDevTools")((tabId) =>
+      loaded ? loaded.closeDevTools(tabId) : Effect.void,
     ),
     clearCookies: Effect.fn("PreviewManager.clearCookies")(function* (partitions) {
       yield* browserSession

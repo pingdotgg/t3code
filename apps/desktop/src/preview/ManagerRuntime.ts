@@ -424,6 +424,17 @@ const decodePageShortcutKeys = Schema.decodeUnknownOption(
   }),
 );
 
+/**
+ * A detached DevTools window has no menu bar off macOS, so menu shortcuts miss it, and Electron
+ * emits no `before-input-event` for it. Only its own page sees the key.
+ */
+const CLOSE_DEVTOOLS_ON_CTRL_W = `addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "w" || !event.ctrlKey) return;
+  if (event.altKey || event.shiftKey || event.metaKey) return;
+  event.preventDefault();
+  window.close();
+}, true)`;
+
 /** Popups bypass will-attach-webview hardening, so they are isolated and sandboxed here. */
 const POPUP_WINDOW_OPTIONS = {
   webPreferences: {
@@ -2315,12 +2326,18 @@ export const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(f
       }),
     );
 
+  const closeDevTools = Effect.fn("PreviewManager.closeDevTools")(function* (tabId: string) {
+    const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
+    if (webContentsId == null) return;
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed() || !wc.isDevToolsOpened()) return;
+    yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
+  });
+
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {
     const wc = yield* requireWebContents(tabId);
     if (wc.isDevToolsOpened()) {
-      yield* attempt({ operation: "openDevTools.focus", tabId, webContentsId: wc.id }, () =>
-        wc.devToolsWebContents?.focus(),
-      );
+      yield* closeDevTools(tabId);
       return;
     }
     yield* detachControlSession(wc.id);
@@ -2328,6 +2345,13 @@ export const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(f
       wc.once("devtools-closed", () => {
         if (!wc.isDestroyed()) runFork(restoreControlSession(tabId, wc));
       });
+      if (hostPlatform !== "darwin") {
+        wc.once("devtools-opened", () => {
+          void wc.devToolsWebContents
+            ?.executeJavaScript(CLOSE_DEVTOOLS_ON_CTRL_W)
+            .catch(() => undefined);
+        });
+      }
       wc.openDevTools({ mode: "detach" });
     });
   });
@@ -3869,6 +3893,7 @@ export const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(f
     navigate,
     openPictureInPicture,
     openDevTools,
+    closeDevTools,
     pickElement,
     readArtifact,
     updateAnnotationVoice,

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ManagedPolicySummary, ProviderDriverKind } from "@t3tools/contracts";
+import type { EnvironmentId, ManagedPolicySummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { mSource, msg } from "gt-react";
@@ -55,32 +55,4 @@ export function managedTelemetryOffMessage(
   return policy?.limits?.telemetry === false
     ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
     : undefined;
-}
-
-export interface ManagedInstanceLocks {
-  /** Keys inside the instance's `config` users cannot change. */
-  readonly configKeys: ReadonlySet<string>;
-  /** Environment variables users cannot edit, rename, or remove. */
-  readonly environmentNames: ReadonlySet<string>;
-  /** Under a runtime-mode ceiling every variable is the administrator's, not only named ones. */
-  readonly wholeEnvironment: boolean;
-  readonly reason: string;
-}
-
-/** What the policy pins on instances of `driver`, or undefined when nothing is. */
-export function managedInstanceLocks(
-  policy: ManagedPolicySummary | undefined,
-  driver: ProviderDriverKind,
-  resolve: MessageResolver = mSource,
-): ManagedInstanceLocks | undefined {
-  const paths = policy?.limits?.providers?.lockedInstanceFields?.[driver];
-  if (policy === undefined || paths === undefined || paths.length === 0) return undefined;
-  const fieldsUnder = (prefix: string) =>
-    new Set(paths.flatMap((path) => (path.startsWith(prefix) ? [path.slice(prefix.length)] : [])));
-  return {
-    configKeys: fieldsUnder("config."),
-    environmentNames: fieldsUnder("environment."),
-    wholeEnvironment: paths.includes("environment"),
-    reason: resolve(msg`Managed by ${{ organization: policy.organization }}.`),
-  };
 }
