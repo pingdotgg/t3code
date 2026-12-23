@@ -119,11 +119,17 @@ export function ThreadGuestShareBar(props: {
         iosRenderer="label"
         layout={{ flex: 1, minWidth: 0 }}
       >
-        {expiredAt === share.expiresAt
-          ? m(msg("Guest link expired"))
-          : share.guestName === null
-            ? m(msg("Guest link active"))
-            : m(msg`${{ guestName: share.guestName }} is a guest`)}
+        {`${
+          expiredAt === share.expiresAt
+            ? m(msg("Guest link expired"))
+            : share.guestName === null
+              ? m(msg("Guest link active"))
+              : m(msg`${{ guestName: share.guestName }} is a guest`)
+        }${
+          share.access === "view"
+            ? ` · ${m(msg({ context: "guest link access level" })`Can view`)}`
+            : ""
+        }`}
       </Text>
       <Button
         label={m(msg("Stop sharing"))}
