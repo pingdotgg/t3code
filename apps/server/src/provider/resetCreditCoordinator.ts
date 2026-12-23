@@ -76,8 +76,8 @@ type UsageSnapshot = Pick<ServerProvider, "usageLimits">;
 
 /**
  * Re-probe after a redemption; true once a `reset` shows fresh limits. A failed
- * usage read republishes the pre-redemption windows, which are known stale after
- * a reset, so retry briefly instead of leaving them until the periodic check.
+ * usage read republishes the pre-redemption windows, and a successful one can still
+ * report the old usage, so retry briefly instead of leaving them until the periodic check.
  */
 export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshAfterRedemption")(
   function* <R>(input: {
@@ -85,12 +85,19 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly getSnapshot: Effect.Effect<UsageSnapshot>;
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
-    const before = (yield* input.getSnapshot).usageLimits?.checkedAt;
+    const before = (yield* input.getSnapshot).usageLimits;
+    const usedBefore = before?.windows.filter((window) => window.usedPercent > 0) ?? [];
     const confirmed = ({ usageLimits }: UsageSnapshot) =>
       input.outcome !== "reset" ||
       (usageLimits !== undefined &&
-        usageLimits.checkedAt !== before &&
-        usageLimits.unavailable?.reason !== "probeFailed");
+        usageLimits.checkedAt !== before?.checkedAt &&
+        usageLimits.unavailable?.reason !== "probeFailed" &&
+        // Some resets refill a single window, so one drop is enough.
+        (usedBefore.length === 0 ||
+          usedBefore.some(({ id, usedPercent }) => {
+            const after = usageLimits.windows.find((window) => window.id === id);
+            return after === undefined || after.usedPercent < usedPercent;
+          })));
     return yield* input.refresh.pipe(
       Effect.map(confirmed),
       Effect.repeat({
