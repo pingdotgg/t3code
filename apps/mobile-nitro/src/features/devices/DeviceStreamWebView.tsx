@@ -43,7 +43,6 @@ type NativeStreamBridge = {
   readonly ref?: Ref<DeviceStreamRef>;
   readonly onUnauthorized: () => void;
   readonly onInputConnected: (connected: boolean) => void;
-  readonly onOwnDevice: () => void;
 };
 
 export function DeviceStreamWebView({
@@ -52,11 +51,9 @@ export function DeviceStreamWebView({
   platform,
   deviceId,
   serveSimOnly,
-  ownDeviceCandidate,
   colors,
   onUnauthorized,
   onInputConnected,
-  onOwnDevice,
 }: Omit<DeviceStreamConfiguration, "labels"> & NativeStreamBridge) {
   const resolve = useMessages();
   const [attempt, setAttempt] = useState(0);
@@ -66,7 +63,6 @@ export function DeviceStreamWebView({
     platform,
     deviceId,
     ...(serveSimOnly ? { serveSimOnly: true } : {}),
-    ...(ownDeviceCandidate ? { ownDeviceCandidate } : {}),
     colors,
     labels: {
       screen:
@@ -86,7 +82,6 @@ export function DeviceStreamWebView({
       background={colors.background}
       onUnauthorized={onUnauthorized}
       onInputConnected={onInputConnected}
-      onOwnDevice={onOwnDevice}
       onRetry={() => {
         processRetried.current = false;
         setAttempt((current) => current + 1);
@@ -219,7 +214,6 @@ function DeviceStreamDocumentView(
           if (message?.type === "unauthorized") handlers.current.onUnauthorized();
           else if (message?.type === "input") handlers.current.onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
-          else if (message?.type === "ownDevice") handlers.current.onOwnDevice();
           else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error") {

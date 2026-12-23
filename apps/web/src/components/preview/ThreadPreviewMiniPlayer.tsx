@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ownDeviceCandidate } from "@t3tools/client-runtime/device/own-device";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -333,7 +332,7 @@ function DeviceMiniPlayer({
             visible
             viewId={viewId}
             serveSimOnly={host?.kind === "simlock"}
-            ownDeviceCandidate={ownDeviceCandidate(device)}
+            listedDevice={device}
           />
         </div>
       )}

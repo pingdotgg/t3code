@@ -51,9 +51,9 @@ function setup() {
     },
   );
   return {
-    view: () => (
+    view: (content = view()) => (
       <RegistryContext.Provider value={registry}>
-        <div style={{ width: 400, height: 800 }}>{view()}</div>
+        <div style={{ width: 400, height: 800 }}>{content}</div>
       </RegistryContext.Provider>
     ),
     [Symbol.dispose]() {
@@ -169,4 +169,48 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   deviceScreen.element().focus();
   await userEvent.tab({ shift: true });
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});
+
+it("opens no stream to a phone that may run this browser until its model is known", async () => {
+  using input = setup();
+  const requests = vi.spyOn(globalThis, "fetch");
+  const userAgent = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/156.0.0.0");
+  let answer!: (values: { model: string }) => void;
+  Object.defineProperty(navigator, "userAgentData", {
+    configurable: true,
+    value: {
+      getHighEntropyValues: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    },
+  });
+  try {
+    await using screen = await render(
+      input.view(
+        <DeviceStreamView
+          hostId="local"
+          environmentId={EnvironmentId.make("test")}
+          deviceId="phone"
+          platform="android"
+          listedDevice={{ platform: "android", physical: true, name: "Google Pixel 7" }}
+          visible
+        />,
+      ),
+      options,
+    );
+    await expect.element(screen.getByText("Connecting video…")).toBeVisible();
+    expect(requests).not.toHaveBeenCalled();
+    await act(async () => answer({ model: "Pixel 7" }));
+    await expect.element(screen.getByText(/looks like the device you're using/)).toBeVisible();
+    expect(requests).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Mirror anyway" }).click();
+    await expect.poll(() => requests.mock.calls.length).toBeGreaterThan(0);
+  } finally {
+    Reflect.deleteProperty(navigator, "userAgentData");
+    userAgent.mockRestore();
+    requests.mockRestore();
+  }
 });

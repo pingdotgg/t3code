@@ -14,7 +14,7 @@ const envelope = (tag: number, payload: number[]) => {
   ];
 };
 
-function viewerFixture(supported: boolean, ownDeviceCandidate?: string) {
+function viewerFixture(supported: boolean) {
   vi.useFakeTimers();
   const configured: string[] = [];
   vi.stubGlobal(
@@ -59,14 +59,10 @@ function viewerFixture(supported: boolean, ownDeviceCandidate?: string) {
       ),
     );
   });
-  const posted: string[] = [];
-  vi.stubGlobal("ReactNativeWebView", {
-    postMessage: (message: string) => posted.push(JSON.parse(message).type),
-  });
+  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
   start({
-    platform: ownDeviceCandidate ? "android" : "ios",
+    platform: "ios",
     deviceId: "sim",
-    ...(ownDeviceCandidate ? { ownDeviceCandidate } : {}),
     access: {
       httpBase: "https://environment.test/api/device-hub",
       wsBase: "wss://environment.test/api/device-hub",
@@ -86,30 +82,8 @@ function viewerFixture(supported: boolean, ownDeviceCandidate?: string) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-  return { configured, requested, videoBodies, posted };
+  return { configured, requested, videoBodies };
 }
-
-describe("native viewer on the device it would mirror", () => {
-  it.each([
-    { name: "Google Pixel 7", own: true },
-    { name: "samsung SM-X710", own: false },
-  ])("opens no stream to its own device ($name)", async ({ name, own }) => {
-    try {
-      vi.stubGlobal("navigator", {
-        userAgent:
-          "Mozilla/5.0 (Linux; Android 17; Pixel 7 Build/CP3A.261005.002.A1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/156.0.0.0 Mobile Safari/537.36",
-      });
-      const { requested, posted } = viewerFixture(true, name);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(posted.includes("ownDevice")).toBe(own);
-      expect(requested.length === 0).toBe(own);
-    } finally {
-      stop();
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-    }
-  });
-});
 
 describe("native iOS simulator viewer", () => {
   it.each([{ supported: true, image: "" }])(

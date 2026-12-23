@@ -1,8 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import {
-  listedOwnDeviceCandidate,
-  type ListedOwnDeviceCandidate,
-} from "@t3tools/client-runtime/device/own-device";
+import { knownOwnDeviceKey } from "@t3tools/client-runtime/device/own-device";
 import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
@@ -39,6 +36,7 @@ import {
   threadDevicePreviews,
   type ThreadDevicePreview,
 } from "./threadDevicePreviews.ts";
+import { viewerDevice } from "./viewerDevice.ts";
 
 let nextViewerId = 0;
 
@@ -70,7 +68,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
-  // Kept as state: returning to the app remounts the stream, which must not restart the mirror.
+  // Returning to the app remounts the stream, so what the user chose is kept here.
   const [ownDeviceKey, setOwnDeviceKey] = useState<string | null>(null);
   const [mirroredOwnKey, setMirroredOwnKey] = useState<string | null>(null);
   const streamRef = useRef<DeviceStreamRef>(null);
@@ -85,17 +83,12 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
 
-  // The last listed name is kept: a listing can omit a device for one refresh while its session
-  // and stream live on, and dropping the name would reload the stream page.
-  const [listedOwnCandidate, setListedOwnCandidate] = useState<ListedOwnDeviceCandidate | null>(
-    null,
-  );
-  const nextOwnCandidate = listedOwnDeviceCandidate(
-    listedOwnCandidate,
-    preview?.key,
-    preview?.ownDeviceCandidate,
-  );
-  if (nextOwnCandidate !== listedOwnCandidate) setListedOwnCandidate(nextOwnCandidate);
+  const knownOwnKey = preview
+    ? knownOwnDeviceKey(ownDeviceKey, preview.key, preview.device, viewerDevice)
+    : ownDeviceKey;
+  if (knownOwnKey !== ownDeviceKey) setOwnDeviceKey(knownOwnKey);
+  const ownDevice =
+    preview !== null && knownOwnKey === preview.key && mirroredOwnKey !== preview.key;
   const onInputConnected = (connected: boolean) => {
     setInputConnected(connected);
     if (!connected) setControlsVisible(true);
@@ -294,7 +287,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
-      {preview && focused && foreground && ownDeviceKey === preview.key ? (
+      {preview && ownDevice && focused && foreground ? (
         <View
           layout={{
             flex: 1,
@@ -315,10 +308,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
           <Button
             label={m(msg("Mirror anyway"))}
             tone="secondary"
-            onPress={() => {
-              setMirroredOwnKey(preview.key);
-              setOwnDeviceKey(null);
-            }}
+            onPress={() => setMirroredOwnKey(preview.key)}
           />
         </View>
       ) : preview && focused && foreground ? (
@@ -328,12 +318,6 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
           preview={preview}
           streamRef={streamRef}
           onInputConnected={onInputConnected}
-          ownDeviceCandidate={
-            mirroredOwnKey !== preview.key && listedOwnCandidate?.key === preview.key
-              ? listedOwnCandidate.name
-              : undefined
-          }
-          onOwnDevice={() => setOwnDeviceKey(preview.key)}
         />
       ) : (
         <View
@@ -453,15 +437,11 @@ function OpenDevicePreview({
   preview,
   streamRef,
   onInputConnected,
-  ownDeviceCandidate,
-  onOwnDevice,
 }: {
   readonly environmentId: EnvironmentId;
   readonly preview: ThreadDevicePreview;
   readonly streamRef: RefObject<DeviceStreamRef | null>;
   readonly onInputConnected: (connected: boolean) => void;
-  readonly ownDeviceCandidate: string | undefined;
-  readonly onOwnDevice: () => void;
 }) {
   const { session, serveSimOnly } = preview;
   const theme = useTheme();
@@ -475,7 +455,6 @@ function OpenDevicePreview({
       platform={session.platform}
       deviceId={session.deviceId}
       serveSimOnly={serveSimOnly}
-      ownDeviceCandidate={ownDeviceCandidate}
       colors={{
         background: theme.sheet,
         foreground: theme.foreground,
@@ -486,7 +465,6 @@ function OpenDevicePreview({
       }}
       onUnauthorized={refresh}
       onInputConnected={onInputConnected}
-      onOwnDevice={onOwnDevice}
     />
   ) : (
     <View

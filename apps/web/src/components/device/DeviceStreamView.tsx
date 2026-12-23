@@ -1,14 +1,14 @@
-import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
+import type { DevicePlatform, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
-import { isOwnDevice, viewerAndroidModel } from "@t3tools/client-runtime/device/own-device";
+import { canBeOwnDevice, knownOwnDeviceKey } from "@t3tools/client-runtime/device/own-device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
@@ -20,6 +20,7 @@ import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
 import { deviceScreenKey } from "./deviceStreamScreen";
+import { subscribeViewerModel, viewerModel, viewerPlatform } from "./viewerDevice";
 import {
   deviceStreamSessionAtom,
   type DeviceStreamSession,
@@ -37,9 +38,8 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
   Atom.withLabel("device-ax-elements:none"),
 );
 const CONTROLS_RAIL_WIDTH = 56;
-// The browser's own model cannot change, so it is asked for once per page.
-let viewerModel: Promise<string | null> | undefined;
-const readViewerModel = () => (viewerModel ??= viewerAndroidModel(navigator));
+const subscribeNothing = () => () => {};
+const noViewerModel = () => null;
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
@@ -102,8 +102,8 @@ export function DeviceStreamView(props: {
   readonly viewId?: string;
   /** The host serves only serve-sim's stream and input socket (Simlock). */
   readonly serveSimOnly?: boolean;
-  /** See `ownDeviceCandidate`: the listed name of a device this browser could be running on. */
-  readonly ownDeviceCandidate?: string | undefined;
+  /** The host's listing of this device, absent while a listing omits it. */
+  readonly listedDevice?: Pick<DeviceSummary, "platform" | "physical" | "name"> | undefined;
 }) {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
@@ -122,28 +122,30 @@ export function DeviceStreamView(props: {
   };
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
   const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
-  // Kept as state, not derived: a listing can omit a device for one refresh, which must not
-  // restart a mirror of this device.
+  const platform = viewerPlatform();
+  const couldBeOwn = canBeOwnDevice(props.listedDevice, platform);
+  const ownModel = useSyncExternalStore(
+    couldBeOwn ? subscribeViewerModel : subscribeNothing,
+    couldBeOwn ? viewerModel : noViewerModel,
+  );
   const [ownDeviceKey, setOwnDeviceKey] = useState<string | null>(null);
   const [mirroredOwnKey, setMirroredOwnKey] = useState<string | null>(null);
-  const ownCandidate = mirroredOwnKey === deviceKey ? undefined : props.ownDeviceCandidate;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this browser's model, which Android Chrome gives only asynchronously, to notice a device that is the one running it
-  useEffect(() => {
-    if (!ownCandidate) return;
-    let current = true;
-    void readViewerModel().then((model) => {
-      if (current && isOwnDevice(ownCandidate, model)) setOwnDeviceKey(deviceKey);
-    });
-    return () => {
-      current = false;
-    };
-  }, [ownCandidate, deviceKey]);
-  const ownDevice = ownDeviceKey === deviceKey;
+  const checkingOwn = couldBeOwn && ownModel === undefined;
+  const knownOwnKey = knownOwnDeviceKey(
+    ownDeviceKey,
+    deviceKey,
+    checkingOwn ? undefined : props.listedDevice,
+    { platform, names: () => [ownModel] },
+  );
+  if (knownOwnKey !== ownDeviceKey) setOwnDeviceKey(knownOwnKey);
+  const ownDevice = knownOwnKey === deviceKey && mirroredOwnKey !== deviceKey;
+  // No stream opens until this browser's model is known: a mirror of it must not start first.
+  const held = ownDevice || (checkingOwn && mirroredOwnKey !== deviceKey);
   const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
   const session = useAtomValue(
-    access && props.visible && !ownDevice
+    access && props.visible && !held
       ? deviceStreamSessionAtom({
           resolve,
           environmentId: props.environmentId,
@@ -537,14 +539,7 @@ export function DeviceStreamView(props: {
               error={ownDevice || status === "error"}
             >
               {ownDevice ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setMirroredOwnKey(deviceKey);
-                    setOwnDeviceKey(null);
-                  }}
-                >
+                <Button size="sm" variant="outline" onClick={() => setMirroredOwnKey(deviceKey)}>
                   <T>Mirror anyway</T>
                 </Button>
               ) : status === "error" ? (
