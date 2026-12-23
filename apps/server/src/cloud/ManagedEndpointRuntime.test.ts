@@ -1037,10 +1037,7 @@ describe("CloudManagedEndpointRuntime", () => {
         "token-2",
       ]);
       // regression: #28453 a GODEBUG setting Go has removed stops cloudflared at startup
-      expect(spawned.map((command) => command.options.env?.GODEBUG)).toEqual([
-        undefined,
-        undefined,
-      ]);
+      expect(spawned.map((command) => command.options.env?.GODEBUG)).toEqual(["", ""]);
       expect(spawned.map((command) => command.options.stdout)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.stderr)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.detached)).toEqual([false, false]);

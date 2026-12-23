@@ -316,7 +316,8 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
           stdin: "ignore",
           stderr: "ignore",
           // cloudflared exits at startup when GODEBUG names a setting its Go version has removed.
-          env: { GODEBUG: undefined },
+          // Empty rather than absent: on Windows it also replaces any other spelling of the name.
+          env: { GODEBUG: "" },
           extendEnv: true,
         }),
       )
