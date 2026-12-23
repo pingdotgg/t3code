@@ -4735,6 +4735,113 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #44307 clients switch a Plan thread to Default with every follow-up
+  it.effect("accepts a Default follow-up to a Full access Plan turn beside background work", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", { runtimePolicy: { interactionMode: "plan" } });
+      assert.equal(h.claude.latestOptions()?.permissionMode, "plan");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Request 2", { runtimePolicy: { interactionMode: "default" } });
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.equal(h.claude.closeCount(), 0);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      // Older CLIs write in Plan without asking when launched with this flag.
+      assert.isUndefined(h.claude.latestOptions()?.allowDangerouslySkipPermissions);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 3", { runtimePolicy: { interactionMode: "default" } });
+      yield* h.finishTurn();
+      yield* h.startTurn("Request 4", { runtimePolicy: { interactionMode: "plan" } });
+      yield* h.finishTurn();
+      assert.deepEqual(h.claude.permissionModeWrites(), ["auto", "plan"]);
+      assert.equal(h.claude.closeCount(), 0);
+
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 5 });
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.awaitTerminal(5);
+      yield* h.startTurn("Request 5", { runtimePolicy: { interactionMode: "default" } });
+      assert.equal(h.claude.latestOptions()?.permissionMode, "bypassPermissions");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("leaves Plan beside background work with a renewed token, used once work ends", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      const turn = (interactionMode: "plan" | "default", token: string) => ({
+        runtimePolicy: {
+          interactionMode,
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      yield* h.startTurn("Request 1", turn("plan", "first-token"));
+      const planOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", turn("default", "second-token"));
+      yield* h.finishTurn();
+      yield* h.startTurn("Request 3", turn("default", "third-token"));
+      yield* h.finishTurn();
+      assert.strictEqual(h.claude.latestOptions(), planOpts);
+      assert.deepEqual(h.claude.permissionModeWrites(), ["default"]);
+
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.awaitTerminal(4);
+      yield* h.startTurn("Request 4", turn("default", "third-token"));
+      assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "third-token");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { when: "Claude refuses Auto", launchArgs: "", writes: ["auto", "default"] as const },
+    {
+      when: "a launch argument sets Plan",
+      launchArgs: "--permission-mode plan",
+      writes: [] as const,
+    },
+  ])("asks before tools in a follow-up that leaves Plan when $when", ({ launchArgs, writes }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
+        query: {
+          onSetPermissionMode: (mode) =>
+            mode === "auto"
+              ? Effect.fail(
+                  claudeRunnerError("setPermissionMode", "Cannot transition to auto mode"),
+                )
+              : Effect.void,
+        },
+      });
+      yield* h.startTurn("Request 1", { runtimePolicy: { interactionMode: "plan" } });
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", { runtimePolicy: { interactionMode: "default" } });
+      assert.deepEqual(h.claude.permissionModeWrites(), writes);
+      yield* h.claude
+        .requestToolPermission({
+          toolName: "Bash",
+          toolInput: { command: "touch file" },
+          toolUseID: "after-plan",
+        })
+        .pipe(Effect.forkScoped);
+      assert.equal((yield* h.harness.awaitRequest()).kind, "command");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #40477 a changed repository list must not fail as a model/setting change
   it.effect.each(["running", "finished before notification"] as const)(
     "keeps background shell work when the project's repositories change (%s)",
