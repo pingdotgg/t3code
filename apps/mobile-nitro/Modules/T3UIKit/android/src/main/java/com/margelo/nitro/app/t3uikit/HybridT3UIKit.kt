@@ -4,8 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Rect
@@ -42,6 +44,7 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -51,12 +54,14 @@ import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.datepicker.CalendarConstraints
 import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
@@ -301,12 +306,73 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  // Material 3's outlined text field, which dialogs use for their inputs.
+  // Material 3's outlined text field, which dialogs use for their inputs, in the theme's input colors.
   private fun outlinedField(activity: Context): TextInputLayout {
     val style = com.google.android.material.R.attr.textInputOutlinedStyle
     val layout = TextInputLayout(activity, null, style)
-    layout.addView(TextInputEditText(layout.context))
+    val edit = TextInputEditText(layout.context)
+    layout.addView(edit)
+    val colors = TextInputTheme.colors ?: return layout
+    val menu = T3MenuStyle.resolve(activity)
+    layout.setBoxStrokeColorStateList(
+      ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+        intArrayOf(colors.cursor, menu.border),
+      ),
+    )
+    // setDefaultHintTextColor also replaces the focused hint color, so it goes first.
+    layout.defaultHintTextColor = ColorStateList.valueOf(menu.muted)
+    layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
+    layout.placeholderTextColor = ColorStateList.valueOf(colors.placeholder)
+    // Material's setter calls EditText.getTextCursorDrawable, which API 26-28 lack.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      layout.cursorColor = ColorStateList.valueOf(colors.cursor)
+    }
+    layout.setEndIconTintList(ColorStateList.valueOf(menu.muted))
+    edit.setTextColor(colors.text)
+    edit.highlightColor = colors.selection
     return layout
+  }
+
+  // Shows a Material dialog in the menu colors: the Activity's XML theme can't follow the runtime palette.
+  private fun MaterialAlertDialogBuilder.showThemed(
+    destructive: Set<Int> = emptySet(),
+    beforeShow: (AlertDialog) -> Unit = {},
+  ): AlertDialog {
+    val style = T3MenuStyle.resolve(context)
+    val dialog = create()
+    // create() sets the surface's elevation, which would tint a fill matching the XML colorSurface.
+    (background as? MaterialShapeDrawable)?.apply {
+      fillColor = ColorStateList.valueOf(style.background)
+      elevation = 0f
+    }
+    beforeShow(dialog)
+    dialog.show()
+    dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(style.foreground)
+    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(style.muted)
+    for (which in intArrayOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
+      val button = dialog.getButton(which) as? MaterialButton ?: continue
+      val label = if (which in destructive) style.danger else style.accent
+      button.setTextColor(label)
+      button.rippleColor = ColorStateList.valueOf((label and 0x00FFFFFF) or (0x29 shl 24))
+    }
+    // List rows are added at layout, after show().
+    dialog.listView?.setOnHierarchyChangeListener(
+      object : ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: View, child: View) {
+          val row = child as? TextView ?: return
+          row.setTextColor(style.foreground)
+          // A single-choice row's radio is its start drawable.
+          row.compoundDrawableTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(style.accent, style.muted),
+          )
+        }
+
+        override fun onChildViewRemoved(parent: View, child: View) {}
+      },
+    )
+    return dialog
   }
 
   // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
@@ -407,7 +473,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(-1.0)
             }
-          val dialog = builder.show()
+          val dialog = builder.showThemed()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -476,6 +542,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           var resolved = false
           val builder = MaterialAlertDialogBuilder(activity).setTitle(title)
+          val destructive = HashSet<Int>()
           if (message.isNotEmpty()) builder.setMessage(message)
           if (buttons.isEmpty()) {
             builder.setPositiveButton(okTitle) { _, _ ->
@@ -488,11 +555,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 resolved = true
                 if (cont.isActive) cont.resume(index.toDouble())
               }
-              when {
-                button.style == "cancel" -> builder.setNegativeButton(button.title, listener)
-                index == buttons.lastIndex -> builder.setPositiveButton(button.title, listener)
+              val which = when {
+                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
+                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                else -> DialogInterface.BUTTON_NEUTRAL
+              }
+              when (which) {
+                DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(button.title, listener)
+                DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
+              // Buttons sharing a slot replace each other, so the last one decides its color.
+              if (button.style == "destructive") destructive.add(which) else destructive.remove(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -504,7 +578,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           builder.setOnDismissListener {
             if (!resolved && cont.isActive) cont.resume(-1.0)
           }
-          val dialog = builder.show()
+          val dialog = builder.showThemed(destructive)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -539,7 +613,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(false)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.show()
+          val dialog =
+            builder.showThemed(if (destructive) setOf(DialogInterface.BUTTON_POSITIVE) else emptySet())
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -710,10 +785,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(null)
             }
-            .create()
-          // Material's input dialogs open ready to type.
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+            // Material's input dialogs open ready to type.
+            .showThemed { it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE) }
           input.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
@@ -776,9 +849,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(null)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.create()
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+          val dialog = builder.showThemed {
+            it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+          }
           inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
@@ -1550,7 +1623,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
 
+    private var jumpModifierReported = false
+
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+      trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
@@ -1559,6 +1635,44 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       callback.callAndForget(command)
       return true
     }
+
+    /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
+    private fun trackJumpModifier(event: KeyEvent) {
+      val modifierKey = event.keyCode in JUMP_MODIFIER_KEYS
+      // A modifier's own press may not carry its meta state yet.
+      val ctrl = event.isCtrlPressed ||
+        event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+      val meta = event.isMetaPressed ||
+        event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT
+      val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
+      when {
+        event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
+          if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
+          val callback = hardwareCommandCallback ?: return
+          jumpModifierReported = true
+          callback.callAndForget("threadJumpHold")
+        }
+        // A digit keeps the hints for the next jump; any other key makes this another shortcut.
+        event.action == KeyEvent.ACTION_DOWN &&
+          modifierAlone &&
+          event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
+        event.action == KeyEvent.ACTION_DOWN || modifierKey -> releaseJumpModifier()
+      }
+    }
+
+    /** For a lost window focus, where the modifier's release never arrives. */
+    fun releaseJumpModifier() {
+      if (!jumpModifierReported) return
+      jumpModifierReported = false
+      hardwareCommandCallback?.callAndForget("threadJumpRelease")
+    }
+
+    private val JUMP_MODIFIER_KEYS = setOf(
+      KeyEvent.KEYCODE_CTRL_LEFT,
+      KeyEvent.KEYCODE_CTRL_RIGHT,
+      KeyEvent.KEYCODE_META_LEFT,
+      KeyEvent.KEYCODE_META_RIGHT,
+    )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
