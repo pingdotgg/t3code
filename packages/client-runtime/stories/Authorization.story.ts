@@ -1,5 +1,6 @@
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
+import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth } = Story;
@@ -280,28 +281,78 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  const lanEndpoint = {
+    httpBaseUrl: "http://192.168.1.77:3773",
+    wsBaseUrl: "ws://192.168.1.77:3773",
+  };
+  const rotatedRelay = "https://deep-relay-v2.example.test";
+  const lanBox = Story.Host.define("env-dpop-lan", {
+    label: "LAN DPoP Box",
+    httpBaseUrl: "https://deep-relay.example.test",
+    aliasOrigins: [lanEndpoint.httpBaseUrl, rotatedRelay],
+    dpopEnabled: true,
+  });
+  const learnedLan = (name: string) =>
+    Story.make({
+      name,
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [lanBox],
+    });
+  const connectRelay = () => [
+    Story.Relay.linkHost(lanBox),
+    Story.Client.registerRelay(lanBox),
+    Story.Client.awaitConnected(lanBox, { minGeneration: 1 }),
+  ];
+  const uncachedRelay = () => [...connectRelay(), Auth.setRelayDpop(lanBox, null)];
+  const expectLanMint = (...steps: Array<StoryStep>) => {
+    let previousToken: string | undefined;
+    let requestStart: number;
+    let proofStart: number;
+    let bootstrapStart: number;
+    return [
+      Story.do("mark the start of the LAN mint", (state) => {
+        previousToken = state.storage.dpopTokens.get(lanBox.environmentId)?.accessToken;
+        requestStart = state.host(lanBox).httpRequests.length;
+        proofStart = state.dpopSigner.proofs.length;
+        bootstrapStart = state.relay.bootstrapCredentials.length;
+      }),
+      ...steps,
+      Story.do("verify the LAN mint and saved relay endpoint", (state) => {
+        const url = `${lanEndpoint.httpBaseUrl}/oauth/token`;
+        const requests = state.host(lanBox).httpRequests.slice(requestStart);
+        const proofs = state.dpopSigner.proofs
+          .slice(proofStart)
+          .filter((p) => p.url.endsWith("/oauth/token"));
+        const credentials = state.relay.bootstrapCredentials.slice(bootstrapStart);
+        expect(credentials).toHaveLength(1);
+        expect(proofs).toMatchObject([{ method: "POST", url }]);
+        const exchange = requests.findIndex((r) => r.pathname === "/oauth/token");
+        expect(requests[exchange]).toMatchObject({
+          method: "POST",
+          url,
+          headers: { dpop: proofs[0]!.proof },
+        });
+        expect(new URLSearchParams(requests[exchange]!.body ?? "").get("subject_token")).toBe(
+          credentials[0],
+        );
+        expect(requests[exchange - 1]).toMatchObject({
+          method: "GET",
+          url: `${lanEndpoint.httpBaseUrl}/.well-known/t3/environment`,
+          cache: "no-store",
+        });
+        const cached = state.storage.dpopTokens.get(lanBox.environmentId);
+        expect(cached?.endpoint.httpBaseUrl).toBe(lanBox.options.httpBaseUrl);
+        expect(cached?.accessToken).not.toBe(previousToken);
+      }),
+    ];
+  };
+
   it.effect(
     "reuses cached relay DPoP over learned LAN and refuses token leak on impersonated LAN origin",
     () => {
-      const box = Story.Host.define("env-dpop-lan", {
-        label: "LAN DPoP Box",
-        httpBaseUrl: "https://deep-relay.example.test",
-        aliasOrigins: ["http://192.168.1.77:3773"],
-        dpopEnabled: true,
-      });
-      const lanEndpoint = {
-        httpBaseUrl: "http://192.168.1.77:3773",
-        wsBaseUrl: "ws://192.168.1.77:3773",
-      };
-
-      return Story.make({
-        name: "learned-lan-dpop-reuse-and-pinning",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [box],
-      })(
-        Story.Relay.linkHost(box, { httpBaseUrl: "https://deep-relay.example.test" }),
-        Story.Client.registerRelay(box),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      const box = lanBox;
+      return learnedLan("learned-lan-dpop-reuse-and-pinning")(
+        ...connectRelay(),
 
         Auth.rememberCounts(box),
         Auth.authorize(box, {
@@ -320,6 +371,105 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.setIdentity(box, null, { origin: lanEndpoint.httpBaseUrl }),
       );
     },
+  );
+
+  it.effect("mints a learned LAN connection token at the LAN address after cloud bootstrap", () =>
+    learnedLan("learned-lan-mint")(
+      ...uncachedRelay(),
+      Auth.rememberCounts(lanBox),
+      ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
+      Auth.expectCounts(lanBox, {
+        relayConnectsDelta: 1,
+        descriptorFetchesDelta: 2,
+        tokenExchangesDelta: 1,
+      }),
+      Auth.setHostFault(lanBox, {
+        wsTicket: { status: 401, credentialFailureReason: "session_expired", once: true },
+      }),
+      ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
+      Auth.expectCounts(lanBox, { relayConnectsDelta: 2, tokenExchangesDelta: 2 }),
+    ),
+  );
+
+  it.effect("withholds the bootstrap credential when the LAN host changes during bootstrap", () =>
+    learnedLan("learned-lan-changed-host")(
+      Story.Relay.linkHost(lanBox),
+      Auth.setRelay(lanBox, { gate: "hold" }),
+      Auth.rememberCounts(lanBox),
+      Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
+      Story.settle(),
+      Auth.expectCounts(lanBox, { relayConnectsDelta: 1, descriptorFetchesDelta: 1 }),
+      Auth.setIdentity(lanBox, "someone-else", { origin: lanEndpoint.httpBaseUrl }),
+      Auth.setRelay(lanBox, { gate: "release" }),
+      Auth.expectAttempt("lan", { failed: { reason: "configuration" } }),
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 0, wsTicketFetchesDelta: 0 }),
+      Story.do("no token proof for a mismatched host", (state) => {
+        expect(state.dpopSigner.proofs.some((proof) => proof.url.endsWith("/oauth/token"))).toBe(
+          false,
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps the rotated relay endpoint when an older LAN mint finishes last", () =>
+    learnedLan("learned-lan-relay-rotation")(
+      ...uncachedRelay(),
+      Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
+      Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
+      Story.HttpAuth.awaitRequest(lanBox, "token"),
+      Auth.setHostFault(lanBox, { tokenExchange: null }),
+      Story.Relay.linkHost(lanBox, { httpBaseUrl: rotatedRelay }),
+      Auth.authorize(lanBox, { mode: "dpop-http", saveTokenAs: "rotated" }),
+      Auth.expectAttempt("lan", "pending"),
+      Story.HttpAuth.setTokenExchange(lanBox, null),
+      Auth.expectAttempt("lan", { sharedToken: { count: 1 } }),
+      Auth.expectDpopCache(lanBox, { relaySameAs: "rotated" }),
+      Story.HttpAuth.respond(lanBox, "session", { kind: "ok" }),
+      Story.HttpAuth.fetch(lanBox, "session"),
+      Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
+      Story.HttpAuth.expectLastCall({
+        urls: [`${rotatedRelay}/api/auth/session`],
+        relayConnects: 0,
+      }),
+    ),
+  );
+
+  const connectLan = () => [
+    ...connectRelay(),
+    Auth.setRelayDpop(lanBox, { expiresInMs: 120_000 }),
+    Story.Connection.pushDiscovery(lanBox, {
+      directEndpoints: [{ httpBaseUrl: lanEndpoint.httpBaseUrl, kind: "lan" }],
+    }),
+    Story.Client.awaitConnected(lanBox, { minGeneration: 2 }),
+    Story.Connection.expectState(lanBox, {
+      prepared: { httpBaseUrlContains: lanEndpoint.httpBaseUrl },
+    }),
+    Auth.rememberCounts(lanBox),
+  ];
+
+  it.effect("renews a rejected HTTP token at the learned LAN address", () =>
+    learnedLan("learned-lan-http")(
+      ...connectLan(),
+      Story.HttpAuth.respond(lanBox, "session", { kind: "unauthenticated-once-then-ok" }),
+      ...expectLanMint(Story.HttpAuth.fetch(lanBox, "session", { auth: "current-prepared" })),
+      Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
+      Story.HttpAuth.expectLastCall({
+        urls: [
+          `${lanEndpoint.httpBaseUrl}/api/auth/session`,
+          `${lanEndpoint.httpBaseUrl}/api/auth/session`,
+        ],
+        relayConnects: 1,
+        freshDpopTokenOnRetry: true,
+      }),
+    ),
+  );
+
+  it.effect("renews a live socket at the learned LAN address before expiry", () =>
+    learnedLan("learned-lan-live-renewal")(
+      ...connectLan(),
+      ...expectLanMint(Story.advance("60 seconds")),
+      Auth.expectCounts(lanBox, { relayConnectsDelta: 1, tokenExchangesDelta: 1, socketsDelta: 0 }),
+    ),
   );
 
   it.effect(
