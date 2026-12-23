@@ -159,12 +159,19 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes([
-        review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
-        review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
-        review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
-        review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
-      ]).map((entry) => [entry.actor?.login, entry.outcome]),
+      latestPullRequestReviewOutcomes({
+        commits: [],
+        comments: [
+          {
+            ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
+            approvalConfirmed: false,
+          },
+          review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
+          review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
+          review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
+          review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+        ],
+      }).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
