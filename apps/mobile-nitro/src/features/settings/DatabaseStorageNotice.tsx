@@ -141,9 +141,8 @@ function ReclaimRow(props: {
             : msg`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`,
       )}
       subtitleLines={0}
-      detail={amount}
       disabled={restarting}
-      {...(restarting ? { accessory: <ActivityIndicator /> } : {})}
+      {...(restarting ? { accessory: <ActivityIndicator /> } : { detail: amount })}
       onPress={() => void reclaim()}
     />
   );

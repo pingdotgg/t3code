@@ -25,8 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-const RECLAIM_INTERVAL = Duration.minutes(1);
-// Below a backlog worth reclaiming, new writes soon reuse free pages, so return only a few.
+// Without a backlog, new writes soon reuse free pages, so return only a few each minute.
 const RECLAIM_PAGES_PER_PASS = 1024;
 // A bigger batch costs about as much per page and only makes foreground writes wait longer.
 const RECLAIM_BATCH_SIZE = 4;
@@ -162,13 +161,15 @@ const make = Effect.gen(function* () {
       const free = pages[0]?.freelist_count ?? 0;
       const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
       const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
-      const endsAt = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(RECLAIM_INTERVAL);
+      let publishedAt = yield* Clock.monotonicTimeNanos;
       while (reclaimed < limit) {
-        if (reclaimed > 0) {
-          // End here so the status is published and the backlog is checked again.
-          if ((yield* Clock.monotonicTimeNanos) >= endsAt) break;
-          // Immediately rejoining the writer queue increases foreground write latency.
-          yield* Effect.sleep(Math.max(2, heldMs * RECLAIM_REST_FACTOR));
+        // Immediately rejoining the writer queue increases foreground write latency.
+        if (reclaimed > 0) yield* Effect.sleep(Math.max(2, heldMs * RECLAIM_REST_FACTOR));
+        const now = yield* Clock.monotonicTimeNanos;
+        // Giving back a backlog can take hours. Settings shows it shrink.
+        if (now - publishedAt >= 60_000_000_000n) {
+          yield* publishStatus;
+          publishedAt = now;
         }
         const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
         // A foreground write can reuse free pages between batches.
@@ -262,13 +263,9 @@ const make = Effect.gen(function* () {
   );
   yield* forkParked(
     publishStatus.pipe(
-      Effect.andThen(Effect.sleep(RECLAIM_INTERVAL)),
+      Effect.andThen(Effect.sleep("1 minute")),
       Effect.andThen(
-        // Fixed, not spaced: a pass over a backlog fills the interval and the next one follows at once.
-        reclaim.pipe(
-          Effect.andThen(publishStatus),
-          Effect.repeat(Schedule.fixed(RECLAIM_INTERVAL)),
-        ),
+        reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
       ),
     ),
   );

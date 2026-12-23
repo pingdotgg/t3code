@@ -111,6 +111,8 @@ function ReclaimRow({
   const m = useMessages();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace, { reportFailure: false });
   const [requested, setRequested] = useState(false);
+  // A failed repair reports back after the restart, which ends the wait.
+  const restarting = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
   const start = async () => {
     setRequested(true);
@@ -134,9 +136,7 @@ function ReclaimRow({
             ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
             : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
       }
-      detail={amount}
-      // A failed repair reports back after the restart, which ends the wait.
-      loading={requested && status.reclaimFailure === undefined}
+      {...(restarting ? { loading: true } : { detail: amount })}
       onPress={() =>
         Dialog.confirm({
           title: gt`Reclaim ${{ amount }} on ${{ environment: label }}?`,
