@@ -120,6 +120,18 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
     replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
   },
+  // Stable releases before 0.1.17 never had the thread.recent.* defaults above, and 0.1.17 recorded
+  // those IDs without adding Ctrl+Tab, so these need their own.
+  {
+    id: "thread.next:add-ctrl+tab",
+    match: defaultKeybinding("thread.next", "mod+shift+]"),
+    add: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:add-ctrl+shift+tab",
+    match: defaultKeybinding("thread.previous", "mod+shift+["),
+    add: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
   {
     id: "composer.sendBackground:mod+enter",
     match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
