@@ -925,6 +925,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     environmentId: environmentId ?? undefined,
     threadId: threadId ?? undefined,
     selectedSection: fileSelectionSection,
+    commentSectionId: fileSelectionSection?.id ?? null,
     nativeReviewDiffData: sourceCommentData,
     selectionMode: "file",
     onQuoted: () => setQuotedToastCount((count) => count + 1),

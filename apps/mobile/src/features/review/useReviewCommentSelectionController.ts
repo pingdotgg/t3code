@@ -42,6 +42,7 @@ export function useReviewCommentSelectionController(input: {
     readonly diff: string | null;
     readonly source?: { readonly diffHash?: string | null };
   } | null;
+  readonly commentSectionId: string | null;
   readonly nativeReviewDiffData: Pick<
     NativeReviewDiffData,
     "commentTargetsByRowId" | "rowIdByCommentLineId"
@@ -51,6 +52,7 @@ export function useReviewCommentSelectionController(input: {
 }) {
   const {
     environmentId,
+    commentSectionId,
     nativeReviewDiffData,
     onQuoted,
     selectedSection,
@@ -66,10 +68,10 @@ export function useReviewCommentSelectionController(input: {
   const scope = reviewCommentSelectionScope(
     sheetId,
     environmentId && threadId ? scopedThreadKey(environmentId, threadId) : null,
-    selectedSection === null
+    selectedSection === null || commentSectionId === null
       ? null
       : {
-          id: selectedSection.id,
+          id: commentSectionId,
           content: selectedSection.source?.diffHash ?? selectedSection.diff,
         },
   );
@@ -166,7 +168,7 @@ export function useReviewCommentSelectionController(input: {
 
     if (selectionMode === "file") {
       const anchor = {
-        sectionId: selectedSection.id,
+        sectionId: commentSectionId ?? selectedSection.id,
         sectionTitle: selectedSection.title,
         filePath: target.filePath,
         lines: target.lines,
@@ -200,7 +202,7 @@ export function useReviewCommentSelectionController(input: {
 
     if (gesture === "longPress") {
       startReviewCommentRange(scope, {
-        sectionId: selectedSection.id,
+        sectionId: commentSectionId ?? selectedSection.id,
         sectionTitle: selectedSection.title,
         filePath: target.filePath,
         lines: target.lines,
@@ -220,7 +222,7 @@ export function useReviewCommentSelectionController(input: {
 
     setReviewCommentTarget(scope, {
       sectionTitle: selectedSection.title,
-      sectionId: selectedSection.id,
+      sectionId: commentSectionId ?? selectedSection.id,
       filePath: target.filePath,
       lines: target.lines,
       startIndex: target.lineIndex,

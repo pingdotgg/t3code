@@ -86,6 +86,42 @@ function buildSectionCacheKey(threadKey: string, sectionId: string): string {
   return `${threadKey}:${sectionId}`;
 }
 
+function fnv1a32(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/** Viewed and expanded git files belong to one checkout; turn sections stay thread-wide. */
+export function reviewGitSectionStateKey(sectionId: string, cwd: string | null): string {
+  if (cwd === null || !sectionId.startsWith("git:")) return sectionId;
+  return `${sectionId}\0${cwd}`;
+}
+
+/**
+ * Git comments on the thread folder keep the unscoped section id so the thread review still
+ * finds them. A repository checkout that is not that folder gets its own id.
+ */
+export function reviewGitCommentSectionId(
+  sectionId: string,
+  reviewCwd: string | null,
+  threadCwd: string | null,
+): string {
+  if (
+    !sectionId.startsWith("git:") ||
+    reviewCwd === null ||
+    threadCwd === null ||
+    reviewCwd === threadCwd
+  ) {
+    return sectionId;
+  }
+  const scoped = `${sectionId}:${reviewCwd}`;
+  return scoped.length <= 255 ? scoped : `${sectionId}:${fnv1a32(reviewCwd).toString(36)}`;
+}
+
 export function useReviewCacheForThread(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;

@@ -155,6 +155,8 @@ export function useReviewDiffData(input: {
   readonly environmentId: EnvironmentId | undefined;
   readonly cwd: string | null;
   readonly selectedSection: ReviewSectionItem | null;
+  /** Git comments on another checkout use a scoped id; turn comments keep the section id. */
+  readonly commentSectionId: string | null;
   readonly draftMessage: string;
   readonly draftContext: OrchestrationMessageContext | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
@@ -162,10 +164,9 @@ export function useReviewDiffData(input: {
   /** A file kept even when test files are hidden, as the one a file link opened. */
   readonly includePath?: string | undefined;
 }) {
-  const { draftMessage, draftContext, selectedSection, threadKey } = input;
+  const { commentSectionId, draftMessage, draftContext, selectedSection, threadKey } = input;
   const messages = useMessages();
   const locale = useLocale();
-  const selectedSectionId = selectedSection?.id ?? null;
   const source = selectedSection?.source;
   const lazySource = source?.truncated && source.files ? source : null;
   const sectionDiff: ReviewParsedDiff = lazySource
@@ -316,26 +317,26 @@ export function useReviewDiffData(input: {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {
-    if (!threadKey || !selectedSectionId || parsedDiff.kind !== "files") return;
+    if (!threadKey || !commentSectionId || parsedDiff.kind !== "files") return;
     const moved = relocateDraftReviewComments(
       draftMessage,
       draftContext,
-      selectedSectionId,
+      commentSectionId,
       parsedDiff.files,
     );
     if (!moved) return;
     setComposerDraftContext(threadKey, moved.context);
     setComposerDraftText(threadKey, moved.text);
-  }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
+  }, [commentSectionId, draftContext, draftMessage, parsedDiff, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {
-    if (!selectedSectionId || inlineReviewComments.length === 0) {
+    if (!commentSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
     }
     return inlineReviewComments.filter(
-      (comment) => comment.sectionId === selectedSectionId && comment.text.trim().length > 0,
+      (comment) => comment.sectionId === commentSectionId && comment.text.trim().length > 0,
     );
-  }, [inlineReviewComments, selectedSectionId]);
+  }, [commentSectionId, inlineReviewComments]);
   const { includePath } = input;
   const shownDiff = useMemo(
     () => filterPullRequestTestFiles(parsedDiff, hideTestFiles, includePath),

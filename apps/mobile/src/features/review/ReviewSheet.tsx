@@ -48,7 +48,11 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
-import { useReviewCacheForThread } from "./reviewState";
+import {
+  reviewGitCommentSectionId,
+  reviewGitSectionStateKey,
+  useReviewCacheForThread,
+} from "./reviewState";
 import {
   isNativeReviewDiffDrawEvent,
   type NativeReviewDiffViewHandle,
@@ -531,6 +535,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
     reviewCache,
     cwd: reviewCwd,
   });
+  const commentSectionId =
+    selectedSection === null
+      ? null
+      : reviewGitCommentSectionId(selectedSection.id, reviewCwd, selectedThreadCwd);
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
     sections: reviewSections,
@@ -567,6 +575,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     cwd: reviewCwd,
     selectedSection,
+    commentSectionId,
     draftMessage,
     draftContext,
     includePath: initialFilePath,
@@ -607,16 +616,18 @@ export function ReviewSheet(props: ReviewSheetProps) {
       : nativeReviewDiffData.files.find((file) => file.path === initialFilePath)?.id;
   const reviewFiles = parsedDiff.kind === "files" ? parsedDiff.files : [];
   // Hidden files keep their viewed and expanded state for when they are shown again.
+  const visibilitySectionId =
+    selectedSection === null ? null : reviewGitSectionStateKey(selectedSection.id, reviewCwd);
   const fileVisibility = useReviewFileVisibility({
     threadKey: reviewCache.threadKey,
-    sectionId: selectedSection?.id ?? null,
+    sectionId: visibilitySectionId,
     files: allFiles,
     sectionFiles,
-    cachedExpandedFileIds: selectedSection?.id
-      ? reviewCache.expandedFileIdsBySection[selectedSection.id]
+    cachedExpandedFileIds: visibilitySectionId
+      ? reviewCache.expandedFileIdsBySection[visibilitySectionId]
       : undefined,
-    cachedViewedFileIds: selectedSection?.id
-      ? reviewCache.viewedFileIdsBySection[selectedSection.id]
+    cachedViewedFileIds: visibilitySectionId
+      ? reviewCache.viewedFileIdsBySection[visibilitySectionId]
       : undefined,
   });
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
@@ -631,6 +642,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     selectedSection,
+    commentSectionId,
     nativeReviewDiffData,
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
@@ -851,6 +863,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={reviewCwd}
+        {...(repositoryCwd === undefined ? {} : { repositoryCwd })}
         sectionMenu={sectionMenu}
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}

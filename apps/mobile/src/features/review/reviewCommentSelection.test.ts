@@ -5,6 +5,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import { reviewGitCommentSectionId, reviewGitSectionStateKey } from "./reviewState";
 
 import { buildNativeSourceCommentData } from "../files/nativeSourceFileAdapter";
 import {
@@ -282,6 +283,22 @@ describe("review comment serialization", () => {
       expect(draft.text).toContain("/review-comment/");
       expect(draft.records).toMatchObject([{ kind: "review-comment", filePath }]);
     }
+  });
+});
+
+describe("review checkout identity", () => {
+  it("scopes git viewed state and foreign-checkout comments without changing turn ids", () => {
+    expect(reviewGitSectionStateKey("git:working-tree", "/repos/alpha")).toBe(
+      "git:working-tree\0/repos/alpha",
+    );
+    expect(reviewGitSectionStateKey("turn:2", "/repos/alpha")).toBe("turn:2");
+    expect(reviewGitCommentSectionId("git:working-tree", "/repos/alpha", "/repos/alpha")).toBe(
+      "git:working-tree",
+    );
+    expect(reviewGitCommentSectionId("git:working-tree", "/repos/beta", "/repos/alpha")).toBe(
+      "git:working-tree:/repos/beta",
+    );
+    expect(reviewGitCommentSectionId("turn:2", "/repos/beta", "/repos/alpha")).toBe("turn:2");
   });
 });
 

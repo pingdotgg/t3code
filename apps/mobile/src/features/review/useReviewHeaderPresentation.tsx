@@ -1,6 +1,7 @@
 import { useEnvironmentQuery } from "../../state/query";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
+import { gitRepositoryTargetFromRoute } from "../../state/thread-git-target";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
 import { useThreadGitMenuDefinition } from "../threads/ThreadGitControls";
@@ -24,12 +25,14 @@ export function useReviewHeaderPresentation(props: {
   readonly subtitle: string;
   readonly androidSubtitle: string;
   readonly selectedThreadCwd: string | null;
+  readonly repositoryCwd?: string;
   readonly selectedSection: ReviewSectionItem | null;
   readonly onRefresh: () => Promise<void>;
 }): ReviewHeaderPresentation {
   const { selectedThread, selectedThreadProject } = useThreadSelection();
-  const gitState = useSelectedThreadGitState();
-  const gitActions = useSelectedThreadGitActions();
+  const repository = gitRepositoryTargetFromRoute({ repositoryCwd: props.repositoryCwd });
+  const gitState = useSelectedThreadGitState(repository);
+  const gitActions = useSelectedThreadGitActions(repository);
   const gitStatusQuery = useEnvironmentQuery(
     selectedThread !== null && props.selectedThreadCwd !== null
       ? vcsEnvironment.status({
@@ -44,7 +47,10 @@ export function useReviewHeaderPresentation(props: {
   const gitMenu = useThreadGitMenuDefinition({
     environmentId: props.environmentId,
     threadId: props.threadId,
-    currentBranch: selectedThread?.branch ?? null,
+    currentBranch:
+      repository === undefined
+        ? (selectedThread?.branch ?? null)
+        : (gitStatusQuery.data?.refName ?? null),
     tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
     gitStatus: gitStatusQuery.data,
     gitOperationLabel: gitState.gitOperationLabel,
