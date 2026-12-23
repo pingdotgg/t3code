@@ -108,7 +108,8 @@ const startDebInstall = (updater: DebUpdaterInternals): PendingDebInstall => {
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  const child = NodeChildProcess.spawn(cmd, args, {
+  // Replacing the wrapper shell lets a kill reach the prompt itself. As root, cmd is the script.
+  const child = NodeChildProcess.spawn(cmd === script ? cmd : `exec ${cmd}`, args, {
     env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
     shell: true,
     stdio: ["pipe", "pipe", "pipe"],
@@ -332,11 +333,11 @@ const authorizeInstall = Effect.gen(function* () {
       try: () => (pendingDebInstall = startDebInstall(updater)),
       catch: failure,
     }),
-    ({ child }) =>
+    (pending) =>
       Effect.sync(() => {
-        pendingDebInstall = undefined;
+        if (pendingDebInstall === pending) pendingDebInstall = undefined;
         // An approved install that was never told to start sees the end of stdin and exits.
-        child.stdin?.end();
+        pending.child.stdin?.end();
       }),
   );
   yield* Effect.tryPromise({ try: () => pending.authorized, catch: failure }).pipe(

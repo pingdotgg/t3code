@@ -140,8 +140,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           yield* fileSystem.makeDirectory(bin);
           const answer = {
             dismissed: "exit 126",
-            // Ignores the signal, as a prompt approved at the last moment would.
-            unanswered: `trap '' TERM\nread -r _ < '${file("approve")}'`,
+            // Survives the signal, as a prompt approved at the last moment would.
+            unanswered: `trap "touch '${file("signalled")}'" TERM\nexec 3<>'${file("approve")}'\nuntil read -r _ <&3; do :; done`,
             abandoned: "",
           }[outcome];
           const tools = {
@@ -185,7 +185,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             const error = yield* Fiber.join(refused);
             assert.instanceOf(error, ElectronUpdater.ElectronUpdaterInstallAuthorizationError);
           }
-          if (outcome === "unanswered") yield* fileSystem.writeFileString(file("approve"), "\n");
+          if (outcome === "unanswered") {
+            yield* waitForFile("signalled");
+            yield* fileSystem.writeFileString(file("approve"), "\n");
+          }
           if (outcome !== "dismissed") yield* waitForFile("exited");
           assert.isFalse(yield* fileSystem.exists(file("installed")));
         }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
