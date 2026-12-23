@@ -2719,3 +2719,140 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "skips invalid provider instance keys on load and preserves their raw entries across migrations and saves",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const longId = "claude_exadev_previous_45791_9344bace_e469_46fe_83aa_c88ed88d4a8d";
+      const badPrefId = "bad.pref.key";
+      const badGenId = "bad.generator.key";
+      const projectId = ProjectId.make("project-skipped-provider");
+      const rawLongInstance = {
+        driver: "claudeAgent",
+        displayName: "Long Claude",
+        config: { customFlag: 1 },
+      };
+      const rawLongProjectOverride = { enabled: false };
+      const rawBadPref = { hiddenModels: ["m2"], modelOrder: [] };
+      const rawBadGen = {
+        kind: "openaiCompatible",
+        displayName: "Bad",
+        baseUrl: "https://example.com/v1",
+        apiKey: "",
+        models: [],
+      };
+      type RawSettingsJson = {
+        defaultAutoPull?: boolean;
+        providerInstances?: Record<string, unknown>;
+        providerModelPreferences?: Record<string, unknown>;
+        textGenerators?: Record<string, unknown>;
+        projectSettingsOverrides?: Record<string, { providerInstances?: Record<string, unknown> }>;
+      };
+
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify(
+          {
+            compactIdleThreads: "beforeCacheExpires",
+            projectAutoPullOverrides: { [projectId]: true },
+            cloudSpeechCredentials: { openai: "sk-inline-secret-test" },
+            providers: {},
+            providerInstances: {
+              claude_work: { driver: "claudeAgent", displayName: "Work Claude" },
+              [longId]: rawLongInstance,
+            },
+            providerModelPreferences: {
+              claude_work: { hiddenModels: ["m1"], modelOrder: [] },
+              [badPrefId]: rawBadPref,
+            },
+            textGenerators: {
+              [badGenId]: rawBadGen,
+            },
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: {
+                  claude_work: { enabled: true },
+                  [longId]: rawLongProjectOverride,
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+
+      const loaded = yield* service.getSettings;
+      assert.equal(loaded.idleCompaction, "beforeCacheExpires");
+      assert.equal(
+        loaded.providerInstances[ProviderInstanceId.make("claude_work")]?.displayName,
+        "Work Claude",
+      );
+      assert.deepEqual(loaded.providerModelPreferences?.[ProviderInstanceId.make("claude_work")], {
+        hiddenModels: ["m1"],
+        modelOrder: [],
+      });
+      assert.isTrue(loaded.projectSettingsFolded);
+      assert.isTrue(loaded.projectSettingsOverrides[projectId]?.defaultAutoPull);
+
+      const afterMigration = JSON.parse(
+        yield* fs.readFileString(config.settingsPath),
+      ) as RawSettingsJson;
+      assert.deepEqual(afterMigration.providerInstances?.[longId], rawLongInstance);
+      assert.deepEqual(afterMigration.providerModelPreferences?.[badPrefId], rawBadPref);
+      assert.deepEqual(afterMigration.textGenerators?.[badGenId], rawBadGen);
+      assert.deepEqual(
+        afterMigration.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId],
+        rawLongProjectOverride,
+      );
+
+      yield* service.updateSettings({ defaultAutoPull: true });
+      const afterSave = JSON.parse(
+        yield* fs.readFileString(config.settingsPath),
+      ) as RawSettingsJson;
+      assert.isTrue(afterSave.defaultAutoPull);
+      assert.deepEqual(afterSave.providerInstances?.[longId], rawLongInstance);
+      assert.deepEqual(afterSave.providerModelPreferences?.[badPrefId], rawBadPref);
+      assert.deepEqual(afterSave.textGenerators?.[badGenId], rawBadGen);
+      assert.deepEqual(
+        afterSave.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId],
+        rawLongProjectOverride,
+      );
+
+      const report = yield* ServerSettingsModule.readServerSettingsFileReport;
+      assert.isTrue(Option.isSome(report));
+      if (Option.isSome(report)) {
+        assert.equal(report.value._tag, "SkippedProviderInstances");
+        if (report.value._tag === "SkippedProviderInstances") {
+          assert.deepEqual(report.value.skippedProviderInstanceIds, [longId, badPrefId, badGenId]);
+        }
+      }
+
+      delete afterSave.providerInstances?.[longId];
+      delete afterSave.providerModelPreferences?.[badPrefId];
+      delete afterSave.textGenerators?.[badGenId];
+      delete afterSave.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId];
+      yield* fs.writeFileString(config.settingsPath, JSON.stringify(afterSave, null, 2));
+
+      yield* service.updateSettings({ defaultAutoPull: false });
+      const afterManualRepair = JSON.parse(
+        yield* fs.readFileString(config.settingsPath),
+      ) as RawSettingsJson;
+      assert.isUndefined(afterManualRepair.providerInstances?.[longId]);
+      assert.isUndefined(afterManualRepair.providerModelPreferences?.[badPrefId]);
+      assert.isUndefined(afterManualRepair.textGenerators?.[badGenId]);
+      assert.isUndefined(
+        afterManualRepair.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerServerSettings(), ManagedPolicy.layerTest()).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
