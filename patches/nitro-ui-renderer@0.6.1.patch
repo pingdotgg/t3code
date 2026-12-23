@@ -1548,10 +1548,10 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce
      return view.isFirstResponder
    }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
-index b71f9da1fab742becc9363b053d78a4cc332ef4b..1ca8ea1fe39273833af568e4b887a331703573bc 100644
+index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b92fc2bb61 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
-@@ -23,6 +23,16 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
+@@ -23,6 +23,19 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
      set { textContainerInset = newValue }
    }
  
@@ -1561,6 +1561,9 @@ index b71f9da1fab742becc9363b053d78a4cc332ef4b..1ca8ea1fe39273833af568e4b887a331
 +      autocapitalizationType = verbatim ? .none : .sentences
 +      autocorrectionType = verbatim ? .no : .default
 +      spellCheckingType = verbatim ? .no : .default
++      smartInsertDeleteType = verbatim ? .no : .default
++      smartDashesType = verbatim ? .no : .default
++      smartQuotesType = verbatim ? .no : .default
 +      if #available(iOS 17.0, *) { inlinePredictionType = verbatim ? .no : .default }
 +    }
 +  }
@@ -1568,7 +1571,7 @@ index b71f9da1fab742becc9363b053d78a4cc332ef4b..1ca8ea1fe39273833af568e4b887a331
    func observeChanges(_ listener: @escaping () -> Void) {
      onChange = listener
      delegate = self
-@@ -39,6 +49,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
+@@ -39,6 +52,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
      placeholderLabel.isHidden = hasText
    }
  
@@ -1633,10 +1636,10 @@ index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..264a024d7ff85b4bf40fe63b5009293f
 +  }
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..c9044f58de0260c11b735904220ae122061dbb72 100644
+index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..0abe47c2e8b109190163c2eeeac65d9ddfdc9b38 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-@@ -10,6 +10,16 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+@@ -10,6 +10,19 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
      set { text = newValue }
    }
  
@@ -1646,6 +1649,9 @@ index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..c9044f58de0260c11b735904220ae122
 +      autocapitalizationType = verbatim ? .none : .sentences
 +      autocorrectionType = verbatim ? .no : .default
 +      spellCheckingType = verbatim ? .no : .default
++      smartInsertDeleteType = verbatim ? .no : .default
++      smartDashesType = verbatim ? .no : .default
++      smartQuotesType = verbatim ? .no : .default
 +      if #available(iOS 17.0, *) { inlinePredictionType = verbatim ? .no : .default }
 +    }
 +  }
@@ -1653,7 +1659,7 @@ index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..c9044f58de0260c11b735904220ae122
    func observeChanges(_ listener: @escaping () -> Void) {
      onChange = listener
      delegate = self
-@@ -19,6 +29,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+@@ -19,6 +32,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
  
    func updatePlaceholder() {}
  
