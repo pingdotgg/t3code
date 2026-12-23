@@ -9,6 +9,10 @@ import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
+  normalizeTerminalOutput,
+  TERMINAL_OUTPUT_TAIL_CHARS,
+} from "@t3tools/shared/terminalOutput";
+import {
   collectToolFilePaths,
   isJavaScriptReplTool,
   truncatedCommandNotificationPrefix,
@@ -649,13 +653,49 @@ export function fileSearchFailureText(
     : preview;
 }
 
+type CommandItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+// Open rows re-render with the same item; each one is searched for a restore once.
+const commandOutputTexts = new WeakMap<CommandItem, string>();
+
+/** Index of an ESC 8 or CSI u that no ESC 7 or CSI s precedes, or -1. */
+function unsavedCursorRestore(output: string): number {
+  const dec = output.indexOf("\u001b8");
+  const sco = output.indexOf("\u001b[u");
+  const restore = dec === -1 || (sco !== -1 && sco < dec) ? sco : dec;
+  if (restore === -1) return -1;
+  const saved =
+    output.lastIndexOf("\u001b7", restore) !== -1 || output.lastIndexOf("\u001b[s", restore) !== -1;
+  return saved ? -1 : restore;
+}
+
+/**
+ * The stored output as these readers print it. They apply no cursor controls, so text a restore
+ * with nothing saved sends back to the first cell would be appended; only that output is replayed.
+ */
+function commandOutputText(item: CommandItem): string {
+  let text = commandOutputTexts.get(item);
+  if (text === undefined) {
+    text = commandItemOutput(item) ?? "";
+    if (unsavedCursorRestore(text) !== -1) {
+      const replayed = normalizeTerminalOutput(
+        text,
+        Math.max(TERMINAL_OUTPUT_TAIL_CHARS, 8 * text.length),
+      );
+      // These readers have no "earlier output" notice, so a cut replay is not shown.
+      if (!replayed.truncated) text = replayed.text;
+    }
+    commandOutputTexts.set(item, text);
+  }
+  return text;
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const output = commandOutputText(item);
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);

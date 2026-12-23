@@ -1023,7 +1023,7 @@ class Terminal {
   /** A restore with nothing saved goes to the terminal's initial cursor: home, default pen. */
   restoreInitialCursor(): void {
     // Rows below the cursor can't scroll out, so trim first or the newest rows pay for the budget.
-    this.scrollOutOverBudget();
+    if (this.row > 0) this.scrollOutOverBudget();
     this.moveTo(0, 0);
     this.pen = "";
   }

@@ -397,6 +397,21 @@ describe("MCP app tool output", () => {
   });
 });
 
+it("replays stored command output only for a cursor restore with nothing saved", () => {
+  const { toolName: _toolName, ...base } = toolItem(null);
+  const command = (output: string): OrchestrationV2TurnItem => ({
+    ...base,
+    type: "command_execution",
+    input: "build",
+    output,
+  });
+  expect(turnItemOutputText(command("ab\u001b8c\n"))).toBe("cb\n");
+  expect(turnItemOutputText(command("ab\u001b[uc\n"))).toBe("cb\n");
+  // A status line drawn with save, absolute row, restore must not overwrite log rows.
+  const paired = "pkg1\n\u001b7\u001b[1;1fProgress\u001b8pkg2\n";
+  expect(turnItemOutputText(command(paired))).toBe(paired);
+});
+
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
