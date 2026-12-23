@@ -376,7 +376,17 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const orphanSizes = new Map<string, number | null>();
 
-  const isWindows = yield* HostProcess.isWindows;
+  const platform = yield* HostProcess.Platform;
+  const isWindows = platform === "win32";
+  // Node's callback realpath lstats every ancestor on each call; on Linux the native one does
+  // a single lookup. Other platforms keep the adapter, whose case handling the walk relies on.
+  const canonicalDirectory = (target: string) =>
+    platform === "linux"
+      ? Effect.tryPromise({
+          try: () => NodeFSP.realpath(target),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        }).pipe(Effect.catch(() => fs.realPath(target)))
+      : fs.realPath(target);
   const pathKey = (target: string) => {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
@@ -547,30 +557,42 @@ const make = Effect.gen(function* () {
             directoriesOnly: true,
           })),
         );
+      // Untraced: this runs once per entry, and a worktree can hold millions.
+      const inspect = Effect.fnUntraced(function* (target: string) {
+        const empty = { target, bytes: 0, names: [], children: [], directoriesOnly: false };
+        const inStore = skipped !== null && (target === skipped || inside(skipped, target));
+        if (inStore && !inspectRepositories) return empty;
+        const stat = yield* fs.lstat(target);
+        if (stat.type === "SymbolicLink") return empty;
+        if (stat.type === "Directory") {
+          // Only directories are walked further, so only they need the symlinked-parent check.
+          if ((yield* canonicalDirectory(target)) !== target) return null;
+          if (!inStore && !bytesExceeded) {
+            const names = yield* fs.readDirectory(target);
+            return { target, bytes: 0, names, children: names, directoriesOnly: false };
+          }
+          // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
+          return yield* readDirectoriesOnly(target);
+        }
+        if (bytesExceeded || stat.type !== "File") return empty;
+        return { ...empty, bytes: reclaimableFileBytes(stat) };
+      });
+      // Inspections that look for nested repositories stop at the first one, so they take eight paths at a time.
+      const batchSize = inspectRepositories ? 8 : 128;
       while (pending.length > 0) {
-        const inspected = yield* Effect.forEach(
-          pending.splice(-8),
-          // Untraced: this runs once per entry, and a worktree can hold millions.
-          Effect.fnUntraced(function* (target) {
-            const empty = { target, bytes: 0, names: [], children: [], directoriesOnly: false };
-            const inStore = skipped !== null && (target === skipped || inside(skipped, target));
-            if (inStore && !inspectRepositories) return empty;
-            const stat = yield* fs.lstat(target);
-            if (stat.type === "SymbolicLink") return empty;
-            if (stat.type === "Directory") {
-              // Only directories are walked further, so only they need the symlinked-parent check.
-              if ((yield* fs.realPath(target)) !== target) return null;
-              if (!inStore && !bytesExceeded) {
-                const names = yield* fs.readDirectory(target);
-                return { target, bytes: 0, names, children: names, directoriesOnly: false };
-              }
-              // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
-              return yield* readDirectoriesOnly(target);
-            }
-            if (bytesExceeded || stat.type !== "File") return empty;
-            return { ...empty, bytes: reclaimableFileBytes(stat) };
-          }),
-          { concurrency: "unbounded" },
+        const targets = pending.splice(-batchSize);
+        const inspected: Array<Effect.Success<ReturnType<typeof inspect>>> = [];
+        const queue = targets.entries();
+        // A few workers share the batch, so one slow path does not idle the rest or fork per path.
+        const worker = Effect.gen(function* () {
+          for (const [index, target] of queue) inspected[index] = yield* inspect(target);
+        });
+        yield* Effect.all(
+          Array.from({ length: Math.min(8, targets.length) }, () => worker),
+          {
+            concurrency: "unbounded",
+            discard: true,
+          },
         );
         for (const result of inspected) {
           if (result === null) return yield* incomplete("symlinked_directory");
@@ -783,33 +805,10 @@ const make = Effect.gen(function* () {
     });
     // Linked worktrees can sit deeper inside a plain folder, like <repository>/replay/<n>. Ask
     // the projects' Git for them rather than walking folders that may hold large non-git trees.
-    let registered: ReadonlyArray<string> | undefined;
-    const nestedWorktrees = Effect.fnUntraced(function* (folder: string, managedRoot: string) {
-      if (yield* fs.exists(path.join(folder, ".git"))) return [];
-      if (registered === undefined) {
-        const gitRoots = new Map<string, string>();
-        for (const { realPath } of resolvedProjects) {
-          const gitRoot = yield* gitRepositoryRoot(realPath);
-          if (gitRoot === null) continue;
-          const key = pathKey(gitRoot);
-          if (!gitRoots.has(key)) gitRoots.set(key, realPath);
-        }
-        registered = (yield* Effect.forEach(gitRoots.values(), (root) =>
-          git.listWorktreePaths(root).pipe(Effect.orElseSucceed((): string[] => [])),
-        )).flat();
-      }
-      // Locked registrations outlive their directory, whose path may since hold something else.
-      return yield* Effect.filter(
-        registered.filter(
-          (worktree) => inside(folder, worktree) && !inProject(worktree, managedRoot),
-        ),
-        (worktree) =>
-          Effect.gen(function* () {
-            if (pathKey(yield* fs.realPath(worktree)) !== pathKey(worktree)) return false;
-            return yield* isLinkedWorktree(worktree);
-          }).pipe(Effect.orElseSucceed(() => false)),
-      );
-    });
+    const steps: Array<
+      { readonly target: string } | { readonly folder: string; readonly managedRoot: string }
+    > = [];
+    const plainFolders: string[] = [];
     for (const root of roots) {
       // Worktrees can be <root>/<repository>/<branch> or explicitly <root>/<name>.
       for (const projectDirectory of yield* directories(root, root)) {
@@ -817,15 +816,53 @@ const make = Effect.gen(function* () {
           if (referenced.has(pathKey(projectDirectory))) return;
           const gitPath = path.join(projectDirectory, ".git");
           if (yield* fs.exists(gitPath)) {
-            if (yield* isLinkedWorktree(projectDirectory)) yield* report(projectDirectory);
+            if (yield* isLinkedWorktree(projectDirectory)) steps.push({ target: projectDirectory });
             return;
           }
-          for (const worktreePath of yield* directories(projectDirectory, root)) {
-            const nested = yield* nestedWorktrees(worktreePath, root);
-            for (const target of nested.length > 0 ? nested : [worktreePath]) yield* report(target);
+          for (const folder of yield* directories(projectDirectory, root)) {
+            if (yield* fs.exists(path.join(folder, ".git"))) {
+              steps.push({ target: folder });
+              continue;
+            }
+            plainFolders.push(folder);
+            steps.push({ folder, managedRoot: root });
           }
         }).pipe(Effect.orElseSucceed(() => undefined));
       }
+    }
+    // Only registrations inside a plain folder can matter, so Git probes just those.
+    let registered: ReadonlyArray<string> = [];
+    if (plainFolders.length > 0) {
+      const gitRoots = new Map<string, string>();
+      for (const { realPath } of resolvedProjects) {
+        const gitRoot = yield* gitRepositoryRoot(realPath);
+        if (gitRoot === null) continue;
+        const key = pathKey(gitRoot);
+        if (!gitRoots.has(key)) gitRoots.set(key, realPath);
+      }
+      const inPlainFolder = (worktree: string) =>
+        plainFolders.some((folder) => inside(folder, worktree));
+      registered = (yield* Effect.forEach(gitRoots.values(), (root) =>
+        git.listWorktreePaths(root, inPlainFolder).pipe(Effect.orElseSucceed((): string[] => [])),
+      )).flat();
+    }
+    for (const step of steps) {
+      if ("target" in step) {
+        yield* report(step.target);
+        continue;
+      }
+      // Locked registrations outlive their directory, whose path may since hold something else.
+      const nested = yield* Effect.filter(
+        registered.filter(
+          (worktree) => inside(step.folder, worktree) && !inProject(worktree, step.managedRoot),
+        ),
+        (worktree) =>
+          Effect.gen(function* () {
+            if (pathKey(yield* fs.realPath(worktree)) !== pathKey(worktree)) return false;
+            return yield* isLinkedWorktree(worktree);
+          }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      for (const target of nested.length > 0 ? nested : [step.folder]) yield* report(target);
     }
     if (scratchRoot !== null)
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
@@ -1633,8 +1670,11 @@ const make = Effect.gen(function* () {
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_deleted_worktree_idx
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
+            AND CASE WHEN json_valid(t.payload_json)
+              THEN json_extract(t.payload_json, '$.worktreePath') END IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
     // A deleted thread without a branch owns only a scratch folder; any other path is not its own.
     const deletedThreads = yield* Effect.filter(
@@ -2515,10 +2555,16 @@ const make = Effect.gen(function* () {
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
       const rows = yield* sql<Owner & { deleted: number }>`
-        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted,
-          CASE WHEN deleted_at IS NOT NULL AND json_valid(payload_json)
-            THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS "parentThreadId"
+        SELECT thread_id AS "threadId", 0 AS deleted, NULL AS "parentThreadId"
         FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+        WHERE deleted_at IS NULL
+        UNION ALL
+        SELECT thread_id, 1, CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.lineage.parentThreadId') END
+        FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_deleted_idx
+        WHERE deleted_at IS NOT NULL
       `.pipe(NodeSqliteClient.readOnly);
       const relative = (threadId: string) =>
         path.relative(logsRoot, providerThreadLogPath(config.providerEventLogPath, threadId));
@@ -2791,7 +2837,9 @@ const make = Effect.gen(function* () {
           const ordinalStart = ref.lastIndexOf("/") + 1;
           return (
             prefixes.has(ref.slice(0, ordinalStart)) &&
-            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
+            (/^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart)) ||
+              (scopeIdByPrefix.has(ref.slice(0, ordinalStart)) &&
+                /^[1-9]\d*-start$/.test(ref.slice(ordinalStart))))
           );
         });
         if (refs.length > 0) {
@@ -3025,7 +3073,7 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
-    const events = engine.streamDomainEvents;
+    const events = engine.streamReactorEvents("lifecycle");
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
       requestSweep.pipe(

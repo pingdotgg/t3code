@@ -42,7 +42,7 @@ import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { SecretRequestCard } from "./SecretRequestCard";
+import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
@@ -1680,23 +1680,23 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    const row = screen.button(/^Agent/);
-    expect(row.textContent).toContain("Review finished");
+    // The sender's name opens its thread in one click, without unfolding the message.
+    await click(screen.button("Agent"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+    // The linked sender shows the title it sent; the opener decides how to reach it.
+    await click(screen.button("Release lead"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(
+      SENDER_THREAD_ID,
+      EnvironmentId.make("environment-linked"),
+    );
+    const row = screen.button("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
-
-    await click(screen.button(/^Agent/));
+    await click(row);
     expect(screen.text()).not.toContain("drops the index");
-
-    // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
-    expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
@@ -1707,9 +1707,9 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [label, summary] = screen.button(/^Agent/).querySelectorAll("span");
+    const [summary] = screen.button("הסקירה הסתיימה").querySelectorAll("span");
     expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(label?.hasAttribute("dir")).toBe(false);
+    expect(screen.button("Agent").hasAttribute("dir")).toBe(false);
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -1724,7 +1724,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
@@ -3097,4 +3097,48 @@ it("focuses the secret input and respects owning-window text selection in a thre
   await click(reason);
   expect(popoutWindow.document.activeElement).not.toBe(input);
   expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
+});
+
+it("fills a secret request field that holds only whitespace from a composer paste", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const threadId = ThreadId.make("thread-secret-whitespace");
+  const item = {
+    id: TurnItemId.make("secret-whitespace-1"),
+    threadId,
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+
+  const input = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!input) throw new Error("expected secret input");
+  await userEvent.type(input, "   ");
+  expect(input.value).toBe("   ");
+  const save = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0];
+  expect(save?.disabled).toBe(true);
+
+  // Save treats the field as empty, so a paste from the composer should fill it too.
+  const filled = await act(() =>
+    fillPendingSecretRequest(ENVIRONMENT_ID, threadId, "sk-test-dummy-value"),
+  );
+  expect(filled).toBe(true);
+  expect(input.value).toBe("sk-test-dummy-value");
 });
