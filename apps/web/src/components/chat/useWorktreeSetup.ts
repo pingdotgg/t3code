@@ -12,6 +12,7 @@ import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/t
 import { useState } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { NO_PROVIDER_MODEL_SELECTION } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -200,7 +201,11 @@ export function useWorktreeSetup(input: {
       input: {
         threadId: threadRef.threadId,
         runId,
-        ...(modelSelection === undefined ? {} : { modelSelection }),
+        // The placeholder stands in while providers load; the run then keeps its own model.
+        ...(modelSelection === undefined ||
+        modelSelection.instanceId === NO_PROVIDER_MODEL_SELECTION.instanceId
+          ? {}
+          : { modelSelection }),
       },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
