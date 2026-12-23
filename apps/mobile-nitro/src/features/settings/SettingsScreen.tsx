@@ -107,6 +107,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
     case "Provider":
     case "ProviderSecret":
     case "ProviderVariable":

@@ -39,6 +39,7 @@ import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./Pre
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
+import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
@@ -216,6 +217,11 @@ export function SettingsTab() {
         component={ProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderEnvironments"
+        component={ProviderEnvironmentsScreen}
+        options={{ title: m(msg("Account")) }}
       />
       <SettingsStack.Screen
         name="Provider"
