@@ -458,49 +458,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each(["before", "during"])("keeps a CLI rename %s a settings save", (when) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      let interleave: Effect.Effect<void> = Effect.void;
-      const racingFs = FileSystem.FileSystem.of({
-        ...fs,
-        makeTempDirectory: (options) =>
-          Effect.suspend(() => interleave).pipe(Effect.andThen(fs.makeTempDirectory(options))),
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const { settingsPath } = yield* ServerConfig.ServerConfig;
-        const read = fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeServerSettingsJson));
-        yield* service.updateSettings({ environmentName: "Alpha" });
-        const rename = Effect.gen(function* () {
-          yield* updateSettingsFile(settingsPath, (settings) => ({
-            ...settings,
-            environmentName: "Beta",
-          }));
-          assert.equal((yield* read).environmentName, "Beta");
-        }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
-
-        if (when === "before") yield* rename;
-        else {
+  it.effect.each(["CLI rename", "unlocked edit"])(
+    "keeps a %s made during a settings save",
+    (kind) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let interleave: Effect.Effect<void> = Effect.void;
+        const racingFs = FileSystem.FileSystem.of({
+          ...fs,
+          makeTempDirectory: (options) =>
+            Effect.suspend(() => interleave).pipe(Effect.andThen(fs.makeTempDirectory(options))),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const read = fs
+            .readFileString(settingsPath)
+            .pipe(Effect.flatMap(decodeServerSettingsJson));
+          yield* service.updateSettings({ environmentName: "Alpha" });
+          const rename =
+            kind === "CLI rename"
+              ? updateSettingsFile(settingsPath, (settings) => ({
+                  ...settings,
+                  environmentName: "Beta",
+                })).pipe(Effect.provide(NodeServices.layer), Effect.orDie)
+              : fs.writeFileString(settingsPath, '{"environmentName":"Beta"}').pipe(Effect.orDie);
           const lock = path.join(path.dirname(settingsPath), ".settings.json.lock");
           interleave = Effect.gen(function* () {
-            if (yield* fs.exists(lock)) return;
+            if (kind === "CLI rename" && (yield* fs.exists(lock))) return;
             interleave = Effect.void;
             yield* rename;
           }).pipe(Effect.orDie);
-        }
-        yield* service.updateSettings({ defaultAutoPull: true });
-        // A server sharing the CLI lock would let the rename finish only after its own save.
-        yield* interleave;
-        const saved = yield* read;
-        assert.isTrue(saved.defaultAutoPull);
-        assert.equal(saved.environmentName, "Beta");
-      }).pipe(
-        Effect.provide(layerServerSettings()),
-        Effect.provideService(FileSystem.FileSystem, racingFs),
-      );
-    }),
+          yield* service.updateSettings({ defaultAutoPull: true });
+          // The CLI waits for the server to release the lock, so its rename lands after the save.
+          yield* interleave;
+          const saved = yield* read;
+          assert.isTrue(saved.defaultAutoPull);
+          assert.equal(saved.environmentName, "Beta");
+        }).pipe(
+          Effect.provide(layerServerSettings()),
+          Effect.provideService(FileSystem.FileSystem, racingFs),
+        );
+      }),
   );
 
   it.effect("refuses to save over a settings file it cannot parse", () =>

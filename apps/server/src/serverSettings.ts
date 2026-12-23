@@ -1097,9 +1097,9 @@ const make = Effect.gen(function* () {
   );
 
   const withFileLock = <A>(
-    use: () => Effect.Effect<A, ServerSettingsError>,
+    effect: Effect.Effect<A, ServerSettingsError>,
   ): Effect.Effect<A, ServerSettingsError> =>
-    withSettingsFileLock(settingsPath, () => use()).pipe(
+    withSettingsFileLock(settingsPath, () => effect).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, pathService),
       Effect.catchTags({
@@ -1361,9 +1361,7 @@ const make = Effect.gen(function* () {
           forgetMissingMcpServerSecrets(folded, yield* readStoredMcpSecretNames(folded)).missing
             .length > 0);
       if (hasMigrationCandidate) {
-        return yield* withFileLock(() =>
-          retryOnSettingsFileChanged(loadSettingsFromDiskOnce(true)),
-        );
+        return yield* withFileLock(retryOnSettingsFileChanged(loadSettingsFromDiskOnce(true)));
       }
       return { settings: folded, parseFailure, raw };
     }
@@ -1714,7 +1712,7 @@ const make = Effect.gen(function* () {
     guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      withFileLock(() =>
+      withFileLock(
         retryOnSettingsFileChanged(
           Effect.gen(function* () {
             const {
