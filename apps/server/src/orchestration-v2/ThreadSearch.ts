@@ -1,4 +1,4 @@
-import { graphemeEnd, graphemeStart } from "@t3tools/shared/graphemes";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -367,10 +367,10 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       segmentStart--;
     }
     const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-    const around = text.slice(segmentStart, segmentEnd);
-    const beforeGrapheme = segmentStart + graphemeStart(around, start - segmentStart);
+    const grapheme = graphemeBounds(text.slice(segmentStart, segmentEnd), start - segmentStart);
+    const beforeGrapheme = segmentStart + grapheme.start;
     if (beforeGrapheme < start) {
-      const afterGrapheme = segmentStart + graphemeEnd(around, start - segmentStart);
+      const afterGrapheme = segmentStart + grapheme.end;
       if (afterGrapheme <= matchStart) {
         start = afterGrapheme;
       } else if (matchStart - beforeGrapheme <= SNIPPET_LEAD) {
@@ -384,14 +384,15 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      rawEnd = start + graphemeEnd(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1);
+      rawEnd =
+        start + graphemeBounds(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1).end;
     }
   }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = graphemeStart(shown, end);
+    end = graphemeBounds(shown, end).start;
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;

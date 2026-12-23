@@ -1,4 +1,4 @@
-import { graphemeStart } from "@t3tools/shared/graphemes";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -192,5 +192,5 @@ export function splitForMiddleTruncate(
 function snapToGraphemeStart(text: string, index: number) {
   // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
   if (!/[^\x20-\x7E]/.test(text)) return index;
-  return graphemeStart(text, index);
+  return graphemeBounds(text, index).start;
 }
