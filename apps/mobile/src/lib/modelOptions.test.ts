@@ -16,6 +16,7 @@ import {
   groupByProvider,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
+  resolveDraftModelPick,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
   type ModelOption,
@@ -158,6 +159,15 @@ describe("mobile model options", () => {
         (option) => option.providerKey,
       ),
     ).toEqual(["codex", "codex_work"]);
+    const keepsPick = (picked: string, locked?: string) =>
+      resolveDraftModelPick(
+        config,
+        { instanceId: ProviderInstanceId.make(picked), model: "test" },
+        locked === undefined ? undefined : ProviderInstanceId.make(locked),
+      ) !== undefined;
+    expect(keepsPick("claude")).toBe(true);
+    expect(keepsPick("codex_work", "codex")).toBe(true);
+    expect(keepsPick("claude", "codex")).toBe(false);
   });
 
   it.each(["disabled", "unavailable", "missing"] as const)(

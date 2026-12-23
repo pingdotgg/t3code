@@ -10,6 +10,7 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
+  threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
@@ -67,6 +68,7 @@ import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
+  resolveDraftModelPick,
   resolveThreadModelSelection,
 } from "../lib/modelOptions";
 
@@ -81,7 +83,6 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
-import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
@@ -340,7 +341,15 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const lockedProviderInstanceId = threadSupportsProviderHandoff(
+    selectedThreadProjection?.projection,
+  )
+    ? undefined
+    : selectedThread?.modelSelection.instanceId;
+  const modelSelection =
+    (queuedRunEdit === null
+      ? resolveDraftModelPick(serverConfig, selectedDraft.modelSelection, lockedProviderInstanceId)
+      : selectedDraft.modelSelection) ?? threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
@@ -352,7 +361,6 @@ export function useThreadComposerState(input: {
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
-  const canSwitchThreadProvider = threadAllowsProviderSwitch(selectedThreadProjection?.projection);
   const selectedThreadRuntime = selectedThreadProjection
     ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
@@ -688,7 +696,8 @@ export function useThreadComposerState(input: {
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+      resolveDraftModelPick(serverConfig, draft.modelSelection, lockedProviderInstanceId) ??
+      resolveThreadModelSelection(serverConfig, thread);
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -1117,7 +1126,7 @@ export function useThreadComposerState(input: {
     onRemoveQueuedEditAttachment,
     modelSelection,
     pendingHandoff,
-    canSwitchThreadProvider,
+    lockedProviderInstanceId,
     runtimeMode,
     interactionMode,
     activeThreadBusy,

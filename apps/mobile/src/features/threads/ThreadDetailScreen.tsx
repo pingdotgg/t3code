@@ -59,6 +59,7 @@ import {
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import type {
+  ModelSelection,
   EnvironmentId,
   MessageId,
   RuntimeRequestId,
@@ -370,7 +371,7 @@ export interface ThreadDetailScreenProps {
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
-  readonly canSwitchThreadProvider: boolean;
+  readonly lockedProviderInstanceId?: ModelSelection["instanceId"] | undefined;
   readonly onRespondToApproval: ApprovalResponder;
   readonly onSelectUserInputOption: (
     requestId: RuntimeRequestId,
@@ -2362,7 +2363,7 @@ function ThreadDetailBody(
                         onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
-                        canSwitchProvider={props.canSwitchThreadProvider}
+                        lockedProviderInstanceId={props.lockedProviderInstanceId}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

@@ -232,7 +232,7 @@ export interface ThreadComposerProps {
     stillSendable?: () => boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
-  readonly canSwitchProvider: boolean;
+  readonly lockedProviderInstanceId?: ModelSelection["instanceId"] | undefined;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -533,13 +533,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersSideChat: props.offersSideChat === true,
     ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
   });
-  const lockedProviderInstanceId = props.canSwitchProvider
-    ? undefined
-    : currentModelSelection.instanceId;
   const modelOptions = buildModelOptions(
     workspaceConfig,
     currentModelSelection,
-    lockedProviderInstanceId,
+    props.lockedProviderInstanceId,
     props.selectedThread.projectId,
   );
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
