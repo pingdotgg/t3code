@@ -173,9 +173,14 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     let pending = true;
     yield* Effect.addFinalizer(() =>
       pending
-        ? client
-            .request("account/login/cancel", { loginId })
-            .pipe(Effect.timeout("5 seconds"), Effect.ignore)
+        ? client.request("account/login/cancel", { loginId }).pipe(
+            Effect.timeout("5 seconds"),
+            // Codex forgets a login once it finishes, so it may have saved the new account already.
+            Effect.flatMap(({ status }) =>
+              status === "notFound" ? context.credentialsChanged : Effect.void,
+            ),
+            Effect.ignore,
+          )
         : Effect.void,
     );
 
@@ -235,9 +240,11 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     );
     const apiKey = yield* Effect.raceFirst(Deferred.await(submitted), stopped(client));
     // The key is in the request payload, so no Codex error or cause is kept on this failure.
-    yield* client
-      .request("account/login/start", { type: "apiKey", apiKey })
-      .pipe(Effect.mapError(() => failure("start", "Codex did not accept the API key.")));
+    yield* client.request("account/login/start", { type: "apiKey", apiKey }).pipe(
+      Effect.mapError(() => failure("start", "Codex did not accept the API key.")),
+      // Codex can save the key before a cancelled request returns.
+      Effect.onInterrupt(() => context.credentialsChanged),
+    );
     yield* confirm(client, context);
   });
 
