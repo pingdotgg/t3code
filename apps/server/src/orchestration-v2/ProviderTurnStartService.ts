@@ -1987,7 +1987,7 @@ export const layer: Layer.Layer<
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
           turnItemRunIds: [previous.id],
-          turnItemTypes: ["user_message", "assistant_message"],
+          turnItemTypes: ["user_message", "assistant_message", "user_input_request"],
         });
         const original =
           firstSend === followUp
@@ -2003,7 +2003,17 @@ export const layer: Layer.Layer<
               item.type === "assistant_message" &&
               item.providerThreadId === previous.providerThreadId,
           );
+          // Beside this report, a "yes" to a question another run asked could pass for approving it.
+          const repliesToReport = [original, providerMessage].some(
+            ({ id }) =>
+              !id.startsWith("async-answer:") ||
+              turnItems.some(
+                (item) =>
+                  item.type === "user_input_request" && id === `async-answer:${item.requestId}`,
+              ),
+          );
           if (
+            repliesToReport &&
             answer?.type === "assistant_message" &&
             answer.status === "completed" &&
             !answer.streaming &&
