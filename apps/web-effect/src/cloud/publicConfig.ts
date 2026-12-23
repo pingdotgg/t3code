@@ -5,6 +5,10 @@ import {
 } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
+import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { UiAtom } from "effect/ui";
+
 import { isElectron } from "../lib/desktop.ts";
 
 // Port of apps/web/src/cloud/publicConfig.ts. This app is always served by its own server or the
@@ -85,3 +89,11 @@ export const relayTokenOptions = (config: CloudPublicConfig) =>
 
 export const clerkFrontendApiUrl = (config: CloudPublicConfig) =>
   clerkFrontendApiUrlFromPublishableKey(config.clerkPublishableKey);
+
+/** Whether this build has T3 Connect, for views; a Play's registry seeds its own value. */
+export const cloudConfiguredAtom = Atom.make(() => hasCloudPublicConfig()).pipe(Atom.keepAlive);
+
+export const CloudConfigured = UiAtom.share(cloudConfiguredAtom, {
+  name: "CloudConfigured",
+  schema: Schema.Boolean,
+});

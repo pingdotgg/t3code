@@ -392,8 +392,23 @@ const clerkChanges = (clerk: Clerk) =>
     { bufferSize: 1, strategy: "sliding" },
   );
 
+/**
+ * The build's T3 Connect configuration and how this page loads Clerk for it, so a test can stand
+ * in for Clerk's CDN script.
+ */
+export class ClerkSdk extends Context.Reference<{
+  readonly config: CloudPublicConfig | null;
+  readonly load: (config: CloudPublicConfig) => Effect.Effect<Clerk, CloudAuthLoadError>;
+}>("@t3tools/web-effect/services/CloudAuth/ClerkSdk", {
+  defaultValue: () => ({
+    config: hasCloudPublicConfig() ? resolveCloudPublicConfig() : null,
+    load: importClerk,
+  }),
+}) {}
+
 const make = Effect.gen(function* () {
-  const config = hasCloudPublicConfig() ? resolveCloudPublicConfig() : null;
+  const sdk = yield* ClerkSdk;
+  const config = sdk.config;
   const state = yield* SubscriptionRef.make(config === null ? DISABLED : LOADING);
   const scope = yield* Effect.scope;
 
@@ -401,7 +416,7 @@ const make = Effect.gen(function* () {
     config === null
       ? Effect.fail(new CloudAuthLoadError({}))
       : yield* Effect.cached(
-          importClerk(config).pipe(
+          sdk.load(config).pipe(
             Effect.tap((clerk) =>
               SubscriptionRef.set(state, stateOf(clerk)).pipe(
                 Effect.andThen(

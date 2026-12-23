@@ -300,6 +300,7 @@ export function AppView(
     readonly sidebarOpen: boolean;
     readonly panels: PanelStores;
     readonly keybindings: ResolvedKeybindingsConfig;
+    readonly hostRequestNotices: boolean;
   },
 ) {
   const m = messagesFor(model.locale);
@@ -1128,10 +1129,7 @@ export function AppView(
           ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
           : null,
         ConnectDeviceNotices(h, { key: "connect-device-notices" }),
-        // apps/web's DesktopHostRequestNotice: join requests show on the desktop only.
-        isElectron && hasCloudPublicConfig()
-          ? HostRequestNotice(h, { key: "host-request-notice" })
-          : null,
+        model.hostRequestNotices ? HostRequestNotice(h, { key: "host-request-notice" }) : null,
         VoiceOwnerIndicator(h, {
           key: "voice-owner-indicator",
           props: {},
