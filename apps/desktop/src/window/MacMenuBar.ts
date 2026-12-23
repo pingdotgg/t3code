@@ -12,6 +12,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
+import { HIDE_DOCK_ICON_CHANGED_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
@@ -107,6 +108,15 @@ export const make = Effect.fn("desktop.menuBar.make")(function* (options: MacMen
     return (yield* desktopAssets.iconPaths).png;
   });
 
+  const notifyRenderer = Effect.fn("desktop.menuBar.notifyRenderer")(function* (enabled: boolean) {
+    const mainWindow = yield* electronWindow.main;
+    if (Option.isSome(mainWindow) && !mainWindow.value.isDestroyed()) {
+      yield* Effect.sync(() => {
+        mainWindow.value.webContents.send(HIDE_DOCK_ICON_CHANGED_CHANNEL, enabled);
+      });
+    }
+  });
+
   const revealMainWindow = Effect.gen(function* () {
     // Accessory apps (hidden Dock) need steal: true to bring the window above other apps.
     yield* electronApp.focus({ steal: true });
@@ -186,6 +196,7 @@ export const make = Effect.fn("desktop.menuBar.make")(function* (options: MacMen
                     logMenuBarWarning("failed to persist Dock visibility", { cause }),
                   ),
                   Effect.andThen(apply(false)),
+                  Effect.andThen(notifyRenderer(false)),
                   Effect.andThen(electronApp.focus({ steal: true })),
                 ),
               );

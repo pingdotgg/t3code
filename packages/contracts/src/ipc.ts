@@ -1176,6 +1176,7 @@ export interface DesktopBridge {
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   getHideDockIcon?: () => boolean;
   setHideDockIcon?: (enabled: boolean) => Promise<void>;
+  onHideDockIconChange?: (listener: (enabled: boolean) => void) => () => void;
   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
   getLocalEnvironmentBearerToken: () => Promise<string>;

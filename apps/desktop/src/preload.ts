@@ -185,6 +185,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getHideDockIcon: () => ipcRenderer.sendSync(IpcChannels.GET_HIDE_DOCK_ICON_CHANNEL) === true,
   setHideDockIcon: (enabled) => ipcRenderer.invoke(IpcChannels.SET_HIDE_DOCK_ICON_CHANNEL, enabled),
+  onHideDockIconChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, enabled: unknown) => {
+      if (typeof enabled === "boolean") listener(enabled);
+    };
+    ipcRenderer.on(IpcChannels.HIDE_DOCK_ICON_CHANGED_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.HIDE_DOCK_ICON_CHANGED_CHANNEL, wrappedListener);
+    };
+  },
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>

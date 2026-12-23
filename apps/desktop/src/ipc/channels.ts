@@ -51,6 +51,7 @@ export const GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:get-local-environm
 export const SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:set-local-environment-enabled";
 export const GET_HIDE_DOCK_ICON_CHANNEL = "desktop:get-hide-dock-icon";
 export const SET_HIDE_DOCK_ICON_CHANNEL = "desktop:set-hide-dock-icon";
+export const HIDE_DOCK_ICON_CHANGED_CHANNEL = "desktop:hide-dock-icon-changed";
 export const GET_HOST_ENVIRONMENT_ID_CHANNEL = "desktop:get-host-environment-id";
 export const GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL =
   "desktop:get-local-environment-bearer-token";

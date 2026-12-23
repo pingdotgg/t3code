@@ -63,6 +63,9 @@ function makeTestHarness(options: {
     isVisible: () => boolean;
     isFocused: () => boolean;
     hide: () => void;
+    webContents?: {
+      send: (channel: string, value: unknown) => void;
+    };
   } | null;
 }) {
   const events: Array<string> = [];
@@ -194,6 +197,11 @@ describe("MacMenuBar", () => {
             focused = false;
             harness.events.push("window.hide");
           },
+          webContents: {
+            send: (channel, value) => {
+              harness.events.push(`ipc.send:${channel}:${String(value)}`);
+            },
+          },
         },
       });
       yield* Effect.gen(function* () {
@@ -221,6 +229,7 @@ describe("MacMenuBar", () => {
         assert.isFalse((yield* settings.get).hideDockIcon);
         assert.isTrue(harness.trays[0]?.destroyed);
         assert.include(harness.events, "dock.show");
+        assert.include(harness.events, "ipc.send:desktop:hide-dock-icon-changed:false");
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { isElectron } from "../../env";
 import { isMacPlatform } from "../../lib/utils";
@@ -13,10 +13,20 @@ export function HideDockIconSetting() {
   const gt = useGT();
   const setting = useSearchableSetting();
   const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
+  const isMacDesktop =
+    isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
   const [checked, setChecked] = useState(() => bridge?.getHideDockIcon?.() === true);
   const [isPending, setIsPending] = useState(false);
 
-  if (!isElectron || !isMacPlatform || !bridge?.getHideDockIcon || !bridge.setHideDockIcon) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to external Electron tray menu updates for the Dock icon preference.
+  useEffect(() => {
+    if (!isMacDesktop || !bridge?.onHideDockIconChange) return;
+    return bridge.onHideDockIconChange((enabled) => {
+      setChecked(enabled);
+    });
+  }, [bridge, isMacDesktop]);
+
+  if (!isMacDesktop || !bridge?.getHideDockIcon || !bridge.setHideDockIcon) {
     return null;
   }
 

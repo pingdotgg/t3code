@@ -22,8 +22,12 @@ export const setHideDockIcon = makeIpcMethod({
   handler: Effect.fn("desktop.ipc.macMenuBar.setHideDockIcon")(function* (enabled) {
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const menuBar = yield* MacMenuBar.MacMenuBar;
+    const previous = (yield* appSettings.get).hideDockIcon;
     const active = yield* menuBar.apply(enabled);
     // Persist the effective state so a failed tray creation does not leave hideDockIcon stuck true.
-    yield* appSettings.setHideDockIcon(enabled ? active : false);
+    const nextValue = enabled ? active : false;
+    yield* appSettings
+      .setHideDockIcon(nextValue)
+      .pipe(Effect.tapError(() => menuBar.apply(previous).pipe(Effect.ignore)));
   }),
 });
