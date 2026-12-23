@@ -240,7 +240,7 @@ function nextNotConnectedSince(
   if (connector === null) return managedTunnelConfigured ? previous : null;
   const answered = endpoint?.kind === "status" && endpoint.status !== 530;
   if ((connector.readyConnections ?? 0) > 0 || edgeReachable !== true || answered) return null;
-  if (previous !== null && previous >= connector.configuredAt) return previous;
+  if (previous !== null && previous >= connector.connectedOrConfiguredAt) return previous;
   // An unknown count can continue a run but not begin one.
   return connector.readyConnections === 0 ? now : null;
 }
