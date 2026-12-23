@@ -10401,23 +10401,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // A refresh that finished within the checkout's second left its index just as racy. Wait that
     // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
     // seconds or more means this clock does not match the file timestamps, as on a share stamped
-    // by another machine, so it cannot say when that second ends.
-    const againAfterCheckoutSecond = Effect.fnUntraced(function* <A, E, R>(
-      refreshed: { readonly mtimeNs: bigint },
-      again: Effect.Effect<A, E, R>,
-    ) {
-      if (secondOf(refreshed) > checkoutTime) return;
+    // by another machine, so it cannot say when that second ends. Null when no refresh is due.
+    const delayUntilRefreshAgain = Effect.fnUntraced(function* (refreshed: {
+      readonly mtimeNs: bigint;
+    }) {
+      if (secondOf(refreshed) > checkoutTime) return null;
       const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
-      if (delay >= 2_000) return;
-      if (delay > 0) yield* Effect.sleep(Duration.millis(delay));
-      yield* again;
+      return delay >= 2_000 ? null : Math.max(0, delay);
     });
     if (beforeReturning) {
       yield* refresh();
-      return yield* againAfterCheckoutSecond(yield* readStamp, refresh());
+      const delay = yield* delayUntilRefreshAgain(yield* readStamp);
+      if (delay !== null) yield* refresh().pipe(Effect.delay(Duration.millis(delay)));
+      return;
     }
     // Refresh a copy and take index.lock only to swap it in, unless Git holds it or the index
-    // changed: the setup script and agent already run Git here. Returns the swapped index's stamp.
+    // changed: the setup script and agent already run Git here. Returns the swapped index's stamp
+    // and how long that took.
     const refreshCopyOf = (expected: { readonly key: string }) =>
       Effect.acquireUseRelease(
         Effect.tryPromise({ try: () => copyIndex(indexPath), catch: swapFailed }),
@@ -10441,13 +10441,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
             { discard: true },
           ),
-      ).pipe(newWorktreeIndexRefreshes.withPermit);
-    yield* firstIndexRefreshes.track(worktreePath, refreshCopyOf(checkout)).pipe(
-      Effect.flatMap((refreshed) =>
-        refreshed === null
-          ? Effect.void
-          : againAfterCheckoutSecond(refreshed, refreshCopyOf(refreshed)),
-      ),
+      ).pipe(Effect.timed, newWorktreeIndexRefreshes.withPermit);
+    yield* Effect.gen(function* () {
+      const [hashing, refreshed] = yield* refreshCopyOf(checkout);
+      const delay = refreshed && (yield* delayUntilRefreshAgain(refreshed));
+      if (refreshed === null || delay === null) return Effect.void;
+      const again = refreshCopyOf(refreshed).pipe(Effect.delay(Duration.millis(delay)));
+      // Status and capture each hash a racy checkout more than once. Keep them waiting for the
+      // second refresh unless hashing is quicker than the wait for it to start, as in a small one.
+      if (delay >= Duration.toMillis(hashing)) return again;
+      yield* again;
+      return Effect.void;
+    }).pipe(
+      (refreshes) => firstIndexRefreshes.track(worktreePath, refreshes),
+      Effect.flatten,
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
       // Interrupts once the driver has shut down, but the worktree itself is complete.

@@ -5,8 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 /**
- * A new worktree is handed out while its first index refresh still hashes the checkout. Status and
- * the first checkpoint would hash the same files again, so they wait for that refresh instead.
+ * A new worktree is handed out while its index refresh still hashes the checkout. Status and the
+ * first checkpoint would hash the same files again, so they wait for that refresh instead.
  * Shared because worktrees are created by one Git driver and captured by another.
  */
 export const WorktreeIndexRefreshes = Context.Reference<{
