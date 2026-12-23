@@ -625,6 +625,20 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          // Every reader hides a rolled-back run's items, so these leave the transcript with it.
+          const firstRolledBack = freshContext.runsToRollback[0];
+          if (firstRolledBack !== undefined) {
+            for (const item of freshContext.discardedRunlessTurnItems ?? []) {
+              events.push(
+                yield* makeEvent({
+                  type: "turn-item.updated",
+                  threadId: input.threadId,
+                  occurredAt: now,
+                  payload: { ...item, runId: firstRolledBack.id },
+                }),
+              );
+            }
+          }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {
             const rootNode =

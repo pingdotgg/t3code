@@ -10,7 +10,9 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   ThreadId,
+  type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -848,6 +850,89 @@ it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, op
     );
   },
 );
+
+it.layer(layer)("OpenCodeDriver exchanges made outside T3", (it) => {
+  const user = (id: string, created: number, text: string) => ({
+    info: { id, role: "user", time: { created } },
+    parts: [{ type: "text", text }],
+  });
+  const assistant = (
+    id: string,
+    created: number,
+    completed: number | undefined,
+    finish: string | undefined,
+    text: string,
+  ) => ({
+    info: { id, role: "assistant", time: { created, completed }, finish },
+    parts: [{ type: "text", text }],
+  });
+  const session = [
+    user("msg_t3", 10, "From T3"),
+    assistant("msg_t3_step", 11, 12, "tool-calls", ""),
+    user("msg_t3_steer", 13, "Steered from T3"),
+    assistant("msg_t3_reply", 14, 20, "stop", "T3 reply"),
+    user("msg_outside", 30, "From OpenCode"),
+    assistant("msg_outside_step", 31, 32, "tool-calls", "Working"),
+    assistant("msg_outside_reply", 33, 40, "stop", "OpenCode reply"),
+    user("msg_running", 50, "Still running"),
+    assistant("msg_running_reply", 51, undefined, undefined, "Partial"),
+  ];
+
+  it.effect("reads a completed exchange through OpenCode 1.x, which the probe never caches", () =>
+    Effect.gen(function* () {
+      const starts: Array<string> = [];
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          runOpenCodeCommand: () => Effect.succeed({ stdout: "1.19.6\n", stderr: "", code: 0 }),
+          startOpenCodeServerProcess: () =>
+            Effect.sync(() => {
+              starts.push("start");
+              return {
+                url: "http://127.0.0.1:4096",
+                version: "1.19.6",
+                isRunning: Effect.succeed(true),
+                exitCode: Effect.never,
+              };
+            }),
+          createOpenCodeSdkClient: () =>
+            Effect.succeed({
+              session: {
+                get: () => Promise.resolve({ data: { id: "ses_1" } }),
+                messages: () => Promise.resolve({ data: session }),
+              },
+            }),
+        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
+      );
+      const read = (afterNativeTurnId: string) =>
+        instance.orchestrationAdapter.readMessagesAfterTurn!({
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread-1"),
+            nativeThreadRef: { nativeId: "ses_1" },
+          } as OrchestrationV2ProviderThread,
+          afterNativeTurnId,
+        });
+
+      // Until OpenCode names the prompt, the turn has no place in the session.
+      assert.deepStrictEqual(yield* read("ses_1:attempt:1"), []);
+      assert.deepStrictEqual(starts, []);
+
+      const outside = yield* read("msg_t3");
+      assert.deepStrictEqual(
+        outside.map(({ nativeTurnId, role, text }) => ({ nativeTurnId, role, text })),
+        [
+          { nativeTurnId: "msg_outside", role: "user", text: "From OpenCode" },
+          { nativeTurnId: "msg_outside", role: "assistant", text: "Working" },
+          { nativeTurnId: "msg_outside", role: "assistant", text: "OpenCode reply" },
+        ],
+      );
+      assert.deepStrictEqual(
+        (yield* read("msg_t3")).map((message) => message.id),
+        outside.map((message) => message.id),
+      );
+    }),
+  );
+});
 
 it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
   it.effect(

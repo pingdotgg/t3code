@@ -4,6 +4,7 @@ import {
   settingsSecretLiteral,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -39,6 +40,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterReadThreadSnapshotError } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
@@ -727,13 +729,16 @@ export const OpenCodeDriver: ProviderDriver<
           ...commandInventory,
         })),
       );
-    const loadWorkspaceForCwd = (cwd: string) =>
+    const withSdkClient = <A, E>(
+      directory: string,
+      use: (client: OpencodeClient) => Effect.Effect<A, E>,
+    ) =>
       effectiveConfig.serverUrl.trim().length > 0
         ? Effect.scoped(
             Effect.gen(function* () {
               const server = yield* openCodeRuntime.connectToOpenCodeServer({
                 binaryPath: effectiveConfig.binaryPath,
-                directory: cwd,
+                directory,
                 serverUrl: effectiveConfig.serverUrl,
                 ...(effectiveConfig.serverPassword
                   ? { serverPassword: effectiveConfig.serverPassword }
@@ -742,25 +747,59 @@ export const OpenCodeDriver: ProviderDriver<
               });
               const client = yield* openCodeRuntime.createOpenCodeSdkClient({
                 baseUrl: server.url,
-                directory: cwd,
+                directory,
                 ...(effectiveConfig.serverPassword
                   ? { serverPassword: effectiveConfig.serverPassword }
                   : {}),
               });
-              return yield* loadWorkspaceInventory(client);
+              return yield* use(client);
             }),
           )
         : serverOwner.withServer((server) =>
             openCodeRuntime
               .createOpenCodeSdkClient({
                 baseUrl: server.url,
-                directory: cwd,
+                directory,
                 ...(server.serverPassword !== undefined
                   ? { serverPassword: server.serverPassword }
                   : {}),
               })
-              .pipe(Effect.flatMap(loadWorkspaceInventory)),
+              .pipe(Effect.flatMap(use)),
           );
+    const loadWorkspaceForCwd = (cwd: string) => withSdkClient(cwd, loadWorkspaceInventory);
+
+    // Borrows the server every thread of the instance shares, so no provider session is opened.
+    const readMessagesAfterTurn: NonNullable<
+      ProviderAdapter.ProviderAdapter["Service"]["readMessagesAfterTurn"]
+    > = Effect.fn("OpenCodeDriver.readMessagesAfterTurn")(
+      function* ({ providerThread, afterNativeTurnId }) {
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        // A turn is named by its prompt's message id once OpenCode has reported that message.
+        if (!enabled || sessionId == null || !afterNativeTurnId.startsWith("msg_")) return [];
+        const reader = yield* loadProviderModule(() => import("./outsideExchanges.ts"));
+        // The cache holds no 1.x result and nothing before the first probe, so ask again.
+        const probed = yield* runtimeProbe.get;
+        const messages = yield* probed.generation === "v2"
+          ? openCode2Server.withConnection(({ client }) =>
+              reader.readOpenCode2Session(client, sessionId, afterNativeTurnId),
+            )
+          : withSdkClient(host.paths.cwd, (client) =>
+              reader.readOpenCode1Session(client, sessionId),
+            );
+        return reader.outsideMessages(messages, afterNativeTurnId);
+      },
+      (effect, { providerThread }) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapterReadThreadSnapshotError({
+                driver: DRIVER_KIND,
+                providerThreadId: providerThread.id,
+                cause,
+              }),
+          ),
+        ),
+    );
 
     const serverUrl = effectiveConfig.serverUrl.trim();
     const afterUpdate =
@@ -1008,7 +1047,7 @@ export const OpenCodeDriver: ProviderDriver<
         discard: true,
       }),
       afterUpdate,
-      orchestrationAdapter,
+      orchestrationAdapter: { ...orchestrationAdapter, readMessagesAfterTurn },
       textGeneration,
     } satisfies ProviderInstance;
   }),

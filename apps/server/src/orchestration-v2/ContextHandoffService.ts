@@ -32,6 +32,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { runOrdinalOfPosition } from "./TurnItemPositionStore.ts";
 import type {
   HandoffHistoryItem,
   ProjectionStoreV2Shape,
@@ -179,10 +180,17 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
             }
           : run,
       );
-    const items = yield* projectionStore.getBoundedHandoffItems(source.thread.id, [
+    const items = (yield* projectionStore.getBoundedHandoffItems(source.thread.id, [
       ...throughRuns.map((run) => run.id),
-      ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
-    ]);
+      null,
+    ])).filter((item) => {
+      // A run-less item is imported history ahead of every run, or follows the run it is placed after.
+      if (item.runId !== null) return true;
+      const followsRun = runOrdinalOfPosition(item.ordinal);
+      return followsRun === 0
+        ? source.thread.historyOrigin === "v1_import"
+        : followsRun < throughRun.ordinal;
+    });
     const { boundary, turnItems } = turnItemsSinceContextBoundary({
       runs: throughRuns,
       turnItems: items.flatMap((item) => ("unread" in item ? [] : [item])),
