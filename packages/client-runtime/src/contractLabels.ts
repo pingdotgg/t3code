@@ -199,11 +199,11 @@ export const backgroundCompactionDescription = msg(
 );
 
 export const mcpGatewayDescription = msg(
-  "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Claude also starts command servers only when it first needs them.",
+  "Sign in to MCP servers once in T3 Code, and supported agents can use them without keeping your token. Claude also starts command servers on first use. Applies when the agent restarts.",
 );
 
 export const promptSuggestionsDescription = msg(
-  "Suggest a next message in the empty composer after a turn, where the provider supports it. Tab accepts it on web and desktop, Space on mobile. Each is an extra cached request on your plan.",
+  "Suggest a next message after a turn, where supported. Tab accepts it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart.",
 );
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
