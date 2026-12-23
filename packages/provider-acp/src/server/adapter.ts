@@ -9568,7 +9568,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const forgetActiveSession = Effect.gen(function* () {
           clearAgentWork();
-          yield* Ref.set(activeSessionId, null);
+          const forgottenSessionId = yield* Ref.getAndSet(activeSessionId, null);
+          if (forgottenSessionId !== null) {
+            yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+              const next = new Map(current);
+              next.delete(forgottenSessionId);
+              return next;
+            });
+          }
           yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
           yield* Ref.set(activeSessionSetup, null);
           yield* Ref.set(activeSelection, null);
