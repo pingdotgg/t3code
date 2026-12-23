@@ -1879,8 +1879,7 @@ function splitMarkdownBlocks(
           const closer: ReturnType<typeof blockCloser> = unclosedDisplayMath
             ? undefined
             : rawCloser;
-          const mathKind =
-            typeof closer === "function" ? (markerMathKind ?? lineMathKind) : null;
+          const mathKind = typeof closer === "function" ? (markerMathKind ?? lineMathKind) : null;
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
           const opensDisplayMath = mathKind !== null && mathHtmlBlocks;
           openedDollarMath = opensDisplayMath && mathKind === "dollar";
