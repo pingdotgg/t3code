@@ -25,7 +25,12 @@ import type {
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import {
+  foldSearchText,
+  isExplicitRelativePath,
+  isNetworkPath,
+  isWindowsAbsolutePath,
+} from "@t3tools/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -799,7 +804,7 @@ export const make = Effect.gen(function* () {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
     // Filter while streaming so files past any output size stay reachable by search,
     // and keep only the first paths in sort order to bound memory.
-    const query = input.query?.toLowerCase() ?? "";
+    const query = foldSearchText(input.query ?? "");
     let paths: Array<string> = [];
     let truncated = false;
     let pending = Buffer.alloc(0);
@@ -816,7 +821,7 @@ export const make = Effect.gen(function* () {
       for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
         const entry = buffer.toString("utf8", start, end);
         start = end + 1;
-        if (entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query)) {
+        if (entry.length > 0 && !entry.endsWith("/") && foldSearchText(entry).includes(query)) {
           paths.push(entry);
           if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
         }
