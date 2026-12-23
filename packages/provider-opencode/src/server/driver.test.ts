@@ -276,7 +276,21 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     Effect.gen(function* () {
       // OpenCode 2.2.7: touching a location lists it as loaded with built-in commands and skills
       // at once, while provider.list waits for the scan that adds the project's skills.
-      const scanEnded = yield* Deferred.make<void>();
+      let scanEnded = yield* Deferred.make<void>();
+      let hold: Deferred.Deferred<void> | undefined;
+      const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
+      let id = 0;
+      const announce = (type: string) => {
+        const event = {
+          type,
+          location: { directory: "/next" },
+          id: `evt_${++id}`,
+          created: 1,
+          data: {},
+        };
+        const bytes = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+        for (const listener of listeners) listener.enqueue(bytes);
+      };
       const builtinSkills = JSON.stringify({
         location: { directory: "/work" },
         data: (
@@ -304,15 +318,27 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
                 version: "2.2.7",
               }),
             );
-          case "/api/event":
+          case "/api/event": {
+            let listener: ReadableStreamDefaultController<Uint8Array>;
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                listener = controller;
+                // The subscription for the held read lags behind the long-lived listener.
+                if (!hold) listeners.add(controller);
+              },
+              cancel() {
+                listeners.delete(listener);
+              },
+            });
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
-                new Response(new ReadableStream(), {
+                new Response(stream, {
                   headers: { "content-type": "text/event-stream" },
                 }),
               ),
             );
+          }
           case "/api/debug/location":
             return json('[{"directory":"/work"}]');
           case "/api/provider":
@@ -323,6 +349,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":
+            if (hold) return Deferred.await(hold).pipe(Effect.andThen(json(allSkills)));
             return Deferred.isDone(scanEnded).pipe(
               Effect.flatMap((done) => json(done ? allSkills : builtinSkills)),
             );
@@ -335,7 +362,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       const snapshot = yield* instance.snapshotForCwd!("/work").pipe(Effect.forkChild);
       yield* TestClock.adjust("1 second");
       yield* Deferred.succeed(scanEnded, undefined);
-      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("15 seconds");
       const { skills } = yield* Fiber.join(snapshot);
       assert.include(
         skills.map((skill) => skill.name),
@@ -344,6 +371,45 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.deepEqual(
         skills.map((skill) => skill.path),
         ["skill://opencode", "/builtin/work/.opencode/skills/plum/SKILL.md", "skill://report"],
+      );
+
+      // A directory scanned before T3 first lists it closes while that listing is in flight.
+      announce("command.updated");
+      announce("skill.updated");
+      yield* TestClock.adjust("1 second");
+      hold = yield* Deferred.make<void>();
+      const first = yield* instance.snapshotForCwd!("/next").pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      announce("location.shutdown");
+      announce("skill.updated");
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(hold, undefined);
+      hold = undefined;
+      yield* TestClock.adjust("5 seconds");
+      assert.isDefined(first.pollUnsafe());
+      yield* Fiber.join(first);
+      const rescan = yield* instance.workspaceRescans!.pipe(
+        Stream.filter((cwd) => cwd === "/next"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      assert.isDefined(rescan.pollUnsafe());
+      assert.deepEqual(yield* Fiber.join(rescan), Option.some("/next"));
+
+      // The old response must not mark the reopened directory as already scanned.
+      scanEnded = yield* Deferred.make<void>();
+      const reopened = yield* instance.snapshotForCwd!("/next").pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(scanEnded, undefined);
+      announce("command.updated");
+      announce("skill.updated");
+      yield* TestClock.adjust("5 seconds");
+      assert.isDefined(reopened.pollUnsafe());
+      const fresh = yield* Fiber.join(reopened);
+      assert.include(
+        fresh.skills.map((skill) => skill.name),
+        "plum",
       );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
