@@ -88,8 +88,16 @@ export function ThreadDetailsCard({
       const lists = element.querySelectorAll<HTMLElement>(
         "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
       );
+      // The environment rows stay at every density without pushing a card that fitted as compact
+      // into essential.
+      const environment = element.querySelector<HTMLElement>("[data-thread-details-environment]");
+      const ownSection =
+        environment?.parentElement?.childElementCount === 1
+          ? environment.closest<HTMLElement>("section")
+          : null;
+      const retained = density === "compact" ? ((ownSection ?? environment)?.offsetHeight ?? 0) : 0;
       const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+        next - retained - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
