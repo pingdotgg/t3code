@@ -5,6 +5,7 @@ import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
+import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -19,6 +20,8 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   stateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom(environmentPresentations);
 
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
@@ -66,5 +69,17 @@ export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
+    ),
+});
+
+export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:pair-route-directly",
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
+  },
+  execute: (input: ConnectionOnboarding.DirectPairingInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
     ),
 });

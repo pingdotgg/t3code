@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercise the real byte reader.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise the real byte reader.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -43,6 +43,7 @@ const claude = (id = "m1", output = 99) => ({
     usage: {
       input_tokens: 100,
       output_tokens: output,
+      output_tokens_details: { thinking_tokens: 31 },
       cache_read_input_tokens: 20,
       cache_creation_input_tokens: 5,
       speed: "fast",
@@ -124,6 +125,7 @@ describe("large usage records", () => {
           output: 99,
           cacheRead: 20,
           cacheWrite: 5,
+          cacheWrite1h: 2,
           reasoning: 10,
           cost: { total: 0.25 },
         },
@@ -144,6 +146,7 @@ describe("large usage records", () => {
           cacheCreationTokens: 5,
           reasoningTokens: 10,
         },
+        cacheCreation1hTokens: 2,
         reportedCostUsd: 0.25,
         speed: "standard",
         dedupeKey: JSON.stringify(["pi", entry.id, timestamp, "anthropic/actual"]),
@@ -164,7 +167,7 @@ describe("large usage records", () => {
           outputTokens: 99,
           cachedInputTokens: 20,
           cacheCreationTokens: 5,
-          reasoningTokens: 0,
+          reasoningTokens: 31,
         },
         reportedCostUsd: 0.25,
         speed: "fast",

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeURL from "node:url";
 
 export function vitePlusCommand(

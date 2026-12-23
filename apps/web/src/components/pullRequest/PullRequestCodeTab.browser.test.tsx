@@ -106,6 +106,7 @@ const {
 const mocks = vi.hoisted(() => ({
   paged: false,
   shortPages: false,
+  holdNextPage: false,
   withTestFile: false,
   onlyTestFiles: false,
   whitespaceOnly: false,
@@ -121,6 +122,14 @@ function deliverViewedPaths(paths: ReadonlySet<string> | null) {
   for (const listener of mocks.viewedListeners) listener();
 }
 
+vi.mock(import("~/lib/observeIntersection"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    observeIntersection: (...args: Parameters<typeof actual.observeIntersection>) =>
+      mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => vi.fn()) as never,
@@ -229,6 +238,7 @@ function setup({ paged }: { paged: boolean }) {
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
   mocks.shortPages = false;
+  mocks.holdNextPage = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
   mocks.whitespaceOnly = false;
@@ -249,6 +259,7 @@ const tabIn =
     revealRequest: { readonly path: string; readonly nonce: number } | null = null,
     revealUrl?: string,
     onRevealSettled?: (url: string) => void,
+    reviewThreads?: PullRequestDetailView["reviewThreads"],
   ) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
@@ -264,6 +275,7 @@ const tabIn =
             ? 2
             : 1,
         capabilities: { ...detail.capabilities, viewedFiles: "host" },
+        ...(reviewThreads ? { reviewThreads } : {}),
       }}
       selectedCommitOid={null}
       onSelectedCommitChange={() => {}}
@@ -582,4 +594,73 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   await using screen = await render(tab(0), { container: pagedContainer() });
   await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
   await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+});
+
+it("refreshes inline review pagination when comment count or cursor changes", async () => {
+  const { tab } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  const thread = (commentCount: number, nextCommentsCursor?: string) => [
+    {
+      id: "thread",
+      path: "a.ts",
+      line: 3,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "c1",
+          author: { login: "r", name: null, avatarUrl: null },
+          body: "Hi",
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+      commentCount,
+      ...(nextCommentsCursor ? { nextCommentsCursor } : {}),
+    },
+  ];
+  await using screen = await render(tab(0, null, undefined, undefined, thread(1)), { container });
+  await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
+  await screen.rerender(tab(0, null, undefined, undefined, thread(2)));
+  await expect.element(screen.getByRole("button", { name: "Open · 2 comments" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .not.toBeInTheDocument();
+  await screen.rerender(tab(0, null, undefined, undefined, thread(2, "page-2")));
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .toBeVisible();
+});
+
+it("places the plus right after the file count while more diff pages remain", async () => {
+  const { environmentId } = setup({ paged: true });
+  mocks.shortPages = true;
+  mocks.holdNextPage = true;
+  deliverViewedPaths(new Set(["late.ts"]));
+  const partialDetail: PullRequestDetailView = {
+    ...detail,
+    changedFiles: 0,
+    capabilities: { ...detail.capabilities, viewedFiles: "environment" },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={partialDetail}
+      detail={partialDetail}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />,
+    { container },
+  );
+
+  await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
 });

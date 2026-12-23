@@ -160,9 +160,12 @@ const requiredChecksLayer = (
     },
   });
 
-it.effect.each([["ci/required-deploy", true]] as const)(
-  "keeps missing required pattern %s pending (supported: %s)",
-  ([missing, supported]) =>
+it.effect.each([
+  ["ci/required-*", "ci/required-deploy"],
+  ["ci/{required,gated}-[a-z]*", "ci/{deploy,release}"],
+] as const)(
+  "marks checks matching %s required and keeps missing %s pending",
+  ([pattern, missing]) =>
     Effect.gen(function* () {
       const provider = yield* ForgejoPullRequestProvider.make;
       const readChecks = provider.getChangeRequestChecks;
@@ -172,24 +175,12 @@ it.effect.each([["ci/required-deploy", true]] as const)(
       for (const checks of [summary.checks, detail.checks]) {
         assert.deepStrictEqual(
           checks.map((check) => [check.name, check.status, check.required]),
-          supported
-            ? [
-                ["ci/optional-lint", "failure", undefined],
-                ["ci/required-build", "success", true],
-                [missing, "pending", true],
-              ]
-            : [
-                ["ci/required-build", "success", undefined],
-                ["ci/optional-lint", "success", undefined],
-                [missing, "pending", undefined],
-              ],
+          [
+            ["ci/optional-lint", "failure", undefined],
+            ["ci/required-build", "success", true],
+            [missing, "pending", true],
+          ],
         );
-        if (!supported) {
-          assert.strictEqual(
-            checks.at(-1)?.description,
-            "Required check pattern cannot be evaluated.",
-          );
-        }
       }
     }).pipe(
       Effect.provide(
@@ -198,14 +189,41 @@ it.effect.each([["ci/required-deploy", true]] as const)(
             name: "release/1.x",
             protected: true,
             enable_status_check: true,
-            status_check_contexts: ["ci/required-*", missing, missing],
+            status_check_contexts: [pattern, missing, missing],
           }),
-          supported
-            ? requiredChecksStatuses
-            : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
         ),
       ),
     ),
+);
+
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: [pattern],
+        }),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+      ),
+    ),
+  ),
 );
 
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
@@ -1101,6 +1119,47 @@ it.effect("sends a repository named without its server where Settings says it go
   );
 });
 
+it.effect("ignores stale fj logins and uses a matching gt login only when gt is installed", () =>
+  Effect.gen(function* () {
+    const spec = yield* ForgejoSourceControlProvider.makeDiscovery;
+    assert.strictEqual(spec.type, "managed-cli");
+    if (spec.type !== "managed-cli") return;
+    const refine = spec.refineUnknownRemote({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("unknown"),
+          name: "forgejo.test",
+          baseUrl: "https://forgejo.test",
+        },
+        remoteName: "origin",
+        remoteUrl: "https://forgejo.test/git/maria/project.git",
+      },
+    });
+    assert.isNull(
+      yield* refine.pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
+    );
+    const provider = yield* refine.pipe(
+      Effect.provideService(SpawnExecutableResolution, (command) =>
+        command === "gt" ? onPath(command) : undefined,
+      ),
+    );
+    assert.strictEqual(provider?.baseUrl, "https://forgejo.test/git");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          listLogins: ({ command }) => {
+            const url = command === "fj" ? "https://forgejo.test" : "https://forgejo.test/git";
+            return Effect.succeed([{ name: "maria", url, user: "maria", default: "true" }]);
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "treats a gt that is not the Gitea CLI as not installed, and a broken one as unknown",
   () => {
@@ -1729,4 +1788,56 @@ it.effect(
       assert.strictEqual(timedOut.detail, "Forgejo API request timed out.");
     });
   },
+);
+
+it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's byte limit", () =>
+  Effect.gen(function* () {
+    const posts: Array<unknown> = [];
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            resolveRepository: () =>
+              Effect.succeed({
+                repository: "maria/project",
+                host: "forgejo.test",
+                login: "maria",
+                baseUrl: "https://forgejo.test",
+                command: "fj" as const,
+              }),
+            api: (input) => {
+              posts.push(input.body);
+              return Effect.succeed(processOutput("{}"));
+            },
+          }),
+          FileSystem.layerNoop({
+            readFileString: () => Effect.succeed("Body"),
+          }),
+          TestSourceControlHost.layer(),
+        ),
+      ),
+    );
+    assert.strictEqual(provider.createsDraftChangeRequests, true);
+    const base = {
+      cwd: "/repo",
+      baseRefName: "main",
+      headSelector: "feature",
+      bodyFile: "/tmp/body.md",
+      draft: true,
+    };
+    yield* provider.createChangeRequest({ ...base, title: "Add relay" });
+    yield* provider.createChangeRequest({ ...base, title: "[WIP] Already draft" });
+    const tooLong = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: "é".repeat(126) }),
+    );
+    const tooLongPrefixed = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: `WIP: ${"é".repeat(126)}` }),
+    );
+    assert.strictEqual(tooLong._tag, "Failure");
+    assert.strictEqual(tooLongPrefixed._tag, "Failure");
+    assert.deepStrictEqual(posts, [
+      { base: "main", head: "feature", title: "WIP: Add relay", body: "Body" },
+      { base: "main", head: "feature", title: "[WIP] Already draft", body: "Body" },
+    ]);
+  }),
 );

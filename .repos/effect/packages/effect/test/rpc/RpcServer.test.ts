@@ -234,6 +234,75 @@ describe("RpcServer", () => {
       }
     }))
 
+  it.effect("reports requests rejected before dispatch to onInvalidRequest without changing the replies", () =>
+    Effect.gen(function*() {
+      const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
+      const events: Array<unknown> = []
+      const disconnects = yield* Queue.unbounded<number>()
+      let writeRequest!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
+      const protocol = yield* RpcServer.Protocol.make((writeRequest_) => {
+        writeRequest = writeRequest_
+        return Effect.succeed({
+          disconnects,
+          // Send eagerly to detect replies sent before the hook.
+          send: (_, response) => {
+            events.push(response)
+            return Effect.void
+          },
+          end: () => Effect.void,
+          clientIds: Effect.succeed(new Set([1])),
+          initialMessage: Effect.succeedNone,
+          supportsAck: false,
+          supportsTransferables: false,
+          supportsSpanPropagation: false,
+          supportsNotifications: true,
+          codecFor: RpcSerialization.json.codecFor
+        })
+      })
+      yield* RpcServer.make(group, {
+        // Mutations and defects must preserve replies and keep the server running.
+        onInvalidRequest: (invalid) =>
+          Effect.sync(() => {
+            events.push({ ...invalid, request: { ...invalid.request } })
+            Object.assign(invalid.request, { isNotification: invalid.request.isNotification !== true })
+          }).pipe(Effect.andThen(Effect.die("boom")))
+      }).pipe(
+        Effect.provideService(RpcServer.Protocol, protocol),
+        Effect.provide(group.toLayer({ echo: ({ value }) => Effect.succeed(value) })),
+        Effect.forkScoped
+      )
+
+      const unknownTag = { _tag: "Request", id: "1", tag: "unknown", payload: {}, headers: [] } as const
+      const invalidPayload = { _tag: "Request", id: "2", tag: "echo", payload: { value: 1 }, headers: [] } as const
+      const invalidHeaders = { _tag: "Request", id: "3", tag: "echo", payload: { value: "a" }, headers: null } as const
+      const invalidId = { _tag: "Request", id: null, tag: "echo", payload: { value: "a" }, headers: [] } as const
+      const notification = { ...unknownTag, id: "", isNotification: true } as const
+      for (const request of [unknownTag, invalidPayload, invalidHeaders, invalidId, notification]) {
+        yield* writeRequest(1, { ...request } as any)
+      }
+      yield* writeRequest(1, { _tag: "Request", id: "4", tag: "echo", payload: { value: "a" }, headers: [] })
+      while (events.length < 10) yield* Effect.yieldNow
+
+      const payloadMessage = `Expected string\n  at ["value"]`
+      const die = (requestId: string, defect: string) => ({
+        _tag: "Exit",
+        requestId,
+        exit: { _tag: "Failure", cause: [{ _tag: "Die", defect }] }
+      })
+      assert.deepStrictEqual(events, [
+        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: unknownTag },
+        die("1", "Unknown request tag: unknown"),
+        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: invalidPayload },
+        die("2", payloadMessage),
+        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: invalidHeaders },
+        die("3", "Invalid request headers"),
+        { reason: "InvalidId", message: "Invalid request id: null", clientId: 1, request: invalidId },
+        { _tag: "Defect", defect: "Invalid request id: null" },
+        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: notification },
+        { _tag: "Exit", requestId: "4", exit: { _tag: "Success", value: "a" } }
+      ])
+    }))
+
   it.effect("decodes payloads with the ParseOptions annotation", () =>
     Effect.gen(function*() {
       const batches: Array<ReadonlyArray<number>> = []
@@ -407,12 +476,40 @@ describe("RpcServer", () => {
     Effect.gen(function*() {
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
-          Layer.provide(RpcServer.layerProtocolStdio),
+          Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))
         )
       ).pipe(Effect.forkScoped)
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+    }))
+
+  it.effect("should skip blank ndJsonRpc stdio lines and reject values that are not JSON-RPC messages", () =>
+    Effect.gen(function*() {
+      const output: Array<string> = []
+      const group = RpcGroup.make(Rpc.make("hello", { payload: Schema.Struct({}), success: Schema.String }))
+      const server = yield* Layer.launch(
+        RpcServer.layer(group).pipe(
+          Layer.provide(group.toLayerHandler("hello", () => Effect.succeed("world"))),
+          Layer.provide(RpcServer.layerProtocolStdio()),
+          Layer.provide(RpcSerialization.layerNdJsonRpc()),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(
+              " \t\n42\n{\"id\":5}\n[]\n" +
+                `{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}\n`
+            )),
+            stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
+      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+        invalidRequest,
+        invalidRequest,
+        invalidRequest,
+        { jsonrpc: "2.0", id: 1, result: "world" }
+      ])
     }))
 
   it.effect("should drain the response when stdin ends during request startup", () =>
@@ -428,7 +525,7 @@ describe("RpcServer", () => {
               Effect.andThen(Deferred.await(finishRequest)),
               Effect.as("finished")
             ))),
-          Layer.provide(RpcServer.layerProtocolStdio),
+          Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(
@@ -449,6 +546,76 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(exit), 0)
     }))
 
+  it.effect("should interrupt active requests and shut down when stdin ends with onStdinEnd interrupt", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const helloWritten = yield* Deferred.make<void>()
+      const output: Array<string> = []
+      let interrupted = false
+      const group = RpcGroup.make(
+        Rpc.make("hello", { payload: Schema.Struct({}), success: Schema.String }),
+        Rpc.make("wait", { payload: Schema.Struct({}), success: Schema.String })
+      )
+      const server = yield* Layer.launch(
+        RpcServer.layer(group).pipe(
+          Layer.provide(group.toLayer({
+            hello: () => Effect.succeed("world"),
+            wait: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    interrupted = true
+                  })
+                )
+              )
+          })),
+          Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: "interrupt" })),
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(
+              new TextEncoder().encode(
+                `{"_tag":"Request","id":1,"tag":"hello","payload":{},"headers":[]}\n` +
+                  `{"_tag":"Request","id":2,"tag":"wait","payload":{},"headers":[]}\n`
+              )
+            ).pipe(Stream.concat(
+              Stream.fromEffect(Effect.andThen(Deferred.await(started), Deferred.await(helloWritten))).pipe(
+                Stream.drain
+              )
+            )),
+            stdout: () =>
+              Sink.forEach((data) =>
+                Effect.sync(() => output.push(String(data))).pipe(
+                  Effect.andThen(Deferred.succeed(helloWritten, undefined))
+                )
+              )
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      yield* Fiber.await(server)
+      assert.isTrue(interrupted)
+      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+        { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "world" } }
+      ])
+    }))
+
+  it.effect("should shut down when stdin ends idle with onStdinEnd interrupt", () =>
+    Effect.gen(function*() {
+      const output: Array<string> = []
+      const server = yield* Layer.launch(
+        RpcServer.layer(RpcGroup.make()).pipe(
+          Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: "interrupt" })),
+          Layer.provide(RpcSerialization.layerNdjson),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.empty,
+            stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      yield* Fiber.await(server)
+      assert.deepStrictEqual(output, [])
+    }))
+
   it.effect("should shut down when stdin ends after the STDIO response is written", () =>
     Effect.gen(function*() {
       const responseWritten = yield* Deferred.make<void>()
@@ -458,7 +625,7 @@ describe("RpcServer", () => {
       const server = yield* Layer.launch(
         RpcServer.layer(group).pipe(
           Layer.provide(group.toLayerHandler("hello", () => Effect.succeed("world"))),
-          Layer.provide(RpcServer.layerProtocolStdio),
+          Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(
@@ -487,7 +654,7 @@ describe("RpcServer", () => {
       const writeStarted = yield* Deferred.make<void>()
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
-          Layer.provide(RpcServer.layerProtocolStdio),
+          Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
@@ -511,7 +678,7 @@ describe("RpcServer", () => {
       const output: Array<string> = []
       const server = yield* Layer.launch(
         RpcServer.layer(RpcGroup.make()).pipe(
-          Layer.provide(RpcServer.layerProtocolStdio),
+          Layer.provide(RpcServer.layerProtocolStdio()),
           Layer.provide(RpcSerialization.layerNdjson),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(`{"_tag":"Ping"}\n`)),
@@ -599,30 +766,38 @@ describe("RpcServer", () => {
       assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
     }))
 
-  it.effect("isolates synchronous handler throws when fatal defects are disabled", () =>
+  it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>
     Effect.gen(function*() {
+      class Throws extends RpcMiddleware.Service<Throws>()("Throws") {}
       const started = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const group = RpcGroup.make(
         Rpc.make("pending", { success: Schema.String }),
         Rpc.make("throws", { success: Schema.String }),
-        Rpc.make("throwsStream", { success: Schema.String, stream: true })
+        Rpc.make("throwsStream", { success: Schema.String, stream: true }),
+        Rpc.make("throwsMiddleware", { success: Schema.String }).middleware(Throws)
       )
       const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
       const server = yield* RpcServer.makeNoSerialization(group, {
         disableFatalDefects: true,
         onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
-      }).pipe(Effect.provide(group.toLayer({
-        pending: () =>
-          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as("served")),
-        throws: (): Effect.Effect<string> => {
-          throw "boom"
-        },
-        throwsStream: (): Stream.Stream<string> => {
-          throw "boom stream"
-        }
-      })))
-      const request = (id: string, tag: "pending" | "throws" | "throwsStream") => ({
+      }).pipe(Effect.provide(Layer.mergeAll(
+        group.toLayer({
+          pending: () =>
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as("served")),
+          throws: (): Effect.Effect<string> => {
+            throw "boom"
+          },
+          throwsStream: (): Stream.Stream<string> => {
+            throw "boom stream"
+          },
+          throwsMiddleware: () => Effect.succeed("unreachable")
+        }),
+        Layer.succeed(Throws, () => {
+          throw "boom middleware"
+        })
+      )))
+      const request = (id: string, tag: "pending" | "throws" | "throwsStream" | "throwsMiddleware") => ({
         _tag: "Request" as const,
         id: RpcMessage.RequestId(id),
         tag,
@@ -633,6 +808,7 @@ describe("RpcServer", () => {
       yield* Deferred.await(started)
       yield* server.write(1, request("2", "throws"))
       yield* server.write(1, request("3", "throwsStream"))
+      yield* server.write(1, request("4", "throwsMiddleware"))
       const summarize = (message: RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>): ReadonlyArray<unknown> =>
         message._tag === "Exit"
           ? [
@@ -646,6 +822,7 @@ describe("RpcServer", () => {
           : [message._tag]
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["2", [["Die", "boom"]]])
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["3", [["Die", "boom stream"]]])
+      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["4", [["Die", "boom middleware"]]])
       yield* Deferred.succeed(release, undefined)
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["1", ["Success", "served"]])
     }))
@@ -756,7 +933,7 @@ describe("RpcServer", () => {
             ),
           ping: () => Effect.succeed("pong")
         })),
-        Layer.provide(RpcServer.layerProtocolStdio),
+        Layer.provide(RpcServer.layerProtocolStdio()),
         Layer.provide(RpcSerialization.layerNdJsonRpc()),
         Layer.provide(Stdio.layerTest({
           stdin: Stream.make(
@@ -819,7 +996,7 @@ describe("RpcServer", () => {
           )
       })
       yield* Effect.gen(function*() {
-        const protocol = yield* RpcServer.makeProtocolStdio
+        const protocol = yield* RpcServer.makeProtocolStdio()
         yield* Deferred.succeed(protocolReady, protocol)
         return yield* protocol.run(() => Effect.void)
       }).pipe(

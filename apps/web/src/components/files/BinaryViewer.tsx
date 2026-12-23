@@ -3,11 +3,12 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
+import { textDirection } from "~/textDirection";
 
 import {
   Select,
@@ -26,8 +27,8 @@ import {
 } from "./fileSurfaceChrome";
 import {
   BINARY_PREVIEW_MAX_BYTES,
-  compareArchiveRows,
-  formatArchiveModifiedDate,
+  createArchiveModifiedDateFormatter,
+  listArchiveFolderRows,
   SQLITE_PAGE_SIZE,
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
@@ -59,6 +60,8 @@ const columnsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.
       other: part`${{ formatted: format.format(count) }} columns`,
     },
   )}`;
+const blobLabel = (count: number, gt: ReturnType<typeof useGT>) =>
+  gt`${plural({ count }, { one: part`[blob: ${{ count }} byte]`, other: part`[blob: ${{ count }} bytes]` })}`;
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
   gt`${plural(
     { count },
@@ -73,7 +76,8 @@ function ArchiveFile(props: { readonly path: string; readonly bytes: Uint8Array<
   const [url, setUrl] = useState<string | null>(null);
   const kind = filePreviewKind({ name: props.path });
   const text = (() => {
-    if (!["text", "markdown", "html", "mermaid", "unsupported"].includes(kind)) return null;
+    if (!["text", "markdown", "html", "mermaid", "ipynb", "rtf", "unsupported"].includes(kind))
+      return null;
     try {
       return decodeFilePreviewText(props.bytes);
     } catch {
@@ -115,11 +119,14 @@ export default function BinaryViewer(props: {
   readonly name: string;
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
+  readonly onLoad?: () => void;
   readonly allowLargeFile?: boolean;
   readonly onLoadAnyway?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const resolve = useStableCallback(messages);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const locale = useFormattingLocale();
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [archive, setArchive] = useState<Archive | null>(null);
@@ -136,16 +143,18 @@ export default function BinaryViewer(props: {
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The worker answers entry requests in order; replies to members the user left are dropped.
-  const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
+  const nextEntryIdRef = useRef(0);
+  const activeEntryIdRef = useRef<number | null>(null);
   const archiveHeaderRef = useRef<HTMLDivElement | null>(null);
   const archiveListRef = useRef<HTMLDivElement | null>(null);
+  const archiveMemberScrollTopRef = useRef(0);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
-      setError(m(msg("This file took too long to preview. Close it and try again.")));
+      activeEntryIdRef.current = null;
+      setError(resolve(msg("This file took too long to preview. Close it and try again.")));
       setBusy(false);
       workerRef.current?.terminate();
       workerRef.current = null;
@@ -161,6 +170,7 @@ export default function BinaryViewer(props: {
     workerRef.current = worker;
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
+      activeEntryIdRef.current = null;
       setError(message);
       setBusy(false);
       controller.abort();
@@ -170,31 +180,28 @@ export default function BinaryViewer(props: {
     };
     const startTimeout = () =>
       setTimeout(
-        () => fail(m(msg("This file took too long to preview. Close it and try again."))),
+        () => fail(resolve(msg("This file took too long to preview. Close it and try again."))),
         30_000,
       );
     const diskImage = props.kind === "archive" && /\.dmg$/i.test(props.name);
     if (!props.allowLargeFile || diskImage) timerRef.current = startTimeout();
     worker.addEventListener("error", () =>
-      fail(m(msg("Could not load the file viewer. Close it and try again."))),
+      fail(resolve(msg("Could not load the file viewer. Close it and try again."))),
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
-      const replies = entryRepliesRef.current;
-      if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
-        replies.pending -= 1;
-        if (replies.dismissed > 0) {
-          replies.dismissed -= 1;
-          return;
-        }
+      if (result.type === "entry" || (result.type === "error" && result.id !== undefined)) {
+        if (result.id !== activeEntryIdRef.current) return;
+        activeEntryIdRef.current = null;
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
+      if (result.type !== "error") handleLoad();
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") {
         setDownloadTooLarge(result.code === "document-too-large" ? result : null);
-        setError(previewFailureText(result));
+        setError(previewFailureText(result, resolve));
       } else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
@@ -235,12 +242,13 @@ export default function BinaryViewer(props: {
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
           setDownloadTooLarge(previewDownloadFailure(cause));
-          fail(previewErrorText(cause, m(msg("Could not read this file."))));
+          fail(previewErrorText(cause, resolve(msg("Could not read this file.")), resolve));
         });
     return () => {
       controller.abort();
       worker.terminate();
       workerRef.current = null;
+      activeEntryIdRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
@@ -253,48 +261,9 @@ export default function BinaryViewer(props: {
     setRows(null);
     send({ type: "rows", table: name, page: next });
   };
-  const children = new Map<
-    string,
-    {
-      path: string;
-      entryPath: string;
-      directory: boolean;
-      size: number;
-      modified: string | null;
-      link?: string | undefined;
-    }
-  >();
-  for (const item of archive?.entries ?? []) {
-    // Give directories a trailing slash so the root marker "." normalizes like "./".
-    const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath
-      .split("/")
-      .filter(
-        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
-      )
-      .join("/");
-    if (!name.startsWith(folder)) continue;
-    const rest = name.slice(folder.length);
-    if (!rest) continue;
-    const slash = rest.indexOf("/");
-    const path = slash < 0 ? name : `${folder}${rest.slice(0, slash)}`;
-    const directory = slash >= 0 || item.directory;
-    // Files stay keyed by their raw name so `/a.txt` and `a.txt` remain two openable rows.
-    const key = directory ? `d:${path}` : `f:${item.path}`;
-    const previous = children.get(key);
-    if (previous && directory) {
-      previous.size += item.size;
-      if (slash < 0 && item.directory) previous.modified = item.modified;
-    } else
-      children.set(key, {
-        path,
-        entryPath: item.path,
-        directory,
-        size: item.size,
-        modified: item.modified,
-        link: directory ? undefined : item.link,
-      });
-  }
+  const formatArchiveModifiedDate = createArchiveModifiedDateFormatter(locale);
+  const archiveRows = archive ? listArchiveFolderRows(archive.entries, folder) : [];
+  const heading = selectedPath ?? (folder || archive?.volume || gt`Archive contents`);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -308,27 +277,30 @@ export default function BinaryViewer(props: {
             onPress={() => {
               const nextFolder = selectedPath ? folder : folder.replace(/(?:[^/]+)?\/$/, "");
               const reachesRoot = !nextFolder;
+              const cancelledId = selectedPath ? activeEntryIdRef.current : null;
+              if (cancelledId !== null) {
+                activeEntryIdRef.current = null;
+                if (timerRef.current) clearTimeout(timerRef.current);
+                workerRef.current?.postMessage({ type: "cancel-entry", id: cancelledId });
+              }
               flushSync(() => {
                 setError(null);
                 setEntry(null);
-                const replies = entryRepliesRef.current;
-                if (selectedPath && replies.pending > replies.dismissed) {
-                  replies.dismissed += 1;
-                  if (timerRef.current) clearTimeout(timerRef.current);
-                  setBusy(false);
-                }
+                if (cancelledId !== null) setBusy(false);
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
-              if (reachesRoot) {
-                archiveListRef.current?.focus({ preventScroll: true });
-              }
+              // The list unmounts while a member is open, so restore where the user left it;
+              // a parent folder is a new listing and starts at the top.
+              const list = archiveListRef.current;
+              if (list) list.scrollTop = selectedPath ? archiveMemberScrollTopRef.current : 0;
+              if (reachesRoot) list?.focus({ preventScroll: true });
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
-          <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(heading)}>
+            {heading}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt, numberFormat)}
@@ -449,7 +421,7 @@ export default function BinaryViewer(props: {
               </tr>
             </thead>
             <tbody>
-              {[...children.values()].sort(compareArchiveRows).map((item) => (
+              {archiveRows.map((item) => (
                 <tr
                   key={item.directory ? `d:${item.path}` : `f:${item.entryPath}`}
                   className="hover:bg-muted/40"
@@ -462,12 +434,18 @@ export default function BinaryViewer(props: {
                         flushSync(() => {
                           if (item.directory) setFolder(`${item.path}/`);
                           else {
+                            archiveMemberScrollTopRef.current =
+                              archiveListRef.current?.scrollTop ?? 0;
+                            const id = ++nextEntryIdRef.current;
+                            activeEntryIdRef.current = id;
                             setSelectedPath(item.path);
                             setEntry(null);
-                            entryRepliesRef.current.pending += 1;
-                            send({ type: "entry", path: item.entryPath });
+                            send({ type: "entry", id, path: item.entryPath });
                           }
                         });
+                        if (item.directory && archiveListRef.current) {
+                          archiveListRef.current.scrollTop = 0;
+                        }
                         archiveHeaderRef.current
                           ?.querySelector<HTMLElement>("button:not(:disabled)")
                           ?.focus({ preventScroll: true });
@@ -478,9 +456,17 @@ export default function BinaryViewer(props: {
                       ) : (
                         <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate">{item.path.slice(folder.length)}</span>
+                      <span
+                        className="truncate"
+                        dir={textDirection(item.path.slice(folder.length))}
+                      >
+                        {item.path.slice(folder.length)}
+                      </span>
                       {item.link ? (
-                        <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
+                        <span
+                          dir="ltr"
+                          className="min-w-0 shrink-[4] truncate text-muted-foreground"
+                        >
                           → {item.link}
                         </span>
                       ) : null}
@@ -490,13 +476,13 @@ export default function BinaryViewer(props: {
                     {formatAttachmentSize(item.size, messages, locale)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
-                    {formatArchiveModifiedDate(item.modified, locale)}
+                    {formatArchiveModifiedDate(item.modified)}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {children.size === 0 ? (
+          {archiveRows.length === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">
               <T>This folder is empty.</T>
             </p>
@@ -534,7 +520,7 @@ export default function BinaryViewer(props: {
                       key={column}
                       className="max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
-                      {cell}
+                      {typeof cell === "string" ? cell : blobLabel(cell.blob, gt)}
                     </td>
                   ))}
                 </tr>

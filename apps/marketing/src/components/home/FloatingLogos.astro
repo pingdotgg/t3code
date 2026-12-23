@@ -1,0 +1,143 @@
+---
+import { HARNESSES } from "./harnesses";
+---
+
+<div class="hero-float" aria-hidden="true">
+  {HARNESSES.map((harness) => (
+    <span class="hero-float-mark" data-harness={harness.id}>
+      <span class="hero-float-card"><img src={harness.icon} alt="" /></span>
+    </span>
+  ))}
+</div>
+
+<style>
+  /* This is where the logos start. lib/logoPhysics.ts reads these spots and lets copies fall. */
+  .hero-float {
+    position: relative;
+    max-width: 480px;
+    pointer-events: none;
+  }
+
+  .hero-float-mark {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--s);
+    height: var(--s);
+  }
+
+  .hero-float-card {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: 25%;
+    background: #111;
+    box-shadow: 0 12px 32px -16px #000;
+    rotate: var(--rot);
+  }
+
+  .hero-float-card img {
+    width: 56%;
+    height: 56%;
+    object-fit: contain;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-float-card { animation: mark-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  }
+
+  @keyframes mark-in {
+    from { opacity: 0; transform: translateY(28px) rotate(20deg) scale(0.6); }
+  }
+
+  @media (max-width: 560px) {
+    .hero-float { container-type: inline-size; }
+    .hero-float::before { content: ""; display: block; height: 38cqw; }
+    [data-harness="claude"]      { --x: -3cqw; --y: 3cqw;  --s: 31cqw; --rot: -14deg; }
+    [data-harness="codex"]       { --x: 26cqw; --y: 14cqw; --s: 25cqw; --rot: 9deg; }
+    [data-harness="opencode"]    { --x: 47cqw; --y: 0cqw;  --s: 13cqw; --rot: 16deg; }
+    [data-harness="grok"]        { --x: 54cqw; --y: 23cqw; --s: 12cqw; --rot: -11deg; }
+    [data-harness="muse"]        { --x: 62cqw; --y: 7cqw;  --s: 13cqw; --rot: -5deg; }
+    [data-harness="antigravity"] { --x: 75cqw; --y: 14cqw; --s: 24cqw; --rot: 13deg; }
+  }
+
+  /* Foldables and tablets: one row across the page, above the headline and the phone. */
+  @media (min-width: 561px) and (max-width: 900px) {
+    .hero-float { max-width: none; height: calc(var(--v) * 176); }
+
+    .hero-float-mark {
+      left: calc(var(--v) * var(--x));
+      top: calc(var(--v) * var(--y));
+      width: calc(var(--v) * var(--s));
+      height: calc(var(--v) * var(--s));
+    }
+    [data-harness="claude"]      { --x: -10; --y: -4; --s: 158; --rot: -14deg; }
+    [data-harness="codex"]       { --x: 134; --y: 50; --s: 118; --rot: 9deg; }
+    [data-harness="opencode"]    { --x: 262; --y: -6; --s: 66;  --rot: 16deg; }
+    [data-harness="muse"]        { --x: 276; --y: 92; --s: 62;  --rot: -8deg; }
+    [data-harness="grok"]        { --x: 364; --y: 38; --s: 62;  --rot: 10deg; }
+    [data-harness="antigravity"] { --x: 510; --y: -8; --s: 118; --rot: 12deg; }
+  }
+
+  @media (min-width: 901px) {
+    .hero-float {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      max-width: none;
+    }
+
+    .hero-float-mark {
+      left: calc(50% + var(--u) * var(--x));
+      top: calc(var(--u) * var(--y));
+      width: calc(var(--u) * var(--s));
+      height: calc(var(--u) * var(--s));
+    }
+    [data-harness="claude"]      { --x: 104;  --y: 16;  --s: 162; --rot: -14deg; }
+    [data-harness="codex"]       { --x: 236;  --y: 168; --s: 126; --rot: 10deg; }
+    [data-harness="opencode"]    { --x: 606;  --y: 32;  --s: 74;  --rot: 15deg; }
+    [data-harness="antigravity"] { --x: 566;  --y: 606; --s: 124; --rot: -11deg; }
+    /* The two small ones hold on to the left edge of the window. */
+    [data-harness="grok"]        { --x: -114; --y: 318; --s: 62;  --rot: -9deg; }
+    [data-harness="muse"]        { --x: -116; --y: 640; --s: 70;  --rot: 12deg; }
+  }
+
+  /* The copy is wider next to the smaller window, so they move onto the window. */
+  @media (min-width: 901px) and (max-width: 1080px) {
+    [data-harness="grok"] { --x: -36; --y: 304; }
+    [data-harness="muse"] { --x: -64; --y: 660; }
+  }
+
+  .hero-float--keys {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    max-width: none;
+    container-type: normal;
+  }
+
+  .hero-float--keys::before { content: none; }
+  .hero-float--keys .hero-float-mark {
+    left: calc(var(--x) * 1em);
+    top: calc(var(--y) * 1em);
+    width: calc(var(--s) * 1em);
+    height: calc(var(--s) * 1em);
+  }
+  .hero-float--keys [data-harness="claude"]      { --x: 0.96; --y: -0.33; --s: 0.57; --rot: -5deg; }
+  .hero-float--keys [data-harness="codex"]       { --x: 2.66; --y: -0.21; --s: 0.46; --rot: 6deg; }
+  .hero-float--keys [data-harness="antigravity"] { --x: 3.68; --y: -0.19; --s: 0.43; --rot: -8deg; }
+  .hero-float--keys [data-harness="opencode"]    { --x: 1.62; --y: -0.03; --s: 0.27; --rot: 9deg; }
+  .hero-float--keys [data-harness="grok"]        { --x: 0.18; --y: -0.18; --s: 0.24; --rot: 4deg; }
+  .hero-float--keys [data-harness="muse"]        { --x: 3.28; --y: -0.01; --s: 0.25; --rot: -6deg; }
+
+  @media (max-width: 700px) {
+    .hero-float--keys [data-harness="grok"]        { --x: 0.12; --y: -0.2;  --s: 0.27; }
+    .hero-float--keys [data-harness="claude"]      { --x: 0.5;  --y: -0.32; --s: 0.56; }
+    .hero-float--keys [data-harness="codex"]       { --x: 1.12; --y: -0.22; --s: 0.47; }
+    .hero-float--keys [data-harness="antigravity"] { --x: 1.64; --y: -0.18; --s: 0.43; }
+    .hero-float--keys [data-harness="opencode"]    { --x: 0.92; --y: -0.58; --s: 0.28; }
+    .hero-float--keys [data-harness="muse"]        { --x: 1.5;  --y: -0.46; --s: 0.27; }
+  }
+</style>

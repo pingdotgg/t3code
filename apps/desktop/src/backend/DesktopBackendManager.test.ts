@@ -1,4 +1,5 @@
 import {
+  SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
@@ -13,6 +14,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -794,13 +796,18 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  // A policy refusal is reported on the first exit, since retrying cannot fix it.
   it.effect.each([
-    { code: 1, exits: 3, managedPolicy: false },
-    { code: SERVER_EXIT_CODE_MANAGED_POLICY, exits: 1, managedPolicy: true },
+    { code: 1, exits: 3, kind: "generic", retry: true },
+    { code: SERVER_EXIT_CODE_MANAGED_POLICY, exits: 1, kind: "managed-policy", retry: true },
+    {
+      code: SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
+      exits: 1,
+      kind: "incompatible-database",
+      retry: false,
+    },
   ])(
     "reports exit $code with the server output after $exits exits",
-    ({ code, exits, managedPolicy }) =>
+    ({ code, exits, kind, retry }) =>
       Effect.gen(function* () {
         const message = `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 3)\n  progress: 1 of 3\nError: Cannot find module 'zod/v4' in /Users/René`;
         const progress: Array<{ current: number; total: number } | null> = [];
@@ -849,8 +856,12 @@ describe("DesktopBackendManager", () => {
         yield* TestClock.adjust(Duration.minutes(1));
         const { exitCount: exitsWhenReported, failure } = yield* Queue.take(reports);
         assert.equal(exitsWhenReported, exits);
-        assert.equal(failure.reason, `The server could not start (code=${code}).`);
-        assert.equal(failure.managedPolicy, managedPolicy);
+        if (retry) assert.equal(failure.reason, `The server could not start (code=${code}).`);
+        assert.equal(failure.kind, kind);
+        const snapshot = yield* instance.snapshot;
+        assert.equal(snapshot.desiredRunning, retry);
+        assert.equal(snapshot.restartScheduled, retry);
+        if (!retry) assert.equal(exitCount, 1);
         assert.isTrue(failure.output.endsWith(message));
         assert.isTrue(failure.output.isWellFormed());
         assert.isTrue(progress.some((value) => value?.current === 1 && value.total === 3));
@@ -972,6 +983,74 @@ describe("DesktopBackendManager", () => {
       const failure = yield* Queue.take(reports);
       assert.isNull(progress.at(-1));
       assert.equal(failure.reason, "The server started but did not become ready in time.");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a slow WSL startup is probed a bounded number of times before it is ready", () =>
+    Effect.gen(function* () {
+      const status = yield* Ref.make(503);
+      const probes = yield* Ref.make(0);
+      const ready = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Ref.update(probes, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(status)),
+            Effect.map((code) => responseForRequest(request, code)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.seconds(77));
+      const probesWhileStarting = yield* Ref.get(probes);
+      yield* Ref.set(status, 200);
+      yield* TestClock.adjust(Duration.seconds(5));
+      yield* Deferred.await(ready);
+
+      assert.isAtMost(probesWhileStarting, 200);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a WSL backend that turns ready just before the deadline is not reported failed", () =>
+    Effect.gen(function* () {
+      // The second case fails when the pollers stop taking turns at the same moment.
+      for (const [readyAt, rejectAfter] of [
+        [179_600, 1],
+        [179_825, 50],
+      ] as const) {
+        const startedAt = yield* Clock.currentTimeMillis;
+        const ready = yield* Deferred.make<void>();
+        const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+        const instance = yield* makeTestInstance({
+          config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
+          onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+          ),
+          httpClientLayer: layerHttpClient((request) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) =>
+                now - startedAt < readyAt
+                  ? Effect.as(Effect.sleep(Duration.millis(rejectAfter)), 503)
+                  : Effect.as(Effect.sleep(Duration.millis(850)), 200),
+              ),
+              Effect.map((code) => responseForRequest(request, code)),
+            ),
+          ),
+        });
+        yield* instance.start;
+        yield* TestClock.adjust(Duration.millis(180_750));
+
+        assert.isTrue(yield* Deferred.isDone(ready));
+        assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      }
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
