@@ -89,14 +89,25 @@ export async function askToCloseAddProvider(
   id: number,
   pages: ReadonlyArray<AddProviderPage>,
   question: NonNullable<ReturnType<typeof newProviderCloseQuestion>>,
+  title: string,
   m: MessageResolver,
 ): Promise<void> {
+  const saving = (read(id)?.form.choice.saving.size ?? 0) > 0;
   const choice = await showAlert(m(question.title), m(question.message), [
     { title: m(question.stay), style: "cancel" },
     { title: m(question.leave), style: "destructive" },
   ]);
-  if (choice === 1) closeAddProvider(id);
-  else read(id)?.open(pages);
+  const editor = read(id);
+  if (choice !== 1) {
+    editor?.open(pages);
+    return;
+  }
+  closeAddProvider(id);
+  const settled = editor?.form.choice;
+  if (!saving || !settled || settled.saving.size > 0 || settled.attempt === null) return;
+  // The save failed while the question was open, so nothing has shown that yet.
+  const failure = newProviderLateFailure(settled.attempt.outcome, title, m);
+  if (failure !== null) void showAlert(failure.title, failure.message);
 }
 
 /** Moves on to sign-in, also when the user went back a page while the provider was saved. */

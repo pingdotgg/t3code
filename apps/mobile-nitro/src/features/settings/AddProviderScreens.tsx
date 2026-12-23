@@ -136,7 +136,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     const pages = routes
       .slice(routes.findIndex(({ name }) => name === "AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
-    void askToCloseAddProvider(id, pages, question, m);
+    void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
   const { featured, more, agents } = newProviderOptions(environments);
