@@ -2,7 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -40,13 +40,14 @@ const make = Effect.gen(function* () {
   const loading = yield* SubscriptionRef.make<ReadonlySet<string>>(
     new Set(isClosed() ? [APP_CLOSED] : []),
   );
+  // An open thread reports with every streamed update, so a report that changes nothing wakes nobody.
   const setLoading = (entry: string, isLoading: boolean) =>
-    SubscriptionRef.update(loading, (keys) => {
-      if (keys.has(entry) === isLoading) return keys;
+    SubscriptionRef.updateSome(loading, (keys) => {
+      if (keys.has(entry) === isLoading) return Option.none();
       const next = new Set(keys);
       if (isLoading) next.add(entry);
       else next.delete(entry);
-      return next;
+      return Option.some(next);
     });
   if (appState !== undefined) {
     yield* Stream.callback<boolean>((queue) =>

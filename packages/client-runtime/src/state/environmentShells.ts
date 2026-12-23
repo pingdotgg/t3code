@@ -1467,10 +1467,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return { ...omission, requestCompletionMarker: true as const };
         }
 
-        // Rows from a recent server snapshot with the same omissions and server build resume
-        // from their cursor, in memory or from the cache. Anything else reloads the HTTP
-        // snapshot so a valid cursor cannot preserve stale or incomplete data. A `resumable`
-        // answer is checked again too: the rows can pass their age limit while the socket opens.
+        // Held rows resume from their cursor, in memory or from the cache, unless they lack rows
+        // the server expects a resumed client to hold; those reload the HTTP snapshot. A
+        // `resumable` answer is checked again too: the live config can differ from the descriptor.
         const resumingHeldRows =
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
