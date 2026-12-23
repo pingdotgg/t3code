@@ -1255,6 +1255,20 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
         linkOrigin: { sessionId: "session-elsewhere", label: "Elsewhere", access: "auto" },
       });
 
+      // A side chat opened before the thread is adopted takes its limit with it.
+      const sideChatId = ThreadId.make("thread:fenced:side");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fenced"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        title: "Still limited",
+        sideChat: true,
+      });
+
       const refused = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
@@ -1268,6 +1282,11 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       });
       const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      // Adopting the thread did not adopt its side chat, so the side chat stays here, still held.
+      expect(yield* sideChatsThere(b, moved.threadId)).toEqual([]);
+      const { thread: sideChat } = yield* a.orchestrator.getThreadProjection(sideChatId);
+      expect(sideChat.linkOrigin && linkOriginIsFenced(sideChat.linkOrigin)).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

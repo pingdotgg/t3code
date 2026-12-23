@@ -544,10 +544,15 @@ const make = Effect.gen(function* () {
       (child) => threads.getThreadShell(child.threadId),
       { concurrency: 8 },
     );
+    // A side chat opened before its thread was adopted keeps the limit it arrived with, so it
+    // stays here as a thread still held to a limited link would.
     const live = shells
       .filter(
         (shell): shell is NonNullable<typeof shell> =>
-          shell?.lineage.sideChat === true && shell.deletedAt === null && shell.archivedAt === null,
+          shell?.lineage.sideChat === true &&
+          shell.deletedAt === null &&
+          shell.archivedAt === null &&
+          (shell.linkOrigin === undefined || !linkOriginIsFenced(shell.linkOrigin)),
       )
       .toSorted((a, b) => DateTime.Order(a.createdAt, b.createdAt))
       .slice(-MAX_HANDOFF_SIDE_CHATS);
