@@ -640,6 +640,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
+          recoveredQuestionPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -719,7 +720,9 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       }) as unknown as OrchestrationV2Run;
     // The run ended; another message was sent to the thread and waits behind it.
     let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
-    let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
+    let messages: Array<object> = [
+      { id: "message:queued", runId: queuedRunId, role: "user", createdBy: "agent" },
+    ];
     let subagents: Array<object> = [];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
@@ -730,6 +733,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
+          recoveredQuestionPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -775,7 +779,10 @@ it.effect("a run's delegated work does not include a message queued behind it", 
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
     subagents = [{ runId, status: "completed" }];
     runs = [...runs, run(wakeRunId, 3, "completed", 3)];
-    messages = [...messages, { runId: wakeRunId, role: "user", delegatedCompletion: {} }];
+    messages = [
+      ...messages,
+      { id: "message:wake", runId: wakeRunId, role: "user", delegatedCompletion: {} },
+    ];
     yield* Queue.offer(events, stored(1, { type: "subagent.updated", payload: {} }));
     expect(yield* Fiber.join(fiber)).toMatchObject({
       timedOut: false,
@@ -801,6 +808,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
         completedAt: at(ordinal),
       }) as unknown as OrchestrationV2Run;
     const monitorNotice = {
+      id: "message:thread-management:wait-earlier:monitor",
       runId: monitorRunId,
       role: "user",
       notification: { source: { kind: "monitor" }, outcome: "updated" },
@@ -814,6 +822,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
+          recoveredQuestionPending: () => Effect.succeed(false),
           streamStoredEventsFrom: () => Stream.never,
           getThreadRecords: () =>
             Effect.succeed({
@@ -871,8 +880,14 @@ it.effect("a run's delegated work follows its task results into later runs, not 
         startedAt: at(end - 1),
         completedAt: status === "completed" ? at(end) : null,
       }) as unknown as OrchestrationV2Run;
-    const send = (id: RunId) => ({ runId: id, role: "user", createdBy: "agent" });
+    const send = (id: RunId) => ({
+      id: `message:${id}`,
+      runId: id,
+      role: "user",
+      createdBy: "agent",
+    });
     const wake = (id: RunId, parentRunId: RunId) => ({
+      id: `message:${id}:wake`,
       runId: id,
       role: "user",
       delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
@@ -891,6 +906,7 @@ it.effect("a run's delegated work follows its task results into later runs, not 
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
+          recoveredQuestionPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -1075,6 +1091,7 @@ it.effect("waitForThread settles delegated work on a thread rolled back past its
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
+          recoveredQuestionPending: () => Effect.succeed(false),
           streamStoredEventsFrom: () => Stream.never,
           getThreadRecords: () =>
             Effect.succeed({

@@ -1387,6 +1387,7 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
 it.effect.each([
   { ending: "cancelled", question: "resolved" },
   { ending: "interrupted", question: "resolved" },
+  { ending: "restart-cancelled", question: "pending" },
   { ending: "completed", question: "pending" },
   { ending: "failed", question: "pending" },
 ] as const)(
@@ -1438,6 +1439,17 @@ it.effect.each([
           commandId: CommandId.make("stop-question-child"),
           threadId: childThreadId,
         });
+      } else if (ending === "cancelled") {
+        yield* orchestrator.cancelDelegatedTask({
+          parentThreadId,
+          taskId: (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.id,
+          command: {
+            type: "thread.stop",
+            commandId: CommandId.make("cancel-question-child"),
+            threadId: childThreadId,
+          },
+          stopDescendants: () => Effect.void,
+        });
       } else {
         yield* projections.apply({
           id: EventId.make(`event:stop-question:${ending}`),
@@ -1445,7 +1457,12 @@ it.effect.each([
           threadId: childThreadId,
           runId: childRun.id,
           occurredAt: now,
-          payload: { ...childRun, status: ending, startedAt: now, completedAt: now },
+          payload: {
+            ...childRun,
+            status: ending === "restart-cancelled" ? "cancelled" : ending,
+            startedAt: now,
+            completedAt: now,
+          },
         });
       }
       yield* orchestrator.recoverDelegatedTask(childThreadId, { sourceRunId: childRun.id });

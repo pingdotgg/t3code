@@ -5776,6 +5776,182 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
+  it.effect.each(["answered", "stopped"] as const)(
+    "holds a restart-cancelled child until its recovered question is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const key = `recovered-question-${outcome}`;
+        const parentThreadId = ThreadId.make(`thread:${key}`);
+        const projectId = ProjectId.make(`project:${key}`);
+        const parentRunId = RunId.make(`run:${key}`);
+        const rootNodeId = NodeId.make(`node:${key}-root`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${key}-settled`),
+          deliveryState: "delivered",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${key}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          now,
+        });
+        const readChildRun = orchestrator
+          .getThreadProjection(child.childThreadId)
+          .pipe(Effect.map(({ runs }) => runs.find((run) => run.id === child.childRunId)!));
+        const seededRun = yield* readChildRun;
+        const requestId = RuntimeRequestId.make(`request:${key}`);
+        const nodeId = NodeId.make(`node:${key}-request`);
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:seed-${key}`),
+          events: [
+            {
+              id: EventId.make(`event:${key}-run`),
+              type: "run.updated",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              occurredAt: now,
+              payload: {
+                ...seededRun,
+                rootNodeId: NodeId.make(`node:${key}-child-root`),
+                providerThreadId: ProviderThreadId.make(`provider-thread:${key}`),
+              },
+            },
+            {
+              id: EventId.make(`event:${key}-node`),
+              type: "node.updated",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: nodeId,
+                threadId: child.childThreadId,
+                runId: child.childRunId,
+                parentNodeId: null,
+                rootNodeId: nodeId,
+                kind: "user_input_request",
+                status: "waiting",
+                countsForRun: false,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`event:${key}-request`),
+              type: "runtime-request.updated",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`event:${key}-item`),
+              type: "turn-item.updated",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`turn-item:${key}`),
+                type: "user_input_request",
+                threadId: child.childThreadId,
+                runId: child.childRunId,
+                nodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 0,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                requestId,
+                questions: [
+                  { id: "color", header: "Color", question: "Which color?", options: [] },
+                ],
+              },
+            },
+          ],
+        });
+        const readTask = orchestrator
+          .getThreadProjection(parentThreadId)
+          .pipe(Effect.map(({ subagents }) => subagents.find((row) => row.id === child.taskId)));
+
+        yield* orchestrator.recoverDelegatedTasks;
+        const held = yield* readTask;
+        assert.equal(held?.status, "running");
+        assert.isNull(held?.result);
+        assert.isTrue(
+          yield* orchestrator.recoveredQuestionPending(child.childThreadId, yield* readChildRun),
+        );
+
+        if (outcome === "answered") {
+          yield* orchestrator.dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`command:${key}-answer`),
+            threadId: child.childThreadId,
+            requestId,
+            answers: { color: "Blue" },
+          });
+          const { runs } = yield* orchestrator.getThreadProjection(child.childThreadId);
+          const answerRun = runs.find(
+            (run) => run.userMessageId === MessageId.make(`async-answer:${requestId}`),
+          );
+          assert.isDefined(answerRun);
+          assert.isUndefined(answerRun?.delegatedTaskId);
+          const continued = yield* readTask;
+          assert.equal(continued?.status, "running");
+          assert.isNull(continued?.result);
+          return;
+        }
+        const interrupted = yield* orchestrator
+          .awaitRunInterrupt(child.childThreadId, child.childRunId)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`command:${key}-stop`),
+          threadId: child.childThreadId,
+        });
+        yield* Fiber.join(interrupted);
+        assert.isFalse(
+          yield* orchestrator.recoveredQuestionPending(child.childThreadId, yield* readChildRun),
+        );
+        const ended = yield* readTask;
+        assert.equal(ended?.status, "cancelled");
+        assert.isNotNull(ended?.result);
+      }),
+  );
+
   it.effect("holds a follow-up whose awaited command a restart cut after a later follow-up", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
