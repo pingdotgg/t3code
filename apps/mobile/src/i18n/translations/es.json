@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "No se pudo terminar la grabación de voz.",
   "a86dd79861a8d4b1": "El borrador cambió mientras la entrada de voz estaba activa. No se añadió la transcripción.",
   "b6e6c93abb35a98e": "No se detectó voz.",
+  "c4903fa46c4d7267": "Ningún archivo de esa ruta coincide con una variante de modelo compatible que aún no esté instalada.",
   "00b2c3aa27c55993": "La transcripción en directo dejó de responder.",
   "5d79508ce4a8ff68": "Se canceló la transcripción de voz.",
   "eddbdaa060c8825f": "Se revocó el consentimiento de voz.",
@@ -3125,6 +3126,22 @@
   "4ba95157a7b83427": "Abrir la conversación resuelta en {path}",
   "9c5dd9f1862f207f": "Abrir la conversación sin resolver en {path}",
   "0b68aba89ab9ddaa": "Ver el commit {sha}, {headline}",
+  "1476f9aa04667ee0": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " aprobó anteriormente"
+    }
+  ],
   "434c5d09b87ac637": [
     {
       "t": "Text",
@@ -3139,6 +3156,22 @@
       "t": "Text",
       "i": 3,
       "c": " aprobó"
+    }
+  ],
+  "03c5f1898488e3d7": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " retiró su aprobación"
     }
   ],
   "e07dc0fde524c9ad": [
@@ -5041,6 +5074,8 @@
   "af2057b5701fe49e": "Invitado",
   "90d2d202109eff30": "Enviando…",
   "8d9b77276216a416": "Falló la detección de proveedores.",
+  "76f8acabfde59685": "Salida truncada",
+  "1ace94672088bf99": "Copiar ruta del registro",
   "346e42415ac6d374": "No se muestra la salida anterior",
   "4d765811334b8edf": "Traspaso de contexto",
   "0e7207133e1d9277": "Mostrar cuenta del proveedor",

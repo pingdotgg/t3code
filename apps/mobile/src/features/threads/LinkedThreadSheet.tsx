@@ -42,6 +42,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -107,19 +108,21 @@ function ActivityRow(props: {
             ? gt("Output is no longer available.")
             : gt("Loading output…");
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      disabled={!activity.canExpand}
-      onPress={() => setOpen(!open)}
-      className="active:opacity-70"
-    >
-      <Text
-        numberOfLines={open ? undefined : 1}
-        className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        className={open ? "min-h-[44px] justify-center active:opacity-70" : "active:opacity-70"}
       >
-        {activity.summary}
-      </Text>
+        <Text
+          numberOfLines={open ? undefined : 1}
+          className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+        >
+          {activity.summary}
+        </Text>
+      </Pressable>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -134,6 +137,9 @@ function ActivityRow(props: {
           </Text>
         </View>
       ) : null}
+      {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
+      ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">
           <Button
@@ -144,7 +150,7 @@ function ActivityRow(props: {
           />
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 

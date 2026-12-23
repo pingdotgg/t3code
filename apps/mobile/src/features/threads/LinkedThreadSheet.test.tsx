@@ -64,6 +64,7 @@ vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () =>
 vi.mock("./ReadOnlyComposerBar", () => ({
   ReadOnlyComposerBar: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock("./thread-command-output", () => ({ CommandOutputNotice: () => null }));
 vi.mock("./thread-inspector-header", () => ({ ThreadInspectorHeader: () => null }));
 vi.mock("./useOpenLinkedThread", () => ({ useOpenLinkedThread: () => undefined }));
 
@@ -213,7 +214,7 @@ function openLinkedRow(
       element.textContent?.includes(label),
     )!;
     act(() => row.click());
-    run(row);
+    run(row.parentElement!);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

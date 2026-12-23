@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Die Sprachaufnahme konnte nicht abgeschlossen werden.",
   "a86dd79861a8d4b1": "Der Entwurf hat sich während der Spracheingabe geändert. Das Transkript wurde nicht eingefügt.",
   "b6e6c93abb35a98e": "Es wurde keine Sprache erkannt.",
+  "c4903fa46c4d7267": "Unter diesem Pfad passt keine Datei zu einer unterstützten Modellvariante, die noch nicht installiert ist.",
   "00b2c3aa27c55993": "Die Live-Transkription reagiert nicht mehr.",
   "5d79508ce4a8ff68": "Die Sprachtranskription wurde abgebrochen.",
   "eddbdaa060c8825f": "Die Einwilligung zur Spracheingabe wurde widerrufen.",
@@ -3653,6 +3654,8 @@
     }
   ],
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "76f8acabfde59685": "Ausgabe gekürzt",
+  "1ace94672088bf99": "Protokollpfad kopieren",
   "da66023072c473d1": [
     "Ausgabe konnte nicht geladen werden: ",
     {
@@ -7680,6 +7683,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge Request geöffnet} cr {Änderungsanfrage geöffnet} other {Pull Request geöffnet}}",
   "dec39b0741bae83c": "{term, select, mr {Merge Request gemergt} cr {Änderungsanfrage gemergt} other {Pull Request gemergt}}",
   "65ecc47c98d646ca": "{term, select, mr {Merge Request geschlossen} cr {Änderungsanfrage geschlossen} other {Pull Request geschlossen}}",
+  "73897b408a55cf27": "Zuvor genehmigt",
   "06aa7fbb04bee0f3": "Genehmigt, vor den neuesten Commits",
   "042d9dd81dd9fef3": "Änderungen angefordert, vor den neuesten Commits",
   "5f7a8589a5b15102": "Review verworfen, vor den neuesten Commits",

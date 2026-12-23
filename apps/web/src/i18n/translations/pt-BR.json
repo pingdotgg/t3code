@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Não foi possível concluir a gravação de voz.",
   "a86dd79861a8d4b1": "O rascunho mudou durante a entrada de voz. A transcrição não foi adicionada.",
   "b6e6c93abb35a98e": "Nenhuma fala detectada.",
+  "c4903fa46c4d7267": "Nenhum arquivo nesse caminho corresponde a uma variante de modelo compatível que ainda não esteja instalada.",
   "00b2c3aa27c55993": "A transcrição ao vivo parou de responder.",
   "5d79508ce4a8ff68": "A transcrição de voz foi cancelada.",
   "eddbdaa060c8825f": "O consentimento de voz foi revogado.",
@@ -3652,6 +3653,8 @@
     }
   ],
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
+  "76f8acabfde59685": "Saída truncada",
+  "1ace94672088bf99": "Copiar caminho do log",
   "da66023072c473d1": [
     "Não foi possível carregar a saída: ",
     {
@@ -7681,6 +7684,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge request aberto} cr {Solicitação de alteração aberta} other {Pull request aberto}}",
   "dec39b0741bae83c": "{term, select, mr {Merge request mesclado} cr {Solicitação de alteração mesclada} other {Pull request mesclado}}",
   "65ecc47c98d646ca": "{term, select, mr {Merge request fechado} cr {Solicitação de alteração fechada} other {Pull request fechado}}",
+  "73897b408a55cf27": "Aprovação anterior",
   "06aa7fbb04bee0f3": "Aprovado, antes dos commits mais recentes",
   "042d9dd81dd9fef3": "Alterações solicitadas, antes dos commits mais recentes",
   "5f7a8589a5b15102": "Revisão descartada, antes dos commits mais recentes",

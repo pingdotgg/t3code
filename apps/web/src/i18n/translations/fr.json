@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Impossible de terminer l’enregistrement vocal.",
   "a86dd79861a8d4b1": "Le brouillon a changé pendant la saisie vocale. La transcription n’a pas été ajoutée.",
   "b6e6c93abb35a98e": "Aucune parole détectée.",
+  "c4903fa46c4d7267": "Aucun fichier à cet emplacement ne correspond à une variante de modèle prise en charge qui n’est pas encore installée.",
   "00b2c3aa27c55993": "La transcription en direct ne répond plus.",
   "5d79508ce4a8ff68": "La transcription vocale a été annulée.",
   "eddbdaa060c8825f": "Le consentement vocal a été révoqué.",
@@ -3652,6 +3653,8 @@
     }
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
+  "76f8acabfde59685": "Sortie tronquée",
+  "1ace94672088bf99": "Copier le chemin du journal",
   "da66023072c473d1": [
     "Impossible de charger la sortie : ",
     {
@@ -7682,6 +7685,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge request ouverte} cr {Demande de modification ouverte} other {Pull request ouverte}}",
   "dec39b0741bae83c": "{term, select, mr {Merge request fusionnée} cr {Demande de modification fusionnée} other {Pull request fusionnée}}",
   "65ecc47c98d646ca": "{term, select, mr {Merge request fermée} cr {Demande de modification fermée} other {Pull request fermée}}",
+  "73897b408a55cf27": "Approbation antérieure",
   "06aa7fbb04bee0f3": "Approuvée, avant les derniers commits",
   "042d9dd81dd9fef3": "Modifications demandées, avant les derniers commits",
   "5f7a8589a5b15102": "Revue rejetée, avant les derniers commits",

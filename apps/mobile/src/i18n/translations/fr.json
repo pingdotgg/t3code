@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Impossible de terminer l’enregistrement vocal.",
   "a86dd79861a8d4b1": "Le brouillon a changé pendant la saisie vocale. La transcription n’a pas été ajoutée.",
   "b6e6c93abb35a98e": "Aucune parole détectée.",
+  "c4903fa46c4d7267": "Aucun fichier à cet emplacement ne correspond à une variante de modèle prise en charge qui n’est pas encore installée.",
   "00b2c3aa27c55993": "La transcription en direct ne répond plus.",
   "5d79508ce4a8ff68": "La transcription vocale a été annulée.",
   "eddbdaa060c8825f": "Le consentement vocal a été révoqué.",
@@ -3125,6 +3126,22 @@
   "4ba95157a7b83427": "Ouvrir la discussion résolue dans {path}",
   "9c5dd9f1862f207f": "Ouvrir la discussion non résolue dans {path}",
   "0b68aba89ab9ddaa": "Voir le commit {sha}, {headline}",
+  "1476f9aa04667ee0": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " avait approuvé"
+    }
+  ],
   "434c5d09b87ac637": [
     {
       "t": "Text",
@@ -3139,6 +3156,22 @@
       "t": "Text",
       "i": 3,
       "c": " a approuvé"
+    }
+  ],
+  "03c5f1898488e3d7": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " a retiré son approbation"
     }
   ],
   "e07dc0fde524c9ad": [
@@ -5042,6 +5075,8 @@
   "af2057b5701fe49e": "Invité",
   "90d2d202109eff30": "Envoi…",
   "8d9b77276216a416": "La découverte des fournisseurs a échoué.",
+  "76f8acabfde59685": "Sortie tronquée",
+  "1ace94672088bf99": "Copier le chemin du journal",
   "346e42415ac6d374": "Sortie antérieure non affichée",
   "4d765811334b8edf": "Transfert de contexte",
   "0e7207133e1d9277": "Afficher le compte du fournisseur",

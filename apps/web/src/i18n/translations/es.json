@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "No se pudo terminar la grabación de voz.",
   "a86dd79861a8d4b1": "El borrador cambió mientras la entrada de voz estaba activa. No se añadió la transcripción.",
   "b6e6c93abb35a98e": "No se detectó voz.",
+  "c4903fa46c4d7267": "Ningún archivo de esa ruta coincide con una variante de modelo compatible que aún no esté instalada.",
   "00b2c3aa27c55993": "La transcripción en directo dejó de responder.",
   "5d79508ce4a8ff68": "Se canceló la transcripción de voz.",
   "eddbdaa060c8825f": "Se revocó el consentimiento de voz.",
@@ -3652,6 +3653,8 @@
     }
   ],
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
+  "76f8acabfde59685": "Salida truncada",
+  "1ace94672088bf99": "Copiar ruta del registro",
   "da66023072c473d1": [
     "No se pudo cargar la salida: ",
     {
@@ -7681,6 +7684,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge request} cr {Solicitud de cambios} other {Pull request}} abierta",
   "dec39b0741bae83c": "{term, select, mr {Merge request} cr {Solicitud de cambios} other {Pull request}} fusionada",
   "65ecc47c98d646ca": "{term, select, mr {Merge request} cr {Solicitud de cambios} other {Pull request}} cerrada",
+  "73897b408a55cf27": "Aprobación anterior",
   "06aa7fbb04bee0f3": "Aprobada, antes de los últimos commits",
   "042d9dd81dd9fef3": "Cambios solicitados, antes de los últimos commits",
   "5f7a8589a5b15102": "Revisión descartada, antes de los últimos commits",

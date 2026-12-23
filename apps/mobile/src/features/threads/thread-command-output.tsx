@@ -2,10 +2,14 @@ import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import type React from "react";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useDeadlinePassed } from "../../lib/clock";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -40,7 +44,7 @@ export function ThreadCommandOutput(props: {
       terminalOutputSpans(text.replaceAll("\t", "    "), TERMINAL_PALETTES[props.themeAppearance]),
     [text, props.themeAppearance],
   );
-  if (text.length === 0) {
+  if (text.length === 0 && data?.savedOutputPath === undefined) {
     const message = error
       ? gt("Couldn't load output: {error}", { error })
       : data === null
@@ -55,43 +59,69 @@ export function ThreadCommandOutput(props: {
     );
   }
   return (
-    <View className="pt-1.5">
-      <ScrollView
-        ref={scrollRef}
-        nestedScrollEnabled
-        directionalLockEnabled
-        showsVerticalScrollIndicator
-        className="max-h-60"
-        contentContainerStyle={{ paddingRight: 8 }}
-        scrollEventThrottle={100}
-        onScroll={(event) => {
-          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-          followRef.current =
-            contentSize.height - contentOffset.y - layoutMeasurement.height <= FOLLOW_SLACK;
-        }}
-        onContentSizeChange={() => {
-          if (followRef.current) scrollRef.current?.scrollToEnd({ animated: false });
-        }}
-      >
-        {data?.output.truncated ? (
-          <Text className="pb-0.5 text-3xs text-foreground-muted">
-            <T>Earlier output not shown</T>
+    <>
+      <View className="pt-1.5">
+        <ScrollView
+          ref={scrollRef}
+          nestedScrollEnabled
+          directionalLockEnabled
+          showsVerticalScrollIndicator
+          className="max-h-60"
+          contentContainerStyle={{ paddingRight: 8 }}
+          scrollEventThrottle={100}
+          onScroll={(event) => {
+            const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+            followRef.current =
+              contentSize.height - contentOffset.y - layoutMeasurement.height <= FOLLOW_SLACK;
+          }}
+          onContentSizeChange={() => {
+            if (followRef.current) scrollRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {data?.output.truncated ? (
+            <Text className="pb-0.5 text-3xs text-foreground-muted">
+              <T>Earlier output not shown</T>
+            </Text>
+          ) : null}
+          <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
+            {spans.map((span, index) =>
+              span.style === null ? (
+                span.text
+              ) : (
+                // Spans are rebuilt from scratch on every update and never reorder.
+                // oxlint-disable-next-line react/no-array-index-key
+                <Text key={index} style={span.style}>
+                  {span.text}
+                </Text>
+              ),
+            )}
           </Text>
-        ) : null}
-        <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
-          {spans.map((span, index) =>
-            span.style === null ? (
-              span.text
-            ) : (
-              // Spans are rebuilt from scratch on every update and never reorder.
-              // oxlint-disable-next-line react/no-array-index-key
-              <Text key={index} style={span.style}>
-                {span.text}
-              </Text>
-            ),
-          )}
-        </Text>
-      </ScrollView>
+        </ScrollView>
+      </View>
+      {data?.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={data.savedOutputPath} />
+      ) : null}
+    </>
+  );
+}
+
+export function CommandOutputNotice({ path }: { path: string | null }) {
+  const gt = useGT();
+  const [until, setUntil] = useState<number | null>(null);
+  const expired = useDeadlinePassed(until);
+  return (
+    <View className="flex-row flex-wrap items-center">
+      <Text className="text-xs text-foreground-muted">{gt("Output truncated")}</Text>
+      {path ? (
+        <Button
+          tone="text"
+          label={until !== null && !expired ? gt("Copied") : gt("Copy log path")}
+          onPress={async () => {
+            if (await tryCopyTextWithHaptic(path)) setUntil(Date.now() + 1500);
+            else Dialog.alert(gt("Could not copy"), gt("Try again."));
+          }}
+        />
+      ) : null}
     </View>
   );
 }

@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Could not finish voice recording.",
   "a86dd79861a8d4b1": "The draft changed while voice input was running. The transcript was not added.",
   "b6e6c93abb35a98e": "No speech was detected.",
+  "c4903fa46c4d7267": "No file at that path matches a supported model variant that is not installed yet.",
   "00b2c3aa27c55993": "Live transcription stopped responding.",
   "5d79508ce4a8ff68": "Voice transcription was cancelled.",
   "eddbdaa060c8825f": "Voice consent was revoked.",
@@ -3652,6 +3653,8 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "76f8acabfde59685": "Output truncated",
+  "1ace94672088bf99": "Copy log path",
   "da66023072c473d1": [
     "Couldn't load output: ",
     {
@@ -7688,6 +7691,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge request} cr {Change request} other {Pull request}} opened",
   "dec39b0741bae83c": "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
   "65ecc47c98d646ca": "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+  "73897b408a55cf27": "Previously approved",
   "06aa7fbb04bee0f3": "Approved, before the latest commits",
   "042d9dd81dd9fef3": "Changes requested, before the latest commits",
   "5f7a8589a5b15102": "Review dismissed, before the latest commits",

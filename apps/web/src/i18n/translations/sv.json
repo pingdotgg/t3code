@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Kunde inte slutföra röstinspelningen.",
   "a86dd79861a8d4b1": "Utkastet ändrades medan röstinmatningen pågick. Transkriptionen lades inte till.",
   "b6e6c93abb35a98e": "Inget tal upptäcktes.",
+  "c4903fa46c4d7267": "Ingen fil på den sökvägen matchar en modellvariant som stöds och som inte redan är installerad.",
   "00b2c3aa27c55993": "Livetranskriberingen slutade svara.",
   "5d79508ce4a8ff68": "Rösttranskriberingen avbröts.",
   "eddbdaa060c8825f": "Samtycket till röstinspelning återkallades.",
@@ -3652,6 +3653,8 @@
     }
   ],
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
+  "76f8acabfde59685": "Utdata har kortats ned",
+  "1ace94672088bf99": "Kopiera sökväg till loggen",
   "da66023072c473d1": [
     "Kunde inte läsa in utdata: ",
     {
@@ -7687,6 +7690,7 @@
   "082161883c5b2ac9": "{term, select, mr {Merge request} cr {Ändringsbegäran} other {Pull request}} öppnad",
   "dec39b0741bae83c": "{term, select, mr {Merge request} cr {Ändringsbegäran} other {Pull request}} mergad",
   "65ecc47c98d646ca": "{term, select, mr {Merge request} cr {Ändringsbegäran} other {Pull request}} stängd",
+  "73897b408a55cf27": "Tidigare godkänd",
   "06aa7fbb04bee0f3": "Godkänd, före de senaste commitsen",
   "042d9dd81dd9fef3": "Ändringar begärda, före de senaste commitsen",
   "5f7a8589a5b15102": "Granskning avfärdad, före de senaste commitsen",

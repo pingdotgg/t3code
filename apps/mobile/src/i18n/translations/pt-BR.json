@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Não foi possível concluir a gravação de voz.",
   "a86dd79861a8d4b1": "O rascunho mudou durante a entrada de voz. A transcrição não foi adicionada.",
   "b6e6c93abb35a98e": "Nenhuma fala detectada.",
+  "c4903fa46c4d7267": "Nenhum arquivo nesse caminho corresponde a uma variante de modelo compatível que ainda não esteja instalada.",
   "00b2c3aa27c55993": "A transcrição ao vivo parou de responder.",
   "5d79508ce4a8ff68": "A transcrição de voz foi cancelada.",
   "eddbdaa060c8825f": "O consentimento de voz foi revogado.",
@@ -3125,6 +3126,22 @@
   "4ba95157a7b83427": "Abrir discussão resolvida em {path}",
   "9c5dd9f1862f207f": "Abrir discussão não resolvida em {path}",
   "0b68aba89ab9ddaa": "Ver commit {sha}, {headline}",
+  "1476f9aa04667ee0": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " aprovou anteriormente"
+    }
+  ],
   "434c5d09b87ac637": [
     {
       "t": "Text",
@@ -3139,6 +3156,22 @@
       "t": "Text",
       "i": 3,
       "c": " aprovou"
+    }
+  ],
+  "03c5f1898488e3d7": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " retirou a aprovação"
     }
   ],
   "e07dc0fde524c9ad": [
@@ -5042,6 +5075,8 @@
   "af2057b5701fe49e": "Convidado",
   "90d2d202109eff30": "Enviando…",
   "8d9b77276216a416": "A descoberta de provedores falhou.",
+  "76f8acabfde59685": "Saída truncada",
+  "1ace94672088bf99": "Copiar caminho do log",
   "346e42415ac6d374": "Saída anterior não mostrada",
   "4d765811334b8edf": "Transferência de contexto",
   "0e7207133e1d9277": "Mostrar conta do provedor",

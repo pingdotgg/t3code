@@ -276,6 +276,9 @@ export const make = Effect.gen(function* () {
             return {
               kind: "replace",
               ...persistedCommandOutput(commandItemOutput(settled)),
+              ...(settled.savedOutputPath !== undefined
+                ? { savedOutputPath: settled.savedOutputPath }
+                : {}),
               running: false,
             };
           }

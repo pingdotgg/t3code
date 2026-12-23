@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Die Sprachaufnahme konnte nicht abgeschlossen werden.",
   "a86dd79861a8d4b1": "Der Entwurf hat sich während der Spracheingabe geändert. Das Transkript wurde nicht eingefügt.",
   "b6e6c93abb35a98e": "Es wurde keine Sprache erkannt.",
+  "c4903fa46c4d7267": "Unter diesem Pfad passt keine Datei zu einer unterstützten Modellvariante, die noch nicht installiert ist.",
   "00b2c3aa27c55993": "Die Live-Transkription reagiert nicht mehr.",
   "5d79508ce4a8ff68": "Die Sprachtranskription wurde abgebrochen.",
   "eddbdaa060c8825f": "Die Einwilligung zur Spracheingabe wurde widerrufen.",
@@ -3129,6 +3130,22 @@
   "4ba95157a7b83427": "Gelöste Diskussion in {path} öffnen",
   "9c5dd9f1862f207f": "Ungelöste Diskussion in {path} öffnen",
   "0b68aba89ab9ddaa": "Commit {sha} ansehen, {headline}",
+  "1476f9aa04667ee0": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " hat zuvor genehmigt"
+    }
+  ],
   "434c5d09b87ac637": [
     {
       "t": "Text",
@@ -3143,6 +3160,22 @@
       "t": "Text",
       "i": 3,
       "c": " hat genehmigt"
+    }
+  ],
+  "03c5f1898488e3d7": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " hat die Genehmigung zurückgezogen"
     }
   ],
   "e07dc0fde524c9ad": [
@@ -5048,6 +5081,8 @@
   "af2057b5701fe49e": "Gast",
   "90d2d202109eff30": "Wird gesendet…",
   "8d9b77276216a416": "Anbietererkennung fehlgeschlagen.",
+  "76f8acabfde59685": "Ausgabe gekürzt",
+  "1ace94672088bf99": "Protokollpfad kopieren",
   "346e42415ac6d374": "Frühere Ausgabe nicht angezeigt",
   "4d765811334b8edf": "Kontextübergabe",
   "0e7207133e1d9277": "Anbieterkonto anzeigen",

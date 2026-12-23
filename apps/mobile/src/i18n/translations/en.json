@@ -1071,6 +1071,7 @@
   "ae7d23ee8b5997f5": "Could not finish voice recording.",
   "a86dd79861a8d4b1": "The draft changed while voice input was running. The transcript was not added.",
   "b6e6c93abb35a98e": "No speech was detected.",
+  "c4903fa46c4d7267": "No file at that path matches a supported model variant that is not installed yet.",
   "00b2c3aa27c55993": "Live transcription stopped responding.",
   "5d79508ce4a8ff68": "Voice transcription was cancelled.",
   "eddbdaa060c8825f": "Voice consent was revoked.",
@@ -3131,6 +3132,22 @@
   "4ba95157a7b83427": "Open resolved discussion in {path}",
   "9c5dd9f1862f207f": "Open unresolved discussion in {path}",
   "0b68aba89ab9ddaa": "View commit {sha}, {headline}",
+  "1476f9aa04667ee0": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " previously approved"
+    }
+  ],
   "434c5d09b87ac637": [
     {
       "t": "Text",
@@ -3145,6 +3162,22 @@
       "t": "Text",
       "i": 3,
       "c": " approved"
+    }
+  ],
+  "03c5f1898488e3d7": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "Text",
+      "i": 3,
+      "c": " withdrew approval"
     }
   ],
   "e07dc0fde524c9ad": [
@@ -5050,6 +5083,8 @@
   "af2057b5701fe49e": "Guest",
   "90d2d202109eff30": "Sending…",
   "8d9b77276216a416": "Provider discovery failed.",
+  "76f8acabfde59685": "Output truncated",
+  "1ace94672088bf99": "Copy log path",
   "346e42415ac6d374": "Earlier output not shown",
   "4d765811334b8edf": "Context handoff",
   "0e7207133e1d9277": "Show provider account",
