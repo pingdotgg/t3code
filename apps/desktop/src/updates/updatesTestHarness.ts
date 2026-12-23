@@ -25,6 +25,7 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 export const flushCallbacks = Effect.yieldNow;
 
 export interface UpdatesHarnessOptions {
+  readonly electronUpdater?: ElectronUpdater.ElectronUpdater["Service"];
   readonly checkForUpdates?: Effect.Effect<
     void,
     ElectronUpdater.ElectronUpdaterCheckForUpdatesError
@@ -347,7 +348,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         }),
       }),
     ),
-    Layer.provideMerge(layerUpdater),
+    Layer.provideMerge(
+      options.electronUpdater
+        ? Layer.succeed(ElectronUpdater.ElectronUpdater, options.electronUpdater)
+        : layerUpdater,
+    ),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),

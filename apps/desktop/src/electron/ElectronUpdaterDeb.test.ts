@@ -4,7 +4,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater, DebUpdater } from "electron-updater";
 import * as NodeFS from "node:fs";
@@ -48,6 +51,8 @@ const electronApp = vi.hoisted(() => {
   return state;
 });
 
+import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import { makeHarness } from "../updates/updatesTestHarness.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 
 const inheritedPath = process.env.PATH ?? "";
@@ -122,6 +127,65 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         );
         assert.strictEqual(electronApp.relaunches, 1);
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+
+    it.effect("keeps the backend running when the password prompt is dismissed", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-dismissed-" });
+        const promptedPath = path.join(dir, "prompted");
+        const tools = {
+          pkexec: `touch '${promptedPath}'\nexit 126`,
+          dpkg: "exit 1",
+          "apt-get": "exit 1",
+        };
+        for (const [name, script] of Object.entries(tools)) {
+          yield* fileSystem.writeFileString(path.join(dir, name), `#!/bin/bash\n${script}\n`);
+          yield* fileSystem.chmod(path.join(dir, name), 0o755);
+        }
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.stubEnv("PATH", `${dir}:${inheritedPath}`)),
+          () => Effect.sync(() => vi.unstubAllEnvs()),
+        );
+        autoUpdater.logger = null;
+        Object.assign(autoUpdater, {
+          quitAndInstallCalled: false,
+          downloadedUpdateHelper: {
+            file: path.join(dir, "t3-code_1.2.4_amd64.deb"),
+            downloadedFileInfo: { isAdminRightsRequired: false },
+          },
+        });
+
+        let backendStops = 0;
+        const harness = makeHarness({
+          platform: "linux",
+          packageType: "deb",
+          electronUpdater: ElectronUpdater.make,
+          stopBackend: Effect.sync(() => {
+            backendStops += 1;
+          }),
+        });
+        const result = yield* Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const { changes } = yield* updates.subscribe;
+          autoUpdater.emit("update-downloaded", {
+            version: "1.2.4",
+            files: [],
+            path: "",
+            sha512: "",
+            releaseDate: "",
+            downloadedFile: "",
+          });
+          yield* Stream.runHead(changes);
+          return yield* updates.install;
+        }).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+
+        assert.isTrue(yield* fileSystem.exists(promptedPath));
+        assert.strictEqual(result.state.errorContext, "install");
+        assert.strictEqual(backendStops, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
   },
 );
