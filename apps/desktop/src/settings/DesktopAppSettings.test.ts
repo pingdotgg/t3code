@@ -115,6 +115,21 @@ describe("DesktopSettings", () => {
       ),
   );
 
+  it.effect("persists hideDockIcon toggle", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const before = yield* settings.get;
+        assert.isFalse(before.hideDockIcon);
+        assert.isTrue((yield* settings.setHideDockIcon(true)).changed);
+        assert.deepEqual(yield* settings.load, { ...before, hideDockIcon: true });
+        assert.isFalse((yield* settings.setHideDockIcon(true)).changed);
+        assert.isTrue((yield* settings.setHideDockIcon(false)).changed);
+        assert.deepEqual(yield* settings.load, before);
+      }),
+    ),
+  );
+
   it.effect("restores only the selected frontend and forgets its trust when reset", () =>
     withSettings(
       Effect.gen(function* () {
@@ -251,6 +266,7 @@ describe("DesktopSettings", () => {
 
         assert.deepEqual(yield* settings.load, {
           customFrontend: null,
+          hideDockIcon: false,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -281,6 +297,7 @@ describe("DesktopSettings", () => {
 
         assert.deepEqual(yield* settings.load, {
           customFrontend: null,
+          hideDockIcon: false,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,

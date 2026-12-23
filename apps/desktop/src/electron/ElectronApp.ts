@@ -64,6 +64,9 @@ export class ElectronApp extends Context.Service<
     readonly setAppUserModelId: (id: string) => Effect.Effect<void>;
     readonly getAppMetrics: Effect.Effect<ReadonlyArray<Electron.ProcessMetric>>;
     readonly setDockIcon: (iconPath: string) => Effect.Effect<void>;
+    readonly hideDock: Effect.Effect<void>;
+    readonly showDock: Effect.Effect<void>;
+    readonly focus: (options?: Electron.FocusOptions) => Effect.Effect<void>;
     readonly appendCommandLineSwitch: (switchName: string, value?: string) => Effect.Effect<void>;
     readonly onBeforeQuitForUpdate: (
       listener: () => void,
@@ -200,6 +203,17 @@ export const make = ElectronApp.of({
   setDockIcon: Effect.fn("ElectronApp.setDockIcon")(function (iconPath) {
     return Effect.sync(() => {
       Electron.app.dock?.setIcon(iconPath);
+    });
+  }),
+  hideDock: Effect.sync(() => {
+    Electron.app.dock?.hide();
+  }),
+  showDock: Effect.sync(() => {
+    void Electron.app.dock?.show();
+  }),
+  focus: Effect.fn("ElectronApp.focus")(function (options) {
+    return Effect.sync(() => {
+      Electron.app.focus(options);
     });
   }),
   appendCommandLineSwitch: Effect.fn("ElectronApp.appendCommandLineSwitch")(

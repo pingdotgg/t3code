@@ -1151,6 +1151,14 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "hide-dock-icon",
+    title: msg("Hide Dock icon"),
+    to: "/settings/general",
+    searchTerms: [msg("Display"), msg("menu bar tray macos dock app switcher")],
+    desktopOnly: true,
+    macOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",
