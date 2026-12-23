@@ -96,6 +96,7 @@ describe("delimited file previews", () => {
   it.each<[string, "," | ";" | "\t", string, boolean?]>([
     ["tab cells holding commas", "\t", "Region\tCity\tSales\nWest\tReno, NV\t1\nEast\tTroy, NY\t2"],
     ["quoted tab cells", "\t", '"Name"\t"Note"\r\n"Al"\t"Austin, TX\nsecond, line"\r\n'],
+    ["tab file with an empty last cell", "\t", "City\tPopulation\nReno, NV\t264165\nTroy, NY\t\n"],
     ["tab file with a plain row", "\t", "Item\tQty\nTea\t2,5\nTotal\nMilk\t1"],
     ["tab file cut off inside a record", "\t", "a\tb\tc\n1\t2\n3, 4", false],
     ["sep= directive naming a tab", "\t", "\ufeffsep=\t\r\nPrice, net\r\n2,50"],
@@ -103,6 +104,11 @@ describe("delimited file previews", () => {
       "comma table under a tabbed line, with tab-padded cells",
       ",",
       "Report\tSales\nName,City,Phone\t\nAl,Austin,00123\t\nBo,Boston,00456\t\n",
+    ],
+    [
+      "comma table with tab-padded cells under two tabbed lines",
+      ",",
+      "Report\tSales\nPeriod\tJune\nName,City,Phone\t\nAl,Austin,00123\t\nBo,Boston,00456\t\n",
     ],
     [
       "comma table under many tabbed lines",

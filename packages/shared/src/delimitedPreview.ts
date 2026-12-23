@@ -121,9 +121,9 @@ export function parseDelimitedPreview(
 }
 
 // Push text until a delimiter is returned, or finish at the end of the sample. Records are
-// compared with the header. If both counts stay consistent, a quoted field can break the tie.
-// A header with more tabs than commas wins unless a later record holds commas and no tabs, as
-// metadata lines above a comma table do. A tab at a record's end or beside a comma is padding.
+// compared with the header; a quoted field breaks ties. A header with more tabs than commas wins
+// unless a later record has commas and no tabs. A tab at a record's end or beside a comma is
+// padding, unless the record is as wide as the header and the sample doesn't end on a run of them.
 export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let headerCommas = 0;
   let headerSemicolons = 0;
@@ -131,6 +131,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let semicolons = 0;
   let tabs = 0;
   let tabPending = false;
+  let rawTabs = 0;
+  let headerTabs = 0;
+  let tabRows = false;
+  let paddedRecords = 0;
+  let paddedCommas = 0;
   let tabLed = false;
   let inHeader = true;
   let dataRecords = 0;
@@ -147,6 +152,8 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     const recordCommas = commas;
     const recordSemicolons = semicolons;
     const recordTabs = tabs;
+    const recordRawTabs = rawTabs;
+    rawTabs = 0;
     hasContent = false;
     commas = 0;
     semicolons = 0;
@@ -159,9 +166,21 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       headerSemicolons = recordSemicolons;
       if (headerSemicolons > 0) return;
       tabLed = recordTabs > recordCommas;
+      headerTabs = recordRawTabs;
       return tabLed ? undefined : ",";
     }
-    if (tabLed) return recordTabs === 0 && recordCommas + recordSemicolons > 0 ? "," : undefined;
+    if (tabLed) {
+      const sameWidth = recordRawTabs === headerTabs;
+      if (recordTabs > 0) {
+        tabRows ||= sameWidth;
+        paddedRecords = 0;
+      } else if (recordCommas + recordSemicolons > 0) {
+        if (!tabRows || !sameWidth) return ",";
+        paddedRecords = paddedRecords > 0 && recordCommas === paddedCommas ? paddedRecords + 1 : 1;
+        paddedCommas = recordCommas;
+      }
+      return;
+    }
     dataRecords++;
     // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
     if (recordSemicolons !== headerSemicolons)
@@ -228,7 +247,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           quote = "quoted";
           continue;
         }
-        if (char === "\t") tabPending = afterQuote || (!recordStart && !fieldSeparator);
+        if (char === "\t") {
+          rawTabs++;
+          tabPending = afterQuote || (!recordStart && !fieldSeparator);
+        }
         if (char === ",") commas++;
         else if (char === ";") semicolons++;
         fieldSeparator = char === "," || char === ";" ? char : undefined;
@@ -241,7 +263,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         if (delimiter !== undefined) return delimiter;
       }
       // An unclosed quote may have swallowed the records that would rule tabs out.
-      if (tabLed) return inputComplete && quote === "quoted" ? "," : "\t";
+      if (tabLed) return (inputComplete && quote === "quoted") || paddedRecords > 1 ? "," : "\t";
       if (dataRecords > 0) return quotedDelimiter ?? ",";
       if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
