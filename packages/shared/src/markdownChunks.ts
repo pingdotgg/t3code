@@ -67,6 +67,9 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+// Quoted lines after which a line scan cannot tell code from text: indented code, raw HTML,
+// display math and footnote definitions.
+const QUOTED_UNSURE = /^(?: {4}| *\t| {0,3}(?:<|\$\$|\\\[|\[\^[^\]]+\]:))/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
@@ -76,8 +79,6 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 // Charge for parser startup even when a block is only a few characters long.
 const MIN_FLOW_PARSE_COST = 512;
-// Covers a dozen quoted examples; the first parse in a session costs up to ~30 ms per KB.
-const QUOTED_CODE_PARSE_BUDGET_CHARS = 2 * 1024;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
@@ -500,30 +501,38 @@ const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
 const escapeDefinitionLiteral = (value: string) =>
   value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
 
-/** Corrects the body-line marks of a block with quoted code, whose limits the line scan can miss. */
-function markContainedBlocks(text: string, start: number, isBodyLine: Uint8Array, math: boolean) {
-  let tree;
-  try {
-    tree = math ? parseMarkdownWithMath(text) : flowParser.parse(text);
-  } catch {
-    // Deeply nested containers can exhaust the parser's stack; their lines keep counting.
-    return;
-  }
-  const pending: RootContent[] = [...tree.children];
-  for (const node of pending) {
-    if (!node.position) continue;
-    const { start: open, end } = node.position;
-    const line = start + open.line - 1;
-    if (node.type === "code" || node.type === "html" || node.type === "math") {
-      // A block cut off by the end of its container ends at column 1 of the line after it.
-      isBodyLine.fill(0, line, start + (end.column === 1 ? end.line - 1 : end.line));
-    } else if (node.type === "paragraph") {
-      // Keeps a stray backtick from pairing with one in the paragraph before.
-      if (isBodyLine[line] === 1) isBodyLine[line] = 3;
-    } else if (node.type === "blockquote" || node.type === "list" || node.type === "listItem") {
-      pending.push(...node.children);
+/**
+ * Clears the body-line marks of closed fences written directly in a quote, in the block around
+ * `fenceLine`. Leaves every mark alone when a fence there has unclear limits. Returns the block's end.
+ */
+function clearQuotedFences(lines: readonly string[], fenceLine: number, isBodyLine: Uint8Array) {
+  let line = fenceLine;
+  while (line > 0 && !BLANK_LINE.test(lines[line - 1]!)) line--;
+  const fences: Array<readonly [start: number, end: number]> = [];
+  let marker = "";
+  let opener = 0;
+  let unsure = false;
+  for (; line < lines.length && !BLANK_LINE.test(lines[line]!); line++) {
+    const quoted = lines[line]!.startsWith(">");
+    const content = lines[line]!.replace(/^> ?/, "");
+    if (marker) {
+      const closer = QUOTED_FENCE_CLOSE.exec(content)?.[1];
+      // Leaving the quote ends its fence, and a tab's width decides whether a line closes one.
+      unsure ||= !quoted || /^ *\t[ \t]*(?:```|~~~)/.test(content);
+      if (closer?.startsWith(marker)) {
+        fences.push([opener, line + 1]);
+        marker = "";
+      }
+    } else {
+      // At the quote's own margin a fence ends any list or inner quote before it.
+      marker = (quoted && /^[`~]/.test(content) && FENCE_OPEN.exec(content)?.[1]) || "";
+      opener = line;
+      unsure ||=
+        !marker && (/```|~~~/.test(content) || (quoted ? QUOTED_UNSURE : /^ +>/).test(content));
     }
   }
+  if (!unsure && !marker) for (const [from, to] of fences) isBodyLine.fill(0, from, to);
+  return line;
 }
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
@@ -1177,8 +1186,7 @@ function splitMarkdownBlocks(
   let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
-  // Flow starts of the blocks with a quoted fence, whose code is found by parsing them.
-  const quotedFenceFlows = new Set<number>();
+  const quotedFenceLines: number[] = [];
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1936,7 +1944,7 @@ function splitMarkdownBlocks(
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
-            if (quotedFence && isBodyLine) quotedFenceFlows.add(flowStart);
+            if (quotedFence && isBodyLine && whitespaceEnd === 0) quotedFenceLines.push(lineIndex);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
@@ -2057,21 +2065,9 @@ function splitMarkdownBlocks(
     chunks.length > 1 &&
     capturedFootnoteKeys.size > 0
   ) {
-    let end = 0;
-    let quotedCodeBudget = QUOTED_CODE_PARSE_BUDGET_CHARS;
-    for (const start of quotedFenceFlows) {
-      // An indented first line can belong to a list opened above the block.
-      if (start < end || /^[ \t]/.test(sourceLines[start]!)) continue;
-      end = start + 1;
-      while (end < sourceLines.length && !BLANK_LINE.test(sourceLines[end]!)) end++;
-      const block = text.slice(
-        lineStarts[start],
-        lineStarts[end - 1]! + sourceLines[end - 1]!.length,
-      );
-      // Past the budget the code's references still count.
-      if (!block.includes("[^") || block.length > quotedCodeBudget) continue;
-      quotedCodeBudget -= block.length;
-      markContainedBlocks(block, start, isBodyLine, math);
+    let clearedThrough = 0;
+    for (const line of quotedFenceLines) {
+      if (line >= clearedThrough) clearedThrough = clearQuotedFences(sourceLines, line, isBodyLine);
     }
     let anyRef = false;
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
