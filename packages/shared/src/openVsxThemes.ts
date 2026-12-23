@@ -911,10 +911,10 @@ export async function importOpenVsxThemeExtension(
         typeof contribution.label === "string" && contribution.label.trim()
           ? contribution.label.trim()
           : extension.name;
-      const decorated = { ...themeValue, displayName: label, uiTheme: contribution.uiTheme };
+      const decorated = { ...themeValue, displayName: label };
       if (!isVsCodeThemeFile(decorated)) throw new Error("not a VS Code color theme");
       parsed.push({
-        theme: parseVsCodeThemeFile(decorated, resolve),
+        theme: parseVsCodeThemeFile(decorated, resolve, contribution.uiTheme),
         sourceName: path.split("/").at(-1)!,
         sourcePath: path,
       });
