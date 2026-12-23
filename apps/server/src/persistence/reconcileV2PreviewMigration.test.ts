@@ -143,6 +143,7 @@ describe("V2 preview upgrade", () => {
         [161, "RemoteResultIndex"],
         [162, "DeletedThreadIndex"],
         [163, "WorkflowStepThreadIndexes"],
+        [164, "ContextHandoffWindowIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -329,6 +330,7 @@ describe("V2 preview upgrade", () => {
         [161, "RemoteResultIndex"],
         [162, "DeletedThreadIndex"],
         [163, "WorkflowStepThreadIndexes"],
+        [164, "ContextHandoffWindowIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
