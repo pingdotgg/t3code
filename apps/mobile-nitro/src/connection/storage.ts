@@ -15,6 +15,7 @@ import {
   registerConnectionInCatalog,
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
+  knownEnvironmentIds,
   removeConnectionFromCatalog,
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
@@ -147,6 +148,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError(targetError("list-targets")),
       ),
+      listKnown: catalog.read.pipe(
+        Effect.map(knownEnvironmentIds),
+        Effect.mapError(targetError("list-targets")),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError(targetError("list-pinned-targets")),
@@ -158,11 +163,14 @@ export const layer = Layer.effectContext(
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        (registration, routes) =>
-          catalog
+        (registration, routes, _sshTunnelClaim, adoption) => {
+          let saved = true;
+          return catalog
             .update((document) => {
               const { environmentId } = registration.target;
-              const next = registerConnectionInCatalog(document, registration, routes);
+              const next = registerConnectionInCatalog(document, registration, routes, adoption);
+              saved = next !== document;
+              if (!saved) return document;
               if (document.targets.some((target) => target.environmentId === environmentId))
                 return next;
               return {
@@ -173,7 +181,11 @@ export const layer = Layer.effectContext(
                 ],
               };
             })
-            .pipe(Effect.mapError(targetError("register-connection"))),
+            .pipe(
+              Effect.map(() => saved),
+              Effect.mapError(targetError("register-connection")),
+            );
+        },
       ),
       setRoutes: Effect.fn("Persistence.ConnectionRegistrationStore.setRoutes")(
         (environmentId, routes) =>

@@ -468,6 +468,12 @@ const takesLinkedEnvironment = (tool: Tool.Any) => {
   );
 };
 
+/** Whether the call named this environment, so Auto must not pick another. */
+export const NamesThisEnvironment = Context.Reference<boolean>(
+  "t3/mcp/McpToolAccess/NamesThisEnvironment",
+  { defaultValue: () => false },
+);
+
 const linksUnavailable = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "This environment cannot reach linked environments.",
@@ -518,7 +524,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
-        if (target === undefined) return yield* here(params);
+        if (target === undefined)
+          return yield* here(params).pipe(
+            Effect.provideService(NamesThisEnvironment, environmentId !== undefined),
+          );
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;

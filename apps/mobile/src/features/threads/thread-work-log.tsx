@@ -58,6 +58,7 @@ import {
   type ThreadId,
   type TurnItemId,
   MessageId,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
   type ToolActivityIcon,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -1137,7 +1138,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           minute: "2-digit",
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
-    const label = warning
+    // Reaching an account's minimum is placement's own stop, which the row's summary names.
+    const providerLimit = warning && failureItem.failure.code !== PLACEMENT_MINIMUM_FAILURE_CODE;
+    const label = providerLimit
       ? resetTime
         ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
         : gt`Usage limit reached.`
