@@ -85,6 +85,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useThreadServerBrowserTabs } from "../../state/preview";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
@@ -512,6 +513,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
+    browserTabs: useThreadServerBrowserTabs({
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+      enabled:
+        !props.isDraft &&
+        draftMessage.includes("@") &&
+        props.serverConfig?.environment.capabilities.serverBrowser === true,
+    }).tabs,
     linkedEnvironments: useLinkedEnvironments(props.environmentId),
     currentThreadId: props.selectedThread.id,
     projectCwd: props.projectCwd,

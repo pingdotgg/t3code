@@ -270,7 +270,7 @@ const savedContent = (prompt: string) => ({
   reviewComments: [],
   previewAnnotations: [],
   threadContexts: [],
-  environmentContexts: [],
+  targetContexts: [],
 });
 
 const promptOf = (ref: ComposerThreadTarget) =>

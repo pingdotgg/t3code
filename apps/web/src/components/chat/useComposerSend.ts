@@ -660,7 +660,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: draftAfterHold.previewAnnotations,
           reviewComments: draftAfterHold.reviewComments,
           threadContexts: draftAfterHold.threadContexts,
-          environmentContexts: draftAfterHold.environmentContexts,
+          targetContexts: draftAfterHold.targetContexts,
         };
       }
     }
@@ -717,7 +717,7 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length +
           sendCtx.reviewComments.length +
           sendCtx.threadContexts.length +
-          sendCtx.environmentContexts.length,
+          sendCtx.targetContexts.length,
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
       if (
@@ -729,7 +729,7 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
-          sendCtx.environmentContexts.length > 0)
+          sendCtx.targetContexts.length > 0)
       ) {
         toastManager.add(
           stackedThreadToast({
@@ -883,7 +883,7 @@ export function useComposerSend(input: ComposerSendInput) {
       previewAnnotations: sendContextPreviewAnnotations,
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
-      environmentContexts: composerEnvironmentContexts,
+      targetContexts: composerTargetContexts,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
@@ -934,7 +934,7 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
-          environmentContexts: composerEnvironmentContexts,
+          targetContexts: composerTargetContexts,
           replyTo,
         },
         setThreadError,
@@ -955,7 +955,7 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
-        composerEnvironmentContexts.length,
+        composerTargetContexts.length,
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
@@ -965,7 +965,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      composerTargetContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -1025,7 +1025,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0 &&
+      composerTargetContexts.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
@@ -1072,7 +1072,7 @@ export function useComposerSend(input: ComposerSendInput) {
       previewAnnotations: composerPreviewAnnotations,
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
-      environmentContexts: composerEnvironmentContexts,
+      targetContexts: composerTargetContexts,
       replyTo,
     });
     const {
@@ -1082,7 +1082,7 @@ export function useComposerSend(input: ComposerSendInput) {
       previewAnnotations: composerPreviewAnnotationsSnapshot,
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
-      environmentContexts: composerEnvironmentContextsSnapshot,
+      targetContexts: composerTargetContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
     let projectIsGitRepo = knownIsGitRepo;
@@ -1209,7 +1209,7 @@ export function useComposerSend(input: ComposerSendInput) {
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
-        environmentContexts: composerEnvironmentContextsSnapshot,
+        targetContexts: composerTargetContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,

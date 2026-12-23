@@ -2,6 +2,7 @@ import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requ
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
+  PreviewSessionSnapshot,
   ProjectId,
   ServerProvider,
   ThreadId,
@@ -10,6 +11,7 @@ import type {
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
+  matchComposerBrowserTabItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -19,6 +21,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+const EMPTY_BROWSER_TABS: ReadonlyArray<PreviewSessionSnapshot> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
@@ -307,6 +310,7 @@ export function useComposerCommandMenu({
   threadShells = EMPTY_THREAD_SHELLS,
   projects = EMPTY_PROJECTS,
   environments = EMPTY_ENVIRONMENTS,
+  browserTabs = EMPTY_BROWSER_TABS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
   currentThreadId = null,
   projectCwd,
@@ -334,6 +338,8 @@ export function useComposerCommandMenu({
   readonly threadShells?: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects?: ReadonlyArray<ComposerProjectCandidate>;
   readonly environments?: ReadonlyArray<ComposerEnvironmentCandidate>;
+  /** The thread's open browser tabs. */
+  readonly browserTabs?: ReadonlyArray<PreviewSessionSnapshot>;
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
@@ -612,6 +618,7 @@ export function useComposerCommandMenu({
           : [];
       return [
         ...threadItems,
+        ...matchComposerBrowserTabItems({ tabs: browserTabs, query: trigger.query }, messages),
         ...environmentItems,
         ...modelItems,
         ...(environmentId
@@ -739,9 +746,12 @@ export function useComposerCommandMenu({
         });
       return;
     }
-    if (item.type === "environment") {
+    if (item.type === "environment" || item.type === "browser-tab") {
       if (!ownerKey || active.kind !== "path") return;
-      const record = environmentComposerContext(item.environmentId, item.label);
+      const record =
+        item.type === "browser-tab"
+          ? item.record
+          : environmentComposerContext(item.environmentId, item.label);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {

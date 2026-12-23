@@ -20,6 +20,7 @@ import {
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
+import { BrowserTabContextChip } from "../BrowserTabContextChip";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -438,6 +439,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "environment" ? (
           <EnvironmentContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "browser-tab",
+      canRender: (record) => record.kind === "browser-tab",
+      render: (record, context) =>
+        record.kind === "browser-tab" ? (
+          <BrowserTabContextChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

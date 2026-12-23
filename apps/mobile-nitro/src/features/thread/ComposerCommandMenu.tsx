@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
+  type ComposerBrowserTabItem,
   type ComposerEnvironmentCandidate,
+  matchComposerBrowserTabItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -91,6 +93,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { useServerBrowserEnabled, useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -163,6 +166,7 @@ type CommandItem =
       readonly label: string;
       readonly description: string;
     }
+  | ComposerBrowserTabItem
   | {
       readonly id: string;
       readonly type: "environment";
@@ -476,6 +480,7 @@ function replacementFor(item: CommandItem): string {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
     case "thread":
+    case "browser-tab":
     case "environment":
     case "pull-request":
       return "";
@@ -625,6 +630,7 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
+  if (item.type === "browser-tab") return <Icon name="globe" size={14} color={theme.iconSubtle} />;
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
   }
@@ -707,7 +713,7 @@ function Row(props: {
           color={theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
+          layout={{ flexShrink: item.type === "thread" || item.type === "browser-tab" ? 1 : 0 }}
         >
           {item.label}
         </Text>
@@ -803,6 +809,11 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  const serverBrowserEnabled = useServerBrowserEnabled(environmentId);
+  const browserTabs = useThreadServerBrowserTabs({
+    ...props.threadRef,
+    enabled: serverBrowserEnabled && props.hasThread && trigger.kind === "path",
+  }).tabs;
   const items: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -850,6 +861,7 @@ function MenuPopover(props: {
                 },
                 m,
               ),
+              ...matchComposerBrowserTabItems({ tabs: browserTabs, query: trigger.query }, m),
               ...matchComposerEnvironmentItems(
                 {
                   environments,
@@ -909,6 +921,9 @@ function MenuPopover(props: {
         if (shell) attach(threadContextRecord(item.thread, shell.title));
         return;
       }
+      case "browser-tab":
+        attach(item.record);
+        return;
       case "environment":
         attach({
           version: 1,
@@ -1035,8 +1050,8 @@ export function useComposerWorkspace(
 }
 
 /**
- * apps/mobile's composer command menu: `/` commands and skills, `$` skills, `@` threads, machines,
- * models and files, `#` pull requests, in a glass popover above the composer. Mounted with the
+ * apps/mobile's composer command menu: `/` commands and skills, `$` skills, `@` threads, browser tabs,
+ * machines, models and files, `#` pull requests, in a glass popover above the composer. Mounted with the
  * composer so the provider's skills for this checkout are scanned before the first `/`; it
  * re-renders only when the trigger changes.
  */

@@ -1,10 +1,13 @@
 import {
   isListedThreadLineage,
+  type BrowserTabContextRecord,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type PreviewSessionSnapshot,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { fileBasename } from "@t3tools/shared/path";
 
@@ -13,7 +16,7 @@ import type { ThreadOpenLedger, ThreadSearchShell } from "./state/threadSearch.t
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const COMPOSER_THREAD_RESULT_LIMIT = 5;
+const COMPOSER_RESULT_LIMIT = 5;
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
@@ -107,7 +110,7 @@ export function matchComposerThreadItems(
       picks: false,
     }),
   )
-    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
+    .slice(0, COMPOSER_RESULT_LIMIT)
     .map(({ item: shell }) => {
       const machine =
         shell.environmentId === input.environmentId
@@ -178,5 +181,47 @@ export function matchComposerEnvironmentItems(
       machine: environment.machine,
       label: environment.label,
       description: resolve(msg({ context: "noun, search result type" })`Machine`),
+    }));
+}
+
+export interface ComposerBrowserTabItem {
+  readonly id: string;
+  readonly type: "browser-tab";
+  readonly record: BrowserTabContextRecord;
+  readonly label: string;
+  readonly description: string;
+}
+
+const withoutScheme = (url: string) => url.replace(/^https?:\/\//iu, "");
+
+/**
+ * The thread's open browser tabs the `@` picker offers, by title or address, so the agent works
+ * in that tab. The scheme never matches: `@http` would list every tab above the files.
+ */
+export function matchComposerBrowserTabItems(
+  input: {
+    tabs: ReadonlyArray<PreviewSessionSnapshot>;
+    query: string;
+  },
+  resolve: M = mSource,
+): ComposerBrowserTabItem[] {
+  const query = foldSearchQuery(withoutScheme(input.query.trim()));
+  if (query.length === 0) return [];
+  return input.tabs
+    .map((tab) => {
+      const record = browserTabContextRecord(tab);
+      return { record, address: withoutScheme(record.url ?? "").replace(/\/$/u, "") };
+    })
+    .filter(
+      ({ record, address }) =>
+        foldSearchQuery(record.label).includes(query) || foldSearchQuery(address).includes(query),
+    )
+    .slice(0, COMPOSER_RESULT_LIMIT)
+    .map(({ record, address }) => ({
+      id: `browser-tab:${record.tabId}`,
+      type: "browser-tab",
+      record,
+      label: record.label,
+      description: address || resolve(msg("Browser tab")),
     }));
 }

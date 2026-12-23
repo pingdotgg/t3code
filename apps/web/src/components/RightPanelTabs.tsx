@@ -16,6 +16,7 @@ import { Atom } from "effect/reactivity";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type {
+  BrowserTabContextRecord,
   ContextMenuItem,
   EnvironmentId,
   IssueTrackerKind,
@@ -31,7 +32,7 @@ import {
   closestCenter,
   DndContext,
   type DragEndEvent,
-  PointerSensor,
+  type DragStartEvent,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -105,6 +106,7 @@ import {
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
+import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
@@ -124,6 +126,12 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import {
+  endThreadContextDrag,
+  findDropTarget,
+  moveThreadContextDrag,
+} from "./chat/threadContextDrag";
+import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -174,6 +182,8 @@ export interface RightPanelTabsProps {
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
+  /** Unset where the panel sits beside no composer. */
+  onAddBrowserTabsToChat?: (tabs: ReadonlyArray<BrowserTabContextRecord>) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
@@ -257,6 +267,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 type TabContextMenuAction =
+  | "add-to-chat"
   | "open-in-main-view"
   | "keep-open"
   | "rename"
@@ -270,6 +281,8 @@ type TabContextMenuAction =
   | "close-all";
 
 const TAB_SCROLL_EDGE_TOLERANCE = 1;
+/** How far below the strip's line a browser tab lifts out of it, to be dropped on the composer. */
+const TAB_LIFT_DISTANCE = 48;
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
 
 function tabScrollViewport(root: HTMLDivElement | null): HTMLDivElement | null {
@@ -1002,28 +1015,74 @@ function SortableTabList(props: {
   selectedIds: readonly string[];
   onClearSelection: () => void;
   onMove: RightPanelTabsProps["onMoveSurfaces"];
+  /** Unset where tabs cannot be dropped on a composer. */
+  onAddToChat: RightPanelTabsProps["onAddBrowserTabsToChat"];
+  chatTabsOf: (surfaceIds: readonly string[]) => BrowserTabContextRecord[];
   children: ReactNode;
 }) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const mounted = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const { onAddToChat } = props;
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  const dragRef = useRef<{ y: number; tabs: BrowserTabContextRecord[] } | null>(null);
+  const liftedTabs = (point: { y: number }) =>
+    dragRef.current && point.y - dragRef.current.y > TAB_LIFT_DISTANCE ? dragRef.current.tabs : [];
+  const sensors = useSensors(
+    useSensor(SidebarPointerSensor, {
+      distance: 6,
+      commitReleasePosition: true,
+      onAttach: (sensor) => {
+        sensorRef.current = sensor;
+      },
+      onFinish: () => {
+        sensorRef.current = null;
+        dragRef.current = null;
+        endThreadContextDrag();
+      },
+      onMove: (point) => {
+        const tabs = liftedTabs(point);
+        if (!tabs[0]) {
+          endThreadContextDrag();
+          return false;
+        }
+        moveThreadContextDrag(point, {
+          title: tabs[0].label,
+          count: tabs.length,
+          kind: "browser-tab",
+        });
+        return true;
+      },
+      onDrop: (point) => {
+        const tabs = liftedTabs(point);
+        if (tabs.length === 0) return false;
+        if (findDropTarget(point, "browser-tab")) onAddToChat?.(tabs);
+        return true;
+      },
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can outlive this list
+  useLayoutEffect(() => () => sensorRef.current?.cancel(), []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
   const { onMove, selectedIds } = props;
   const strategy = tabSortingStrategy(
     surfaceIds.findIndex((id) => id === selectedIds[0]),
     selectedIds.length,
   );
+  const movingIdsOf = (activeId: string) =>
+    selectedIds.includes(activeId) ? selectedIds : [activeId];
+  const handleDragStart = ({ active, activatorEvent }: DragStartEvent) => {
+    const activeId = String(active.id);
+    if (!selectedIds.includes(activeId)) props.onClearSelection();
+    const press = activatorEvent as PointerEvent;
+    const tabs = onAddToChat ? props.chatTabsOf(movingIdsOf(activeId)) : [];
+    if (tabs.length === 0) return;
+    dragRef.current = { y: press.clientY, tabs };
+    // Without capture, a page frame under the pointer would swallow the rest of the drag.
+    (press.target as Element).setPointerCapture(press.pointerId);
+  };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!mounted.current || !over) return;
+    if (!over) return;
     const activeId = String(active.id);
     const targetId = String(over.id);
-    const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
+    const movingIds = movingIdsOf(activeId);
     if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
   };
   return (
@@ -1031,9 +1090,7 @@ function SortableTabList(props: {
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={TAB_DRAG_MODIFIERS}
-      onDragStart={({ active }) => {
-        if (mounted.current && !selectedIds.includes(String(active.id))) props.onClearSelection();
-      }}
+      onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={surfaceIds} strategy={strategy}>
@@ -1512,6 +1569,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     action.onClick();
   };
 
+  const chatTabsOf = (surfaceIds: readonly string[]) =>
+    props.surfaces.flatMap((surface) => {
+      const tabId = surfaceIds.includes(surface.id)
+        ? previewTabIdOf(surface, props.previewSessions)
+        : null;
+      const session = tabId === null ? undefined : props.previewSessions[tabId];
+      return session ? [browserTabContextRecord(session)] : [];
+    });
+  // The composer is found by hit-testing the main window, so a popped-out panel uses the menu.
+  const onDropOnChat = view === window ? props.onAddBrowserTabsToChat : undefined;
+
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1538,6 +1606,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
+      if (props.onAddBrowserTabsToChat) {
+        items.push({ id: "add-to-chat", label: gt`Add to chat`, disabled: !menuPreviewTabId });
+      }
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
@@ -1598,6 +1669,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (surface.kind === "file" && surface.attachment === undefined) {
           props.onCopyFilePath(surface.relativePath);
         }
+        break;
+      case "add-to-chat":
+        props.onAddBrowserTabsToChat?.(
+          chatTabsOf(selectedIds.includes(surface.id) ? selectedIds : [surface.id]),
+        );
         break;
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
@@ -1783,6 +1859,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 selectedIds={selectedIds}
                 onClearSelection={clearSelection}
                 onMove={props.onMoveSurfaces}
+                onAddToChat={onDropOnChat}
+                chatTabsOf={chatTabsOf}
               >
                 {props.surfaces.map((surface) => {
                   const previewTabId = previewTabIdOf(surface, props.previewSessions);

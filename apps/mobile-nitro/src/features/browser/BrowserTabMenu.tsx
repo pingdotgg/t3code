@@ -60,6 +60,7 @@ export function BrowserTabMenu(props: {
   readonly streaming: boolean;
   readonly ink: string;
   readonly scheme: "light" | "dark";
+  readonly onAddToChat: () => void;
   readonly onOpenOnDevice: (url: string) => void;
   readonly onPaste?: () => void;
   readonly onReleaseControl?: () => void;
@@ -95,6 +96,7 @@ export function BrowserTabMenu(props: {
     destructive: true,
     disabled: !canClose,
   });
+  const addToChat = item("", "add-to-chat", m(msg("Add to chat")), { systemImage: "text.bubble" });
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice = deviceUrl
     ? [item("", "open-on-device", m(msg("Open on this device")), { systemImage: "iphone" })]
@@ -105,6 +107,7 @@ export function BrowserTabMenu(props: {
   const siteDataGroup = m(msg("Site data"));
   const items: MenuItem[] = streaming
     ? [
+        addToChat,
         ...openOnDevice,
         ...(onPaste
           ? [
@@ -134,7 +137,7 @@ export function BrowserTabMenu(props: {
         item(siteDataGroup, "clear:cookies", m(msg("Clear cookies")), { destructive: true }),
         item(siteDataGroup, "clear:cache", m(msg("Clear cache")), { destructive: true }),
       ]
-    : [...openOnDevice, close];
+    : [addToChat, ...openOnDevice, close];
 
   const adjust = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
     const result = await runAtomCommand(appAtomRegistry, previewEnvironment.adjust, {
@@ -155,6 +158,7 @@ export function BrowserTabMenu(props: {
       });
       return;
     }
+    if (id === "add-to-chat") return props.onAddToChat();
     if (id === "open-on-device" && deviceUrl) return props.onOpenOnDevice(deviceUrl);
     if (id === "paste") return onPaste?.();
     if (id === "release-control") return onReleaseControl?.();

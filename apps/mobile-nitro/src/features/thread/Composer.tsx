@@ -3,6 +3,7 @@ import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
@@ -42,6 +43,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -120,6 +122,7 @@ import {
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
+  addComposerDraftRecord,
   readComposerDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
@@ -162,7 +165,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { alert, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -201,7 +204,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as resolveNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -573,6 +576,25 @@ export function queueComposerDraft(
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
   writeDraft(key, key, text);
+}
+
+/** Appends `record` to the thread's draft as a chip. False, after an alert, when the draft is full. */
+export function attachComposerRecord(ref: ScopedThreadRef, record: ComposerContextRecord): boolean {
+  const key = draftKeyOf(ref);
+  if (!addComposerDraftRecord(key, record)) {
+    alert(
+      resolveNow(msg("Too many context items")),
+      resolveNow(msg("Remove some context from the draft and try again.")),
+    );
+    return false;
+  }
+  const draft = readComposerDraft(key).text;
+  queueComposerDraft(
+    ref,
+    `${draft}${leadingBoundary(draft, draft.length)}${formatComposerContextReference(record)} `,
+    "append",
+  );
+  return true;
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */

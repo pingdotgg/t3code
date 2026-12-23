@@ -48,7 +48,6 @@ import type {
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-  EnvironmentContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -256,7 +255,8 @@ import {
   terminalContextReference,
   terminalContextRecord,
   threadContextReference,
-  environmentContextReference,
+  targetContextReference,
+  type TargetContextRecord,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
@@ -265,6 +265,7 @@ import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
+  BrowserTabContextRecord,
   ComposerContextRecord,
   OrchestrationV2Run,
   ThreadPullRequestLink,
@@ -489,6 +490,7 @@ export interface ChatComposerHandle {
     detectTrigger?: boolean;
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
+  addBrowserTabs: (tabs: ReadonlyArray<BrowserTabContextRecord>) => void;
   getSendContext: () => {
     answeringPendingUserInput: boolean;
     prompt: string;
@@ -498,7 +500,7 @@ export interface ChatComposerHandle {
     previewAnnotations: PreviewAnnotationPayload[];
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
-    environmentContexts: EnvironmentContextRecord[];
+    targetContexts: TargetContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -982,7 +984,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerPreviewAnnotations = composerDraft.previewAnnotations;
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
-  const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerTargetContexts = composerDraft.targetContexts;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -1091,7 +1093,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     reviewComments: composerReviewComments,
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
-    environmentContexts: composerEnvironmentContexts,
+    targetContexts: composerTargetContexts,
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -1552,7 +1554,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations.length +
       composerReviewComments.length +
       composerThreadContexts.length +
-      composerEnvironmentContexts.length,
+      composerTargetContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
@@ -1744,12 +1746,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
-  const addComposerDraftEnvironmentContexts = useComposerDraftStore(
-    (store) => store.addEnvironmentContexts,
-  );
-  const setComposerDraftEnvironmentContexts = useComposerDraftStore(
-    (store) => store.setEnvironmentContexts,
-  );
+  const addComposerDraftTargetContexts = useComposerDraftStore((store) => store.addTargetContexts);
+  const setComposerDraftTargetContexts = useComposerDraftStore((store) => store.setTargetContexts);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1766,7 +1764,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .filter((c) => wanted.has(terminalContextReference(c).contextId))
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
-      ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerTargetContexts.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -2163,26 +2161,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftThreadContexts(composerDraftTarget, nextThreads);
     }
 
-    const liveEnvironmentIds = new Set<string>(
-      composerEnvironmentContexts.map((record) => record.contextId),
-    );
-    const restoredEnvironments = [...referenced].flatMap((contextId) => {
-      if (liveEnvironmentIds.has(contextId)) return [];
-      const record = retained.environments.get(contextId);
+    const liveTargetIds = new Set<string>(composerTargetContexts.map((record) => record.contextId));
+    const restoredTargets = [...referenced].flatMap((contextId) => {
+      if (liveTargetIds.has(contextId)) return [];
+      const record = retained.targets.get(contextId);
       return record ? [record] : [];
     });
-    const nextEnvironments = [
-      ...composerEnvironmentContexts.filter((record) => referenced.has(record.contextId)),
-      ...restoredEnvironments,
+    const nextTargets = [
+      ...composerTargetContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredTargets,
     ];
-    for (const record of composerEnvironmentContexts) {
-      if (!referenced.has(record.contextId)) retained.environments.set(record.contextId, record);
+    for (const record of composerTargetContexts) {
+      if (!referenced.has(record.contextId)) retained.targets.set(record.contextId, record);
     }
-    if (
-      nextEnvironments.length !== composerEnvironmentContexts.length ||
-      restoredEnvironments.length > 0
-    ) {
-      setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
+    if (nextTargets.length !== composerTargetContexts.length || restoredTargets.length > 0) {
+      setComposerDraftTargetContexts(composerDraftTarget, nextTargets);
     }
 
     for (const comment of composerReviewComments) {
@@ -2881,10 +2874,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "environment") {
+    if (item.type === "environment" || item.type === "browser-tab") {
       if (trigger.kind !== "path") return;
-      const record = environmentContextRecord(item.environmentId, item.label);
-      const replacement = `${formatInlineContextReference(environmentContextReference(record))} `;
+      const record =
+        item.type === "browser-tab"
+          ? item.record
+          : environmentContextRecord(item.environmentId, item.label);
+      const replacement = `${formatInlineContextReference(targetContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2894,7 +2890,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
       });
       if (applied) {
-        addComposerDraftEnvironmentContexts(composerDraftTarget, [record], {
+        addComposerDraftTargetContexts(composerDraftTarget, [record], {
           appendReference: false,
         });
         setComposerHighlightedItemId(null);
@@ -3031,7 +3027,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       previewAnnotations: latestDraft.previewAnnotations,
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
-                      environmentContexts: latestDraft.environmentContexts,
+                      targetContexts: latestDraft.targetContexts,
                     }
                   : {}),
                 prompt: transcribedText,
@@ -3315,7 +3311,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeComposerMenuItemRef,
       setComposerDraftPrompt,
       setComposerDraftThreadContexts,
-      setComposerDraftEnvironmentContexts,
+      setComposerDraftTargetContexts,
       setComposerCursor,
       setComposerTrigger,
       setComposerHighlightedItemId,
@@ -3490,7 +3486,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
+    composerTargetContexts.length === 0;
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
@@ -4464,6 +4460,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   });
 
+  const addBrowserTabs = useStableCallback((tabs: ReadonlyArray<BrowserTabContextRecord>) => {
+    if (speechInput.freezesEditor || tabs.length === 0) return;
+    if (pendingUserInputs.length > 0) {
+      toastManager.add({
+        type: "info",
+        title: gt`Browser tabs can't be added to a question answer.`,
+        description: gt`Answer or dismiss the question first, then add it to chat.`,
+      });
+      return;
+    }
+    addComposerDraftTargetContexts(composerDraftTarget, tabs);
+    if (isComposerCollapsedMobile) expandMobileComposerStable();
+    else focusComposer();
+  });
+
   const onComposerMentionDragLeaveCapture = (event: React.DragEvent<HTMLFormElement>) => {
     if (!dataTransferHasComposerMention(event.dataTransfer.types)) return;
     event.stopPropagation();
@@ -4748,6 +4759,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             : null,
         );
       },
+      addBrowserTabs,
       addTerminalContext: (selection: TerminalContextSelection) => {
         if (speechInput.freezesEditor || !activeThread) return;
         // Only a pasted terminal chip can join an answer; a direct selection waits for the question.
@@ -4801,7 +4813,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
-        environmentContexts: composerEnvironmentContexts,
+        targetContexts: composerTargetContexts,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -4880,7 +4892,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations,
       composerReviewComments,
       composerThreadContexts,
-      composerEnvironmentContexts,
+      composerTargetContexts,
       focusComposer,
       environmentId,
       primaryEnvironmentId,

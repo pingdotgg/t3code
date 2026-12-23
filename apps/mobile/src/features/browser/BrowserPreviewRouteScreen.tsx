@@ -2,7 +2,11 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import {
+  browserTabContextRecord,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -17,6 +21,7 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
+import { insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
@@ -115,6 +120,18 @@ function BrowserPreviewScreen({
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
   };
+  const addToChat = (added: PreviewSessionSnapshot) => {
+    const record = browserTabContextRecord(added);
+    const inserted = insertComposerDraftContext(`${environmentId}:${threadId}`, {
+      text: formatComposerContextReference(record),
+      context: { version: 1, records: [record] },
+    });
+    if (inserted) return onClose();
+    Dialog.alert(
+      resolveMessage(msg("Too many context items")),
+      resolveMessage(msg("Remove some context from the draft and try again.")),
+    );
+  };
   const live = (focused && foreground) || pictureInPicture.active;
 
   const ready = streaming && canControl;
@@ -188,6 +205,7 @@ function BrowserPreviewScreen({
                   environmentId={environmentId}
                   tab={tab}
                   streaming={streaming}
+                  onAddToChat={() => addToChat(tab)}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
                   onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
                 />

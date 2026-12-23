@@ -16,7 +16,6 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
   type ComposerContextRecord,
-  type EnvironmentContextRecord,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -54,7 +53,12 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
-import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import {
+  buildMessageContext,
+  isResponseContextRecord,
+  isTargetContextRecord,
+  type TargetContextRecord,
+} from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -117,12 +121,12 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly targetContexts: ReadonlyArray<TargetContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || isTargetContextRecord(record);
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -188,7 +192,7 @@ async function submitQueuedRunEdit(input: {
         reviewComments: content.reviewComments,
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
-        environmentContexts: content.environmentContexts,
+        targetContexts: content.targetContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -367,12 +371,7 @@ export function useQueuedRunEdit(input: {
         target,
         records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
       );
-      store.setEnvironmentContexts(
-        target,
-        records.filter(
-          (record): record is EnvironmentContextRecord => record.kind === "environment",
-        ),
-      );
+      store.setTargetContexts(target, records.filter(isTargetContextRecord));
       if (reply) store.setReplyTo(target, reply);
     }
     // Only the prompt was saved. As in the composer, a file goes with its last chip; an image stays.

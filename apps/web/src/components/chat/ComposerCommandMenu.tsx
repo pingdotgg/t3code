@@ -1,3 +1,4 @@
+import type { ComposerBrowserTabItem } from "@t3tools/client-runtime/composerThreadItems";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -18,6 +19,7 @@ import {
 import {
   BlocksIcon,
   FolderIcon,
+  Globe2Icon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
@@ -94,6 +96,7 @@ export type ComposerCommandItem =
       label: string;
       description: string;
     }
+  | ComposerBrowserTabItem
   | {
       id: string;
       type: "environment";
@@ -370,6 +373,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "browser-tab" ? (
+        <Globe2Icon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon

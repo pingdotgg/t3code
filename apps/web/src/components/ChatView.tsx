@@ -105,6 +105,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
   type ResponseContextRecord,
+  type BrowserTabContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
   type MessageId,
@@ -870,6 +871,9 @@ export default function ChatView(props: ChatViewProps) {
     return inserted;
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
+  const addBrowserTabsToChatStable = useStableCallback(
+    (tabs: ReadonlyArray<BrowserTabContextRecord>) => composerRef.current?.addBrowserTabs(tabs),
+  );
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -4921,6 +4925,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
+          onAddBrowserTabsToChat={addBrowserTabsToChatStable}
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}

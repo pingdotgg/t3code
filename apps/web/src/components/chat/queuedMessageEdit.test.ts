@@ -109,7 +109,7 @@ describe("queued message file edits", () => {
     );
     const machine = environmentContextRecord(EnvironmentId.make("environment-vps"), "vps");
     store.addThreadContexts(editTarget, [thread]);
-    store.addEnvironmentContexts(editTarget, [machine]);
+    store.addTargetContexts(editTarget, [machine]);
     store.setReplyTo(editTarget, reply);
     const editedPrompt = store.getComposerDraft(editTarget)!.prompt;
     expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
@@ -117,7 +117,7 @@ describe("queued message file edits", () => {
     expect(store.getComposerDraft(threadTarget)).toMatchObject({
       prompt: editedPrompt,
       threadContexts: [thread],
-      environmentContexts: [machine],
+      targetContexts: [machine],
       replyTo: reply,
     });
   });

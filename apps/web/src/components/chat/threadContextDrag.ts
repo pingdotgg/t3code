@@ -1,6 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import { isInSideChatPane } from "~/lib/sideChatPane";
+
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
@@ -40,6 +42,7 @@ export interface ThreadContextDragGhost {
   readonly y: number;
   readonly title: string;
   readonly count: number;
+  readonly kind?: "browser-tab";
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -64,19 +67,23 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 
 let overTarget: HTMLElement | null = null;
 
-function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
-  return (
+export function findDropTarget(
+  point: { x: number; y: number },
+  kind?: ThreadContextDragGhost["kind"],
+): HTMLElement | null {
+  const target =
     document
       .elementFromPoint(point.x, point.y)
-      ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ?? null
-  );
+      ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ?? null;
+  // The agent of a side chat cannot reach the tabs of the thread that owns the panel.
+  return kind === "browser-tab" && isInSideChatPane(target) ? null : target;
 }
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
-  label: { title: string; count: number },
+  label: Omit<ThreadContextDragGhost, "x" | "y">,
 ) {
-  const target = findDropTarget(point);
+  const target = findDropTarget(point, label.kind);
   if (target !== overTarget) {
     overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");

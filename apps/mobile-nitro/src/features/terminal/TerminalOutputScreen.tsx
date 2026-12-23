@@ -1,10 +1,8 @@
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
   type ComposerContextRecord,
 } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -13,7 +11,6 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { addComposerDraftRecord, readComposerDraft } from "../../state/composerDrafts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -21,8 +18,7 @@ import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { attachComposerRecord } from "../thread/Composer.tsx";
 
 /**
  * apps/mobile's TerminalContextSheet: the terminal's captured visible output, one row per line.
@@ -57,22 +53,8 @@ export function TerminalOutputScreen() {
       lineEnd: range.end + 1,
       text: selectedText,
     };
-    const threadRef = { environmentId: params.environmentId, threadId: params.threadId };
-    const draftKey = `${params.environmentId}:${params.threadId}`;
-    if (!addComposerDraftRecord(draftKey, record)) {
-      alert(
-        m(msg("Too many context items")),
-        m(msg("Remove some context from the draft and try again.")),
-      );
-      return;
-    }
-    const draft = readComposerDraft(draftKey).text;
-    const separator = leadingBoundary(draft, draft.length);
-    queueComposerDraft(
-      threadRef,
-      `${draft}${separator}${formatComposerContextReference(record)} `,
-      "append",
-    );
+    const { environmentId, threadId } = params;
+    if (!attachComposerRecord({ environmentId, threadId }, record)) return;
     // Back past the terminal to the thread, whose composer now holds the chip.
     navigation.pop(2);
   };

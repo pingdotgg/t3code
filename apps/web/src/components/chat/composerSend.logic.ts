@@ -22,7 +22,7 @@ export function composerDraftContentChanged(
     before.previewAnnotations !== after.previewAnnotations ||
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
-    before.environmentContexts !== after.environmentContexts ||
+    before.targetContexts !== after.targetContexts ||
     before.replyTo !== after.replyTo
   );
 }

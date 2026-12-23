@@ -11,13 +11,14 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
+  BrowserTabContextRecord,
+  EnvironmentContextRecord,
 } from "@t3tools/contracts";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
   ComposerContextId,
   ComposerContextRecord,
-  EnvironmentContextRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -32,6 +33,7 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
@@ -429,11 +431,17 @@ export function responseContextRecord(
   };
 }
 
-/** One record per machine: mentioning the same machine twice reuses the chip. */
-export function environmentContextReference(
-  record: EnvironmentContextRecord,
-): ComposerContextReference {
-  return { kind: "environment", contextId: record.contextId, label: record.label };
+/** What the agent acts on, named by identity: a machine or an open browser tab. */
+export const TargetContextRecord = Schema.Union([
+  EnvironmentContextRecord,
+  BrowserTabContextRecord,
+]);
+export type TargetContextRecord = typeof TargetContextRecord.Type;
+export const isTargetContextRecord = Schema.is(TargetContextRecord);
+
+/** One record per target: attaching the same one twice reuses the chip. */
+export function targetContextReference(record: TargetContextRecord): ComposerContextReference {
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
 }
 
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
@@ -631,7 +639,7 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  targetContexts?: ReadonlyArray<TargetContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -644,7 +652,7 @@ export function buildMessageContext(input: {
     ...input.terminalContexts.map(terminalContextRecord),
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
-    ...(input.environmentContexts ?? []),
+    ...(input.targetContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

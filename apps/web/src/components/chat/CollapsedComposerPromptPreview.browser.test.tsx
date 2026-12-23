@@ -6,7 +6,7 @@ import { expect, it } from "vite-plus/test";
 
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { environmentContextRecord } from "@t3tools/shared/composerContextReferences";
-import { environmentContextReference } from "~/lib/composerContextRecords";
+import { targetContextReference } from "~/lib/composerContextRecords";
 import { composerContextRecordsFromDraft } from "../composerContextPresentation";
 import { render } from "../../../test/render";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -34,7 +34,7 @@ it("shows quotes, file mentions, context references and skills as chips", async 
     contextId: "terminal_1",
     label: "Terminal 1",
   });
-  const environment = formatInlineContextReference(environmentContextReference(buildHost));
+  const environment = formatInlineContextReference(targetContextReference(buildHost));
   const prompt = `${quote("Cache the parsed config.")} vs ${quote("Retry on 503.", "Also on 429?")} in [package.json](package.json) and [file.txt](C:\\dir\\file.txt) per ${terminal} on ${environment} with $review-pr please`;
 
   await using screen = await render(
@@ -45,7 +45,7 @@ it("shows quotes, file mentions, context references and skills as chips", async 
       ]}
       contextRecords={composerContextRecordsFromDraft({
         terminalContexts: [],
-        environmentContexts: [buildHost],
+        targetContexts: [buildHost],
       })}
       theme="light"
     />,

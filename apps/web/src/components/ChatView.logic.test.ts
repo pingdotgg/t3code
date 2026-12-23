@@ -4,7 +4,7 @@ import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-reposito
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
-  environmentContextReference,
+  targetContextReference,
   responseContextRecord,
   responseContextReference,
   reviewCommentContextRecord,
@@ -498,7 +498,7 @@ describe("waitForRevertedMessage", () => {
     const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
-      environmentContextReference(machine),
+      targetContextReference(machine),
       { kind: "terminal", contextId: excerpt.contextId, label: excerpt.label },
       { kind: "review-comment", contextId: review.contextId, label: review.label },
     ]).trim();
@@ -547,7 +547,7 @@ describe("waitForRevertedMessage", () => {
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
       prompt,
       threadContexts: [drafted, mentioned],
-      environmentContexts: [machine],
+      targetContexts: [machine],
       terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
       reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
     });
@@ -998,7 +998,7 @@ describe("snapshotComposerSend", () => {
     previewAnnotations: [],
     reviewComments: [],
     threadContexts: [],
-    environmentContexts: [],
+    targetContexts: [],
     replyTo: null,
   });
 

@@ -8,6 +8,7 @@ import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
+  Globe2Icon,
   ImageIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -44,6 +45,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
+  "browser-tab": () => <Globe2Icon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.

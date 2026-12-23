@@ -38,7 +38,6 @@ import {
   ThreadContextRecord,
   ThreadGroup,
   sameThreadGroup,
-  EnvironmentContextRecord,
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -106,7 +105,9 @@ import {
   reviewCommentContextReference,
   terminalContextReference,
   threadContextReference,
-  environmentContextReference,
+  isTargetContextRecord,
+  targetContextReference,
+  TargetContextRecord,
 } from "./lib/composerContextRecords";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
@@ -127,7 +128,6 @@ const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
-const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
@@ -417,7 +417,8 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   previewAnnotations: Schema.optionalKey(Schema.Array(PreviewAnnotationPayloadSchema)),
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
-  environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
+  /** Holds every target; the key predates browser tabs. */
+  environmentContexts: Schema.optionalKey(Schema.Array(TargetContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -549,7 +550,7 @@ export interface ComposerThreadDraftState {
   previewAnnotations: PreviewAnnotationPayload[];
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
-  environmentContexts: EnvironmentContextRecord[];
+  targetContexts: TargetContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -573,7 +574,7 @@ export function composerDraftHasNonPromptContent(
     draft.previewAnnotations.length > 0 ||
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
-    draft.environmentContexts.length > 0 ||
+    draft.targetContexts.length > 0 ||
     draft.replyTo !== null
   );
 }
@@ -856,15 +857,15 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<ThreadContextRecord>,
   ) => void;
-  /** Mentions machines as context; already-mentioned machines are skipped. */
-  addEnvironmentContexts: (
+  /** Mentions targets as context; already-mentioned targets are skipped. */
+  addTargetContexts: (
     threadRef: ComposerThreadTarget,
-    records: ReadonlyArray<EnvironmentContextRecord>,
+    records: ReadonlyArray<TargetContextRecord>,
     options?: ComposerContextAddOptions,
   ) => void;
-  setEnvironmentContexts: (
+  setTargetContexts: (
     threadRef: ComposerThreadTarget,
-    records: ReadonlyArray<EnvironmentContextRecord>,
+    records: ReadonlyArray<TargetContextRecord>,
   ) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   /** Resolves false when the write was deferred, so storage could not confirm the records yet. */
@@ -985,7 +986,7 @@ const EMPTY_TERMINAL_CONTEXTS: TerminalContextDraft[] = [];
 const EMPTY_PREVIEW_ANNOTATIONS: PreviewAnnotationPayload[] = [];
 const EMPTY_REVIEW_COMMENTS: ReviewCommentContext[] = [];
 const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
-const EMPTY_ENVIRONMENT_CONTEXTS: EnvironmentContextRecord[] = [];
+const EMPTY_TARGET_CONTEXTS: TargetContextRecord[] = [];
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
 Object.freeze(EMPTY_IDS);
@@ -993,7 +994,7 @@ Object.freeze(EMPTY_PERSISTED_ATTACHMENTS);
 Object.freeze(EMPTY_PREVIEW_ANNOTATIONS);
 Object.freeze(EMPTY_REVIEW_COMMENTS);
 Object.freeze(EMPTY_THREAD_CONTEXTS);
-Object.freeze(EMPTY_ENVIRONMENT_CONTEXTS);
+Object.freeze(EMPTY_TARGET_CONTEXTS);
 const EMPTY_MODEL_SELECTION_BY_PROVIDER: Partial<Record<ProviderDriverKind, ModelSelection>> =
   Object.freeze({});
 const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>({
@@ -1012,7 +1013,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
   reviewComments: EMPTY_REVIEW_COMMENTS,
   threadContexts: EMPTY_THREAD_CONTEXTS,
-  environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+  targetContexts: EMPTY_TARGET_CONTEXTS,
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
@@ -1031,7 +1032,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
     reviewComments: EMPTY_REVIEW_COMMENTS,
     threadContexts: EMPTY_THREAD_CONTEXTS,
-    environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+    targetContexts: EMPTY_TARGET_CONTEXTS,
     replyTo: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
@@ -1145,7 +1146,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.previewAnnotations.length === 0 &&
     draft.reviewComments.length === 0 &&
     draft.threadContexts.length === 0 &&
-    draft.environmentContexts.length === 0 &&
+    draft.targetContexts.length === 0 &&
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
@@ -2309,8 +2310,8 @@ function normalizePersistedDraftsByThreadId(
     const threadContexts = Array.isArray(draftCandidate.threadContexts)
       ? draftCandidate.threadContexts.filter(isThreadContextRecord)
       : [];
-    const environmentContexts = Array.isArray(draftCandidate.environmentContexts)
-      ? draftCandidate.environmentContexts.filter(isEnvironmentContextRecord)
+    const targetContexts = Array.isArray(draftCandidate.environmentContexts)
+      ? draftCandidate.environmentContexts.filter(isTargetContextRecord)
       : [];
     const previewAnnotations = Array.isArray(draftCandidate.previewAnnotations)
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
@@ -2429,7 +2430,7 @@ function normalizePersistedDraftsByThreadId(
       previewAnnotations.length === 0 &&
       reviewComments.length === 0 &&
       threadContexts.length === 0 &&
-      environmentContexts.length === 0 &&
+      targetContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
@@ -2457,7 +2458,7 @@ function normalizePersistedDraftsByThreadId(
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
-      ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(targetContexts.length > 0 ? { environmentContexts: targetContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {
@@ -2597,7 +2598,7 @@ export function partializeComposerDraftStoreState(
       draft.previewAnnotations.length === 0 &&
       draft.reviewComments.length === 0 &&
       draft.threadContexts.length === 0 &&
-      draft.environmentContexts.length === 0 &&
+      draft.targetContexts.length === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
@@ -2654,8 +2655,8 @@ export function partializeComposerDraftStoreState(
       ...(draft.threadContexts.length > 0
         ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
         : {}),
-      ...(draft.environmentContexts.length > 0
-        ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
+      ...(draft.targetContexts.length > 0
+        ? { environmentContexts: draft.targetContexts.map((record) => ({ ...record })) }
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
@@ -2957,7 +2958,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
-      ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
+      ...(persistedDraft.environmentContexts ?? []).map(targetContextReference),
       ...files.map(fileContextReference),
     ]),
     images,
@@ -2975,7 +2976,7 @@ function toHydratedThreadDraft(
       persistedDraft.previewAnnotations?.map((annotation) => ({ ...annotation })) ?? [],
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
-    environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
+    targetContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -4616,11 +4617,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
-        addEnvironmentContexts: (threadRef, records, options) => {
+        addTargetContexts: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
           const existingIds = new Set(
-            (get().draftsByThreadKey[threadKey]?.environmentContexts ?? []).map(
+            (get().draftsByThreadKey[threadKey]?.targetContexts ?? []).map(
               (record) => record.contextId,
             ),
           );
@@ -4630,14 +4631,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return true;
           });
           if (incoming.length === 0) return;
-          const references = incoming.map(environmentContextReference);
+          const references = incoming.map(targetContextReference);
           const placedAtCaret =
             options?.appendReference !== false &&
             options?.insertAtCaret !== false &&
             (contextInsertionHandlers.get(threadKey)?.(references) ?? false);
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const known = new Set(existing.environmentContexts.map((record) => record.contextId));
+            const known = new Set(existing.targetContexts.map((record) => record.contextId));
             const accepted = incoming.filter((record) => !known.has(record.contextId));
             if (accepted.length === 0) return state;
             return {
@@ -4650,33 +4651,33 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                       ? existing.prompt
                       : ensureInlineContextReferences(
                           existing.prompt,
-                          accepted.map(environmentContextReference),
+                          accepted.map(targetContextReference),
                         ),
-                  environmentContexts: [...existing.environmentContexts, ...accepted],
+                  targetContexts: [...existing.targetContexts, ...accepted],
                 },
               },
             };
           });
         },
-        setEnvironmentContexts: (threadRef, records) => {
+        setTargetContexts: (threadRef, records) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
-          const environmentContexts = records
-            .filter(isEnvironmentContextRecord)
+          const targetContexts = records
+            .filter(isTargetContextRecord)
             .map((record) => ({ ...record }));
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const retainedIds = new Set(environmentContexts.map((record) => record.contextId));
+            const retainedIds = new Set(targetContexts.map((record) => record.contextId));
             let prompt = existing.prompt;
-            for (const previous of existing.environmentContexts) {
+            for (const previous of existing.targetContexts) {
               if (retainedIds.has(previous.contextId)) continue;
               prompt = removeInlineContextReference(prompt, previous.contextId).prompt;
             }
             prompt = ensureInlineContextReferences(
               prompt,
-              environmentContexts.map(environmentContextReference),
+              targetContexts.map(targetContextReference),
             );
-            const nextDraft = { ...existing, prompt, environmentContexts };
+            const nextDraft = { ...existing, prompt, targetContexts };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
@@ -4841,7 +4842,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
                 ...current.threadContexts.map(threadContextReference),
-                ...current.environmentContexts.map(environmentContextReference),
+                ...current.targetContexts.map(targetContextReference),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),
               images: [],

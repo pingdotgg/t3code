@@ -1,3 +1,4 @@
+import type { ComposerBrowserTabItem } from "@t3tools/client-runtime/composerThreadItems";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
@@ -50,6 +51,7 @@ export type ComposerCommandItem =
       readonly label: string;
       readonly description: string;
     }
+  | ComposerBrowserTabItem
   | {
       readonly id: string;
       readonly type: "environment";
@@ -137,6 +139,8 @@ function itemIcon(item: ComposerCommandItem, m: M): AppSymbolName | null {
       return null;
     case "thread":
       return "text.bubble";
+    case "browser-tab":
+      return "globe";
     case "environment":
       return ENVIRONMENT_MACHINE_SYMBOLS[item.machine];
   }
@@ -224,7 +228,7 @@ const CommandRow = memo(function CommandRow(props: {
       <Text
         className={cn(
           "shrink-0 text-base font-t3-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
+          (props.item.type === "thread" || props.item.type === "browser-tab") && "max-w-[45%]",
         )}
         numberOfLines={1}
       >

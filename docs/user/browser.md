@@ -23,6 +23,10 @@ Configure defaults in **Settings → Browser**:
 - **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
 - **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
 
+## Point your agent at a tab
+
+Type `@` and part of the tab's title or address in the composer, drag the tab there from the right panel, or right-click it and choose **Add to chat**, so your agent works in that tab instead of opening another one. Select several tabs first to add them together. On mobile, open the tab's **⋯** menu and tap **Add to chat**.
+
 ## Agent browser access
 
 Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using T3 Code's `preview_*` tools.

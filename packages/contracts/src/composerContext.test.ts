@@ -118,6 +118,13 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  "browser-tab": {
+    ...base,
+    kind: "browser-tab",
+    label: "Sign in",
+    tabId: "tab-1",
+    url: "http://localhost:5173/login",
+  },
   response: {
     ...base,
     kind: "response",

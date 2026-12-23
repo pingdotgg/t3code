@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import { browserTabContextRecord } from "@t3tools/shared/composerContextReferences";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +15,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
+import { attachComposerRecord } from "../thread/Composer.tsx";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
@@ -82,6 +84,11 @@ export function BrowserPreviewScreen(props?: {
     setSelectedTabId(next);
     if (inspector === undefined) navigation.setParams({ tabId: next });
   };
+  const addToChat = (added: PreviewSessionSnapshot) => {
+    if (!attachComposerRecord({ environmentId, threadId }, browserTabContextRecord(added))) return;
+    // The inspector sits beside the composer; the full screen covers it.
+    if (inspector === undefined) navigation.goBack();
+  };
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
@@ -146,6 +153,7 @@ export function BrowserPreviewScreen(props?: {
                 environmentId={environmentId}
                 tab={tab}
                 streaming={streaming}
+                onAddToChat={() => addToChat(tab)}
                 ink={ink}
                 scheme={scheme}
                 onOpenOnDevice={(url) =>

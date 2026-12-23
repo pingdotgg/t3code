@@ -838,11 +838,11 @@ describe("composerDraftStore environment contexts", () => {
   it("mentions a machine once, survives persistence, and sends only its identity", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "Run it on");
-    store.addEnvironmentContexts(threadRef, [vps]);
-    store.addEnvironmentContexts(threadRef, [{ ...vps, label: "renamed" }]);
+    store.addTargetContexts(threadRef, [vps]);
+    store.addTargetContexts(threadRef, [{ ...vps, label: "renamed" }]);
 
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.environmentContexts).toEqual([vps]);
+    expect(draft?.targetContexts).toEqual([vps]);
     expect(vps.label).toBe("Hetzner vps");
     expect(draft?.prompt).toBe(
       `Run it on [${vps.label}](t3-context://v1/environment/${vps.contextId}) `,
@@ -856,7 +856,7 @@ describe("composerDraftStore environment contexts", () => {
       useComposerDraftStore.getInitialState(),
     );
     const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
-    expect(restored?.environmentContexts).toEqual([vps]);
+    expect(restored?.targetContexts).toEqual([vps]);
     expect(restored?.prompt).toBe(draft?.prompt);
 
     expect(
@@ -864,7 +864,7 @@ describe("composerDraftStore environment contexts", () => {
         terminalContexts: [],
         reviewComments: [],
         previewAnnotations: [],
-        environmentContexts: restored?.environmentContexts ?? [],
+        targetContexts: restored?.targetContexts ?? [],
       })?.records,
     ).toEqual([
       {

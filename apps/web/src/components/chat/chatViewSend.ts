@@ -356,7 +356,7 @@ export async function rewindToMessage(input: {
     store.setPrompt(draftTarget, nextPrompt);
     // The restored prompt already carries the chips; these add only their records.
     store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
-    store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
+    store.addTargetContexts(draftTarget, mentions.targetContexts, {
       appendReference: false,
     });
     store.addTerminalContexts(
@@ -425,13 +425,9 @@ export function restoreComposerDraft(
     draftTarget,
     withRestored(current?.threadContexts, snapshot.threadContexts, (record) => record.contextId),
   );
-  store.setEnvironmentContexts(
+  store.setTargetContexts(
     draftTarget,
-    withRestored(
-      current?.environmentContexts,
-      snapshot.environmentContexts,
-      (record) => record.contextId,
-    ),
+    withRestored(current?.targetContexts, snapshot.targetContexts, (record) => record.contextId),
   );
   return images;
 }

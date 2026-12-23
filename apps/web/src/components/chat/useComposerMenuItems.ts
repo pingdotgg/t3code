@@ -4,6 +4,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  matchComposerBrowserTabItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -36,6 +37,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import { useThreadPreviewState } from "~/previewStateStore";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -50,6 +52,7 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { isHiddenFromPanel } from "../preview/agentOpenedPreviews";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -154,6 +157,13 @@ export function useComposerMenuItems({
   const environmentIdentities = useEnvironmentIdentities();
   const environmentMachines = useEnvironmentMachines();
   const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
+  // An answer to an agent's question carries thread links, not browser tabs or machines.
+  const offersTargets = questionAttachmentTarget === null;
+  const previewState = useThreadPreviewState(
+    isPathTrigger && offersTargets && activeThreadId !== null
+      ? { environmentId, threadId: activeThreadId }
+      : null,
+  );
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
@@ -242,8 +252,16 @@ export function useComposerMenuItems({
           },
           messages,
         ),
-        // An answer to an agent's question carries thread links, not machines.
-        ...(questionAttachmentTarget === null && offersMachines
+        ...matchComposerBrowserTabItems(
+          {
+            tabs: Object.values(previewState.sessions).filter(
+              (session) => !isHiddenFromPanel(session, previewState.closingTabIds),
+            ),
+            query: composerTrigger.query,
+          },
+          messages,
+        ),
+        ...(offersTargets && offersMachines
           ? matchComposerEnvironmentItems(
               {
                 environments: mentionableEnvironments,

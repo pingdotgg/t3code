@@ -8,6 +8,7 @@ import chip_git_merge from "../../../../mobile/assets/context-chip-icons/git-mer
 import chip_git_pull_request_arrow from "../../../../mobile/assets/context-chip-icons/git-pull-request-arrow.png";
 import chip_git_pull_request_closed from "../../../../mobile/assets/context-chip-icons/git-pull-request-closed.png";
 import chip_git_pull_request_draft from "../../../../mobile/assets/context-chip-icons/git-pull-request-draft.png";
+import chip_globe from "../../../../mobile/assets/context-chip-icons/globe.png";
 import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
 import chip_lock from "../../../../mobile/assets/context-chip-icons/lock.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
@@ -54,6 +55,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   "git-pull-request-draft": {
     image: chip_git_pull_request_draft,
     asset: "nitro_image_6040feb10d28081410a76f494ba33da86ae08f25e9db71202d5a088755168bab",
+  },
+  globe: {
+    image: chip_globe,
+    asset: "nitro_image_c943caab4859edd560a0d1e3bae3193c207981a4ac59ffd2c61ed98084e8f92e",
   },
   image: {
     image: chip_image,

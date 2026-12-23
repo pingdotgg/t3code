@@ -50,6 +50,7 @@ import {
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
   terminalContextRecord,
+  isTargetContextRecord,
 } from "~/lib/composerContextRecords";
 import { randomUUID } from "~/lib/utils";
 import {
@@ -188,9 +189,7 @@ export function useComposerStash(input: {
     (store) => store.clearComposerPromptAndImages,
   );
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
-  const setComposerDraftEnvironmentContexts = useComposerDraftStore(
-    (store) => store.setEnvironmentContexts,
-  );
+  const setComposerDraftTargetContexts = useComposerDraftStore((store) => store.setTargetContexts);
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
@@ -224,10 +223,10 @@ export function useComposerStash(input: {
     const restoreAfterQuestion = m(
       msg("Restore this prompt after the agent's question is answered."),
     );
-    if (menuEntry.records?.some((record) => record.kind === "environment")) {
+    if (menuEntry.records?.some((record) => isTargetContextRecord(record))) {
       toastManager.add({
         type: "error",
-        title: m(msg("Stashed machines can't go in an answer")),
+        title: m(msg("Stashed machines and browser tabs can't go in an answer")),
         description: restoreAfterQuestion,
       });
     } else {
@@ -672,7 +671,7 @@ export function useComposerStash(input: {
     const stashedRecords: ComposerContextRecord[] = [
       ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
-      ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.targetContexts ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -821,7 +820,7 @@ export function useComposerStash(input: {
         clearComposerDraftPromptAndImages(stashTarget);
         clearComposerDraftTerminalContexts(stashTarget);
         setComposerDraftThreadContexts(stashTarget, []);
-        setComposerDraftEnvironmentContexts(stashTarget, []);
+        setComposerDraftTargetContexts(stashTarget, []);
         setComposerDraftReplyTo(stashTarget, null);
         for (const comment of composerReviewComments) {
           removeComposerDraftReviewComment(stashTarget, comment.id);

@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { PreviewTabId } from "./preview.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -29,6 +30,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "environment",
+  "browser-tab",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -247,6 +249,19 @@ export const EnvironmentContextRecord = Schema.Struct({
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
 /**
+ * An open browser tab the user pointed the agent at. The page is what it showed when attached;
+ * the agent reads the live one through the tab, or opens `url` if the tab is gone.
+ */
+export const BrowserTabContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("browser-tab"),
+  tabId: PreviewTabId,
+  /** Null for a blank tab, or for an address too long to carry whole. */
+  url: Schema.NullOr(PageUrl),
+});
+export type BrowserTabContextRecord = typeof BrowserTabContextRecord.Type;
+
+/**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
@@ -301,6 +316,7 @@ export const KnownComposerContextRecord = Schema.Union([
   SkillContextRecord,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  BrowserTabContextRecord,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
