@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
+import { forgetRenderedCopyOnCopy } from "../lib/renderedCopy";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
@@ -110,6 +111,7 @@ function startPopoutWindow(view: Window): () => void {
       { view, capture: true },
     ),
     registerOpenFavoriteEditorCommand(view),
+    forgetRenderedCopyOnCopy(view),
   ];
   return () => {
     for (const stop of stops) stop();

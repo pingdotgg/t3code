@@ -29,6 +29,11 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+export interface RenderedMarkdownClipboardPayload extends MarkdownClipboardPayload {
+  /** Code copies as shown, and a formula's or diagram's visible text does not say what it shows. */
+  keepsSource: boolean;
+}
+
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
 }
@@ -1240,12 +1245,14 @@ function mathSourceElement(wrapper: Element): Element {
   return pre;
 }
 
-function sanitizedHtmlFrom(container: Element): string {
-  for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
+function sanitizedHtmlFrom(container: Element): { html: string; keepsSource: boolean } {
+  const diagrams = container.querySelectorAll("[data-markdown-mermaid]");
+  const formulas = container.querySelectorAll(MATH_SELECTOR);
+  for (const diagram of diagrams) {
     const source = diagram.getAttribute("data-markdown-copy");
     if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
   }
-  for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
+  for (const wrapper of formulas) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
   // A details summary renders as its toggle button, which is dropped below with other controls.
@@ -1272,7 +1279,10 @@ function sanitizedHtmlFrom(container: Element): string {
     }
     node.remove();
   }
-  return `<meta charset="utf-8">${container.innerHTML}`;
+  return {
+    html: `<meta charset="utf-8">${container.innerHTML}`,
+    keepsSource: diagrams.length > 0 || formulas.length > 0,
+  };
 }
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
@@ -1460,9 +1470,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
 
 export function chatMarkdownClipboardPayload(
   selection: Selection,
-): MarkdownClipboardPayload | null {
+): RenderedMarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
+  let keepsSource = false;
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
@@ -1483,7 +1494,8 @@ export function chatMarkdownClipboardPayload(
       if (!text) continue;
       texts.push(text);
       container.replaceChildren(mermaidSourceHtml(diagramSource));
-      htmls.push(sanitizedHtmlFrom(container));
+      htmls.push(sanitizedHtmlFrom(container).html);
+      keepsSource = true;
       continue;
     }
     // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
@@ -1491,6 +1503,7 @@ export function chatMarkdownClipboardPayload(
     if (math) {
       texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
       htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
+      keepsSource = true;
       continue;
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
@@ -1498,41 +1511,18 @@ export function chatMarkdownClipboardPayload(
       const text = range.toString();
       if (text) {
         texts.push(text);
-        htmls.push(sanitizedHtmlFrom(container));
+        htmls.push(sanitizedHtmlFrom(container).html);
+        keepsSource = true;
       }
       continue;
     }
     const text = serializeRenderedMarkdownFragment(container);
     if (!text) continue;
     texts.push(text);
-    htmls.push(sanitizedHtmlFrom(container));
+    const sanitized = sanitizedHtmlFrom(container);
+    htmls.push(sanitized.html);
+    keepsSource ||= sanitized.keepsSource;
   }
   if (texts.length === 0) return null;
-  return { text: texts.join("\n\n"), html: htmls.join("") };
-}
-
-let lastRenderedCopy: { readonly markdown: string; readonly visible: string } | null = null;
-
-/**
- * Keeps what a copied selection showed. Browsers give a plain-text paste only `text/plain`, which
- * holds the selection's Markdown source, so the paste cannot recover this from the clipboard.
- */
-export function rememberRenderedCopy(selection: Selection, markdown: string): void {
-  const visible = selection.toString().replace(/^\n+|\n+$/g, "");
-  // Code copies as shown, and KaTeX's visible text repeats each formula, so both keep their source.
-  let keepsSource = false;
-  for (let index = 0; index < selection.rangeCount; index += 1) {
-    const range = selection.getRangeAt(index);
-    const ancestor = range.commonAncestorContainer;
-    const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
-    keepsSource ||=
-      Boolean(element?.closest(`pre, code, ${MATH_SELECTOR}`)) ||
-      range.cloneContents().querySelector(MATH_SELECTOR) !== null;
-  }
-  lastRenderedCopy = visible && !keepsSource ? { markdown, visible } : null;
-}
-
-/** The text a pasted selection showed, or `text` itself when it is not the last rendered copy. */
-export function visiblePastedText(text: string): string {
-  return lastRenderedCopy?.markdown === text ? lastRenderedCopy.visible : text;
+  return { text: texts.join("\n\n"), html: htmls.join(""), keepsSource };
 }
