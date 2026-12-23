@@ -123,6 +123,17 @@ describe("claudeUsageResponseToLimits", () => {
       monthlyWindow,
     ]);
   });
+
+  it("does not claim a subscription login has no limits when the CLI cannot read them", () => {
+    const response = {
+      subscription_type: "max",
+      rate_limits_available: false,
+      rate_limits: null,
+    };
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response }).limits.unavailable?.reason,
+    ).not.toBe("unsupported");
+  });
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
@@ -149,5 +160,21 @@ describe("claudeRateLimitEventToUpdate", () => {
         },
       ],
     });
+  });
+
+  it("reads the windows of an event that carries them only in unifiedWindows", () => {
+    const info = {
+      status: "allowed" as const,
+      resetsAt: 1_796_715_600,
+      rateLimitType: "five_hour" as const,
+      unifiedWindows: {
+        five_hour: { utilization: 0.4, resetsAt: 1_796_715_600, status: "allowed" },
+        seven_day: { utilization: 0.16, resetsAt: 1_796_968_800, status: "allowed" },
+      },
+    };
+    expect(claudeRateLimitEventToUpdate(info, noNames)?.windows).toMatchObject([
+      { id: "five_hour", usedPercent: 40 },
+      { id: "seven_day", usedPercent: 16 },
+    ]);
   });
 });
