@@ -26,7 +26,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
-import { make } from "./environment-cache-store";
+import * as EnvironmentCacheStore from "./environment-cache-store";
+
+const make = () => EnvironmentCacheStore.make(async (text) => text);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -260,7 +262,7 @@ function makeDatabase() {
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
       Effect.sync(() => {
         const id = cacheId(environmentId, kind, cacheKey);
-        values.set(id, payload);
+        if (typeof payload === "string") values.set(id, payload);
         schemaVersions.set(id, schemaVersion);
       }),
     removeCache: (environmentId, kind, cacheKey) =>
