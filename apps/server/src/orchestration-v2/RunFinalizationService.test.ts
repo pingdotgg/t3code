@@ -11,21 +11,37 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeThread,
+  makeTurnItem,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
 
 const threadId = ThreadId.make("thread:finalization");
@@ -264,4 +280,105 @@ it.effect.each([
       scenario.expected,
     );
   }),
+);
+
+const layerObserverOnBranch = (refName: string) => {
+  const vcsStatus = Layer.effect(
+    VcsStatusBroadcaster.VcsStatusBroadcaster,
+    Effect.map(VcsStatusBroadcaster.make, (real) =>
+      VcsStatusBroadcaster.VcsStatusBroadcaster.of({
+        ...real,
+        refreshLocalStatus: () =>
+          Effect.succeed({
+            isRepo: true,
+            hasPrimaryRemote: true,
+            isDefaultRef: false,
+            refName,
+            hasWorkingTreeChanges: false,
+            workingTree: { files: [], insertions: 0, deletions: 0 },
+          }),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy),
+    Layer.provide(
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      ),
+    ),
+  );
+  const pullRequests = Layer.unwrap(
+    Effect.map(makePullRequestServiceHarness({ providers: [] }), (harness) => harness.layer),
+  );
+  return RunFinalization.layerObserver.pipe(
+    Layer.provide(Layer.mergeAll(WorkspaceEntries.layer, vcsStatus, pullRequests)),
+    Layer.provideMerge(McpToolkitSupport.makeMcpTestBaseLayer({ name: "run-finalization-branch" })),
+  );
+};
+
+it.live("a project-folder thread follows the branch its agent checked out during the turn", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const repo = yield* fs.makeTempDirectoryScoped();
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const run = (...args: ReadonlyArray<string>) =>
+      git.execute({ operation: "test", cwd: repo, args });
+    yield* run("init", "-b", "main");
+    yield* run("config", "user.name", "Test");
+    yield* run("config", "user.email", "test@example.invalid");
+    yield* run("commit", "--allow-empty", "-m", "initial");
+    yield* run("branch", "feature/b");
+    yield* run("switch", "-c", "feature/a");
+
+    const now = yield* DateTime.now;
+    const occurredAt = DateTime.formatIso(now);
+    const projectId = ProjectId.make("project:finalization-branch");
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    yield* projects.apply({
+      sequence: 1,
+      eventId: EventId.make("evt:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Finalization",
+        workspaceRoot: repo,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    });
+
+    yield* run("switch", "feature/b");
+    const sink = yield* EventSink.EventSinkV2;
+    const checkout = makeTurnItem(
+      threadId,
+      TurnItemId.make("item:checkout"),
+      DateTime.add(now, { minutes: 1 }),
+      { type: "command_execution", runId, input: "git switch feature/b", startedAt: now },
+    );
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          "evt:project-folder-thread",
+          makeThread(threadId, now, { projectId, branch: "feature/a", worktreePath: null }),
+          now,
+        ),
+        turnItemUpdatedEvent("evt:checkout", checkout),
+      ],
+    });
+
+    const observer = yield* RunFinalization.RunFinalizationObserver;
+    yield* observer.refresh({ cwd: repo, threadId, runId });
+
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    assert.equal((yield* projections.getThreadShell(threadId))?.branch, "feature/b");
+  }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch("feature/b"))),
 );
