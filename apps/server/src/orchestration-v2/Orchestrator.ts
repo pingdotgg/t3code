@@ -15473,15 +15473,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
     };
     if (providerInstanceId !== state.run.providerInstanceId) {
-      // Only a run that opened the conversation can move: nothing needs handing over.
+      // Retry prepares no handoff, so the run can only move while the thread has no history.
       if (
         state.providerThread.nativeThreadRef !== null ||
-        state.providerThread.firstRunOrdinal !== state.run.ordinal
+        state.run.contextHandoffId !== null ||
+        projection.runs.some((run) => run.id !== state.run.id && run.startedAt !== null)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Retry the workspace on the thread's current provider, then switch.",
+          cause:
+            "This thread already has history, so setup can only be retried on the provider the message was sent to. Pick that provider, then retry.",
         });
       }
       const adapter = yield* providerAdapters
