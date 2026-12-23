@@ -11,8 +11,10 @@ import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import { discoverFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
+import { oncePerProject, readProjectFile } from "./projectFileReads.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const layerTest = Layer.empty.pipe(
@@ -146,14 +148,18 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         const lookups = yield* Effect.gen(function* () {
           const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-          yield* Effect.forEach(roots, (root) => resolver.resolvePath(root), {
-            concurrency: "unbounded",
-          });
+          // A project's folder scan reads the same t3.json as its icon lookup.
+          yield* Effect.forEach(
+            roots,
+            (root) =>
+              Effect.all([resolver.resolvePath(root), discoverFolders(root)], { concurrency: 2 }),
+            { concurrency: "unbounded" },
+          );
         }).pipe(
           Effect.provide(
             ProjectFaviconResolver.layer.pipe(
               Layer.provide([WorkspacePaths.layer, T3ProjectFileLoader.layer]),
-              Layer.provide(layerStalledFiles),
+              Layer.provideMerge(layerStalledFiles),
             ),
             { local: true },
           ),
@@ -164,6 +170,61 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         yield* Fiber.join(lookups);
 
         expect(peak).toBeLessThan(4);
+      }),
+    );
+
+    it.effect("reads an icon while other projects and a lower-ranked source are blocked", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const [first, second, healthy] = yield* Effect.all([makeTempDir, makeTempDir, makeTempDir]);
+        yield* writeTextFile(healthy, "index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(healthy, "public/index.html", "");
+        yield* writeTextFile(healthy, "public/brand.svg", "<svg>brand</svg>");
+        const answered = yield* Deferred.make<void>();
+        const bothBlocked = yield* Deferred.make<void>();
+        const blockedReads = new Set<string>();
+        const blockedFiles = [
+          path.join(first, "t3.json"),
+          path.join(second, "t3.json"),
+          path.join(healthy, "public", "index.html"),
+        ];
+        const whenAnswered = Effect.fnUntraced(function* (target: string) {
+          if (!blockedFiles.includes(target)) return;
+          blockedReads.add(target);
+          if (blockedReads.size === 2) yield* Deferred.succeed(bothBlocked, undefined);
+          yield* Deferred.await(answered);
+        });
+        const layerBlockedFiles = Layer.succeed(FileSystem.FileSystem, {
+          ...fs,
+          open: (target, options) => Effect.andThen(whenAnswered(target), fs.open(target, options)),
+          readFileString: (target, encoding) =>
+            Effect.andThen(whenAnswered(target), fs.readFileString(target, encoding)),
+        });
+
+        yield* Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const blocked = yield* Effect.forkChild(
+            Effect.forEach([first, second], (root) => resolver.resolvePath(root), {
+              concurrency: 2,
+            }),
+          );
+          yield* Deferred.await(bothBlocked);
+          const icon = yield* resolver.resolvePath(healthy);
+          expect(icon).toBe(path.join(healthy, "public", "brand.svg"));
+          const bytes = yield* readProjectFile(fs.readFileString(icon!), oncePerProject(healthy));
+          expect(bytes).toBe("<svg>brand</svg>");
+          yield* Deferred.succeed(answered, undefined);
+          yield* Fiber.join(blocked);
+        }).pipe(
+          Effect.provide(
+            ProjectFaviconResolver.layer.pipe(
+              Layer.provide([WorkspacePaths.layer, T3ProjectFileLoader.layer]),
+              Layer.provide(layerBlockedFiles),
+            ),
+            { local: true },
+          ),
+        );
       }),
     );
 

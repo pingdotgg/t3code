@@ -17,7 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import * as ProjectFileReads from "./ProjectFileReads.ts";
+import { oncePerProject, readProjectFile } from "./projectFileReads.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
@@ -434,7 +434,6 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
-  const projectFileReads = yield* ProjectFileReads.ProjectFileReads;
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
@@ -501,7 +500,7 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
+  const findSourceFile = Effect.fn("ProjectFaviconResolver.findSourceFile")(function* (
     projectCwd: string,
     sourceFile: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
@@ -533,16 +532,21 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (Option.isNone(stats) || stats.value.type !== "File") {
-      return null;
-    }
+    return Option.isSome(stats) && stats.value.type === "File" ? sourcePath.absolutePath : null;
+  });
+
+  const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
+    projectCwd: string,
+    sourceFile: string,
+    absolutePath: string,
+  ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
     const source = yield* optionOnMissing(
-      projectFileReads.limit(
-        projectCwd,
-        fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
+      readProjectFile(
+        fileSystem.open(absolutePath, { flag: "r" }).pipe(
           Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
           Effect.scoped,
         ),
+        oncePerProject(projectCwd),
       ),
     ).pipe(
       Effect.mapError(
@@ -551,7 +555,7 @@ const make = Effect.gen(function* () {
             operation: "read-source",
             workspaceRoot: projectCwd,
             relativePath: sourceFile,
-            absolutePath: sourcePath.absolutePath,
+            absolutePath,
             cause,
           }),
       ),
@@ -569,13 +573,21 @@ const make = Effect.gen(function* () {
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
   // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
   // rest finish on their own after a hit rather than being interrupted into failed trace spans.
+  // `read` can block on a macOS privacy prompt, so it runs only for a found file nothing outranks.
   const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
+    read: (item: A, file: string) => Effect.Effect<string | null, ProjectFaviconResolutionError> = (
+      _item,
+      file,
+    ) => Effect.succeed(file),
   ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
-    for (const fiber of fibers) {
-      const found = yield* Fiber.join(fiber);
+    const probes = yield* Effect.forEach(items, (item) =>
+      Effect.map(Effect.forkDetach(probe(item)), (fiber) => ({ item, fiber })),
+    );
+    for (const { item, fiber } of probes) {
+      const file = yield* Fiber.join(fiber);
+      const found = file && (yield* read(item, file));
       if (found) {
         return found;
       }
@@ -604,9 +616,9 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* projectFileReads.limit(
-      projectCwd,
+    const projectFile = yield* readProjectFile(
       projectFileLoader.load(projectCwd),
+      oncePerProject(projectCwd),
     );
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
@@ -626,8 +638,10 @@ const make = Effect.gen(function* () {
       return wellKnown;
     }
 
-    const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
-      findIconFromSource(projectCwd, sourceFile),
+    const sourceDeclared = yield* firstInOrder(
+      ICON_SOURCE_FILES,
+      (sourceFile) => findSourceFile(projectCwd, sourceFile),
+      (sourceFile, absolutePath) => findIconFromSource(projectCwd, sourceFile, absolutePath),
     );
     if (sourceDeclared) {
       return sourceDeclared;
@@ -696,7 +710,4 @@ const make = Effect.gen(function* () {
   return ProjectFaviconResolver.of({ resolvePath, invalidate });
 });
 
-// Merged, not hidden: serving an icon reads its bytes within the same limit.
-export const layer = Layer.effect(ProjectFaviconResolver, make).pipe(
-  Layer.provideMerge(ProjectFileReads.layer),
-);
+export const layer = Layer.effect(ProjectFaviconResolver, make);
