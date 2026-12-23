@@ -140,6 +140,11 @@ describe("single tildes", () => {
     ]);
   });
 
+  it("leaves code alone in rows only the native parser reads as a table", async () => {
+    const markdown = "A | B\n---|---|---\nstray ` | x\n`com~apple~CloudDocs` | y";
+    expect(JSON.stringify(await drawn(markdown))).toContain('"content":"com~apple~CloudDocs"');
+  });
+
   it("strikes a pair in Markdown written for GitHub", async () => {
     expect((await drawn("~old~ new", true)).children?.[0]?.children).toEqual([
       struck("old"),

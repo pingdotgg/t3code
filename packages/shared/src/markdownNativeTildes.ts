@@ -1,80 +1,125 @@
-import type { Root, RootContent } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
+import { visitMarkdownLines } from "./markdownLinks.ts";
 import { nativeMathRanges } from "./markdownNativeAutolinks.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+// A `~` on its own that md4c may open or close a strikethrough with. One after a backslash is an
+// escape, which already renders as text.
+const OPENER = /(?<![~\\])~(?![~\s])/g;
+const CLOSER = /(?<![~\\\s])~(?!~)/g;
+const PARAGRAPH_END = /\n[ \t\r>]*\n/g;
 
-// A `~` on its own. One after a backslash is an escape, which already renders as text.
-const SINGLE_TILDE = /(?<![~\\])~(?!~)/g;
-const TWO_SINGLE_TILDES = /(?<![~\\])~(?!~)[\s\S]*?[^~\\]~(?!~)/;
+const indexFrom = (pattern: RegExp, text: string, from: number): number => {
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.index ?? -1;
+};
+
+/** Whether two single tildes of one paragraph may strike the text between them. */
+function mayStrike(text: string): boolean {
+  let opener = indexFrom(OPENER, text, 0);
+  while (opener >= 0) {
+    const closer = indexFrom(CLOSER, text, opener + 1);
+    if (closer < 0) return false;
+    const end = indexFrom(PARAGRAPH_END, text, opener);
+    if (end < 0 || closer < end) return true;
+    opener = indexFrom(OPENER, text, end);
+  }
+  return false;
+}
+
+/** The end of each code span by its start, or null when a backtick is left without a partner. */
+function codeSpanEnds(text: string): Map<number, number> | null {
+  const ends = new Map<number, number>();
+  let open: { start: number; length: number } | undefined;
+  for (const { 0: run, index } of text.matchAll(/`+/g)) {
+    if (open === undefined) open = { start: index, length: run.length };
+    else if (open.length === run.length) {
+      ends.set(open.start, index + run.length);
+      open = undefined;
+    }
+  }
+  return open === undefined ? ends : null;
+}
+
+// Lines that may be rows, items or headings of their own, which a code span cannot leave.
+const OWN_LINES = /\||\n[ \t]*(?:[-+*>#=]|\d+[.)])/;
+// Code to md4c that the line scan may call prose: a list item's first line, or after a table row.
+const INDENTED_ITEM = /^[ \t>]*(?:[-+*]|\d+[.)])(?: {5}| *\t)/m;
+const INDENTED_AFTER_ROW = /\|[^]*\n[ >]*(?: {4}|\t)/;
+// An HTML block runs to a blank line, over a fence the line scan would see open there.
+const HTML_LINE = /^[ \t>]*<\/?[a-z][a-z\d-]*[\s/>]/im;
+const FENCE = /`{3}|~{3}/;
+// A table runs to a blank line too.
+const TABLE_DELIMITER = /^[ >]*\|?[ \t]*:?-+:?[ \t]*\|[-:| \t\r]*$/;
+
+// Code spans, `<url>`, link destinations and bare URLs, or a single tilde outside them.
+const TOKEN =
+  /`+|<[^<>\s]*>|\]\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)|(?:https?:\/\/|www\.)[^\s<]*|(?<![~\\])~(?!~)/g;
+// With link definitions, a label is also what the definition is looked up by.
+const TOKEN_OR_LABEL = new RegExp(`\\[[^[\\]\\n]*\\](?!\\()|${TOKEN.source}`, "g");
+
+function escapeProse(text: string, math: boolean, definitions: boolean): string {
+  if (!mayStrike(text) || text.includes("\\`")) return text;
+  if (INDENTED_ITEM.test(text) || INDENTED_AFTER_ROW.test(text)) return text;
+  const spans = codeSpanEnds(text);
+  if (spans === null) return text;
+  if (spans.size > 0 && OWN_LINES.test(text) && !text.split("\n").every(codeSpanEnds)) return text;
+  // An unclosed `\(` is found before the `$` formula around it.
+  const formulas = math ? [...nativeMathRanges(text)].sort((a, b) => a[0] - b[0]) : [];
+  // Whether the formula or the code span wins depends on md4c's order.
+  if (formulas.some(([from, to]) => text.slice(from, to).includes("`"))) return text;
+  const parts: string[] = [];
+  let cursor = 0;
+  let formula = 0;
+  const tokens = definitions ? TOKEN_OR_LABEL : TOKEN;
+  tokens.lastIndex = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    const { index } = token;
+    if (token[0][0] === "`") tokens.lastIndex = spans.get(index) ?? tokens.lastIndex;
+    if (token[0] !== "~") continue;
+    while (formula < formulas.length && formulas[formula]![1] <= index) formula += 1;
+    if (formula < formulas.length && formulas[formula]![0] <= index) continue;
+    parts.push(text.slice(cursor, index), "&#126;");
+    cursor = index + 1;
+  }
+  return parts.join("") + text.slice(cursor);
+}
 
 /**
- * Writes the single tildes of prose as `&#126;`: md4c, which the mobile apps render with, strikes
- * the text between two of them (`10~20ms, 80~90%`) as GitHub does, and chat strikes only `~~`.
- * A backslash escape would show after a Windows path, whose backslashes md4c keeps. Code, link
- * destinations and, with `math`, formulas would show the entity, so their tildes stay.
+ * Writes prose's single tildes as `&#126;`, since md4c strikes the text between two (`10~20, 80~90`).
+ * Code and, with `math`, formulas would show the entity, and another parser's tree can place them
+ * differently than md4c. So this scans lines, and leaves text with unclear backticks as it is.
  */
-export function markdownWithLiteralTildes(
-  markdown: string,
-  math: boolean,
-  parse: (markdown: string) => Root = parser.parse.bind(parser),
-): string {
-  if (!TWO_SINGLE_TILDES.test(markdown)) return markdown;
-  // remark-parse leaves one leading BOM out of its offsets.
-  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = markdown.slice(bom.length);
-  const parts: string[] = [bom];
+export function markdownWithLiteralTildes(markdown: string, math: boolean): string {
+  if (!mayStrike(markdown) || (HTML_LINE.test(markdown) && FENCE.test(markdown))) return markdown;
+  const definitions = markdown.includes("]:");
+  const parts: string[] = [];
   let cursor = 0;
-
-  const escapeBlock = (block: RootContent) => {
-    const start = block.position?.start.offset;
-    const end = block.position?.end.offset;
-    if (start === undefined || end === undefined) return;
-    const text = source.slice(start, end);
-    if (!TWO_SINGLE_TILDES.test(text)) return;
-    const verbatim = math ? nativeMathRanges(text) : [];
-    const keep = (from: number | undefined, to: number | undefined) => {
-      if (from !== undefined && to !== undefined) verbatim.push([from - start, to - start]);
-    };
-    const visit = (node: RootContent) => {
-      const from = node.position?.start.offset;
-      const to = node.position?.end.offset;
-      if (
-        node.type === "link" ||
-        (node.type === "linkReference" && node.referenceType === "full")
-      ) {
-        const labelStart = node.children[0]?.position?.start.offset;
-        const labelEnd = node.children.at(-1)?.position?.end.offset;
-        // `<url>` and bare URLs are their own label.
-        if (from !== undefined && labelEnd !== undefined && source[from] === "[") {
-          keep(from, labelStart);
-          keep(labelEnd, to);
-          node.children.forEach(visit);
-        } else keep(from, to);
-      } else if ("children" in node && node.type !== "linkReference") node.children.forEach(visit);
-      // md4c draws what is left of inline HTML as text.
-      else if (node.type !== "text" && node.type !== "html") keep(from, to);
-    };
-    if ("children" in block) block.children.forEach(visit);
-    for (const { index } of text.matchAll(SINGLE_TILDE)) {
-      if (verbatim.some(([from, to]) => index >= from && index < to)) continue;
-      parts.push(source.slice(cursor, start + index), "&#126;");
-      cursor = start + index + 1;
-    }
+  let start = 0;
+  let end = -1;
+  let previousEnd = -1;
+  let inTable = false;
+  let ambiguous = false;
+  const flush = () => {
+    if (end < 0) return;
+    parts.push(
+      markdown.slice(cursor, start),
+      escapeProse(markdown.slice(start, end), math, definitions),
+    );
+    cursor = end;
+    end = -1;
   };
-  const visitBlocks = (node: Root | RootContent) => {
-    if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell")
-      escapeBlock(node);
-    // md4c reads a code span across a cell's `|`, where remark ends the cell and sees prose.
-    else if (node.type === "tableRow" && splitsCodeSpan(node)) return;
-    else if ("children" in node) node.children.forEach(visitBlocks);
-  };
-  const splitsCodeSpan = (node: RootContent): boolean =>
-    node.type === "text"
-      ? node.value.includes("`")
-      : "children" in node && node.children.some(splitsCodeSpan);
-  visitBlocks(parse(markdown));
-  return parts.join("") + source.slice(cursor);
+  // Same offsets with every line ending a `\n`.
+  visitMarkdownLines(markdown.replace(/\r(?!\n)/g, "\n"), (line, lineStart, code) => {
+    if (lineStart !== previousEnd + 1) inTable = false;
+    previousEnd = lineStart + line.length;
+    if (inTable && code && FENCE.test(line)) ambiguous = true;
+    if (TABLE_DELIMITER.test(line)) inTable = true;
+    // Lines of one paragraph follow each other; blank lines are not visited.
+    if (code || lineStart !== end + 1) flush();
+    if (code) return;
+    if (end < 0) start = lineStart;
+    end = lineStart + line.length;
+  });
+  flush();
+  if (ambiguous) return markdown;
+  return parts.join("") + markdown.slice(cursor);
 }

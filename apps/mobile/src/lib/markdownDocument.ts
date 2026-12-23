@@ -15,7 +15,6 @@ import {
   nativeAutolinkEdit,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
-import { markdownWithLiteralTildes } from "@t3tools/shared/markdownNativeTildes";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -893,10 +892,6 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
   }
   return firstLeafOffset(node.children[0]!);
 }
-
-/** Only `~~` strikes in what native draws; see the shared pass. Reuses the last parse. */
-export const markdownWithNativeTildes = (markdown: string, math: boolean): string =>
-  markdownWithLiteralTildes(markdown, math, parse);
 
 /**
  * The native renderer gives each paragraph the direction of its first letter, so an Arabic

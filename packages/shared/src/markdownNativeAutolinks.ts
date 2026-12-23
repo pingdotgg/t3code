@@ -43,40 +43,41 @@ function bracketMathEnd(text: string, from: number, closer: string): number {
 }
 
 /** Where md4c may read math in `text`, a block's source; an unclosed `\(` or `\[` runs to its end. */
-export function nativeMathRanges(text: string): Array<readonly [start: number, end: number]> {
-  const ranges: Array<readonly [number, number]> = [];
+export function* nativeMathRanges(text: string): Generator<readonly [start: number, end: number]> {
   const opened = [-1, -1, -1];
   const unclosed = new Set<string>();
-  MATH_TOKEN.lastIndex = 0;
-  for (let token = MATH_TOKEN.exec(text); token; token = MATH_TOKEN.exec(text)) {
+  let at = 0;
+  for (;;) {
+    MATH_TOKEN.lastIndex = at;
+    const token = MATH_TOKEN.exec(text);
+    if (!token) return;
     const { index } = token;
-    const length = token[0].length;
+    const { length } = token[0];
+    at = index + length;
     if (token[0][0] === "\\") {
       const closer = token[0][1] === "(" ? ")" : "]";
       if (unclosed.has(closer)) continue;
-      const end = bracketMathEnd(text, MATH_TOKEN.lastIndex, closer);
-      ranges.push([index, end < 0 ? text.length : end]);
-      if (end < 0) {
-        unclosed.add(closer);
-        continue;
+      const end = bracketMathEnd(text, at, closer);
+      if (end < 0) unclosed.add(closer);
+      else {
+        at = end;
+        opened.fill(-1);
       }
-      MATH_TOKEN.lastIndex = end;
+      yield [index, end < 0 ? text.length : end];
+    } else if (opened[length]! >= 0 && atBoundary(BEFORE_BOUNDARY, text, at)) {
+      const start = opened[length]!;
       opened.fill(-1);
-    } else if (opened[length]! >= 0 && atBoundary(BEFORE_BOUNDARY, text, index + length)) {
-      ranges.push([opened[length]!, index + length]);
-      opened.fill(-1);
+      yield [start, at];
     } else if (atBoundary(AFTER_BOUNDARY, text, index)) opened[length] = index;
   }
-  return ranges;
 }
 
 /** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
 export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
-  return (
-    (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
-    nativeMathRanges(source.slice(node.position?.start.offset, node.position?.end.offset)).length >
-      0
-  );
+  if (node.type !== "paragraph" && node.type !== "heading" && node.type !== "tableCell")
+    return false;
+  const text = source.slice(node.position?.start.offset, node.position?.end.offset);
+  return !nativeMathRanges(text).next().done;
 }
 
 // `<img src="https://…` is an HTML attribute still streaming in, which brackets would break.

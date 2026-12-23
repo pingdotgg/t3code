@@ -1,4 +1,5 @@
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithLiteralTildes } from "@t3tools/shared/markdownNativeTildes";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
@@ -8,7 +9,6 @@ import {
   markdownHasHtml,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
-  markdownWithNativeTildes,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
@@ -38,7 +38,7 @@ export function wholeNativeMarkdown(
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   const finish = (text: string) =>
-    markdownWithTextDirection(singleTilde ? text : markdownWithNativeTildes(text, math), math);
+    markdownWithTextDirection(singleTilde ? text : markdownWithLiteralTildes(text, math), math);
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
     return { markdown: finish(rendered), fileHrefs: NO_FILE_HREFS };
