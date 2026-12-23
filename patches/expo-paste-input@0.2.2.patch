@@ -1,0 +1,90 @@
+diff --git a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
+index 99b0fa6..1e6cc13 100644
+--- a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
++++ b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
+@@ -184,7 +184,8 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+       if (parsed.hasImages) {
+         processMultipleImagePaste(parsed.imageUris, parsed.gifUris)
+         // Consume image content to prevent default EditText "can't paste image" UX.
+-        return@OnReceiveContentListener null
++        // Separate text items copied beside the images still paste natively.
++        return@OnReceiveContentListener payload.partition { item -> item.uri == null }.first
+       }
+       
+       if (!parsed.textContent.isNullOrEmpty()) {
+@@ -272,6 +273,8 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+     if (parsed.hasImages) {
+       markSuppressOnReceiveContent()
+       processMultipleImagePaste(parsed.imageUris, parsed.gifUris)
++      val textBesideImages = textBesideImages(clipboard.primaryClip, editText.context)
++      if (textBesideImages.isNotEmpty()) insertTextAtCursor(editText, textBesideImages)
+       mode?.finish()
+       return true
+     }
+@@ -303,6 +306,15 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+     return true
+   }
+ 
++  private fun textBesideImages(clipData: android.content.ClipData?, sourceContext: Context): String {
++    if (clipData == null) return ""
++    return (0 until clipData.itemCount)
++      .map(clipData::getItemAt)
++      .filter { it.uri == null }
++      .mapNotNull { it.coerceToText(sourceContext) }
++      .joinToString("\n")
++  }
++
+   private fun parseClipboardPayload(
+     clipData: android.content.ClipData?,
+     sourceContext: Context
+diff --git a/ios/ExpoPasteInputView.swift b/ios/ExpoPasteInputView.swift
+index 39b2302..f2261b4 100644
+--- a/ios/ExpoPasteInputView.swift
++++ b/ios/ExpoPasteInputView.swift
+@@ -281,6 +281,7 @@ class ExpoPasteInputView: ExpoView {
+             DispatchQueue.main.async {
+               wrapper.processPasteboardContent()
+             }
++            wrapper.insertTextBesideImages(into: object)
+             return // Don't call original paste for GIFs
+           }
+           
+@@ -314,6 +315,7 @@ class ExpoPasteInputView: ExpoView {
+             DispatchQueue.main.async {
+               wrapper.processPasteboardContent()
+             }
++            wrapper.insertTextBesideImages(into: object)
+             return // Don't call original paste for images
+           }
+           
+@@ -323,6 +325,7 @@ class ExpoPasteInputView: ExpoView {
+             DispatchQueue.main.async {
+               wrapper.processPasteboardContent()
+             }
++            wrapper.insertTextBesideImages(into: object)
+             return // Don't call original paste for images
+           }
+           
+@@ -700,6 +703,22 @@ class ExpoPasteInputView: ExpoView {
+     return true
+   }
+   
++  /// Separate text or link items copied beside the images still paste.
++  private func insertTextBesideImages(into textInput: AnyObject) {
++    let texts = UIPasteboard.general.itemProviders.enumerated().compactMap { index, provider -> String? in
++      guard !provider.canLoadObject(ofClass: UIImage.self) else { return nil }
++      let item = IndexSet(integer: index)
++      for type in ["public.utf8-plain-text", "public.plain-text", "public.text", "public.url"] {
++        let value = UIPasteboard.general.values(forPasteboardType: type, inItemSet: item)?.first
++        if let text = value as? String { return text }
++        if let url = value as? URL { return url.absoluteString }
++      }
++      return nil
++    }
++    let text = texts.joined()
++    if !text.isEmpty { (textInput as? UIKeyInput)?.insertText(text) }
++  }
++
+   private func processPasteboardContent() {
+     // This method is only called for image pastes
+     let pasteboard = UIPasteboard.general

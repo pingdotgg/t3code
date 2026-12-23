@@ -139,6 +139,7 @@ overrides:
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.1.3
   "@cursor/sdk": 1.7.0
+  expo-paste-input: 0.2.2
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   "@ff-labs/fff-node": 0.11.0
@@ -279,6 +280,8 @@ patchedDependencies:
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
+  # Text copied beside an image pastes too, instead of only the image attaching.
+  expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the

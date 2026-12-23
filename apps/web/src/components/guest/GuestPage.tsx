@@ -41,6 +41,11 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
+import {
+  clipboardHtmlImageContent,
+  imagesToAttachBesidePastedText,
+  shouldHandleComposerAttachmentPaste,
+} from "../chat/composerAttachmentFiles";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -689,15 +694,30 @@ function GuestComposer({
       if (!event.repeat) void send();
     }
   };
-  // As in the app composer: pasted images attach, and other files attach when no text came along.
+  // As in the app composer: a message copied with its image attaches the image and pastes the text.
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = Array.from(event.clipboardData.files);
-    const hasImage = pasted.some((file) => file.type.startsWith("image/"));
-    if (pasted.length === 0 || (!hasImage && event.clipboardData.getData("text/plain") !== "")) {
+    if (pasted.length === 0) return;
+    const plainText = event.clipboardData.getData("text/plain");
+    const htmlImageContent = clipboardHtmlImageContent(event.clipboardData.getData("text/html"));
+    if (
+      shouldHandleComposerAttachmentPaste({
+        files: pasted,
+        plainText,
+        htmlIsOnlyImage: htmlImageContent === "only-image",
+      })
+    ) {
+      event.preventDefault();
+      addFiles(pasted);
       return;
     }
-    event.preventDefault();
-    addFiles(pasted);
+    addFiles(
+      imagesToAttachBesidePastedText({
+        files: pasted,
+        plainText,
+        htmlHasImageAndText: htmlImageContent === "image-and-text",
+      }),
+    );
   };
   return (
     <form

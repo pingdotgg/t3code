@@ -23,6 +23,7 @@ import android.text.TextWatcher
 import android.text.method.Touch
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.GestureDetector
@@ -964,6 +965,12 @@ internal class SelectionAwareEditText(
       false
     }
   }
+
+  // expo-paste-input's wrapper installs callbacks that take the menu's Paste, which would skip the
+  // paste handling below. It still receives keyboard images through its content listener.
+  override fun setCustomSelectionActionModeCallback(callback: ActionMode.Callback?) = Unit
+
+  override fun setCustomInsertionActionModeCallback(callback: ActionMode.Callback?) = Unit
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     val pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText
