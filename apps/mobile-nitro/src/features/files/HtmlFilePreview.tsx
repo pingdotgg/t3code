@@ -88,6 +88,8 @@ function HtmlPage(props: {
         <WebView
           key={generation}
           source={{ url: pageAttemptUrl(url, generation) }}
+          // A link to the page by its file name drops the query of a new try.
+          allowedURLs={[url]}
           opensLinksExternally
           onLoadEnd={() => {
             // Android ends a load that failed as well.
