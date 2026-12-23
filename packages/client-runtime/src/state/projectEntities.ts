@@ -6,6 +6,7 @@ import type {
   ScopedProjectRef,
   ServerConfig,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -18,7 +19,7 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
 
-export function createEnvironmentProjectAtoms<E>(input: {
+export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
@@ -28,18 +29,23 @@ export function createEnvironmentProjectAtoms<E>(input: {
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
   readonly connectionStateAtom?: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
 }) {
   // A first attempt, a dropped session's first retry and a wait for approval are no failure yet,
-  // and a failure stays through later retries, so short reconnects never blink.
+  // so short reconnects never blink. "Retry now" forgets the failure before it dials, and a sign-in
+  // that is still loading says nothing about the machine, so both keep the last answer.
   const environmentOfflineAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       if (!input.connectionStateAtom) return false;
-      const { lastFailure } = AsyncResult.getOrElse(
+      const { phase, lastFailure } = AsyncResult.getOrElse(
         get(input.connectionStateAtom(environmentId)),
         () => AVAILABLE_CONNECTION_STATE,
       );
-      return lastFailure !== null && lastFailure.reason !== "approval-pending";
+      const signInLoading =
+        lastFailure?.reason === "session-pending" && lastFailure.failureCause === undefined;
+      if (lastFailure !== null && !signInLoading) return lastFailure.reason !== "approval-pending";
+      if (phase === "available" || phase === "connected") return false;
+      return Option.getOrElse(get.self<boolean>(), () => false);
     }).pipe(Atom.withLabel(`environment-offline:${environmentId}`)),
   );
 
@@ -91,7 +97,7 @@ export function createEnvironmentProjectAtoms<E>(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      const offline = get(environmentOfflineAtom(ref.environmentId));
+      const offline = source !== null && get(environmentOfflineAtom(ref.environmentId));
       if (
         source === previousSource &&
         scratch === previousIsScratch &&

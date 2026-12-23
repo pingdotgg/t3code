@@ -165,7 +165,7 @@ interface ScopeOption {
   label: string;
   secondary?: string;
   icon?: ReactNode;
-  offline?: boolean;
+  offline?: boolean | undefined;
   pin?: {
     readonly name: string;
     readonly pinned: boolean;
@@ -606,6 +606,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
           value: member.physicalProjectKey,
           label: fileDisplayName(member.workspaceRoot),
           secondary: member.workspaceRoot,
+          offline: member.offline,
         }))
       }
     />
@@ -661,7 +662,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
                 defer={filteredGroups.length > 6}
               />
             ),
-            offline: group.offline === true,
+            offline: group.offline,
           };
         });
       }}

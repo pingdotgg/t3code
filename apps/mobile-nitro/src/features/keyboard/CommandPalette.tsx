@@ -175,6 +175,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
   const { item, index, selected, detail } = props;
   const fg = theme.foreground;
   const muted = theme.muted;
+  const m = useMessages();
 
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8 }}>
@@ -239,6 +240,11 @@ function PaletteRowView(props: PaletteListRow["item"]) {
             </View>
           ) : null}
         </View>
+        {item.project?.offline ? (
+          <Text fontSize={14} color={muted}>
+            {m(msg({ context: "connection status" })`Offline`)}
+          </Text>
+        ) : null}
         {index < 9 ? (
           <Text fontSize={14} color={muted} textAlign="end" layout={{ minWidth: 32 }}>
             {`⌘${index + 1}`}
@@ -814,6 +820,7 @@ function OpenCommandPaletteContent() {
             left.data.item.title === right.data.item.title &&
             left.data.index === right.data.index &&
             left.data.selected === right.data.selected &&
+            left.data.item.project?.offline === right.data.item.project?.offline &&
             left.data.detail === right.data.detail,
         },
       }),
