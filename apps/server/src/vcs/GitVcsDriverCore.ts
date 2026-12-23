@@ -10386,7 +10386,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
   // stamped in the index's own second or later ("racily clean") on each status, diff and add.
-  // T3's own git calls never rewrite a worktree's index, so refresh it once.
+  // T3's own git calls never rewrite a worktree's index, so refresh it once, after that second:
+  // an index written within it is just as racy, and the files were hashed for nothing.
   const refreshNewWorktreeIndex = Effect.fn("refreshNewWorktreeIndex")(function* (
     worktreePath: string,
     beforeReturning: boolean,
@@ -10413,26 +10414,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
     const checkoutSecond = yield* indexSecond;
-    yield* refresh();
-    const refreshedSecond = yield* indexSecond;
-    if (
-      Option.isNone(checkoutSecond) ||
-      Option.isNone(refreshedSecond) ||
-      refreshedSecond.value > checkoutSecond.value
-    ) {
-      return;
-    }
-    // The refresh finished within the checkout's second, so its index is just as racy. Wait that
-    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
-    // seconds or more means this clock does not match the file timestamps, as on a share stamped
-    // by another machine, so it cannot say when that second ends.
+    if (Option.isNone(checkoutSecond)) return yield* refresh();
     const checkoutTime = checkoutSecond.value;
-    const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
-    if (delay >= 2_000) return;
-    if (delay <= 0) return yield* refresh();
-    if (beforeReturning) {
-      yield* Effect.sleep(Duration.millis(delay));
-      return yield* refresh();
+    // File timestamps can trail the clock by a kernel tick.
+    const untilSecondEnds = Effect.map(
+      Clock.currentTimeMillis,
+      (now) => (checkoutTime + 1) * 1000 + 50 - now,
+    );
+    // Two seconds or more means this clock does not match the file timestamps, as on a share
+    // stamped by another machine, so it cannot say when that second ends. Refresh in place then,
+    // while nothing else uses the worktree, as the caller that writes the index right away needs.
+    if (beforeReturning || (yield* untilSecondEnds) >= 2_000) {
+      yield* refresh();
+      const refreshedSecond = yield* indexSecond;
+      if (Option.isNone(refreshedSecond) || refreshedSecond.value > checkoutTime) return;
+      const delay = yield* untilSecondEnds;
+      if (delay >= 2_000) return;
+      if (beforeReturning) {
+        if (delay > 0) yield* Effect.sleep(Duration.millis(delay));
+        return yield* refresh();
+      }
     }
     // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
     // index lock while its setup script and agent run Git. So refresh a copy in the background and
@@ -10452,29 +10453,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cause,
       });
     yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(delay));
+      // Others can edit the files from here on. An edit within the checkout's second can keep a
+      // file's size and whole-second timestamp, so hash only once that second is over.
+      const delay = yield* untilSecondEnds;
+      if (delay > 0) yield* Effect.sleep(Duration.millis(delay));
+      // Git checks racy entries itself when it rewrites an index, so a later one needs nothing.
+      const currentSecond = yield* indexSecond;
+      if (Option.isNone(currentSecond) || currentSecond.value > checkoutTime) return;
       const copied = yield* Effect.try({ try: stamp, catch: swapFailed });
       yield* fileSystem.copyFile(indexPath, copyPath);
       // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
       yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
+      // Creating the lock fails when Git holds it. Rename the copy itself: a hard link to it can
+      // leave the index unreadable on a virtiofs share once the other name is removed.
       yield* Effect.try({
         try: () => {
-          NodeFS.linkSync(copyPath, lockPath);
+          NodeFS.closeSync(NodeFS.openSync(lockPath, "wx"));
           try {
-            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
-            else NodeFS.rmSync(lockPath);
-          } catch (cause) {
+            if (stamp() === copied) NodeFS.renameSync(copyPath, indexPath);
+          } finally {
             NodeFS.rmSync(lockPath, { force: true });
-            throw cause;
           }
         },
         catch: swapFailed,
       });
     }).pipe(
-      Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
+      Effect.ensuring(fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
     );
@@ -11040,8 +11046,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     yield* updateWorktreeSubmodules(worktreePath, options);
 
-    // Before the worktree is returned: a refresh holds index.lock, so running it in the
-    // background would race the setup script's and the agent's own git commands.
+    // Started here, finished in the background on a copy: an in-place refresh holds index.lock,
+    // which would race the setup script's and the agent's own git commands.
     yield* refreshNewWorktreeIndex(
       worktreePath,
       options?.refreshIndexBeforeReturning === true,

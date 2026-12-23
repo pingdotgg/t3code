@@ -8870,6 +8870,102 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "returns a new worktree before Git re-reads its files, then refreshes its index",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          // Git runs the clean filter each time it hashes the file, so the log counts re-reads.
+          const reads = path.join(yield* makeTmpDir("git-filter-"), "reads");
+          const readCount = Effect.map(
+            fileSystem.readFileString(reads),
+            (log) => log.split("\n").length - 1,
+          );
+          yield* git(cwd, ["config", "filter.count.clean", `sh -c 'echo read >> "${reads}"; cat'`]);
+          yield* git(cwd, ["config", "filter.count.smudge", "cat"]);
+          yield* writeTextFile(cwd, ".gitattributes", "*.txt filter=count\n");
+          yield* writeTextFile(cwd, "tracked.txt", "tracked\n");
+          yield* git(cwd, ["add", "-A"]);
+          yield* git(cwd, ["commit", "-m", "add a filtered file"]);
+          yield* fileSystem.writeFileString(reads, "");
+
+          // Hold the background refresh so nothing it does can be mistaken for creation's work.
+          const release = yield* Deferred.make<void>();
+          const refreshed = yield* Deferred.make<void>();
+          let refreshesWaitedFor = 0;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("update-index")
+            ) {
+              return delegate.spawn(command);
+            }
+            if (command.options.env?.GIT_INDEX_FILE === undefined) {
+              refreshesWaitedFor += 1;
+              return delegate.spawn(command);
+            }
+            return Effect.andThen(Deferred.await(release), delegate.spawn(command));
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(
+              FileSystem.FileSystem,
+              FileSystem.FileSystem.of({
+                ...fileSystem,
+                // The refresh removes its copy last, after the swap.
+                remove: (target, options) =>
+                  fileSystem
+                    .remove(target, options)
+                    .pipe(
+                      Effect.ensuring(
+                        target.endsWith(".t3-refresh")
+                          ? Deferred.succeed(refreshed, undefined)
+                          : Effect.void,
+                      ),
+                    ),
+              }),
+            ),
+            Effect.provide(layerServerConfig),
+          );
+          const { worktree } = yield* TestClock.withLive(
+            driver.createWorktree({
+              cwd,
+              path: path.join(yield* makeTmpDir("git-worktrees-"), "next"),
+              refName: initialBranch,
+              newRefName: "t3/next",
+            }),
+          );
+          assert.equal(refreshesWaitedFor, 0, "index refreshes the new worktree waited for");
+          assert.equal(yield* readCount, 0, "files hashed before the worktree was returned");
+
+          yield* Deferred.succeed(release, undefined);
+          yield* Deferred.await(refreshed);
+          assert.equal(yield* readCount, 1);
+          const index = path.resolve(
+            worktree.path,
+            yield* git(worktree.path, ["rev-parse", "--git-path", "index"]),
+          );
+          assert.isFalse(yield* fileSystem.exists(`${index}.lock`));
+          assert.isFalse(yield* fileSystem.exists(`${index}.t3-refresh`));
+          // A hard link to the copy can leave the index unreadable on a virtiofs share.
+          assert.equal(NodeFS.statSync(index).nlink, 1);
+
+          // A checkpoint stages on a copy of the index stamped a millisecond earlier. The refreshed
+          // index must be new enough that this copy still trusts the checkout's files.
+          const scratch = path.join(yield* makeTmpDir("git-scratch-"), "index");
+          yield* fileSystem.copyFile(index, scratch);
+          const stampedAt = Math.floor((NodeFS.statSync(index).mtimeMs - 1) / 1000);
+          yield* fileSystem.utimes(scratch, stampedAt, stampedAt);
+          yield* git(worktree.path, ["add", "-A"], { GIT_INDEX_FILE: scratch });
+          assert.equal(yield* git(worktree.path, ["status", "--porcelain"]), "");
+          assert.equal(yield* readCount, 1, "re-reads of unchanged files after the refresh");
+        }),
+    );
+
     it.effect("creates parallel worktrees in one repository without racing on its config", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
