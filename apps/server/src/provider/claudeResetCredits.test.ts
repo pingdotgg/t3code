@@ -74,12 +74,29 @@ describe("claudeResetCreditsToContract", () => {
       { availableCount: 1, creditId: "fable_a", expiresAt: "2027-03-09T07:59:00.000Z" },
       { availableCount: 1, creditId: "fable_b" },
     ]);
-    expect(credits?.grants?.map((entry) => entry.creditId)).toEqual([
-      "weekly_a",
-      "fable_a",
-      "fable_b",
-      "session_a",
-    ]);
+  });
+
+  it("redeems a kind's later grant once the cached first one has expired", () => {
+    const first = "2026-09-22T12:01:00.000Z";
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "w1",
+        grants: [
+          grant({ id: "w1", type: "weekly", ends_at: first }),
+          grant({ id: "w2", type: "weekly", ends_at: "2026-09-26T12:00:00Z" }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits?.options?.map((option) => option.creditId)).toEqual(["w1"]);
+    const redeem = (creditId: string | undefined, at: number) =>
+      ClaudeResetCredits.redeemableClaudeCreditId(credits, creditId, at);
+    // The snapshot is unchanged; only the time has passed w1's deadline.
+    expect(redeem("w2", Date.parse(first))).toBe("w2");
+    expect(redeem("w2", Date.parse("2026-09-26T12:00:00Z"))).toBeUndefined();
+    expect(redeem("other", NOW)).toBeUndefined();
+    expect(redeem(undefined, NOW)).toBe("w1");
   });
 });
 

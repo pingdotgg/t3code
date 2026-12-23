@@ -435,6 +435,19 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 const expiredAt = (at: string | undefined, now: number) =>
   at !== undefined && Date.parse(at) <= now;
 
+const deadline = (at: string | undefined) => (at === undefined ? Infinity : Date.parse(at));
+
+const soonest = <T extends { readonly expiresAt?: string | undefined }>(
+  credits: ReadonlyArray<T>,
+): T | undefined =>
+  credits.reduce<T | undefined>(
+    (first, credit) =>
+      first === undefined || deadline(credit.expiresAt) < deadline(first.expiresAt)
+        ? credit
+        : first,
+    undefined,
+  );
+
 /** What is left of a count, and the credit to redeem next, once the grants past their deadline are gone. */
 function liveCredits(
   credits: {
@@ -448,7 +461,7 @@ function liveCredits(
   if (grants === undefined) {
     // An older server names only the next deadline, so only that one credit is known to be gone.
     return expiredAt(next.expiresAt, now)
-      ? { availableCount: Math.max(0, availableCount - 1), grants, next: null }
+      ? { availableCount: Math.max(0, availableCount - 1), grants, next: undefined }
       : { availableCount, grants, next };
   }
   const live = grants.filter((grant) => !expiredAt(grant.expiresAt, now));
@@ -460,8 +473,7 @@ function liveCredits(
     grants: live,
     next:
       usable.find((grant) => grant.creditId !== undefined && grant.creditId === next.creditId) ??
-      usable[0] ??
-      null,
+      soonest(usable),
   };
 }
 
@@ -474,8 +486,18 @@ function activeResetCredits(
   now: number,
 ): ServerProviderResetCredits {
   const { options: reported, grants: _grants, nextCreditId, nextExpiresAt, ...rest } = credits;
-  const live = liveCredits(credits, { creditId: nextCreditId, expiresAt: nextExpiresAt }, now);
-  const options = reported?.flatMap((option) => {
+  const reportedNext = { creditId: nextCreditId, expiresAt: nextExpiresAt };
+  if (reported === undefined) {
+    const live = liveCredits(credits, reportedNext, now);
+    return {
+      ...rest,
+      availableCount: live.availableCount,
+      ...(live.next?.expiresAt ? { nextExpiresAt: live.next.expiresAt } : {}),
+      ...(live.next?.creditId ? { nextCreditId: live.next.creditId } : {}),
+      ...(live.grants ? { grants: live.grants } : {}),
+    };
+  }
+  const options = reported.flatMap((option) => {
     const { grants: _optionGrants, expiresAt: _expiresAt, ...kind } = option;
     const left = liveCredits(option, option, now);
     // A redeemable option names its credit, and an older server does not say which one is next.
@@ -490,13 +512,16 @@ function activeResetCredits(
       },
     ];
   });
+  // The options hold every credit of the account, so the total loses exactly what they lost.
+  const count = (list: typeof reported) =>
+    list.reduce((sum, option) => sum + option.availableCount, 0);
+  const next = expiredAt(nextExpiresAt, now) ? soonest(options) : reportedNext;
   return {
     ...rest,
-    availableCount: live.availableCount,
-    ...(live.next?.expiresAt ? { nextExpiresAt: live.next.expiresAt } : {}),
-    ...(live.next?.creditId ? { nextCreditId: live.next.creditId } : {}),
-    ...(live.grants ? { grants: live.grants } : {}),
-    ...(options?.length ? { options } : {}),
+    availableCount: Math.max(0, credits.availableCount - (count(reported) - count(options))),
+    ...(next?.expiresAt ? { nextExpiresAt: next.expiresAt } : {}),
+    ...(next?.creditId ? { nextCreditId: next.creditId } : {}),
+    ...(options.length > 0 ? { options } : {}),
   };
 }
 
@@ -510,14 +535,14 @@ function withActiveResetCredits(
 }
 
 /**
- * The first reset-credit deadline after `now`, as epoch ms, or `null`. Clients re-read the time
- * then: a clock that only ticks each minute would keep offering the credit until the next one.
+ * Every reset-credit deadline in these reports, soonest first, as epoch ms. A client reads the
+ * time again as each passes: a clock that ticks by the minute would offer the credit until the
+ * next tick. It depends on the reports alone, so callers compute it when they change.
  */
-export function nextResetCreditExpiry(
+export function resetCreditDeadlines(
   providers: ReadonlyArray<ServerProvider>,
   sources: UsageLimitSourceSnapshots,
-  now: number,
-): number | null {
+): ReadonlyArray<number> {
   const deadlines = [
     ...providers.map((provider) => provider.usageLimits),
     ...sources.flatMap((source) => source.accounts.map((account) => account.usageLimits)),
@@ -532,24 +557,22 @@ export function nextResetCreditExpiry(
         ...[credits, ...options].flatMap((entry) => entry.grants ?? []).map((g) => g.expiresAt),
       ];
     })
-    .flatMap((at) => (at !== undefined && Date.parse(at) > now ? [Date.parse(at)] : []));
-  return deadlines.length > 0 ? Math.min(...deadlines) : null;
+    .flatMap((at) => (at === undefined ? [] : [Date.parse(at)]));
+  return [...new Set(deadlines)].sort((a, b) => a - b);
 }
 
-/** `nextResetCreditExpiry` across the environments a usage view shows. */
-export function nextPresentedResetCreditExpiry(
+/** `resetCreditDeadlines` across the environments a usage view shows. */
+export function presentedResetCreditDeadlines(
   presentations: LimitPresentations,
-  now: number,
-): number | null {
-  const deadlines = [...presentations.values()].flatMap((presentation) => {
-    const next = nextResetCreditExpiry(
-      presentation.serverConfig?.providers ?? [],
-      presentation.serverConfig?.usageLimitSources ?? [],
-      now,
-    );
-    return next === null ? [] : [next];
-  });
-  return deadlines.length > 0 ? Math.min(...deadlines) : null;
+): ReadonlyArray<number> {
+  return resetCreditDeadlines(
+    [...presentations.values()].flatMap(
+      (presentation) => presentation.serverConfig?.providers ?? [],
+    ),
+    [...presentations.values()].flatMap(
+      (presentation) => presentation.serverConfig?.usageLimitSources ?? [],
+    ),
+  );
 }
 
 export function collectLimitAccounts(

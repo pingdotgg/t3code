@@ -11,7 +11,7 @@ import type {
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
-  nextResetCreditExpiry,
+  resetCreditDeadlines,
 } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useNowAtDeadlines } from "../../hooks/useNowAtDeadlines";
@@ -24,6 +24,8 @@ import { usageLimitsBannerItem } from "./ComposerUsageLimits";
 const noLiveProvidersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(null);
 
 /** Keep opened data live. Retain hidden panels during reconnect; clear when quota-spending work resumes. */
+const NO_DEADLINES: ReadonlyArray<number> = [];
+
 export function useUsageLimitsPanel(input: {
   readonly environmentId: EnvironmentId;
   readonly providerEnvironmentId: EnvironmentId | undefined;
@@ -69,8 +71,9 @@ export function useUsageLimitsPanel(input: {
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
   // The report is read when the panel opens, and again as each reset credit in it lapses.
-  const reportNow = useNowAtDeadlines(activePanel?.now ?? 0, (at) =>
-    activePanel === null ? null : nextResetCreditExpiry(liveProviders, sources, at),
+  const reportNow = useNowAtDeadlines(
+    activePanel?.now ?? 0,
+    activePanel === null ? NO_DEADLINES : resetCreditDeadlines(liveProviders, sources),
   );
   const report =
     activePanel !== null && providerInstanceId !== null

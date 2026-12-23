@@ -14,7 +14,7 @@ import {
   usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
-  nextPresentedResetCreditExpiry,
+  presentedResetCreditDeadlines,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -544,6 +544,8 @@ function PoolWindowRow({
   );
 }
 
+const NO_DEADLINES: ReadonlyArray<number> = [];
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -566,8 +568,9 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
-  const creditsAt = useNowAtDeadlines(now, (at) =>
-    tabActive ? nextPresentedResetCreditExpiry(selected, at) : null,
+  const creditsAt = useNowAtDeadlines(
+    now,
+    tabActive ? presentedResetCreditDeadlines(selected) : NO_DEADLINES,
   );
   const pools = collectLimitPools(collectLimitAccounts(selected, creditsAt), now);
   const quotaSources = collectHttpQuotaSources(selected);
@@ -751,7 +754,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
   // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
-  const creditsAt = useNowAtDeadlines(now, (at) => nextPresentedResetCreditExpiry(selected, at));
+  const creditsAt = useNowAtDeadlines(now, presentedResetCreditDeadlines(selected));
   const accounts = collectLimitAccounts(selected, creditsAt);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)

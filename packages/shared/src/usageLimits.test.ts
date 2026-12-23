@@ -17,7 +17,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  nextPresentedResetCreditExpiry,
+  presentedResetCreditDeadlines,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -25,7 +25,9 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  resetCreditChoiceExpired,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -503,15 +505,26 @@ describe("pools", () => {
           ? account.redeem.input.creditId
           : null,
         account?.limits.resetCredits?.nextExpiresAt,
-        nextPresentedResetCreditExpiry(input, time),
       ];
     };
-    expect(at(banked, Date.parse(first) - 1)).toEqual([2, "a", first, Date.parse(first)]);
-    expect(at(banked, Date.parse(first))).toEqual([1, "b", second, Date.parse(second)]);
-    expect(at(banked, Date.parse(second))).toEqual([0, null, undefined, null]);
+    // The clocks that re-read the time are armed from these.
+    expect(presentedResetCreditDeadlines(banked)).toEqual([Date.parse(first), Date.parse(second)]);
+    expect(at(banked, Date.parse(first) - 1)).toEqual([2, "a", first]);
+    expect(at(banked, Date.parse(first))).toEqual([1, "b", second]);
+    expect(at(banked, Date.parse(second))).toEqual([0, null, undefined]);
     // An older server names only the next deadline, so only that credit is known to be gone.
     const older = hub({ availableCount: 2, nextCreditId: "a", nextExpiresAt: first });
-    expect(at(older, Date.parse(first))).toEqual([1, null, undefined, null]);
+    expect(at(older, Date.parse(first))).toEqual([1, null, undefined]);
+
+    // A confirmation opened on the first credit must not go on to spend the second.
+    const choice = (time: number) => {
+      const [account] = collectLimitAccounts(banked, time);
+      if (!account?.redeem || !account.limits.resetCredits) return undefined;
+      return resetCreditChoices(account.limits.resetCredits, account.redeem.input, time)[0];
+    };
+    const confirmed = choice(Date.parse(first) - 1);
+    expect(confirmed && resetCreditChoiceExpired(confirmed, Date.parse(first))).toBe(true);
+    expect(choice(Date.parse(first))?.expiresAt).not.toBe(confirmed?.expiresAt);
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
@@ -1252,34 +1265,43 @@ describe("/usage-limits", () => {
     const later = "2026-09-05T00:00:00.000Z";
     const kind = { label: "Weekly reset", description: "Refills your weekly limit." };
     const grants = [
-      { availableCount: 1, creditId: "w1", expiresAt: first },
       { availableCount: 1, creditId: "w2", expiresAt: later },
+      { availableCount: 1, creditId: "w1", expiresAt: first },
     ];
-    const claude = provider({
-      usageLimits: {
-        ...limits,
-        resetCredits: {
-          availableCount: 2,
-          nextCreditId: "w1",
-          nextExpiresAt: first,
-          grants,
-          options: [{ ...kind, creditId: "w1", availableCount: 2, expiresAt: first, grants }],
-        },
-      },
-    });
-    const credits = (time: number) =>
-      collectProviderUsageLimits(claude.instanceId, [claude], [], time)?.accounts[0]?.limits
+    const reported = {
+      availableCount: 2,
+      nextCreditId: "w1",
+      nextExpiresAt: first,
+      options: [{ ...kind, creditId: "w1", availableCount: 2, expiresAt: first, grants }],
+    };
+    const read = (resetCredits: ServerProviderUsageLimits["resetCredits"], time: number) => {
+      const claude = provider({ usageLimits: { ...limits, resetCredits } });
+      return collectProviderUsageLimits(claude.instanceId, [claude], [], time)?.accounts[0]?.limits
         .resetCredits;
-    expect(credits(Date.parse(first) - 1)?.options?.[0]).toMatchObject({
+    };
+    expect(read(reported, Date.parse(first) - 1)?.options?.[0]).toMatchObject({
       creditId: "w1",
       availableCount: 2,
     });
-    expect(credits(Date.parse(first))).toMatchObject({
+    expect(read(reported, Date.parse(first))).toMatchObject({
       availableCount: 1,
       nextCreditId: "w2",
       options: [{ ...kind, creditId: "w2", availableCount: 1, expiresAt: later }],
     });
-    expect(credits(Date.parse(later))).toEqual({ availableCount: 0, grants: [] });
+    expect(read(reported, Date.parse(later))).toEqual({ availableCount: 0 });
+
+    // An older server sends no grants: each kind that lapses leaves the total as well.
+    const session = { label: "5-hour reset", description: "Refills your 5-hour limit." };
+    const weekly = { ...kind, creditId: "w1", availableCount: 1, expiresAt: first };
+    const fiveHour = { ...session, creditId: "s1", availableCount: 1, expiresAt: later };
+    const older = { ...reported, options: [weekly, fiveHour] };
+    expect(read(older, Date.parse(first))).toEqual({
+      availableCount: 1,
+      nextCreditId: "s1",
+      nextExpiresAt: later,
+      options: [fiveHour],
+    });
+    expect(read(older, Date.parse(later))).toEqual({ availableCount: 0 });
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

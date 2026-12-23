@@ -16,7 +16,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
-  nextPresentedResetCreditExpiry,
+  presentedResetCreditDeadlines,
   resetCreditChoiceExpired,
 } from "@t3tools/shared/usageLimits";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
@@ -99,7 +99,8 @@ export function ResetCredits(props: {
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // The choice as it was offered: the row under the same key can become a later credit.
+  const [confirming, setConfirming] = useState<ResetCreditChoice | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async (choice: ResetCreditChoice) => {
@@ -127,40 +128,57 @@ export function ResetCredits(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
-        <View key={choice.key} layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-            <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
-              {choice.summary}
-            </Text>
-            {choice.availableCount > 0 && confirming !== choice.key ? (
-              <PillButton
-                label={
-                  busy
-                    ? m(msg({ context: "reset credit is being used" })`Using…`)
-                    : choice.actionLabel
-                }
-                disabled={busy || !canManage}
-                onPress={() => setConfirming(choice.key)}
-              />
+      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => {
+        // A confirmation closes when its credit lapses, instead of applying to what replaced it.
+        const confirmed =
+          confirming !== null &&
+          confirming.key === choice.key &&
+          confirming.expiresAt === choice.expiresAt &&
+          choice.availableCount > 0
+            ? confirming
+            : null;
+        return (
+          <View key={choice.key} layout={{ gap: 8 }}>
+            <View
+              layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}
+            >
+              <Text
+                fontSize={12}
+                color={theme.tertiary}
+                numberOfLines={0}
+                layout={{ flexShrink: 1 }}
+              >
+                {choice.summary}
+              </Text>
+              {choice.availableCount > 0 && confirmed === null ? (
+                <PillButton
+                  label={
+                    busy
+                      ? m(msg({ context: "reset credit is being used" })`Using…`)
+                      : choice.actionLabel
+                  }
+                  disabled={busy || !canManage}
+                  onPress={() => setConfirming(choice)}
+                />
+              ) : null}
+            </View>
+            {confirmed !== null ? (
+              <View layout={{ gap: 8 }}>
+                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                  {m(msg("Use a reset credit?"))}
+                </Text>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                  {confirmed.confirmDescription}
+                </Text>
+                <View layout={{ flexDirection: "row", gap: 8 }}>
+                  <PillButton label={m(msg("Cancel"))} onPress={() => setConfirming(null)} />
+                  <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(confirmed)} />
+                </View>
+              </View>
             ) : null}
           </View>
-          {confirming === choice.key ? (
-            <View layout={{ gap: 8 }}>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {m(msg("Use a reset credit?"))}
-              </Text>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                {choice.confirmDescription}
-              </Text>
-              <View layout={{ flexDirection: "row", gap: 8 }}>
-                <PillButton label={m(msg("Cancel"))} onPress={() => setConfirming(null)} />
-                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(choice)} />
-              </View>
-            </View>
-          ) : null}
-        </View>
-      ))}
+        );
+      })}
       {canManage ? null : (
         <Text fontSize={12} color={theme.tertiary}>
           {m(msg("This connection cannot manage provider accounts."))}
@@ -189,7 +207,7 @@ export function UsageAccountScreen() {
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
   // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
-  const creditsAt = useNowAtDeadlines(now, (at) => nextPresentedResetCreditExpiry(selected, at));
+  const creditsAt = useNowAtDeadlines(now, presentedResetCreditDeadlines(selected));
   const accounts = collectLimitAccounts(selected, creditsAt);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)

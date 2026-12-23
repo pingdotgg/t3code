@@ -14,7 +14,7 @@ import {
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
-  nextPresentedResetCreditExpiry,
+  presentedResetCreditDeadlines,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -69,13 +69,13 @@ export function useNowMinuteMs(): number {
 }
 
 /**
- * The time, no earlier than `floorMs`, read again each time the deadline `next` names for it
- * passes. For data that lapses at a known moment: it re-renders then and at no other time.
+ * The time, no earlier than `floorMs`, read again each time the next of `deadlines` (ascending
+ * epoch ms) passes. For data that lapses at known moments: it re-renders then and at no other time.
  */
-export function useNowAtDeadlines(floorMs: number, next: (nowMs: number) => number | null): number {
+export function useNowAtDeadlines(floorMs: number, deadlines: ReadonlyArray<number>): number {
   const [readAt, setReadAt] = useState(() => Date.now());
   const now = Math.max(floorMs, readAt);
-  const store = deadlineStore(next(now));
+  const store = deadlineStore(deadlines.find((deadline) => deadline > now) ?? null);
   const passed = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   // Read inside the updater: the compiler caches a bare `Date.now()` in render.
   if (passed) setReadAt(() => Date.now());
@@ -624,14 +624,14 @@ export function useUsageLimitBlocks(props: {
     [selectedEnvironmentIds],
   );
   // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
-  const creditsAt = useNowAtDeadlines(now, (at) =>
-    enabled
-      ? nextPresentedResetCreditExpiry(
-          selectPresentations(presentations, selectedEnvironmentIds),
-          at,
-        )
-      : null,
+  const deadlines = useMemo(
+    () =>
+      enabled
+        ? presentedResetCreditDeadlines(selectPresentations(presentations, selectedEnvironmentIds))
+        : [],
+    [enabled, presentations, selectedEnvironmentIds],
   );
+  const creditsAt = useNowAtDeadlines(now, deadlines);
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);

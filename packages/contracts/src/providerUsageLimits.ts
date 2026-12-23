@@ -38,7 +38,7 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   description: TrimmedNonEmptyString,
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
-  /** The credits behind `availableCount`, soonest to expire first, so a client drops each at its deadline. */
+  /** The credits behind `availableCount`, so a client drops each at its deadline. */
   grants: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditGrant)),
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
@@ -46,7 +46,7 @@ export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOp
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
-  /** The credits behind `availableCount`, soonest to expire first, so a client drops each at its deadline. */
+  /** The credits behind `availableCount` when there are no `options`, which carry their own. */
   grants: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditGrant)),
   /** Pins hub redemption to the displayed credit, including retries from another client. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),

@@ -13,7 +13,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
-  nextResetCreditExpiry,
+  resetCreditDeadlines,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -42,6 +42,8 @@ const PACE_LABEL = {
 
 type Account = UsageLimitsReport["accounts"][number];
 
+const NO_DEADLINES: ReadonlyArray<number> = [];
+
 /**
  * apps/mobile's ComposerUsageLimits: the composer's `/usage` card with the limits of the accounts
  * the thread's current provider and model draw on, read when it opens.
@@ -56,10 +58,11 @@ export function ComposerUsageLimits(props: {
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
   // The card is read when it opens, and again as each reset credit in it lapses.
-  const readAt = useNowAtDeadlines(props.openedAt, (at) =>
+  const readAt = useNowAtDeadlines(
+    props.openedAt,
     picks.config
-      ? nextResetCreditExpiry(picks.config.providers, picks.config.usageLimitSources ?? [], at)
-      : null,
+      ? resetCreditDeadlines(picks.config.providers, picks.config.usageLimitSources ?? [])
+      : NO_DEADLINES,
   );
   const report =
     picks.selection && picks.config

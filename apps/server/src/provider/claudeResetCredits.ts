@@ -146,22 +146,6 @@ export function claudeResetCreditsToContract(
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
   };
-  // Soonest deadline first, and undated grants last, so a client can drop each as it passes.
-  const toGrants = (grants: ReadonlyArray<typeof Grant.Type>) =>
-    grants
-      .map((grant) => {
-        const at = expiresAt(grant);
-        return {
-          availableCount: grant.resets_left,
-          creditId: grant.id,
-          ...(at ? { expiresAt: at } : {}),
-        };
-      })
-      .toSorted(
-        (a, b) =>
-          (a.expiresAt ? Date.parse(a.expiresAt) : Infinity) -
-          (b.expiresAt ? Date.parse(b.expiresAt) : Infinity),
-      );
   const byKind = new Map<ResetKind, Array<typeof Grant.Type>>();
   for (const grant of live) {
     if (grant.resets_left === 0) continue;
@@ -180,7 +164,15 @@ export function claudeResetCreditsToContract(
           ...RESET_KINDS[kind],
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
-          grants: toGrants(grants),
+          // Each grant keeps its own deadline, so a client can drop one and still offer the next.
+          grants: grants.map((grant) => {
+            const at = expiresAt(grant);
+            return {
+              availableCount: grant.resets_left,
+              creditId: grant.id,
+              ...(at ? { expiresAt: at } : {}),
+            };
+          }),
         },
       ];
     },
@@ -190,9 +182,31 @@ export function claudeResetCreditsToContract(
     availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
     ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { grants: toGrants(live.filter((grant) => grant.resets_left > 0)) } : {}),
     ...(next ? { options } : {}),
   };
+}
+
+/**
+ * The grant a redemption may name: an option's own credit, or a later grant of that option once
+ * the first has expired. The snapshot is cached, so a client can be ahead of it by one deadline.
+ */
+export function redeemableClaudeCreditId(
+  credits: ServerProviderResetCredits | undefined,
+  creditId: string | undefined,
+  nowMs: number,
+): string | undefined {
+  if (creditId === undefined) return credits?.nextCreditId;
+  const named = (credits?.options ?? []).some(
+    (option) =>
+      option.creditId === creditId ||
+      (option.grants ?? []).some(
+        (grant) =>
+          grant.creditId === creditId &&
+          grant.availableCount > 0 &&
+          (grant.expiresAt === undefined || Date.parse(grant.expiresAt) > nowMs),
+      ),
+  );
+  return named ? creditId : undefined;
 }
 
 const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends Schema.Top>(

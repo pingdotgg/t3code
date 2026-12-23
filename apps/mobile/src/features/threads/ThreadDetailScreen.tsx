@@ -149,7 +149,7 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits, nextResetCreditExpiry } from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits, resetCreditDeadlines } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -421,6 +421,7 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
   );
 }
 const USAGE_LIMITS_PANEL_GAP = 12;
+const NO_DEADLINES: ReadonlyArray<number> = [];
 const FEED_END_GAP = 12;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
 
@@ -1232,13 +1233,13 @@ function ThreadDetailBody(
     setUsageLimitsPanel(null);
   }
   // The report is read when the panel opens, and again as each reset credit in it lapses.
-  const usageLimitsNow = useNowAtDeadlines(usageLimitsPanel?.now ?? 0, (at) =>
+  const usageLimitsNow = useNowAtDeadlines(
+    usageLimitsPanel?.now ?? 0,
     usageLimitsPanel === null
-      ? null
-      : nextResetCreditExpiry(
+      ? NO_DEADLINES
+      : resetCreditDeadlines(
           props.serverConfig?.providers ?? [],
           props.serverConfig?.usageLimitSources ?? [],
-          at,
         ),
   );
   const usageLimitsReport =
