@@ -15,8 +15,10 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
 
 /**
  * A visual the agent published, as the guest sees it. The server sends it with a sandbox CSP and
@@ -37,6 +39,7 @@ export function GuestHtmlRender({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [contentHeight, setContentHeight] = useState<number>();
+  const [loaded, setLoaded] = useState(false);
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
   // It waits for the first measured width, which decides whether the page's phone copy loads.
@@ -47,6 +50,7 @@ export function GuestHtmlRender({
       `${url}${isHtmlRenderPhoneWidth(width) ? `&${HTML_RENDER_PHONE_PARAM}` : ""}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
     );
   }
+  const reveal = useHtmlRenderReveal(frameRef, contentHeight !== undefined || loaded, src !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the frame box and follows its width with a ResizeObserver before paint
   useLayoutEffect(() => {
     const box = boxRef.current;
@@ -100,7 +104,8 @@ export function GuestHtmlRender({
           src={src}
           title={reference.title}
           sandbox="allow-scripts allow-forms allow-popups allow-downloads"
-          className="block size-full rounded-lg border border-border"
+          onLoad={() => setLoaded(true)}
+          className={cn("block size-full rounded-lg border border-border", reveal)}
         />
       )}
     </div>

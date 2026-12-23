@@ -71,6 +71,7 @@ export function HtmlRenderDialog(props: {
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
+                  awaitingHeight={contentHeight === undefined}
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onUnhandledEscape={props.onClose}

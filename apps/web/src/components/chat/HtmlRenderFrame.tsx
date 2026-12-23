@@ -68,11 +68,9 @@ export function HtmlRenderFrame(props: {
   const [contentHeight, setContentHeight] = useState<number>();
   const [remembered] = useState(readRenderHeights);
   const frameWidth = width ?? HTML_RENDER_COLUMN_WIDTH;
-  const height = htmlRenderFitHeight(
-    props.htmlRender,
-    frameWidth,
-    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, frameWidth)),
-  );
+  const knownHeight =
+    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, frameWidth));
+  const height = htmlRenderFitHeight(props.htmlRender, frameWidth, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -116,6 +114,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            awaitingHeight={knownHeight === undefined}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(
