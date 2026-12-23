@@ -225,12 +225,12 @@ export function ComposerVoiceModeStatus(props: {
     <div
       className={cn(
         VOICE_LEVEL_PILL_SURFACE,
-        "pointer-events-auto flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-full p-0.5 sm:h-8",
+        "pointer-events-auto flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-full p-0.5 sm:min-h-8",
       )}
     >
       <span role="status" className="flex min-w-0 items-center gap-2 ps-3">
         <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate text-sm text-muted-foreground">
+        <span className="min-w-0 py-1 text-sm text-balance text-muted-foreground">
           {statusText(gt, props.voiceMode)}
         </span>
       </span>
