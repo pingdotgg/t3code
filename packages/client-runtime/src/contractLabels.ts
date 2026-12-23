@@ -198,6 +198,10 @@ export const backgroundCompactionDescription = msg(
   "Summarize the conversation in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex (CLI 0.163+), Claude, Pi and OpenCode.",
 );
 
+export const deleteOldToolCallsDescription = msg(
+  "Permanently delete tool calls and reasoning of subagents idle 2 days and threads idle 30, and long tool input/output 2 days after compaction. Keeps messages and answers. Needs a database over 1 GiB.",
+);
+
 export const mcpGatewayDescription = msg(
   "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Claude also starts command servers only when it first needs them.",
 );

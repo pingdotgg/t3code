@@ -1,5 +1,6 @@
 import {
   backgroundCompactionDescription,
+  deleteOldToolCallsDescription,
   managedCapabilityDenial,
   mcpGatewayDescription,
 } from "@t3tools/client-runtime/contract-labels";
@@ -508,6 +509,7 @@ function DeleteOldToolCallsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const m = useMessages();
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -523,7 +525,7 @@ function DeleteOldToolCallsRow() {
       serverScoped
       {...searchableSetting("delete-old-tool-calls")}
       settingKeys={["deleteOldToolCalls"]}
-      description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+      description={m(deleteOldToolCallsDescription)}
       control={
         <ScopedSwitch
           settingKeys={["deleteOldToolCalls"]}
