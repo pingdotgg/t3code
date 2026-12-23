@@ -1,4 +1,5 @@
 import { useAtomCommand } from "~/state/use-atom-command";
+import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -50,7 +51,7 @@ import {
   mergeHeadPin,
   readableFailure,
 } from "./pullRequestDetail.logic";
-import { pullRequestEntryKey, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { pullRequestEntryKey } from "./pullRequestList.logic";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 
@@ -478,57 +479,6 @@ export function usePullRequestHandoffs({
     sourceControlClients.get(undefined)
   ).changeRequest;
 
-  // Questions must not change checkouts or create worktrees.
-  const openThreadWithTask = async (
-    projectRef: ReturnType<typeof scopeProjectRef>,
-    task: PullRequestThreadTask | null,
-    opened?: { draftId: DraftId },
-  ): Promise<{ draftId: DraftId } | null> => {
-    const session =
-      opened ??
-      (await newThread(projectRef).then(
-        (result) => result,
-        () => null,
-      ));
-    if (session === null) return null;
-    if (task === null) return session;
-    writeHandoffToComposer(session.draftId, task);
-    return session;
-  };
-
-  const startAsk = async (kind: string, task: PullRequestThreadTask) => {
-    if (!detail || handoff !== null) return;
-    setHandoff(kind);
-    const projectRef = scopeProjectRef(environmentId, detail.projectId);
-    const opened = await openThreadWithTask(projectRef, task);
-    setHandoff(null);
-    if (opened === null) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("Could not open a thread")),
-        description: m(msg("Try again from the project, or open a thread first.")),
-      });
-      return;
-    }
-    toastManager.add({
-      type: "success",
-      title: m(msg("Asked in a thread")),
-      description:
-        task.prompt.length > 0
-          ? m(msg("The question is in the composer. Read it over, then send."))
-          : m(
-              msg`The ${select(
-                { term: changeRequestTermKind(terminology) },
-                {
-                  mr: "merge request",
-                  cr: "change request",
-                  other: "pull request",
-                },
-              )} is in the composer. Type your question, then send.`,
-            ),
-    });
-  };
-
   const startHandoff = async (
     kind: string,
     task: PullRequestThreadTask | null,
@@ -650,7 +600,7 @@ export function usePullRequestHandoffs({
       );
       return;
     }
-    await openThreadWithTask(projectRef, task, opened);
+    writeHandoffToComposer(opened.draftId, task);
     toastManager.update(
       toastId,
       prepared.value.isOnPullRequestHead
@@ -663,5 +613,5 @@ export function usePullRequestHandoffs({
     );
   };
 
-  return { handoff, startAsk, startHandoff };
+  return { handoff, startHandoff };
 }

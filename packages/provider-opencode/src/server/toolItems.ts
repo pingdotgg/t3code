@@ -54,6 +54,9 @@ function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
   if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  // OpenCode 2 registers the user's MCP servers as `t3u-<digest>-<server>`, so their tool names
+  // say nothing about what the tool does.
+  if (toolName.startsWith("t3u-")) return "dynamic_tool";
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";
@@ -108,6 +111,14 @@ function patchChanges(metadata: unknown) {
     const movePath = recordString(file, "movePath")?.trim();
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
   });
+}
+
+function singlePatchPath(input: Record<string, unknown>) {
+  const patch = recordText(input, "patchText");
+  if (!patch || /^\*\*\* Move to:/m.test(patch)) return undefined;
+  const [first, second] = patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File:(.*)/gm);
+  if (second) return undefined;
+  return first?.[1]?.trim() || undefined;
 }
 
 function openCodeFileOperation(status: string | undefined) {
@@ -362,10 +373,8 @@ export function openCodeToolTurnItem(
         recordString(tool.completedMetadata, "diff", "patch") ??
         filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files =
-        tool.name === "apply_patch" || tool.name === "patch"
-          ? patchChanges(tool.completedMetadata)
-          : [];
+      const isPatch = tool.name === "apply_patch" || tool.name === "patch";
+      const files = isPatch ? patchChanges(tool.completedMetadata) : [];
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
@@ -381,6 +390,9 @@ export function openCodeToolTurnItem(
           recordString(input, "filePath", "path", "file") ??
           files[0]?.path ??
           filePatches.path ??
+          (isPatch && (base.status === "running" || base.status === "failed")
+            ? singlePatchPath(input)
+            : undefined) ??
           tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
