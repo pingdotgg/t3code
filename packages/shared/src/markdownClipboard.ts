@@ -952,16 +952,23 @@ function tidyMarkdown(markdown: string): string {
     .join("");
 }
 
-export function serializeRenderedMarkdownFragment(container: Node): string {
+function serializeFragment(container: Node): { text: string; isCode: boolean } {
   // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
   // Inline code nested any deeper can belong to a link or table.
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
     const text = scan.code.textContent ?? "";
-    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+    return {
+      text: scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text,
+      isCode: true,
+    };
   }
-  return tidyMarkdown(serializeChildren(container));
+  return { text: tidyMarkdown(serializeChildren(container)), isCode: false };
+}
+
+export function serializeRenderedMarkdownFragment(container: Node): string {
+  return serializeFragment(container).text;
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1449,7 +1456,10 @@ function sanitizedHtmlFrom(container: Element): { html: string; keepsSource: boo
   for (const label of container.querySelectorAll(
     'button:not(.chat-markdown-file-link) > [data-slot="context-chip-label"]',
   )) {
-    label.parentElement!.replaceWith(label);
+    const button = label.parentElement!;
+    const source = button.getAttribute("data-markdown-copy");
+    if (source !== null) label.setAttribute("data-markdown-copy", source);
+    button.replaceWith(label);
   }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
@@ -1712,12 +1722,12 @@ export function chatMarkdownClipboardPayload(
       }
       continue;
     }
-    const text = serializeRenderedMarkdownFragment(container);
+    const { text, isCode } = serializeFragment(container);
     if (!text) continue;
     texts.push(text);
     const sanitized = sanitizedHtmlFrom(container);
     htmls.push(sanitized.html);
-    keepsSource ||= sanitized.keepsSource;
+    keepsSource ||= isCode || sanitized.keepsSource;
   }
   if (texts.length === 0) return null;
   return { text: texts.join("\n\n"), html: htmls.join(""), keepsSource };

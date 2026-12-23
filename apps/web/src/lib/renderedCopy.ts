@@ -33,12 +33,19 @@ export function visiblePastedText(text: string): string {
   if (lastRenderedCopy?.text !== text) return text;
   const { body } = new DOMParser().parseFromString(lastRenderedCopy.html, "text/html");
   for (const media of body.querySelectorAll("img, picture, video, audio, iframe")) media.remove();
+  // A file, thread or skill chip shows a shortened name, which does not say what it refers to.
+  for (const reference of body.querySelectorAll<HTMLElement>("[data-markdown-copy]")) {
+    const source = reference.getAttribute("data-markdown-copy") ?? "";
+    reference.textContent = source.replace(/^`([^`]+)`$/, "$1");
+    reference.style.whiteSpace = "pre-wrap";
+  }
   // innerText breaks lines between blocks only for elements that are laid out.
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
   host.append(...body.childNodes);
   document.body.append(host);
-  const visible = host.innerText.replace(/^\n+|\n+$/g, "");
+  // A code block at the end closes with a newline that was not selected as text.
+  const visible = host.innerText.replace(/\n$/, "");
   host.remove();
   return visible || text;
 }
