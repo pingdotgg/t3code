@@ -208,7 +208,6 @@ export const make = Effect.gen(function* () {
           fullscreenable: false,
           show: false,
           title: environment.displayName,
-          autoHideMenuBar: true,
           backgroundColor: Electron.nativeTheme.shouldUseDarkColors ? "#101010" : "#fdfdfd",
           webPreferences: {
             sandbox: true,
@@ -220,6 +219,8 @@ export const make = Effect.gen(function* () {
         },
         { auxiliary: true },
       );
+      // Alt would open the app's menu bar in the dialog. macOS has no menu per window.
+      dialog.removeMenu();
       return yield* Effect.callback<QuitAnswer>((resume) => {
         const answer = (value: QuitAnswer) => resume(Effect.succeed(value));
         // The press that opened the dialog may still be held, and some Macs repeat it as new presses.
