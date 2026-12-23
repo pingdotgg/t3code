@@ -4,8 +4,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
-
-import { escapeFileLinkDollars } from "./markdownLinks.ts";
+import { literalFileLinkLabel } from "./markdownLinks.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -13,33 +12,39 @@ const mathParser = unified()
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
-export function parseMarkdownWithMath(source: string, parser = mathParser) {
-  const original = parser.parse(source);
-  const escaped = escapeFileLinkDollars(source, (links) =>
-    markdownMathRanges(source, original, links),
-  );
-  if (!escaped) return original;
-  const tree = parser.parse(escaped.source);
-  // Remark offsets exclude the BOM, but the escape map includes it.
-  const bom = source.startsWith("\uFEFF") ? 1 : 0;
-  const toOriginal = (offset: number) => escaped.toOriginal(offset + bom) - bom;
-  const restore = (node: Root | Root["children"][number]) => {
-    if (node.position) {
-      for (const point of [node.position.start, node.position.end]) {
-        if (point.offset === undefined) continue;
-        const start = point.offset - point.column + 1;
-        point.offset = toOriginal(point.offset);
-        point.column = point.offset - toOriginal(start) + 1;
-      }
-    }
-    if ("children" in node) node.children.forEach(restore);
+export function parseMarkdownWithMath(
+  source: string,
+  parser: Pick<typeof mathParser, "parse"> = mathParser,
+) {
+  const tree = parser.parse(source);
+  const hasReference = source.includes("]:");
+  if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
+  // Remark positions start after the optional byte order mark.
+  const markdown = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const definitions = new Map<string, string>();
+  const collectDefinitions = (node: Root | Root["children"][number]) => {
+    if (node.type === "definition") {
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    } else if ("children" in node) node.children.forEach(collectDefinitions);
   };
-  restore(tree);
+  if (hasReference) collectDefinitions(tree);
+  const visit = (node: Root | Root["children"][number]) => {
+    if (node.type === "link" || node.type === "linkReference") {
+      const url = node.type === "link" ? node.url : definitions.get(node.identifier);
+      const start = node.children[0]?.position?.start;
+      const end = node.children.at(-1)?.position?.end;
+      if (url !== undefined && start && end) {
+        const value = literalFileLinkLabel(markdown, url, node.children);
+        if (value !== null) node.children = [{ type: "text", value, position: { start, end } }];
+      }
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
   return tree;
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
-export function markdownMathRanges(source: string, tree?: Root, linkStarts?: Set<number>) {
+export function markdownMathRanges(source: string, tree?: Root) {
   const ranges: Array<{
     start: number;
     end: number;
@@ -52,9 +57,6 @@ export function markdownMathRanges(source: string, tree?: Root, linkStarts?: Set
   const sourceOffset = source.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Root | Root["children"][number], inTable = false) => {
     const table = inTable || node.type === "tableCell";
-    if (node.type === "link" && node.position?.start.offset !== undefined) {
-      linkStarts?.add(node.position.start.offset + sourceOffset);
-    }
     if (
       node.type === "math" ||
       node.type === "inlineMath" ||
@@ -90,7 +92,7 @@ export function mayContainMath(text: string): boolean {
     mayContainDollarMath(text) ||
     text.includes("\\(") ||
     text.includes("\\[") ||
-    /(?:`{3,}|~{3,})[ \t]*math\b/.test(text)
+    /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)
   );
 }
 
