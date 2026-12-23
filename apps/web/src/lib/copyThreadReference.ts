@@ -113,7 +113,16 @@ function pullRequestCopyTarget(url: string, resolve: MessageResolver): ActiveRef
         },
       )} link`,
     ),
-    paletteSearchTerms: ["copy", "pull request", "pr", "mr", "link", "url", "reference"],
+    paletteSearchTerms: [
+      "copy",
+      "pull request",
+      "pr",
+      "merge request",
+      "mr",
+      "link",
+      "url",
+      "reference",
+    ],
     successTitle: resolve(
       msg`${select(
         { term },

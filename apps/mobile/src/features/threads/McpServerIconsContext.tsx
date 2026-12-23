@@ -18,11 +18,13 @@ export function McpServerIconsProvider({
   readonly environmentId: EnvironmentId;
   readonly children: ReactNode;
 }) {
-  // A Labs feature: without the gateway, no client asks for icons at all.
-  const gatewayOn =
-    useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpGatewayEnabled === true;
+  // Most environments have no servers, so they never ask.
+  const hasServers = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) => Object.keys(settings?.mcpServers ?? {}).length > 0,
+  );
   const icons = useEnvironmentQuery(
-    gatewayOn ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
+    hasServers ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
   ).data?.icons;
   const byName = new Map(
     Object.entries(icons ?? {}).map(([name, logoUrl]) => [
