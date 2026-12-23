@@ -21,6 +21,8 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  poolUsageLimitSources,
+  resetCreditTarget,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -1186,6 +1188,28 @@ describe("/usage-limits", () => {
       accountId: "oss",
       creditId: "oss-credit",
     });
+
+    // Two machines name the hub at their own loopback address alike, so each credit must be spent
+    // on the machine that listed it.
+    const here = EnvironmentId.make("here");
+    const there = EnvironmentId.make("there");
+    const pooled = poolUsageLimitSources(
+      here,
+      hubs,
+      new Map([
+        [here, hubs],
+        [there, hubs],
+      ]),
+    );
+    const input = { sourceId: "hub", accountId: "oss", creditId: "oss-credit" };
+    expect(
+      collectProviderUsageLimits(selected.instanceId, [selected], pooled, now)
+        ?.accounts.filter((account) => account.id.endsWith(":oss"))
+        .map((account) => resetCreditTarget(here, pooled, account.resetCreditInput!)),
+    ).toEqual([
+      { environmentId: here, input },
+      { environmentId: there, input },
+    ]);
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

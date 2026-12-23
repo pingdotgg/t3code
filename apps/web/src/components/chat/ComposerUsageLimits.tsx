@@ -1,5 +1,6 @@
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { type PooledUsageLimitSource, resetCreditTarget } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -51,6 +52,7 @@ export function usageLimitsBannerItem(
   id: string,
   report: UsageLimitsReport,
   environmentId: EnvironmentId,
+  sources: ReadonlyArray<PooledUsageLimitSource>,
   onDismiss: () => void,
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
@@ -77,7 +79,9 @@ export function usageLimitsBannerItem(
     description: summary,
     dismissLabel: resolve(msg("Dismiss usage limits")),
     onDismiss,
-    children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
+    children: (
+      <UsageLimitsBannerBody report={report} environmentId={environmentId} sources={sources} />
+    ),
   };
 }
 
@@ -132,9 +136,11 @@ export function modelFallbackBannerItem(
 function UsageLimitsBannerBody({
   report,
   environmentId,
+  sources,
 }: {
   readonly report: UsageLimitsReport;
   readonly environmentId: EnvironmentId;
+  readonly sources: ReadonlyArray<PooledUsageLimitSource>;
 }) {
   const messages = useMessages();
   const now = Date.parse(report.createdAt);
@@ -177,8 +183,7 @@ function UsageLimitsBannerBody({
               ) : null}
               {resetCreditInput && account.limits.resetCredits ? (
                 <ResetCredits
-                  environmentId={environmentId}
-                  input={resetCreditInput}
+                  {...resetCreditTarget(environmentId, sources, resetCreditInput)}
                   credits={account.limits.resetCredits}
                   now={now}
                 />

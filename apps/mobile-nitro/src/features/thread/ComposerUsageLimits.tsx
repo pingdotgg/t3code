@@ -11,7 +11,9 @@ import {
   collectProviderUsageLimits,
   paceOf,
   paceRemainingPercent,
+  type PooledUsageLimitSource,
   remainingPercent,
+  resetCreditTarget,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -22,6 +24,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -53,12 +56,15 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
+  const sources = useAtomValue(
+    environmentPresentations.pooledUsageLimitSourcesAtom(props.threadRef.environmentId),
+  );
   const report =
     picks.selection && picks.config
       ? collectProviderUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
-          picks.config.usageLimitSources ?? [],
+          sources,
           props.openedAt,
           picks.selection.model,
         )
@@ -109,6 +115,7 @@ export function ComposerUsageLimits(props: {
               key={account.id}
               account={account}
               environmentId={props.threadRef.environmentId}
+              sources={sources}
               now={now}
               trailing={index === 0 ? close : null}
             />
@@ -133,6 +140,7 @@ export function ComposerUsageLimits(props: {
 function AccountLimits(props: {
   readonly account: Account;
   readonly environmentId: EnvironmentId;
+  readonly sources: ReadonlyArray<PooledUsageLimitSource>;
   readonly now: number;
   readonly trailing: ReactNode;
 }) {
@@ -188,8 +196,7 @@ function AccountLimits(props: {
       ) : null}
       {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
-          environmentId={props.environmentId}
-          input={resetCreditInput}
+          {...resetCreditTarget(props.environmentId, props.sources, resetCreditInput)}
           credits={account.limits.resetCredits}
           now={now}
         />

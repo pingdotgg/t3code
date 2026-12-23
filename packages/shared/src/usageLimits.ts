@@ -14,6 +14,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -1086,11 +1087,65 @@ export function withUsageLimitsCommands(
   });
 }
 
+export interface PooledUsageLimitSource extends UsageLimitSourceSnapshot {
+  /** Set on a hub another environment reads; only that environment can redeem its credits. */
+  readonly owner?: {
+    readonly environmentId: EnvironmentId;
+    readonly sourceId: UsageLimitSourceId;
+  };
+}
+
+/** An environment's own sources, then the readable hubs only other environments read. */
+export function poolUsageLimitSources(
+  environmentId: EnvironmentId,
+  own: UsageLimitSourceSnapshots,
+  byEnvironment: ReadonlyMap<EnvironmentId, UsageLimitSourceSnapshots>,
+): ReadonlyArray<PooledUsageLimitSource> {
+  const seen = new Set(
+    own.flatMap((source) => (unreadableHub(source) ? [] : [hubIdentity(environmentId, source)])),
+  );
+  const pooled: PooledUsageLimitSource[] = [...own];
+  for (const [ownerId, sources] of byEnvironment) {
+    if (ownerId === environmentId) continue;
+    for (const source of sources) {
+      const identity = hubIdentity(ownerId, source);
+      if (source.accounts.length === 0 || seen.has(identity)) continue;
+      seen.add(identity);
+      const { origin, ...hub } = source;
+      pooled.push({
+        ...hub,
+        // Source ids repeat across environments, which name them after the hub's address.
+        id: UsageLimitSourceId.make(`${ownerId}:${source.id}`),
+        // Another machine's loopback address is not the hub an instance here is sent to.
+        ...(origin !== undefined && identity === source.endpoint ? { origin } : {}),
+        owner: { environmentId: ownerId, sourceId: source.id },
+      });
+    }
+  }
+  return pooled.length === own.length ? own : pooled;
+}
+
+/** Where a credit from `collectProviderUsageLimits` over pooled sources is redeemed. */
+export function resetCreditTarget(
+  environmentId: EnvironmentId,
+  sources: ReadonlyArray<PooledUsageLimitSource>,
+  input: ProviderConsumeResetCreditInput,
+): {
+  readonly environmentId: EnvironmentId;
+  readonly input: ProviderConsumeResetCreditInput;
+} {
+  const owner =
+    "sourceId" in input ? sources.find((source) => source.id === input.sourceId)?.owner : undefined;
+  return owner
+    ? { environmentId: owner.environmentId, input: { ...input, sourceId: owner.sourceId } }
+    : { environmentId, input };
+}
+
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
-export function instanceHubs(
+export function instanceHubs<Source extends UsageLimitSourceSnapshot>(
   provider: ServerProvider,
-  sources: UsageLimitSourceSnapshots,
-): UsageLimitSourceSnapshots {
+  sources: ReadonlyArray<Source>,
+): ReadonlyArray<Source> {
   const endpoint = provider.auth.endpoint;
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
@@ -1124,7 +1179,7 @@ export function hubRoutes(
 export function collectProviderUsageLimits(
   instanceId: ProviderInstanceId,
   providers: readonly ServerProvider[],
-  sources: UsageLimitSourceSnapshots,
+  sources: ReadonlyArray<PooledUsageLimitSource>,
   now: number,
   model: string | null = null,
 ): UsageLimitsReport | null {
@@ -1242,11 +1297,13 @@ export function collectProviderUsageLimits(
       limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }
+  const readKeys = new Set(nativeAccountKeys);
   for (const source of shownHubs) {
     const matching = source.accounts.filter(routes);
     for (const account of matching) {
       const key = resolveKey(account);
-      if (key && nativeAccountKeys.has(key)) continue;
+      if (key && (source.owner ? readKeys : nativeAccountKeys).has(key)) continue;
+      if (key && limitsNotice(account.usageLimits) === null) readKeys.add(key);
       accounts.push({
         id: `${source.id}:${account.id}`,
         driver: account.driver,

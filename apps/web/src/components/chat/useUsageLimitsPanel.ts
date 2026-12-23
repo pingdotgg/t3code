@@ -2,16 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react";
 
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-  UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
@@ -28,7 +24,6 @@ export function useUsageLimitsPanel(input: {
   readonly model: string | null;
   readonly providerDriver: ServerProvider["driver"] | null;
   readonly providers: readonly ServerProvider[];
-  readonly sources: UsageLimitSourceSnapshots;
 }) {
   const {
     environmentId,
@@ -39,8 +34,10 @@ export function useUsageLimitsPanel(input: {
     model,
     providerDriver,
     providers,
-    sources,
   } = input;
+  const sources = useAtomValue(
+    environmentPresentations.pooledUsageLimitSourcesAtom(providerEnvironmentId ?? environmentId),
+  );
   const messages = useMessages();
   const [panel, setPanel] = useState<{
     readonly key: string;
@@ -80,6 +77,7 @@ export function useUsageLimitsPanel(input: {
           `usage-limits:${activePanel.key}:${activePanel.now}`,
           report,
           environmentId,
+          sources,
           () => setPanel(null),
           messages,
         )
