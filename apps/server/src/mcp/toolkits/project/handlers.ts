@@ -32,12 +32,14 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import { launchSelection } from "../../../placement/placementLaunch.ts";
+import { launchProfileId, launchSelection } from "../../../placement/placementLaunch.ts";
 import { resolvePlacementPick } from "../../../placement/placementPick.ts";
 import {
   placementProfileChoices,
+  placementProfileOfTags,
   placementTag,
   resolvePlacementProfileId,
+  sameEntry,
 } from "@t3tools/shared/placement";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -664,30 +666,42 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      const placementSettings =
-        input.placementProfile === undefined || input.placementProfile === "" || replaying
-          ? null
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-            );
-      if (placementSettings !== null && input.modelSelection !== undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
-        });
+      const placementSettings = replaying
+        ? null
+        : yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((settings) => settings.getSettings),
+            Effect.mapError(unavailable),
+          );
+      let requestedProfile = input.placementProfile;
+      if (placementSettings !== null && requestedProfile !== undefined && requestedProfile !== "") {
+        if (input.modelSelection !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
+          });
+        }
+        const resolved = resolvePlacementProfileId(
+          placementSettings.placementProfiles,
+          requestedProfile,
+        );
+        if (resolved === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `No placement profile "${requestedProfile}". Pass one of: ${placementProfileChoices(placementSettings.placementProfiles)}.`,
+          });
+        }
+        requestedProfile = resolved;
       }
       const placementProfileId =
         placementSettings === null
           ? null
-          : resolvePlacementProfileId(placementSettings.placementProfiles, input.placementProfile!);
-      if (placementSettings !== null && placementProfileId === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `No placement profile "${input.placementProfile}". Pass one of: ${placementProfileChoices(placementSettings.placementProfiles)}.`,
-        });
-      }
+          : launchProfileId({
+              settings: placementSettings,
+              requested: requestedProfile,
+              parentProfile: placementProfileOfTags(caller?.tags),
+              pinned: input.modelSelection !== undefined,
+            });
       const placedSelection =
         placementProfileId === null || placementSettings === null
           ? null
@@ -705,10 +719,30 @@ const launchesThread = McpToolAccess.startsThreads(
           message: `No account in the "${placementProfileId}" profile can run: each one is turned off or unavailable.`,
         });
       }
+      const callerOptions = caller?.modelSelection.options ?? [];
+      // On the caller's own account the profile's options go over the caller's, as for a subagent.
+      const inheritedSelection =
+        placedSelection !== null &&
+        input.placementProfile === undefined &&
+        caller !== undefined &&
+        callerOptions.length > 0 &&
+        sameEntry(placedSelection, caller.modelSelection)
+          ? {
+              ...placedSelection,
+              options: [
+                ...new Map(
+                  [...callerOptions, ...(placedSelection.options ?? [])].map((option) => [
+                    option.id,
+                    option,
+                  ]),
+                ).values(),
+              ],
+            }
+          : placedSelection;
       const modelSelection =
         launchedModel ??
         validatedModelSelection ??
-        placedSelection ??
+        inheritedSelection ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
