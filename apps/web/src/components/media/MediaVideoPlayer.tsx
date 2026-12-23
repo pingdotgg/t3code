@@ -1,4 +1,5 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { hasVideoTrack } from "@t3tools/client-runtime/video-track";
 import { AsyncResult } from "effect/reactivity";
 import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
@@ -7,7 +8,6 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
-import { hasVideoTrack } from "../../lib/videoTrackProbe";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -29,6 +29,17 @@ interface MediaVideoPlayerProps {
   readonly copyMarkdown?: string | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
+}
+
+async function readMediaRange(src: string, offset: number, length: number) {
+  const response = await fetch(src, {
+    headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+    // The player's open download holds the HTTP cache entry and would stall this request.
+    cache: "no-store",
+  });
+  if (response.status === 206) return response.arrayBuffer();
+  await response.body?.cancel();
+  return null;
 }
 
 export function MediaVideoPlayer({
@@ -136,6 +147,17 @@ export function MediaVideoPlayer({
     setRetrying(false);
   };
 
+  // Chromium plays only the audio of a file whose video codec it lacks, without a media error.
+  const failIfUndecodable = async (video: HTMLVideoElement, src: string) => {
+    if (video.videoWidth > 0) return;
+    const undecodable = await hasVideoTrack((offset, length) =>
+      readMediaRange(src, offset, length),
+    ).catch(() => false);
+    if (undecodable && video.isConnected && video.videoWidth === 0) {
+      setFailure({ src, undecodable });
+    }
+  };
+
   const player = (
     <span
       ref={observePreload}
@@ -189,20 +211,17 @@ export function MediaVideoPlayer({
           )}
           style={style}
           onLoadedMetadata={(event) => {
-            const video = event.currentTarget;
-            prepareVideoFirstFrame(video);
-            if (video.videoWidth === 0) {
-              void hasVideoTrack(src).then((undecodable) => {
-                if (undecodable && video.isConnected && video.videoWidth === 0) {
-                  setFailure({ src, undecodable });
-                }
-              });
-            }
+            prepareVideoFirstFrame(event.currentTarget);
+            if (preload === "metadata") void failIfUndecodable(event.currentTarget, src);
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
           onPlay={() => {
             setPlaying(true);
             setPlaybackSource({ src, revision: sourceRevision });
+          }}
+          // Inline players load on scroll, so they read the file only once the user plays it.
+          onPlaying={(event) => {
+            if (preload !== "metadata") void failIfUndecodable(event.currentTarget, src);
           }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}

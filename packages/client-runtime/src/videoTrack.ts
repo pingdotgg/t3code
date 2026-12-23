@@ -48,7 +48,14 @@ function readMatroskaElement(view: DataView): ContainerElement {
   return { kind, bodyOffset, size };
 }
 
-async function findVideoTrack(src: string): Promise<boolean> {
+/** Reads up to `length` bytes at `offset`, or null when the source cannot serve part of a file. */
+export type ReadByteRange = (offset: number, length: number) => Promise<ArrayBuffer | null>;
+
+/**
+ * Whether an MP4, QuickTime, Matroska or WebM file declares a video track. Rejects when the
+ * container is malformed or `readRange` does.
+ */
+export async function hasVideoTrack(readRange: ReadByteRange): Promise<boolean> {
   let windowStart = 0;
   let bytes = new ArrayBuffer(0);
   let requests = 0;
@@ -58,16 +65,9 @@ async function findVideoTrack(src: string): Promise<boolean> {
   while (offset < tracksEnd) {
     if (offset + PREFIX_BYTES > windowStart + bytes.byteLength) {
       if (++requests > MAX_REQUESTS) return false;
-      const response = await fetch(src, {
-        headers: { Range: `bytes=${offset}-${offset + WINDOW_BYTES - 1}` },
-        // The player's open download holds the HTTP cache entry and would stall this request.
-        cache: "no-store",
-      });
-      if (response.status !== 206) {
-        await response.body?.cancel();
-        return false;
-      }
-      bytes = await response.arrayBuffer();
+      const next = await readRange(offset, WINDOW_BYTES);
+      if (next === null) return false;
+      bytes = next;
       windowStart = offset;
     }
     const view = new DataView(bytes, offset - windowStart);
@@ -80,13 +80,4 @@ async function findVideoTrack(src: string): Promise<boolean> {
     offset += kind === "other" ? size : bodyOffset;
   }
   return false;
-}
-
-/**
- * Whether an MP4, QuickTime, Matroska or WebM file declares a video track. Chromium plays only the
- * audio of a file whose video codec it lacks and reports neither an error nor the missing track.
- * False when the file cannot be read or understood.
- */
-export function hasVideoTrack(src: string): Promise<boolean> {
-  return findVideoTrack(src).catch(() => false);
 }

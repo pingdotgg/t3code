@@ -47,6 +47,10 @@
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
     },
+    "./video-track": {
+      "types": "./src/videoTrack.ts",
+      "default": "./src/videoTrack.ts"
+    },
     "./weekday-label": {
       "types": "./src/weekdayLabel.ts",
       "default": "./src/weekdayLabel.ts"
