@@ -3160,6 +3160,123 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect(
+    "declines a steer that mentions a skill, and sends one that only mentions a variable",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "steer-skill-thread";
+        const nativeTurnId = "steer-skill-turn";
+        const { cwd } = CODEX_TEST_RUNTIME_POLICY;
+        const skillsFrames = (id: number) =>
+          [
+            {
+              type: "expect_outbound",
+              label: "skills/list",
+              frame: { id, method: "skills/list", params: { cwds: [cwd] } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                id,
+                result: {
+                  data: [
+                    {
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          ] as const;
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "steer-skill-mention",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+              ...skillsFrames(4),
+              ...skillsFrames(5),
+              {
+                type: "expect_outbound",
+                label: "turn/steer",
+                frame: {
+                  id: 6,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    clientUserMessageId: "message-steer-skill-attempt",
+                    expectedTurnId: nativeTurnId,
+                    input: [{ type: "text", text: "then check $HOME" }],
+                  },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 6, result: { turnId: nativeTurnId } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-skill-attempt"),
+          text: "Work.",
+        });
+        yield* harness.runtime.startTurn(turnInput);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+          ),
+        );
+        const providerTurnId = harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0];
+        if (providerTurnId === undefined) return assert.fail("Expected a provider turn");
+        const steer = (text: string) =>
+          harness.runtime.steerTurn({
+            ...turnInput,
+            providerTurnId,
+            message: { ...turnInput.message, text },
+          });
+        const declined = yield* steer("then run $zebra-probe").pipe(Effect.flip);
+        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+        yield* steer("then check $HOME");
+        yield* harness.firstTerminal;
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            ServerSettings.layerTest().pipe(Layer.orDie),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("a speed change with no message updates Codex's next-turn settings", () =>
     Effect.gen(function* () {
       const nativeThreadId = "picker-tier-thread";
