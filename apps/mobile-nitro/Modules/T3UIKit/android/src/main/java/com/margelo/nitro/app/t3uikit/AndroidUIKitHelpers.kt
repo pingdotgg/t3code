@@ -47,8 +47,14 @@ internal object AttachmentImporter {
   private const val ATTACHMENTS_REL_DIR = "composer-attachments"
   private const val THUMB_EDGE_PX = 256
   private val HEIC_MIME_TYPES = setOf("image/heic", "image/heif")
-  private val GENERIC_MIME_TYPES =
-    setOf("application/octet-stream", "binary/octet-stream", "application/unknown")
+  // Keep in sync with GENERIC_MIME_TYPES in packages/shared/src/image.ts.
+  private val GENERIC_MIME_TYPES = setOf(
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/unknown",
+    "video/mp2t",
+    "video/vnd.dlna.mpeg-tts",
+  )
 
   fun importUris(
     context: Context,
