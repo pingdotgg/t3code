@@ -23,25 +23,55 @@ describe("TanStack Source definition", () => {
     ).toEqual({ host: "source.tanstack.com", scope: "tanstack/ai", key: "12" });
   });
 
-  it("builds links with the owner's @ and reads src's checkout command", () => {
+  it("files a private pull request's companion link under the public repository", () => {
+    expect(
+      parsePullRequestUrl("https://source.tanstack.com/@acme/web.private/pull/42"),
+    ).toMatchObject({
+      host: "source.tanstack.com",
+      repository: "acme/web",
+      number: 42,
+      repositoryUrl: "https://source.tanstack.com/@acme/web",
+    });
     expect(
       definition.changeRequestUrl({
         host: "source.tanstack.com",
-        repository: "TanStack/router",
-        number: 7,
+        repository: "acme/web.private",
+        number: 42,
+        webUrl: "https://source.tanstack.com/@acme/web.private",
       }),
-    ).toBe("https://source.tanstack.com/@TanStack/router/pull/7");
-    // A stored link or an older client may name the repository as the web spells it.
-    for (const repository of ["@TanStack/router", "%40TanStack/router"])
-      expect(
-        definition.changeRequestUrl({ host: "source.tanstack.com", repository, number: 7 }),
-        repository,
-      ).toBe("https://source.tanstack.com/@TanStack/router/pull/7");
-    expect(definition.checkoutCommandArgument("src pr checkout 7")).toBe("7");
-    expect(definition.checkoutCommandArgument("gh pr checkout 7")).toBeNull();
+    ).toBe("https://source.tanstack.com/@acme/web/pull/42");
   });
 
-  it.each(["tanstack/router", "@tanstack/router", "%40tanstack/router"])(
+  it("matches public links to a private companion checkout, on its own host only", () => {
+    const identity = {
+      canonicalKey: "source.tanstack.com/acme/web.private",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://source.tanstack.com/@acme/web.private.git",
+      },
+      displayName: "acme/web.private",
+      owner: "acme",
+      name: "web.private",
+    };
+    const inRepository = (link: Parameters<typeof definition.isChangeRequestInRepository>[1]) =>
+      definition.isChangeRequestInRepository(identity, link);
+    expect(inRepository(parsePullRequestUrl("https://source.tanstack.com/@acme/web/pull/1")!)).toBe(
+      true,
+    );
+    const commit = (repository: string) =>
+      definition.parseCommitUrl!(
+        new URL(
+          `https://source.tanstack.com/@${repository}/commit/cebaf84a4fe3776f27359ef1d978f0650d6b0e51`,
+        ),
+      )!;
+    expect(inRepository(commit("acme/web"))).toBe(true);
+    expect(inRepository(commit("acme/web.private"))).toBe(true);
+    expect(inRepository(commit("acme/api"))).toBe(false);
+    expect(inRepository({ host: "github.com", repository: "acme/web", number: 1 })).toBe(false);
+  });
+
+  it.each(["@tanstack/router", "tanstack/router.private"])(
     "keys %s as the API's owner/name",
     (repository) => {
       expect(definition.canonicalRepositoryKey?.(`source.tanstack.com/${repository}`)).toBe(

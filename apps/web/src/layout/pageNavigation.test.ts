@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { layoutRoutePage } from "./pageNavigation";
+import { layoutRoutePage, parseLayoutPageLocation } from "./pageNavigation";
+import { WORKSPACE_TAB_PAGE_KINDS } from "./pageRoutes";
 
 describe("layoutRoutePage", () => {
   it("shows every pull requests URL as the layout's page tab", () => {
@@ -9,6 +10,13 @@ describe("layoutRoutePage", () => {
         kind: "pull-requests",
         href,
       });
+    }
+  });
+
+  it("opens each page tab from the href it links to", () => {
+    for (const kind of WORKSPACE_TAB_PAGE_KINDS) {
+      const { pathname, href } = parseLayoutPageLocation({ kind });
+      expect(layoutRoutePage({ pathname, href })).toEqual({ kind, href });
     }
   });
 

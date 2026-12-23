@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Render clocks for React hooks, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Render clocks for React hooks, outside an Effect runtime.
 
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -147,6 +147,12 @@ const neverPassed: DeadlineStore = {
   refresh: () => {},
 };
 
+const alreadyPassed: DeadlineStore = {
+  subscribe: () => () => {},
+  getSnapshot: () => true,
+  refresh: () => {},
+};
+
 interface DeadlineEntry {
   readonly store: DeadlineStore;
   readonly listeners: Set<() => void>;
@@ -187,6 +193,7 @@ export function deadlineAfter(delayMs: number): number {
  */
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
+  if (deadlineMs <= Date.now()) return alreadyPassed;
   const existing = deadlines.get(deadlineMs);
   if (existing !== undefined) return existing.store;
 

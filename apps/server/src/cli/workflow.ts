@@ -19,7 +19,10 @@ import {
 } from "./thread.ts";
 
 const RunResult = Schema.Struct({ run: WorkflowRun, steps: Schema.Array(WorkflowStep) });
-const RunsResult = Schema.Struct({ runs: Schema.Array(WorkflowRun) });
+const RunsResult = Schema.Struct({
+  runs: Schema.Array(WorkflowRun),
+  more: Schema.optional(Schema.Boolean),
+});
 const QuestionsResult = Schema.Struct({ questions: Schema.Array(Workflows.WorkflowQuestion) });
 const HooksResult = Schema.Struct({ hooks: Schema.Array(WorkflowHook) });
 const WithdrawResult = Schema.Struct({
@@ -35,7 +38,9 @@ const SignalResult = Schema.Struct({
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const jsonArgument = (text: string, what: string) =>
   decodeJson(text).pipe(
-    Effect.mapError(() => new ThreadUsageError({ detail: `${what} is not valid JSON.` })),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `${what} is not valid JSON.`, cause }),
+    ),
   );
 
 const runLine = (run: WorkflowRun) =>
@@ -115,6 +120,15 @@ const listCommand = Command.make("list", {
     Flag.withDescription("Only runs about this: the web address of their subject, or a thread id."),
     Flag.optional,
   ),
+  limit: Flag.Int("limit").pipe(
+    Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+    Flag.withDescription("List at most this many runs, 1 to 500. Says on stderr when more follow."),
+    Flag.optional,
+  ),
+  before: Flag.String("before").pipe(
+    Flag.withDescription("Only runs listed after this run id: pass the last run of a page."),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List workflow runs, newest first."),
@@ -122,16 +136,22 @@ const listCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.workflow.list")(function* (tools) {
-        const { runs } = yield* tools.call(
+        const { runs, more } = yield* tools.call(
           "t3_workflow",
           {
             action: "list",
             ...(Option.isSome(flags.status) ? { status: flags.status.value } : {}),
             ...(Option.isSome(flags.tag) ? { tag: flags.tag.value } : {}),
             ...(Option.isSome(flags.subject) ? { subject: flags.subject.value } : {}),
+            ...(Option.isSome(flags.limit) ? { limit: flags.limit.value } : {}),
+            ...(Option.isSome(flags.before) ? { before: flags.before.value } : {}),
           },
           RunsResult,
         );
+        const last = runs.at(-1);
+        if (more === true && last !== undefined) {
+          yield* Console.error(`More runs follow: pass --before ${last.runId} for the next page.`);
+        }
         // A workflow skips what was never its to do, and that is most of what a trigger brings.
         const listed = Option.isSome(flags.status)
           ? runs

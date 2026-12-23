@@ -230,7 +230,7 @@ export const PAGE_ROW_PRESS_CLASS =
   "cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** The first line's diff counts, in the mono the numbers line up in. */
-export const PAGE_DIFF_STAT_CLASS = "font-mono text-2xs";
+export const PAGE_DIFF_STAT_CLASS = "font-mono text-meta";
 
 export type PullRequestRowTarget = Pick<
   EnvironmentPullRequestEntry,
@@ -289,7 +289,9 @@ function PullRequestRowImpl({
       className={cn(
         "flex items-center rounded-lg",
         PAGE_ROW_SKIP_CLASS,
-        selected ? "bg-selection-subtle" : PAGE_ROW_HOVER_CLASS,
+        selected
+          ? "bg-selection-subtle forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          : PAGE_ROW_HOVER_CLASS,
       )}
     >
       <button

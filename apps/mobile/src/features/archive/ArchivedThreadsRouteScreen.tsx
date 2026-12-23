@@ -1,10 +1,11 @@
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
 
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { useEnvironments } from "../../state/environments";
 import { useArchivedThreadListActions } from "../home/useThreadListActions";
 import {
   ArchivedThreadsScreen,
@@ -17,23 +18,37 @@ import {
 } from "./useArchivedThreadSnapshots";
 
 export function ArchivedThreadsRouteScreen() {
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const { environments: allEnvironments } = useEnvironments();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<ArchivedThreadSortOrder>("newest");
   const environments = useMemo<ReadonlyArray<ArchivedThreadsHeaderEnvironment>>(
     () =>
-      Arr.sort(
-        Object.values(savedConnectionsById).map((connection) => ({
-          environmentId: connection.environmentId,
-          label: connection.environmentLabel,
-        })),
-        Order.mapInput(Order.String, (environment: ArchivedThreadsHeaderEnvironment) =>
-          environment.label.toLocaleLowerCase(),
+      orderPinnedEnvironmentsFirst(
+        Arr.sort(
+          allEnvironments
+            .filter(
+              (environment) =>
+                environment.entry.enabled && environment.connection.phase === "connected",
+            )
+            .map((environment) => ({
+              environmentId: environment.environmentId,
+              label: environment.label,
+              isPinned: environment.pinned,
+            })),
+          Order.mapInput(Order.String, (environment: ArchivedThreadsHeaderEnvironment) =>
+            environment.label.toLocaleLowerCase(),
+          ),
         ),
+        (environment) => environment.isPinned,
       ),
-    [savedConnectionsById],
+    [allEnvironments],
   );
+  const activeSelectedEnvironmentId = environments.some(
+    (environment) => environment.environmentId === selectedEnvironmentId,
+  )
+    ? selectedEnvironmentId
+    : null;
   const environmentIds = useMemo(
     () => environments.map((environment) => environment.environmentId),
     [environments],
@@ -51,11 +66,11 @@ export function ArchivedThreadsRouteScreen() {
       buildArchivedThreadGroups({
         snapshots,
         environmentLabels,
-        environmentId: selectedEnvironmentId,
+        environmentId: activeSelectedEnvironmentId,
         searchQuery,
         sortOrder,
       }),
-    [environmentLabels, searchQuery, selectedEnvironmentId, snapshots, sortOrder],
+    [activeSelectedEnvironmentId, environmentLabels, searchQuery, snapshots, sortOrder],
   );
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {
     refreshArchivedThreadsForEnvironment(thread.environmentId);
@@ -82,7 +97,7 @@ export function ArchivedThreadsRouteScreen() {
       onSortOrderChange={setSortOrder}
       onUnarchiveThread={unarchiveThread}
       searchQuery={searchQuery}
-      selectedEnvironmentId={selectedEnvironmentId}
+      selectedEnvironmentId={activeSelectedEnvironmentId}
       sortOrder={sortOrder}
     />
   );

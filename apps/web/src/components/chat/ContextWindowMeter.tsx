@@ -23,7 +23,7 @@ export function ContextWindowSegments({
   const minimum = `min(${minSegmentWidth}px, calc(${available} / ${segments.length}))`;
   return (
     <span
-      className="block h-1 min-w-0 overflow-hidden rounded-full bg-black/10 dark:bg-white/[0.063]"
+      className="block h-1 min-w-0 overflow-hidden rounded-full bg-black/10 dark:bg-white/[0.063] forced-colors:outline"
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={100}
@@ -37,7 +37,7 @@ export function ContextWindowSegments({
         {segments.map((segment, index) => (
           <span
             key={segment.label}
-            className={cn("h-full min-w-0 basis-0", segment.color)}
+            className={cn("h-full min-w-0 basis-0 forced-colors:bg-[Highlight]", segment.color)}
             style={
               minSegmentWidth > 0
                 ? {

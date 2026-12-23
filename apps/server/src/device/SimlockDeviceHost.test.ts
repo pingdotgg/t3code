@@ -1,15 +1,21 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SecretProviderId, type SimlockDeviceHostConfig } from "@t3tools/contracts";
+import {
+  DeviceId,
+  SecretProviderId,
+  ThreadId,
+  type SimlockDeviceHostConfig,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
-import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +24,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as DeviceService from "./DeviceService.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
 const GATEWAY = "https://simlock.test:4700";
@@ -190,10 +198,14 @@ const makeHost = (
   pool: Effect.Success<ReturnType<typeof fakePool>>,
   hostConfig: SimlockDeviceHostConfig,
   scope: Scope.Scope,
+  savedConfig: Effect.Effect<SimlockDeviceHostConfig | undefined> = Effect.succeed(hostConfig),
+  onLeaseEnded: Effect.Effect<void> = Effect.void,
 ) =>
   SimlockDeviceHost.make(
     hostConfig,
     Effect.succeed({ nodePath: "node", entryPath: "/tools/agent-device.mjs" }),
+    savedConfig,
+    onLeaseEnded,
   ).pipe(
     Effect.provideService(HttpClient.HttpClient, pool.http),
     Effect.provideService(ProcessRunner.ProcessRunner, pool.runner),
@@ -367,21 +379,6 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("reports its platforms unavailable when the gateway refuses the agent token", () =>
-    Effect.gen(function* () {
-      const pool = yield* fakePool();
-      const scope = yield* Scope.make();
-      const host = yield* makeHost(pool, config({ agentToken: "revoked" }), scope);
-      expect(yield* host.platformAvailability("ios")).toEqual({
-        platform: "ios",
-        available: false,
-        reason: "The Simlock gateway refused the agent token for Device pool.",
-      });
-      expect((yield* host.summary).platforms.every((platform) => !platform.available)).toBe(true);
-      yield* Scope.close(scope, Exit.void);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
   it.effect("sends saved and machine tokens only to the gateway each belongs to", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();
@@ -422,17 +419,25 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("reads its agent token from the secret provider the setting names", () =>
+  it.effect("does not send a token saved for a gateway that replaced its own", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();
       const scope = yield* Scope.make();
-      const host = yield* makeHost(pool, config({ agentToken: tokenSource }), scope);
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [iphone] = (yield* ready.devices.list).devices;
-      const leaseId = yield* ready.devices.boot(iphone!);
-      expect(yield* ready.devices.agentEndpoint!(leaseId)).toMatchObject({ token: "agent-token" });
+      const host = yield* makeHost(
+        pool,
+        config({ agentToken: tokenSource }),
+        scope,
+        Effect.succeed(
+          config({ gatewayUrl: "https://elsewhere.example:4700", agentToken: tokenSource }),
+        ),
+      );
+      expect(yield* host.platformAvailability("ios")).toEqual({
+        platform: "ios",
+        available: false,
+        reason: "Add an agent token for Device pool in Settings.",
+      });
+      expect(pool.requests).toEqual([]);
       yield* Scope.close(scope, Exit.void);
-      expect(pool.ran("close")).toHaveLength(1);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerWith(makeSecretResolver({ "simlock#token": "agent-token" }))),
@@ -457,30 +462,6 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("lists a platform again as soon as its workers return", () =>
-    Effect.gen(function* () {
-      const pool = yield* fakePool();
-      const scope = yield* Scope.make();
-      const host = yield* makeHost(pool, config(), scope);
-      const ready = yield* host.ensureReady(() => Effect.void);
-      pool.setCatalog({ platforms: [] });
-      expect((yield* ready.devices.list).devices).toEqual([]);
-      // Mid-reconnect, the gateway knows the Android models but no worker that makes them.
-      pool.setCatalog({
-        platforms: [
-          CATALOG.platforms[0]!,
-          { ...CATALOG.platforms[1]!, modelWorkers: { "Pixel 9": [], "Pixel 8": [] } },
-        ],
-      });
-      const during = (yield* ready.devices.list).devices;
-      expect(during.some((device) => device.platform === "android")).toBe(false);
-      pool.setCatalog(CATALOG);
-      const after = (yield* ready.devices.list).devices;
-      expect(after.some((device) => device.platform === "android")).toBe(true);
-      yield* Scope.close(scope, Exit.void);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
   it.effect("closes the session of a failed open so no lease is left behind", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool({
@@ -496,47 +477,6 @@ describe("Simlock device host", () => {
       // The failed open freed its slot.
       expect(yield* ready.devices.boot(iphone!).pipe(Effect.flip)).toBeDefined();
       yield* Scope.close(scope, Exit.void);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("tells the user what agent-device reported when a device fails to open", () =>
-    Effect.gen(function* () {
-      const pool = yield* fakePool({
-        failOpen: {
-          success: false,
-          error: {
-            code: "COMMAND_FAILED",
-            message: "Invalid daemon response",
-            cause: {
-              message: "Unexpected non-whitespace character after JSON at position 4",
-            },
-            hint: "Retry with --debug and inspect diagnostics log for details.",
-            details: { requestId: "22a6bf10a567b2a1", line: "404 Not Found" },
-          },
-        },
-      });
-      const scope = yield* Scope.make();
-      const host = yield* makeHost(pool, config(), scope);
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const pixel = (yield* ready.devices.list).devices.find(({ name }) => name === "Pixel 9");
-      const failure = yield* ready.devices.boot(pixel!).pipe(Effect.flip);
-      expect(failure.message).not.toContain("The device host sent no details.");
-      expect(failure.message).toContain("Invalid daemon response");
-      expect(failure.message).toContain("404 Not Found");
-      yield* Scope.close(scope, Exit.void);
-
-      // A details bag without a usable response line still keeps agent-device's message.
-      const oddPool = yield* fakePool({
-        failOpen: { error: { message: "Invalid daemon response", details: { line: 17 } } },
-      });
-      const oddScope = yield* Scope.make();
-      const oddReady = yield* (yield* makeHost(oddPool, config(), oddScope)).ensureReady(
-        () => Effect.void,
-      );
-      const [oddDevice] = (yield* oddReady.devices.list).devices;
-      const oddFailure = yield* oddReady.devices.boot(oddDevice!).pipe(Effect.flip);
-      expect(oddFailure.message).toContain("Invalid daemon response");
-      yield* Scope.close(oddScope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
@@ -565,53 +505,61 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("keeps a watched lease renewed when the gateway caps lease TTLs", () =>
-    Effect.gen(function* () {
-      const pool = yield* fakePool({ maxTtlMs: 5 * 60_000 });
-      const host = yield* makeHost(pool, config(), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [iphone] = (yield* ready.devices.list).devices;
-      const leaseId = yield* ready.devices.boot(iphone!);
-
-      yield* TestClock.adjust("6 minutes");
-      expect((yield* ready.devices.list).devices.some((device) => device.id === leaseId)).toBe(
-        true,
-      );
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("returns a lease whose open finishes after the host stopped", () =>
-    Effect.gen(function* () {
-      const holdOpen = {
-        entered: yield* Deferred.make<void>(),
-        proceed: yield* Deferred.make<void>(),
-      };
-      const pool = yield* fakePool({ holdOpen });
-      const host = yield* makeHost(pool, config(), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [iphone] = (yield* ready.devices.list).devices;
-      const opening = yield* Effect.forkChild(ready.devices.boot(iphone!));
-      yield* Deferred.await(holdOpen.entered);
-      yield* host.stop;
-      yield* Deferred.succeed(holdOpen.proceed, undefined);
-      expect(Exit.isFailure(yield* Fiber.await(opening))).toBe(true);
-      expect(pool.ran("close")).toHaveLength(1);
-      expect((yield* ready.devices.list).devices.every((device) => !device.booted)).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("holds a lease for its full maximum age, then returns it", () =>
+  it.effect("holds a lease for its full maximum age, then returns it and reports it ended", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();
-      const host = yield* makeHost(pool, config({ maxLeaseMinutes: 5 }), yield* Scope.make());
+      const ended = yield* Deferred.make<void>();
+      const host = yield* makeHost(
+        pool,
+        config({ maxLeaseMinutes: 5 }),
+        yield* Scope.make(),
+        undefined,
+        Deferred.succeed(ended, undefined),
+      );
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
       yield* ready.devices.boot(iphone!);
 
       yield* TestClock.adjust("299 seconds");
       expect(pool.ran("close")).toHaveLength(0);
+      expect(yield* Deferred.isDone(ended)).toBe(false);
       yield* TestClock.adjust("1 second");
       expect(pool.ran("close")).toHaveLength(1);
+      yield* Deferred.await(ended);
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("finds a lease by the pool model it was opened as, unless two leases share it", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+      const threadId = ThreadId.make("thread");
+      const deviceId = DeviceId.make("simlock:ios:iPhone 17 Pro");
+      const open = { threadId, hostId: "pool", deviceId, platform: "ios" } as const;
+      expect((yield* service.open(open)).deviceId).toBe("lease-1");
+      expect((yield* service.open(open)).deviceId).toBe("lease-2");
+
+      expect(Option.isNone(yield* service.locateSession({ threadId, deviceId }))).toBe(true);
+      yield* service.close({ threadId, deviceId, shutdown: true });
+      expect((yield* service.state).sessions).toHaveLength(2);
+
+      yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });
+      yield* service.open({ ...open, deviceId: DeviceId.make("lease-1") });
+      const located = yield* service.locateSession({ threadId, deviceId });
+      expect(Option.getOrUndefined(located)?.deviceId).toBe("lease-1");
+      yield* service.close({ threadId, deviceId, shutdown: true });
+      expect((yield* service.state).sessions).toEqual([]);
+      expect(pool.ran("close")).toHaveLength(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
   );
 });

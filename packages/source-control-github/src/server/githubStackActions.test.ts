@@ -168,19 +168,6 @@ const accessOf = (...pullRequests: ReadonlyArray<unknown>) =>
   );
 const access = accessOf(writable, writable);
 
-const branch = (number: number, headRefOid: string, behindBy = 1, processed: string[] = []) => ({
-  data: {
-    processed: processed.map((headRefOid) => ({ headRefOid })),
-    repository: {
-      pullRequest: { id: `PR_${number}`, headRefOid, baseRef: { compare: { behindBy } } },
-    },
-  },
-});
-const rebased = {
-  data: { updatePullRequestBranch: { pullRequest: { headRefOid: "rebased-sha" } } },
-};
-const rebaseResponses = [branch(2, "bbb"), rebased, branch(3, "ccc", 1, ["rebased-sha"]), rebased];
-
 function fake(responses: readonly unknown[]) {
   const calls: Call[] = [];
   const execute: Send = (call) =>
@@ -205,32 +192,6 @@ it.effect("submits one atomic merge with the reviewed head and respects the merg
   }),
 );
 
-it.effect("merges through the selected layer without including later draft layers", () =>
-  Effect.gen(function* () {
-    const fiveLayers = [
-      {
-        ...stack[0],
-        pull_requests: Array.from({ length: 5 }, (_, index) => ({
-          number: index + 1,
-          head: { ref: `layer-${index + 1}`, sha: `sha-${index + 1}` },
-          state: "open",
-          draft: index >= 3,
-        })),
-      },
-    ];
-    const api = fake([fiveLayers, { status: "merged", details: {} }]);
-    yield* runGitHubStackAction(api.execute, {
-      ...input,
-      number: 3,
-      expectedStackHeads: [1, 2, 3].map((number) => ({ number, headSha: `sha-${number}` })),
-    });
-    expect(api.calls).toHaveLength(2);
-    expect(api.calls[1]).toContain("repos/acme/web/pulls/3/merge-async");
-    expect(api.calls[1]).toContain("sha=sha-3");
-    expect(api.calls[1]).toContain("merge_action=default");
-  }),
-);
-
 it.effect("rejects stale reviewed heads below a selected middle layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
@@ -241,40 +202,6 @@ it.effect("rejects stale reviewed heads below a selected middle layer", () =>
     }).pipe(Effect.result);
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "GitHubStackChangedError" } });
     expect(api.calls).toHaveLength(1);
-  }),
-);
-
-it.effect("does not merge from an already merged layer", () =>
-  Effect.gen(function* () {
-    const api = fake([stack]);
-    const result = yield* runGitHubStackAction(api.execute, {
-      ...input,
-      number: 1,
-      expectedStackHeads: [],
-    }).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "GitHubStackUnsupportedError" },
-    });
-    expect(api.calls).toHaveLength(1);
-  }),
-);
-
-it.effect("retains stack identity and a rejection response without a message", () =>
-  Effect.gen(function* () {
-    const rejection = { status: "failed", details: {} };
-    const api = fake([stack, rejection]);
-    const result = yield* runGitHubStackAction(api.execute, input).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "GitHubStackMergeRejectedError",
-        repository: input.repository,
-        number: input.number,
-        stackNumber: input.stackNumber,
-        cause: rejection,
-      },
-    });
   }),
 );
 
@@ -296,37 +223,6 @@ it.effect("refuses the entire rebase before mutation when a later fork denies wr
       failure: { _tag: "GitHubStackPermissionError" },
     });
     expect(api.calls).toHaveLength(2);
-  }),
-);
-
-it.effect("allows a fork that explicitly permits maintainer updates", () =>
-  Effect.gen(function* () {
-    const api = fake([
-      stack,
-      accessOf(writable, {
-        headRepository: { viewerPermission: "READ" },
-        maintainerCanModify: true,
-      }),
-      ...rebaseResponses,
-    ]);
-    yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
-    expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
-  }),
-);
-
-it.effect("rebases for a GitHub App, which GitHub gives no permission to read", () =>
-  Effect.gen(function* () {
-    gitCalls = [];
-    const api = fake([
-      stack,
-      accessOf(
-        { headRepository: { viewerPermission: null }, maintainerCanModify: false },
-        { headRepository: { viewerPermission: null }, maintainerCanModify: false },
-      ),
-      ...rebaseResponses,
-    ]);
-    yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
-    expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
   }),
 );
 

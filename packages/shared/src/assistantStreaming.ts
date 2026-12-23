@@ -76,9 +76,17 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
+// Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
+export function extendsPrefix(text: string, prefix: string): boolean {
+  if (prefix.length === 0) return true;
+  if (text.length < prefix.length) return false;
+  return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;
+}
+
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
 export function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+  if (text === previous.text) return previous;
+  const resumed = extendsPrefix(text, previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -159,13 +167,4 @@ export function readyBoundary(scan: AssistantTextScan): number {
     if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart;
   }
   return scan.boundary;
-}
-
-/** Emit terminated lines only, except partial list-start lookahead for tight lists. Hold section titles until content follows. */
-export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
-  const boundary = readyBoundary(advanceScan(EMPTY_SCAN, text));
-  if (boundary === -1) {
-    return { ready: "", rest: text };
-  }
-  return { ready: text.slice(0, boundary), rest: text.slice(boundary) };
 }

@@ -1,43 +1,31 @@
-import {
-  defaultParseSearch,
-  defaultStringifySearch,
-  useLocation,
-  useNavigate,
-} from "@tanstack/react-router";
+import { defaultParseSearch, useLocation, useNavigate } from "@tanstack/react-router";
 import { createContext, use } from "react";
 
 import {
   findLayoutTabByContent,
   isLayoutPageContent,
   type LayoutPageContent,
+  type LayoutPageKind,
   type LayoutTabDestination,
 } from "./layoutModel";
 import { useLayoutStore } from "./layoutStore";
-import { readIssueListPreferences } from "../components/issue/issueListPreferences";
-import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
+import { WORKSPACE_PAGE_ROUTES, WORKSPACE_TAB_PAGE_KINDS, workspacePageRoute } from "./pageRoutes";
 
 /** The page tab a URL shows in the layout. Settings and Usage open as modals over it instead. */
 export function layoutRoutePage(location: {
   pathname: string;
   href: string;
 }): LayoutPageContent | null {
-  if (location.pathname === "/pull-requests") return { kind: "pull-requests", href: location.href };
-  if (location.pathname === "/issues") return { kind: "issues", href: location.href };
-  if (location.pathname === "/workflows") return { kind: "workflows", href: location.href };
-  return null;
+  const kind = WORKSPACE_TAB_PAGE_KINDS.find(
+    (tabKind) => WORKSPACE_PAGE_ROUTES[tabKind].path === location.pathname,
+  );
+  return kind ? { kind, href: location.href } : null;
 }
 
 export function layoutPageHref(content: LayoutPageContent): string {
-  const href =
-    content.href ?? (content.kind === "settings" ? "/settings/general" : `/${content.kind}`);
-  const url = new URL(href, "http://t3.invalid");
-  if (content.href === undefined && content.kind === "pull-requests") {
-    url.search = defaultStringifySearch(readPullRequestListPreferences());
-  }
-  if (content.href === undefined && content.kind === "issues") {
-    url.search = defaultStringifySearch(readIssueListPreferences());
-  }
-  if (content.kind !== "workflows") url.searchParams.delete("pane");
+  const page = workspacePageRoute(content.kind);
+  const url = new URL(content.href ?? page.defaultHref(), "http://t3.invalid");
+  if (page.opensAs === "modal" || !page.keepsPaneParam) url.searchParams.delete("pane");
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -70,12 +58,8 @@ export function useLayoutPageLocation(): {
 /** The new-tab launcher opts into a page tab in its own pane. */
 export function useOpenLayoutPage() {
   const navigate = useNavigate();
-  return (
-    kind: LayoutPageContent["kind"],
-    destination?: LayoutTabDestination,
-    replaceTabId?: string,
-  ) => {
-    if (kind === "settings" || kind === "usage") {
+  return (kind: LayoutPageKind, destination?: LayoutTabDestination, replaceTabId?: string) => {
+    if (workspacePageRoute(kind).opensAs === "modal") {
       return navigate({ href: layoutPageHref({ kind }) }).then(() => {
         if (replaceTabId) useLayoutStore.getState().closeTab(replaceTabId);
       });

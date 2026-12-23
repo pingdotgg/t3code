@@ -9,6 +9,7 @@ import { msg } from "gt-react";
 import { isWebUrl } from "./browser/webUrl";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
+import { enrichContextMenuItemsWithNativeIcons } from "./contextMenuIcons";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 import { m } from "./i18n/messages";
 
@@ -36,7 +37,16 @@ export function createLocalApi(): LocalApi {
         }
 
         if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
-        window.open(url, "_blank", "noopener,noreferrer");
+        // `noopener` makes open() return null even on success, so open a blank tab to detect a
+        // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
+        const opened = window.open("", "_blank");
+        if (!opened) throw new Error(m(msg("Unable to open link.")));
+        opened.opener = null;
+        const link = opened.document.createElement("a");
+        link.href = url;
+        link.rel = "noreferrer";
+        opened.document.body.append(link);
+        link.click();
       },
       openSystemSettings: async (pane) => {
         if (!window.desktopBridge) {
@@ -55,7 +65,12 @@ export function createLocalApi(): LocalApi {
         source?: ContextMenuSource,
       ): Promise<T | null> => {
         if (window.desktopBridge) {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
+          const resolvedItems = await enrichContextMenuItemsWithNativeIcons(items);
+          return window.desktopBridge.showContextMenu(
+            resolvedItems,
+            position,
+            source,
+          ) as Promise<T | null>;
         }
         return showContextMenuFallback(items, position, source);
       },

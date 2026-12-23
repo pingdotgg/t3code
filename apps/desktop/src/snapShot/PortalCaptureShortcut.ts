@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stable shortcut IDs and unique portal request tokens.
-// @effect-diagnostics globalTimers:off -- Bounded D-Bus calls and user-consent requests at the native boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Stable shortcut IDs and unique portal request tokens.
+// oxlint-disable effecttsgo/global-timers -- Bounded D-Bus calls and user-consent requests at the native boundary.
 import * as NodeCrypto from "node:crypto";
 import {
   DBusError,
@@ -384,14 +384,12 @@ export class PortalCaptureShortcut {
         signature: "sa{sv}",
         body: [this.appId, {}],
       }).catch((error: unknown) => {
-        if (
-          !(
-            error instanceof DBusError &&
-            ["UnknownMethod", "UnknownInterface"].some(
-              (name) => error.type === `${DBUS}.Error.${name}`,
-            )
+        if (!(
+          error instanceof DBusError &&
+          ["UnknownMethod", "UnknownInterface"].some(
+            (name) => error.type === `${DBUS}.Error.${name}`,
           )
-        )
+        ))
           throw error;
       });
     }

@@ -5,12 +5,10 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { useLayoutPaneOwnsThreadRef } from "../../layout/layoutPaneContext";
-import { useEffect } from "react";
+import { usePaneCommands } from "../../layout/paneCommands";
 
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
-import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
 import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
@@ -63,55 +61,44 @@ export function useOpenFavoriteEditorShortcut({
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
   );
-  const ownsThreadRef = useLayoutPaneOwnsThreadRef();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
-  useEffect(() => {
-    if (!enabled || remote.mode === "remote-unavailable") return;
-    const handler = (event: globalThis.KeyboardEvent) => {
-      if (!ownsThreadRef.current) return;
-      if (
-        event.repeat ||
-        event.defaultPrevented ||
-        !isOpenFavoriteEditorShortcut(event, keybindings)
-      )
-        return;
-      if (!openInCwd || !preferredEditor) return;
-
-      event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-      if (remote.mode === "remote-links") {
-        const url = buildRemoteOpenUrl({
-          editor: preferredEditor,
-          ...remote.host,
-          absolutePath: openInCwd,
+  usePaneCommands(
+    {
+      "editor.openFavorite": (event) => {
+        if (event.repeat || !openInCwd || !preferredEditor) return false;
+        event.preventDefault();
+        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+        if (remote.mode === "remote-links") {
+          const url = buildRemoteOpenUrl({
+            editor: preferredEditor,
+            ...remote.host,
+            absolutePath: openInCwd,
+          });
+          if (url === undefined) return;
+          void openRemoteEditorUrl(url).then((opened) => {
+            if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
+          });
+          return;
+        }
+        void openInEditorMutation({
+          environmentId,
+          input: {
+            cwd: openInCwd,
+            editor: preferredEditor,
+            position: {},
+          },
+        }).then((result) => {
+          if (result._tag === "Success") announce(m(msg`Opened in ${{ editor: label }}`));
         });
-        if (url === undefined) return;
-        void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
-        });
-        return;
-      }
-      void openInEditorMutation({
-        environmentId,
-        input: {
-          cwd: openInCwd,
-          editor: preferredEditor,
-        },
-      }).then((result) => {
-        if (result._tag === "Success") announce(m(msg`Opened in ${{ editor: label }}`));
-      });
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [
-    enabled,
-    environmentId,
-    keybindings,
-    openInCwd,
-    openInEditorMutation,
-    ownsThreadRef,
-    preferredEditor,
-    remote,
-  ]);
+      },
+    },
+    {
+      enabled:
+        enabled &&
+        remote.mode !== "remote-unavailable" &&
+        Boolean(openInCwd) &&
+        preferredEditor !== null,
+      thread: true,
+      keybindings,
+    },
+  );
 }

@@ -74,6 +74,9 @@ export interface RunFilter {
   readonly tag?: string | undefined;
   /** A subject's kind and key, or a web address matched as `t3 workflow list --subject` does. */
   readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+  /** Only runs listed after the run with this id. */
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
 }
 
 /** Signals from the step that is running. Its signals are numbered, so a retry sends the same ones. */
@@ -503,9 +506,9 @@ export const withdraw = (options: {
   });
 
 /**
- * Find runs: of one workflow, in one status, started with a key that begins with `keyPrefix`,
- * tagged with `tag`, about `subject`, or with an open question of `kind`. Newest first, 500 at
- * most. Inside `step` or `onEnd` only: the answer changes over time.
+ * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
+ * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
+ * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
@@ -514,9 +517,24 @@ export const runs = (filter?: {
   readonly kind?: string;
   readonly tag?: string;
   readonly subject?: SubjectInput;
+  readonly before?: string | undefined;
+  readonly limit?: number;
 }) =>
   Effect.flatMap(Runs, (all) => {
-    checkOptions("runs", filter, ["workflow", "status", "keyPrefix", "kind", "tag", "subject"]);
+    checkOptions("runs", filter, [
+      "workflow",
+      "status",
+      "keyPrefix",
+      "kind",
+      "tag",
+      "subject",
+      "before",
+      "limit",
+    ]);
+    const limit = filter?.limit;
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
+      throw new Error(`runs' \`limit\` is a whole number from 1 to 500, not ${String(limit)}.`);
+    }
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
     return all.list({
@@ -532,5 +550,7 @@ export const runs = (filter?: {
       keyPrefix: filter?.keyPrefix,
       kind: filter?.kind,
       tag: filter?.tag,
+      before: filter?.before,
+      limit,
     });
   });

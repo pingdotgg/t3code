@@ -6,6 +6,7 @@ import {
   formatThreadLink,
   replaceThreadLinks,
   threadLinkCandidates,
+  threadLinkLabelText,
   type ThreadLink,
 } from "./threadLinks.ts";
 
@@ -32,12 +33,14 @@ export function relabelThreadLinks(
   resolve: M = mFallback,
 ): string {
   return replaceThreadLinks(markdown, (written, label) => {
+    // A title is plain text; the written label is Markdown, read as text so it is escaped once.
+    const text = label === undefined ? undefined : threadLinkLabelText(label);
     for (const ref of threadLinkCandidates(written, messageEnvironmentId)) {
-      const current = title(ref, label);
+      const current = title(ref, text);
       if (current === undefined) continue;
       return formatThreadLink(
         { environmentId: written.environmentId, threadId: ref.threadId },
-        current.trim() || label || ref.threadId,
+        current.trim() || text || ref.threadId,
       );
     }
     if (label !== undefined && written.environmentId === null) return undefined;

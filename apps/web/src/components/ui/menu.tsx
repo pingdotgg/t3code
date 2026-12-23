@@ -13,6 +13,7 @@ import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { RELAXED_PICKER_CLASS } from "./picker-styles";
 import { createPartPresence } from "./part-presence";
+import { usePortalContainer } from "./portal-container";
 
 // A radio item whose children bring their own indicator hides the default one.
 const {
@@ -69,7 +70,7 @@ function MenuPopup({
   const defaultId = useId();
   const popupId = props.id ?? defaultId;
   return (
-    <MenuPrimitive.Portal keepMounted={keepMounted}>
+    <MenuPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
       <MenuPrimitive.Positioner
@@ -77,7 +78,7 @@ function MenuPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className="z-[130]"
+        className="z-[130] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="menu-positioner"
         render={renderClosingPositioner}
         side={side}
@@ -112,6 +113,12 @@ function MenuPopup({
     </MenuPrimitive.Portal>
   );
 }
+
+const forcedColorsHighlightClassName =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!";
+
+const forcedColorsOpenSubmenuClassName =
+  "forced-colors:data-popup-open:bg-[Highlight]! forced-colors:data-popup-open:text-[HighlightText]! forced-colors:data-popup-open:forced-color-adjust-none forced-colors:data-popup-open:[&_*]:text-[HighlightText]! forced-colors:data-popup-open:[&_[data-slot=kbd]]:bg-transparent!";
 
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
 function MenuSearchInput({
@@ -193,6 +200,7 @@ function MenuItem({
           }),
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-density={density}
       data-inset={inset}
@@ -222,10 +230,13 @@ function MenuCheckboxItem({
   children,
   checked,
   variant = "default",
+  indicatorPlacement = "start",
   ...props
 }: MenuPrimitive.CheckboxItem.Props & {
   variant?: "default" | "icon" | "switch";
+  indicatorPlacement?: "start" | "end";
 }) {
+  const trailingIndicator = variant !== "switch" && indicatorPlacement === "end";
   return (
     <MenuPrimitive.CheckboxItem
       checked={checked}
@@ -233,9 +244,12 @@ function MenuCheckboxItem({
         `grid min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-[var(--popup-item-radius,8px)] py-1 ps-2 ${MENU_ROW_TEXT_CLASS} text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:surface-selected-soft data-highlighted:text-strong-foreground data-disabled:opacity-45 sm:min-h-7 [&_svg:not([class*='size-'])]:size-[15px] [&_svg]:pointer-events-none [&_svg]:shrink-0`,
         variant === "switch"
           ? "grid-cols-[1fr_auto] gap-4 pe-1.5"
-          : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
-        variant === "icon" && "grid-cols-[0.625rem_minmax(0,1fr)]",
+          : trailingIndicator
+            ? "grid-cols-[minmax(0,1fr)_1rem] gap-3 pe-2"
+            : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
+        variant === "icon" && !trailingIndicator && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-checkbox-item"
       {...props}
@@ -253,7 +267,10 @@ function MenuCheckboxItem({
       ) : (
         <>
           <MenuPrimitive.CheckboxItemIndicator
-            className={cn("col-start-1", variant === "icon" && "-mx-0.5")}
+            className={cn(
+              trailingIndicator ? "col-start-2 flex items-center justify-center" : "col-start-1",
+              variant === "icon" && !trailingIndicator && "-mx-0.5",
+            )}
           >
             <svg
               className={variant === "icon" ? "size-3.5" : undefined}
@@ -270,7 +287,9 @@ function MenuCheckboxItem({
               <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
             </svg>
           </MenuPrimitive.CheckboxItemIndicator>
-          <span className="col-start-2">{children}</span>
+          <span className={trailingIndicator ? "col-start-1 row-start-1" : "col-start-2"}>
+            {children}
+          </span>
         </>
       )}
     </MenuPrimitive.CheckboxItem>
@@ -295,6 +314,7 @@ function MenuRadioItem({
       className={cn(
         `flex min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-[var(--popup-item-radius,8px)] px-2 py-1 ${MENU_ROW_TEXT_CLASS} text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:surface-selected-soft data-highlighted:text-strong-foreground data-checked:surface-selected-soft data-checked:text-foreground data-disabled:opacity-45 sm:min-h-7 [&>span:first-child_svg]:-mx-0.5 [&_svg:not([class*='size-'])]:size-[15px] [&_svg]:pointer-events-none [&_svg]:shrink-0`,
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-radio-item"
       {...props}
@@ -350,7 +370,7 @@ function MenuGroupLabel({
 function MenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
   return (
     <MenuPrimitive.Separator
-      className={cn("mx-2 my-1 h-px shrink-0 bg-hairline", className)}
+      className={cn("mx-2 my-1 h-px shrink-0 bg-hairline forced-colors:bg-[GrayText]", className)}
       data-slot="menu-separator"
       {...props}
     />
@@ -401,6 +421,8 @@ function MenuSubTrigger({
         "[&>svg:not(:last-child)]:-mx-0.5",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
+        forcedColorsOpenSubmenuClassName,
       )}
       data-density={density}
       data-inset={inset}

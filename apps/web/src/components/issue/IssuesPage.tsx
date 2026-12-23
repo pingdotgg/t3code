@@ -93,9 +93,11 @@ import { Separator } from "~/components/ui/separator";
 import { SidebarInset, useMobileSidebarSheetMounted } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "~/hooks/usePreviewPanelInlineSize";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { useLayoutPane, useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
 import { useLayoutPageLocation } from "~/layout/pageNavigation";
@@ -488,15 +490,19 @@ export function IssuesPage() {
   );
 
   // A link into the page names an issue before any row was pressed.
-  const openLinkedIssue = useEffectEvent(() => {
-    if (
-      rightPanelRef === null ||
-      !search.tracker ||
-      !search.scope ||
-      !search.key ||
-      !search.selectedProjectId
-    )
+  const urlNamedIssueRef = useRef(false);
+  const syncLinkedIssue = useEffectEvent((cleared: boolean) => {
+    const wasNamed = urlNamedIssueRef.current;
+    urlNamedIssueRef.current = false;
+    if (rightPanelRef === null) return;
+    if (cleared || !search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
+      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      const store = useRightPanelStore.getState();
+      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
+      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
       return;
+    }
+    urlNamedIssueRef.current = true;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined
         ? {}
@@ -519,10 +525,10 @@ export function IssuesPage() {
           search.key,
         ])
       : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
-    if (!visible || rightPanelRef === null || linkedSelectionKey === null) return;
-    openLinkedIssue();
+    if (!visible || rightPanelRef === null) return;
+    syncLinkedIssue(linkedSelectionKey === null);
   }, [linkedSelectionKey, rightPanelRef, visible]);
 
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
@@ -569,6 +575,13 @@ export function IssuesPage() {
     selectSurfaceInUrl(panelSurface);
   };
 
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: rightPanelRef,
+    fallbackEnvironmentId: panelEnvironmentId,
+    fallbackIssueUrl: panelListEntry?.url ?? null,
+    thread: null,
+  });
+
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveSurfaceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (activeSurface === null) return;
@@ -601,6 +614,14 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return;
+    }
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     // Layer 6 also closes a surface with tab.close.
     const isCloseOrToggle =

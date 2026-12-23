@@ -18,19 +18,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  findPosixLauncher,
+  findPosixLaunchers,
   generatedWindowsShimTarget,
   launcherOwnsVersionsDir,
   isUnpublishedRelease,
@@ -149,7 +143,8 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: "The t3 release index had an unexpected shape." }),
+        (cause) =>
+          new CliUpdateError({ reason: "The t3 release index had an unexpected shape.", cause }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -226,49 +221,66 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return Option.none<string>();
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.` }),
+        (cause) =>
+          new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.`, cause }),
       ),
     );
 
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
+    // A shim written through the physical home still belongs to a home named through a junction.
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
+    const ownsTarget = (candidate: string) =>
+      launcherOwnsVersionsDir(path, versionsDir, candidate) ||
+      launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+    const repointed: Array<string> = [];
+    for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
+      const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      // Only a shim exactly as written; an edited one is the user's own wrapper.
+      const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
+      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      yield* remember(shimPath);
+      yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
         Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
+          (cause) =>
+            new CliUpdateError({
+              reason: `Could not rewrite the t3 launcher at ${shimPath}.`,
+              cause,
+            }),
         ),
       );
-    return Option.some(shimPath);
+      repointed.push(shimPath);
+    }
+    return Option.fromNullishOr(repointed[0]);
   }
 
-  const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
-  if (launcher === undefined) return Option.none<string>();
-  yield* remember(launcher);
-  yield* writePosixLauncher({
-    launcher,
-    executable: input.targetEntryPath,
-    exclusive: false,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.`, cause }),
-    ),
-  );
-  return Option.some(launcher);
+  // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
+  const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
+  for (const launcher of launchers) {
+    yield* remember(launcher);
+    yield* writePosixLauncher({
+      launcher,
+      executable: input.targetEntryPath,
+      exclusive: false,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliUpdateError({
+            reason: `Could not repoint the t3 launcher at ${launcher}.`,
+            cause,
+          }),
+      ),
+    );
+  }
+  return Option.fromNullishOr(launchers[0]);
 });
 
-/** Windows executables see their own path, so locate the installer shim by matching its target. */
-export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
+/** Windows executables see their own path, so locate the installer shims by matching their target. */
+const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
   versionsDir?: string,
 ) {
@@ -294,7 +306,11 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       }
     }
   }
+  const shims: Array<string> = [];
+  const seen = new Set<string>();
   for (const { shimPath, parseTarget } of candidates) {
+    const key = path.resolve(shimPath).toLowerCase();
+    if (seen.has(key)) continue;
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
     if (Option.isNone(contents)) continue;
     const target = parseTarget(contents.value);
@@ -302,11 +318,16 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       target !== undefined &&
       path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
     ) {
-      return shimPath;
+      seen.add(key);
+      shims.push(shimPath);
     }
   }
-  return undefined;
+  return shims;
 });
+
+/** The first of {@link findWindowsShims}: the shim a user most likely ran. */
+export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
+  findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
 
 const updateFlags = {
   ...projectLocationFlags,
@@ -365,12 +386,7 @@ export const updateCommand = Command.make("update", {
         githubToken: Option.getOrUndefined(flags.githubToken),
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            CliService.layer(config),
-            ProcessRunner.layer,
-            FetchHttpClient.layer,
-            ManagedPolicy.layer,
-          ),
+          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
         ),
       );
     }),

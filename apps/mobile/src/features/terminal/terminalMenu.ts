@@ -1,12 +1,14 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { msg } from "gt-react-native";
 
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -164,4 +166,86 @@ export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
   if (icon === "build") return "hammer";
   if (icon === "debug") return "ladybug";
   return "play";
+}
+
+export interface ThreadTerminalMenuInput {
+  readonly canOpenTerminal: boolean;
+  readonly canOperateTerminal: boolean;
+  readonly projectScripts: ReadonlyArray<ProjectScript>;
+  readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
+  readonly onOpenTerminal: (terminalId?: string | null) => void;
+  readonly onOpenNewTerminal: () => void;
+  readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
+}
+
+export function buildThreadTerminalMenu(
+  props: ThreadTerminalMenuInput,
+  resolve: MessageResolver = m,
+): AppBarMenu | null {
+  if (!props.canOpenTerminal) return null;
+  const terminalItems: AppBarMenuItem[] = [
+    ...props.terminalSessions.map((session) => ({
+      id: `terminal-${session.terminalId}`,
+      title: session.displayLabel,
+      icon: "terminal",
+      subtitle: [
+        getTerminalStatusLabel(
+          {
+            status: session.status,
+            hasRunningSubprocess: session.hasRunningSubprocess,
+          },
+          resolve,
+        ),
+        basename(session.cwd),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      onPress: () => props.onOpenTerminal(session.terminalId),
+    })),
+    {
+      id: "terminal-new",
+      title: resolve(msg("Open new terminal")),
+      icon: "plus",
+      subtitle: resolve(msg("Start another shell for this thread")),
+      disabled: !props.canOperateTerminal,
+      onPress: props.onOpenNewTerminal,
+    },
+  ];
+  const scriptItems: AppBarMenuItem[] =
+    props.projectScripts.length > 0
+      ? props.projectScripts.map((script) => ({
+          id: `script-${script.id}`,
+          title: projectScriptMenuLabel(script, resolve),
+          icon: projectScriptMenuIcon(script.icon),
+          subtitle: script.command,
+          disabled: !props.canOperateTerminal,
+          onPress: () => void props.onRunProjectScript(script),
+        }))
+      : [
+          {
+            id: "script-none",
+            title: resolve(msg("No project scripts")),
+            icon: "play",
+            subtitle: resolve(msg("This project has no saved scripts yet")),
+            disabled: true,
+            onPress: () => {},
+          },
+        ];
+  return {
+    title: resolve(msg("Terminal")),
+    icon: "terminal",
+    separateBackground: false,
+    items: [
+      {
+        id: "terminals",
+        inline: true,
+        items: terminalItems,
+      },
+      {
+        id: "scripts",
+        inline: true,
+        items: scriptItems,
+      },
+    ],
+  };
 }

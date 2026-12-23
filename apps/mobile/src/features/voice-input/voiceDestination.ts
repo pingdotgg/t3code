@@ -20,7 +20,10 @@ import {
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import {
+  connectionCatalogDisplayUrl,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
 import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -112,6 +115,36 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
   );
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
+
+export interface AvailableServerVoiceOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+  readonly supportsLocal: boolean;
+  readonly supportsCloud: boolean;
+}
+
+export const availableServerVoiceOptionsAtom = Atom.make(
+  (get): ReadonlyArray<AvailableServerVoiceOption> => {
+    if (!hasEnvironmentVoiceCapture) return [];
+    const presentationsAtom = environmentPresentations.presentationsAtom;
+    if (!presentationsAtom) return [];
+    const options: AvailableServerVoiceOption[] = [];
+    for (const [environmentId, presentation] of get(presentationsAtom)) {
+      const supportsLocal = get(voiceConnectionAtom(environmentId)) !== null;
+      const supportsCloud = get(cloudVoiceConnectionAtom(environmentId)) !== null;
+      if (!supportsLocal && !supportsCloud) continue;
+      options.push({
+        environmentId,
+        label: presentation.entry.target.label,
+        displayUrl: connectionCatalogDisplayUrl(presentation.entry),
+        supportsLocal,
+        supportsCloud,
+      });
+    }
+    return options;
+  },
+);
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(

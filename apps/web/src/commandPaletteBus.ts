@@ -1,9 +1,13 @@
-import { openLayerMatches } from "./lib/openLayers";
 import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
 import type { Project } from "./types";
 
 import type { DraftId } from "./composerDraftStore";
-import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  isCommandPalettePopupMounted,
+  useCommandPaletteStore,
+} from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
@@ -45,7 +49,11 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
 }
 
 /** True while the palette popup is open. */
-export function isCommandPaletteOpen(): boolean {
+export function isCommandPaletteOpen(view?: Window): boolean {
   // A palette playing its close animation is closed: shortcuts work again.
-  return openLayerMatches("[data-command-palette]:not([data-closed])");
+  return (
+    (view === undefined || view === window) &&
+    isCommandPalettePopupMounted() &&
+    useCommandPaletteStore.getState().open
+  );
 }

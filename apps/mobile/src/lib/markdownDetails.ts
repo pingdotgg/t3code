@@ -22,7 +22,9 @@ const parser = unified().use(remarkParse);
 const DETAILS_TAG = /^<(\/?)details\b/i;
 const ATTRIBUTE =
   /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
-const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+// A quoted attribute value may hold `>`, as in the tags `markdownHtmlTags` finds.
+const SUMMARY = /^\s*<summary\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/summary\s*>/i;
+const SUMMARY_INNER_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 /**
  * Splits top-level `<details>` blocks out of chat Markdown so they can render as folds.
@@ -92,7 +94,9 @@ export function splitMarkdownDetails(
     let body = markdown.slice(fold.openTagEnd, fold.end - fold.closeTagLength);
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
-    const label = summary ? decodeHtmlEntities(summary[1]!.replace(/<[^>]*>/g, "")).trim() : "";
+    const label = summary
+      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      : "";
     segments.push({
       kind: "details",
       summary:

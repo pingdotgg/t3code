@@ -8,6 +8,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 import { MENU_ROW_TEXT_CLASS } from "./menu-row-text";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { usePortalContainer } from "./portal-container";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
@@ -172,7 +173,7 @@ function SelectPopup({
         : -SELECT_POPUP_OVERHANG
       : alignOffsetProp;
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={usePortalContainer()}>
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}
@@ -231,6 +232,7 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
       className={cn(
         `flex min-h-8 cursor-pointer items-center rounded-[var(--popup-item-radius,8px)] px-2 py-1 ${MENU_ROW_TEXT_CLASS} text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:surface-selected-soft data-highlighted:text-strong-foreground data-selected:surface-selected-soft data-selected:text-strong-foreground data-disabled:opacity-45 sm:min-h-7 [&_svg:not([class*='size-'])]:size-[15px] [&_svg]:pointer-events-none [&_svg]:shrink-0`,
         className,
+        "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!",
       )}
       data-slot="select-item"
       {...props}
@@ -259,6 +261,16 @@ function SelectGroupLabel(props: SelectPrimitive.GroupLabel.Props) {
   );
 }
 
+function SelectSeparator({ className, ...props }: SelectPrimitive.Separator.Props) {
+  return (
+    <SelectPrimitive.Separator
+      className={cn("mx-2 my-1 h-px bg-border forced-colors:bg-[GrayText]", className)}
+      data-slot="select-separator"
+      {...props}
+    />
+  );
+}
+
 export {
   Select,
   SelectTrigger,
@@ -269,4 +281,5 @@ export {
   SelectItem,
   SelectGroup,
   SelectGroupLabel,
+  SelectSeparator,
 };

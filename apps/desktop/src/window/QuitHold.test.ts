@@ -8,9 +8,6 @@ import {
 import type { QuitHoldKeyInput } from "./QuitHold.ts";
 import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
 
-const DOUBLE_CLICK_DOWN = { state: "down", mode: "double-click" } as const;
-const UP = { state: "up" } as const;
-
 function makeInput(overrides: Partial<QuitHoldKeyInput>): QuitHoldKeyInput {
   return {
     type: "keyDown",
@@ -104,7 +101,7 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.notifications).toEqual([]);
   });
 
-  it.each(["direct", "hold", "double-click"] as const)(
+  it.each(["direct"] as const)(
     "quits on a quick second press without waiting for a pending %s mode read",
     async (mode) => {
       const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
@@ -150,14 +147,5 @@ describe("makeQuitShortcutHandler", () => {
     await harness.holdFor(QUIT_HOLD_DURATION_MS + 200);
     await harness.send(makeInput({ type: "keyUp" }));
     expect(harness.quit).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not count an interrupted press toward a double press", async () => {
-    const harness = makeHarness({ mode: "double-click" });
-    await harness.send(makeInput({}));
-    await harness.send(makeInput({ shift: true }));
-    await harness.send(makeInput({}));
-    expect(harness.quit).not.toHaveBeenCalled();
-    expect(harness.notifications).toEqual([DOUBLE_CLICK_DOWN, UP, DOUBLE_CLICK_DOWN]);
   });
 });

@@ -7,7 +7,6 @@ import type { DesktopPreviewFavicon, ScopedProjectRef, ScopedThreadRef } from "@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { normalizeHostname } from "~/browser/browserTargetResolver";
 import { readThreadShell } from "~/state/entities";
 import { readPreparedConnection } from "~/state/session";
 
@@ -75,7 +74,7 @@ function addPendingFavicon(
   );
 }
 
-export function resolveBrowserFaviconStorage(): StateStorage {
+function resolveBrowserFaviconStorage(): StateStorage {
   const fallback = createMemoryStorage();
   const shadowedNames = new Set<string>();
   let primary: Storage;
@@ -177,7 +176,7 @@ function readThreadProjectRef(threadRef: ScopedThreadRef): ScopedProjectRef | nu
   return draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null;
 }
 
-export function recordFaviconForProject(
+function recordFaviconForProject(
   projectRef: ScopedProjectRef,
   favicon: DesktopPreviewFavicon,
   environmentHostname: string | null,
@@ -270,55 +269,6 @@ function flushPendingFaviconsForThread(
     return { pendingByThreadKey };
   });
   return Object.keys(remaining).length === 0;
-}
-
-/**
- * A capture waiting for its thread's project still shows on that thread, and wins
- * over an older stored capture for the same origin.
- */
-export function lookupFaviconForThread(
-  state: Pick<BrowserFaviconStoreState, "byKey" | "pendingByThreadKey">,
-  threadKey: string,
-  projectRef: ScopedProjectRef | null,
-  url: string,
-  environmentHostname: string | null,
-): string | null {
-  const stored = lookupFaviconEntry(state.byKey, projectRef, url, environmentHostname);
-  const originKey = pendingOriginKey(url);
-  const pending = originKey ? state.pendingByThreadKey[threadKey]?.[originKey] : undefined;
-  if (pending && (!stored || pending.capturedAt > stored.capturedAt)) return pending.dataUrl;
-  return stored?.dataUrl ?? null;
-}
-
-export function lookupFavicon(
-  byKey: Record<string, BrowserFaviconEntry>,
-  projectRef: ScopedProjectRef | null,
-  url: string,
-  environmentHostname: string | null,
-): string | null {
-  return lookupFaviconEntry(byKey, projectRef, url, environmentHostname)?.dataUrl ?? null;
-}
-
-function lookupFaviconEntry(
-  byKey: Record<string, BrowserFaviconEntry>,
-  projectRef: ScopedProjectRef | null,
-  url: string,
-  environmentHostname: string | null,
-): BrowserFaviconEntry | null {
-  const key = projectRef
-    ? faviconKey(scopedProjectKey(projectRef), url, environmentHostname)
-    : null;
-  if (!key) return null;
-  const direct = byKey[key];
-  if (direct) return direct;
-  try {
-    const requestedHost = normalizeHostname(new URL(url).hostname);
-    const localKey = faviconKey(scopedProjectKey(projectRef!), url, requestedHost);
-    const localEntry = localKey ? byKey[localKey] : null;
-    return localEntry?.aliases?.includes(requestedHost) ? localEntry : null;
-  } catch {
-    return null;
-  }
 }
 
 export function resetBrowserFaviconsForTests(): void {

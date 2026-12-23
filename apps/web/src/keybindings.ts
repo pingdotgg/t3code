@@ -10,14 +10,18 @@ import {
   type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts";
 import {
+  createKeybindingShortcutMatcher,
+  duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
-  matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
+  resolveShortcutForComposerModifier,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
+  shiftedBracketKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
@@ -30,9 +34,13 @@ export function shortcutKeyFromEvent(
   event: Pick<ShortcutEventLike, "key" | "code" | "shiftKey" | "altKey">,
   platform: string,
 ) {
-  return sharedShortcutKeyFromEvent(
-    event,
-    isMacPlatform(platform) && event.altKey ? getKeyboardLayoutMap() : undefined,
+  const keyboardLayoutMap = getKeyboardLayoutMap();
+  return (
+    duplicateSymbolLetterKey(event, keyboardLayoutMap) ??
+    sharedShortcutKeyFromEvent(
+      event,
+      isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,
+    )
   );
 }
 
@@ -57,6 +65,13 @@ interface ShortcutMatchOptions {
   platform?: string;
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap;
   context?: Partial<ShortcutMatchContext>;
+}
+
+interface ShortcutResolveOptions extends ShortcutMatchOptions {
+  /** Context that is costly to read; only read once a shortcut matches the key. */
+  readContext?: () => Partial<ShortcutMatchContext>;
+  /** The commands the caller handles; when no binding for the key is one, context is never read. */
+  matchCommand?: (command: KeybindingCommand) => boolean;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -129,22 +144,7 @@ export function shortcutForContext(
   binding: ResolvedKeybindingRule,
   context: Partial<ShortcutMatchContext>,
 ) {
-  const shortcut = binding.shortcut;
-  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
-  if (
-    context.composerRequiresModifier &&
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  ) {
-    return { ...shortcut, shiftKey: true };
-  }
-  return shortcut;
+  return resolveShortcutForComposerModifier(binding, Boolean(context.composerRequiresModifier));
 }
 
 type EffectiveShortcutsByCommand = ReadonlyMap<KeybindingCommand, readonly KeybindingShortcut[]>;
@@ -215,135 +215,151 @@ function matchesCommandShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
-  return resolveShortcutCommand(event, keybindings, options) === command;
+  return (
+    resolveShortcutCommand(event, keybindings, {
+      ...options,
+      matchCommand: (candidate) => candidate === command,
+    }) === command
+  );
 }
 
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
-  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, options, fallback);
-  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+  const isDottedI = event.key.toLowerCase() === "i\u0307";
+  // An exact match the caller does not handle must still block the dotted-I fallback.
+  const match = (fallback: boolean, filter: boolean) =>
+    matchShortcutCommand(event, keybindings, options, fallback, filter);
+  return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
 }
 
-type IndexedRule = { readonly index: number; readonly binding: ResolvedKeybindingRule };
-const keybindingsByKeyCache = new WeakMap<
+const bindingIndexesByKeyCache = new WeakMap<
   ResolvedKeybindingsConfig,
-  ReadonlyMap<string, readonly IndexedRule[]>
+  ReadonlyMap<string, readonly number[]>
 >();
 
-function keybindingsByKey(
+function bindingIndexesByKey(
   keybindings: ResolvedKeybindingsConfig,
-): ReadonlyMap<string, readonly IndexedRule[]> {
-  let indexed = keybindingsByKeyCache.get(keybindings);
-  if (indexed) return indexed;
-  const map = new Map<string, IndexedRule[]>();
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    const bucket = map.get(binding.shortcut.key);
-    const entry = { index, binding };
-    if (bucket) bucket.push(entry);
-    else map.set(binding.shortcut.key, [entry]);
-  }
-  indexed = map;
-  keybindingsByKeyCache.set(keybindings, indexed);
-  return indexed;
+): ReadonlyMap<string, readonly number[]> {
+  let indexesByKey = bindingIndexesByKeyCache.get(keybindings);
+  if (indexesByKey) return indexesByKey;
+  const built = new Map<string, number[]>();
+  keybindings.forEach((binding, index) => {
+    const indexes = built.get(binding.shortcut.key);
+    if (indexes) indexes.push(index);
+    else built.set(binding.shortcut.key, [index]);
+  });
+  indexesByKey = built;
+  bindingIndexesByKeyCache.set(keybindings, indexesByKey);
+  return indexesByKey;
 }
+
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
 
 function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options: ShortcutMatchOptions | undefined,
+  options: ShortcutResolveOptions | undefined,
   allowDottedIFallback: boolean,
+  filterCommands: boolean,
 ): KeybindingCommand | null {
-  if (keybindings.length === 0) return null;
-  const byKey = keybindingsByKey(keybindings);
-  // Every scope resolves every keydown, so rule out unbound keys before building context.
-  const keyboardLayoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
-  const eventKeys = resolveEventKeys(event, keyboardLayoutMap, allowDottedIFallback);
-  let matchedBuckets: (readonly IndexedRule[])[] | null = null;
-  let singleBucket: readonly IndexedRule[] | undefined;
-  for (const key of eventKeys) {
-    const bucket = byKey.get(key);
-    if (!bucket) continue;
-    if (singleBucket === undefined) {
-      singleBucket = bucket;
-    } else {
-      matchedBuckets ??= [singleBucket];
-      matchedBuckets.push(bucket);
-    }
+  const { keys, matches: matchesEvent } = createKeybindingShortcutMatcher(
+    event,
+    resolvePlatform(options),
+    options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
+    allowDottedIFallback,
+  );
+  const indexesByKey = bindingIndexesByKey(keybindings);
+  const candidates: number[] = [];
+  for (const key of keys) {
+    const indexes = indexesByKey.get(key);
+    if (indexes) candidates.push(...indexes);
   }
-  if (singleBucket === undefined) return null;
-
-  const platform = resolvePlatform(options);
-  const context = resolveContext(options);
-  if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
-    context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
-  }
-
-  if (matchedBuckets === null) {
-    for (const { binding } of singleBucket) {
-      if (!matchesWhenClause(binding.whenAst, context)) continue;
-      if (
-        !matchesKeybindingShortcut(
-          event,
-          shortcutForContext(binding, context),
-          platform,
-          keyboardLayoutMap,
-          allowDottedIFallback,
-        )
-      ) {
-        continue;
-      }
-      return binding.command;
-    }
+  if (candidates.length === 0) return null;
+  // A typed symbol ranks first, then the bracket a Shift-typed brace stands for; the US position
+  // is only a fallback (a JIS "[" key sits at BracketRight and must not resolve to "]").
+  const typedKey = normalizeEventKey(event.key);
+  const bracketKey = shiftedBracketKey(event);
+  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
+  const typedRank = (index: number) => {
+    const key = keybindings[index]?.shortcut.key;
+    return key === typedSymbol ? 2 : key === bracketKey ? 1 : 0;
+  };
+  candidates.sort((left, right) => typedRank(right) - typedRank(left) || right - left);
+  const matchesKey = (binding: ResolvedKeybindingRule) => {
+    const modifierShortcut = resolveShortcutForComposerModifier(binding, true);
+    return (
+      matchesEvent(binding.shortcut) ||
+      (modifierShortcut !== binding.shortcut && matchesEvent(modifierShortcut))
+    );
+  };
+  const matchCommand = filterCommands ? options?.matchCommand : undefined;
+  if (
+    matchCommand &&
+    !candidates.some((index) => {
+      const binding = keybindings[index];
+      return binding !== undefined && matchCommand(binding.command) && matchesKey(binding);
+    })
+  ) {
     return null;
   }
-
-  let bestIndex = -1;
-  let bestCommand: KeybindingCommand | null = null;
-  for (const bucket of matchedBuckets) {
-    for (const { index, binding } of bucket) {
-      if (index <= bestIndex) break;
-      if (!matchesWhenClause(binding.whenAst, context)) continue;
-      if (
-        !matchesKeybindingShortcut(
-          event,
-          shortcutForContext(binding, context),
-          platform,
-          keyboardLayoutMap,
-          allowDottedIFallback,
-        )
-      ) {
-        continue;
-      }
-      bestIndex = index;
-      bestCommand = binding.command;
-      break;
+  // Most keydowns match no shortcut, so the when-clause context is only built once one does.
+  let context: ShortcutMatchContext | undefined;
+  const readContext = () => {
+    if (context) return context;
+    const extraContext = options?.readContext?.();
+    const resolved = resolveContext(
+      extraContext ? { ...options, context: { ...options?.context, ...extraContext } } : options,
+    );
+    if (
+      (extraContext?.editableFocus ?? options?.context?.editableFocus) === undefined &&
+      typeof document !== "undefined"
+    ) {
+      resolved.editableFocus = isEditableFocused(event.target ?? document.activeElement);
     }
+    context = resolved;
+    return resolved;
+  };
+
+  for (const index of candidates) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    if (!matchesKey(binding)) continue;
+    const bindingContext = readContext();
+    const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
+    if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
+    if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
+    return binding.command;
   }
-  return bestCommand;
+
+  return null;
 }
 
 export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
   activeKeybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
   const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
     return primaryCommand;
   }
 
-  const activeCommand = resolveShortcutCommand(event, activeKeybindings, options);
-  return activeCommand !== null && projectScriptIdFromCommand(activeCommand) !== null
-    ? activeCommand
-    : null;
+  const activeCommand = resolveShortcutCommand(event, activeKeybindings, {
+    ...options,
+    matchCommand: (command) =>
+      projectScriptIdFromCommand(command) !== null && (options?.matchCommand?.(command) ?? true),
+  });
+  if (activeCommand === null || projectScriptIdFromCommand(activeCommand) === null) return null;
+  // An app shortcut the caller ignores must still shadow a script bound to the same keys.
+  const { matchCommand: _, ...unfiltered } = options ?? {};
+  const shadow = primaryCommand ?? resolveShortcutCommand(event, primaryKeybindings, unfiltered);
+  return shadow !== null && projectScriptIdFromCommand(shadow) === null ? shadow : activeCommand;
 }
 
 export function formatShortcutKeyLabel(key: string): string {
@@ -525,21 +541,13 @@ export function isDiffToggleShortcut(
 export function isSidebarToggleShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
+  if (!matchesCommandShortcut(event, keybindings, "sidebar.toggle", options)) return false;
   // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
-  if (event.ctrlKey && options?.context?.terminalFocus) return false;
-  return matchesCommandShortcut(event, keybindings, "sidebar.toggle", options);
-}
-
-export function isOpenFavoriteEditorShortcut(
-  event: ShortcutEventLike,
-  keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
-): boolean {
-  return (
-    event.repeat !== true &&
-    matchesCommandShortcut(event, keybindings, "editor.openFavorite", options)
+  return !(
+    event.ctrlKey &&
+    (options?.readContext?.().terminalFocus ?? options?.context?.terminalFocus)
   );
 }
 
@@ -595,6 +603,18 @@ export function isTerminalClearShortcut(
     !event.altKey &&
     !event.shiftKey
   );
+}
+
+/** Cmd+F on macOS. Elsewhere Ctrl+Shift+F, like the terminal's copy and select all, so Ctrl+F still reaches the shell. */
+export function isTerminalFindShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  if (event.type !== undefined && event.type !== "keydown") return false;
+  if (normalizeEventKey(event.key) !== "f" || event.altKey) return false;
+  return isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey && !event.shiftKey
+    : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
 export function terminalDeleteShortcutData(

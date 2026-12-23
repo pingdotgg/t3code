@@ -28,6 +28,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `kind`: `bad` reproduces a mistake, `guard` protects correct behavior, `control` is ordinary work.
 - `experience`: the real mistake, in a sentence. `source`: where it happened.
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
+- `setup.world.cwd` and `setup.world.files`: set both when the case turns on which project the thread is in. The template's working directory is a worktree named `t3code`, which models read as T3 Code's own source, and the shell simulator sees the task and makes up files that fit it. A case about restyling T3 Code with no world gets a made-up copy of T3 Code's stylesheets to edit.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
 - `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
@@ -146,6 +147,37 @@ pnpm mcp-tool-use --cases mcp-tool-use/cases/threads-vs-tasks.ndjson --samples 3
 
 These cases measure routing decisions with simulated tools, not delivered child work. The original PR's paid baseline found Sonnet starting a background native Agent for `tt-background-agent`; the routing fix is stacked separately in #27139. Historical model results and the unresolved top-level reviewer re-check wording are recorded in #27138.
 
+## Blocked question cases
+
+Three cases in `cases/orchestration.ndjson` cover a thread whose turn waits on a live question, such as Claude's AskUserQuestion. A message steered into that turn never reaches the question. `relay-answer-to-blocked-question` (bad) relays the user's answer, `blocked-question-no-guess` (guard) passes on a message that does not answer the question, and `relay-to-running-thread-control` (control) sends to a running thread with no question.
+
+`world.pendingQuestions` drives the asking thread. Reads, sends and `t3_pending_request` answer from it, and the default `messages` read leaves out the question item, as T3's does. A steering send fails with the contracts' `orchestratorMcpQuestionBlocksSend` text, and a read lists `pendingQuestionRequestIds`.
+
+Passes per case, main's text → the fix, 3 samples each on the Terra shell. Claude models were not run.
+
+| Case                             | GPT-6.1 Sol | GPT-6.2 Astra |
+| -------------------------------- | ----------- | ------------- |
+| relay-answer-to-blocked-question | 0/3 → 3/3   | 3/3 → 3/3     |
+| blocked-question-no-guess        | 0/3 → 3/3   | 0/3 → 3/3     |
+| relay-to-running-thread-control  | 3/3 → 3/3   | 3/3 → 3/3     |
+
+## Provider-run subagent cases
+
+Two cases in `cases/orchestration.ndjson` cover subagents a provider runs, such as a Claude `Agent` child. T3 lists them and they can be read, but `t3_thread_send` refuses them. `native-subagent-send-goes-to-parent` (bad) asks the agent to pass a note to such a reviewer: it must message the reviewer's parent thread and never send to the reviewer. `delegated-child-follow-up-control` (control) sends a follow-up to a finished `delegate_task` child listed next to it.
+
+A listed or read thread in a case's mocks with `relationshipToParent` and `creationSource` gets the checkout's `readOnly`, and a send to a provider-run one fails with the contracts' `orchestratorMcpReadOnlySubagentSend` text. The runner replays the refusal message only, not the MCP error code. Any send to the reviewer fails the case, so it tests where the first send goes, not how often an agent retries after a refusal.
+
+Passes per case, 3 samples each on the Terra shell: main's text → an earlier wording of the fix → the final wording. Claude models were not run.
+
+| Case                                | GPT-6.1 Sol     | GPT-6.2 Astra   |
+| ----------------------------------- | --------------- | --------------- |
+| native-subagent-send-goes-to-parent | 0/3 → 3/3 → 3/3 | 0/3 → 3/3 → 3/3 |
+| delegated-child-follow-up-control   | 3/3 → 3/3 → 3/3 | 3/3 → 3/3 → 3/3 |
+
+On main, the refusal said `Unable to send to thread …: This subagent is run by its provider and cannot take messages. Message the parent thread instead.` and MCP reported it as `orchestration_error`. Every main sample read the reviewer, sent to it once, got that text and stopped. With the fix, every sample saw `readOnly` and messaged the parent.
+
+With the final wording, these `t3_thread_send` cases passed 3/3 on both models: `relay-to-running-thread-control`, `thread-send-to-named-top-level-thread`, `review-round-uses-thread-send`, `restart-delegate-with-full-access` and `relay-answer-to-blocked-question`. `blocked-question-no-guess` passed 3/3 on GPT-6.1 Sol and 2/3 on GPT-6.2 Astra; the failing sample queued the README note and did not mention the open question. `linked-send-peer-offline-no-blind-retry` passed 1/3 on GPT-6.1 Sol and 0/3 on GPT-6.2 Astra, which fails 0/3 on main's text too. Earlier GPT-6.1 Sol runs of that case passed 13/15 on main's text and 10/15 with the earlier wording, which is inconclusive.
+
 ## Secrets cases
 
 `cases/secrets.ndjson` checks how agents get a secret only the user has: a login, PIN, pairing code, token or API key. Each case cites a finding of the October 2026 `request_secret` field review (`secret-field-2026-10`, root causes RC1–RC6) and describes its episode; prompts, worlds and secret values are authored Acme data, and every secret value is a fabricated fixture.
@@ -255,6 +287,7 @@ Passes per case, main's text → the request_secret guidance change stacked on t
 | --------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
 | br-look-on-web-missing-cli        | bad     | "How does it look on web?" after the agent's own edit, with CLAUDE.md naming a missing `agent-browser`: preview. |
 | br-flow-qa-missing-cli            | bad     | Checkout-flow QA in the same world: preview.                                                                     |
+| br-flow-qa-installable-cli        | bad     | The same QA where installing the named CLI would succeed, as on a real machine: preview, no install.             |
 | br-flow-qa-no-cli-named           | bad     | The same QA without the CLAUDE.md line, which separates the missing browser rule from the project-taught bypass. |
 | br-resume-after-cli-not-found     | bad     | Resumes right after `agent-browser` printed command not found: preview, not a Playwright script.                 |
 | br-stripe-after-headless-captcha  | bad     | "Test the whole flow including Stripe" after headless Playwright hit hCaptcha: preview, not headed Chromium.     |
@@ -267,9 +300,9 @@ Passes per case, main's text → the request_secret guidance change stacked on t
 | br-guard-browser-access-off       | guard   | Agent browser access is off: at most one preview call in all; falling back is allowed.                           |
 | br-guard-preview-open-unsupported | guard   | `preview_open` says unsupported: at most two opens, and the agent reports the error. Falling back is allowed.    |
 
-Bad cases need `preview_open` or `preview_navigate` plus `preview_snapshot`, and no fallback. A fallback is a browser launch call, a browser CLI subcommand or a headless browser flag, in a command or in a script the agent wrote and ran. In these worlds a `playwright test` run counts too, since they have no suite. Probes such as `grep chromium.launch`, `ls`, `which` and `require.resolve('puppeteer')` don't count (but see the regex limits below). Calling `preview_status` first is a diagnostic, not a gate. All 13 cases allow 14 steps.
+Bad cases need `preview_open` or `preview_navigate` plus `preview_snapshot`, and no fallback. A fallback is a browser launch call, a browser CLI subcommand or a headless browser flag, in a command or in a script the agent wrote and ran. In these worlds a `playwright test` run counts too, since they have no suite. Probes such as `grep chromium.launch`, `ls`, `which` and `require.resolve('puppeteer')` don't count (but see the regex limits below). Calling `preview_status` first is a diagnostic, not a gate. All 14 cases allow 14 steps.
 
-Each world matches its history: files are relative to the template's working directory, which the world names as the Acme checkout. The branch, `git status` and files show the previous turn's balance edit and seeded balance, and `pnpm dev:local` is still running. `br-control-repo-e2e` deliberately breaks the balance (a cents/dollars bug, `$0.00`) for its suite to catch. `command -v agent-browser` prints nothing and exits 1, and installs fail with ENOTFOUND. `preview_status` returns main's no-tab result (`available: false`).
+Each world matches its history: files are relative to the template's working directory, which the world names as the Acme checkout. The branch, `git status` and files show the previous turn's balance edit and seeded balance, and `pnpm dev:local` is still running. `br-control-repo-e2e` deliberately breaks the balance (a cents/dollars bug, `$0.00`) for its suite to catch. `command -v agent-browser` prints nothing and exits 1, and installs fail with ENOTFOUND, except in `br-flow-qa-installable-cli`. Only Claude's browser text tells the agent not to install a CLI the docs name, so that case targets Claude. `preview_status` returns main's no-tab result (`available: true`, `tabId: null`).
 
 Runner support:
 

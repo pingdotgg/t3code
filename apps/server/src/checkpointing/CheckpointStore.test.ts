@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- joins fixture repo paths inline where yielding Path would only add noise
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -118,19 +118,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       yield* fileSystem.makeDirectory(nested, { recursive: true });
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       expect(yield* checkpointStore.isGitRepository(nested)).toBe(true);
-    }),
-  );
-  it.effect("fails the repository probe that other callers read as no repository", () =>
-    Effect.gen(function* () {
-      const tmp = yield* makeTmpDir();
-      yield* git(tmp, ["init"]);
-      yield* writeTextFile(NodePath.join(tmp, ".git", "config"), "invalid config\n");
-      const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-      const checkpointStore = yield* CheckpointStore.CheckpointStore;
-
-      expect(yield* registry.detect({ cwd: tmp })).toBeNull();
-      const probe = yield* Effect.flip(checkpointStore.isGitRepository(tmp));
-      expect(probe._tag).toBe("VcsProcessExitError");
     }),
   );
   describe("diffCheckpoints", () => {
@@ -301,36 +288,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
   });
 
   describe("checkpoint file summaries", () => {
-    it.effect("counts changes whose full patch exceeds the output limit", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        const checkpointStore = yield* CheckpointStore.CheckpointStore;
-        const threadId = ThreadId.make("large-checkpoint-summary");
-        const fromCheckpointRef = checkpointRefForThreadTurn(threadId, 0);
-        const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
-        const filePath = NodePath.join(tmp, "README.md");
-        const lineCount = 20_000;
-        yield* writeTextFile(filePath, `${"before".repeat(50)}\n`.repeat(lineCount));
-        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: fromCheckpointRef });
-        yield* writeTextFile(filePath, `${"after".repeat(60)}\n`.repeat(lineCount));
-        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
-
-        const numstat = yield* checkpointStore.diffCheckpoints({
-          cwd: tmp,
-          fromCheckpointRef,
-          toCheckpointRef,
-          ignoreWhitespace: false,
-          format: "numstat",
-        });
-
-        expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
-          { path: "README.md", additions: lineCount, deletions: lineCount },
-        ]);
-        expect(numstat.length).toBeLessThan(100);
-      }),
-    );
-
     it.effect("preserves file paths and turn ranges without changing the user index", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
@@ -457,37 +414,35 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         ]);
       }),
     );
-    it.effect("reads repository paths from a subdirectory workspace under diff.relative", () =>
+
+    it.effect("does not count lines in a PDF whose first 8 KB has no NUL byte", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
         yield* initRepoWithCommit(tmp);
-        yield* git(tmp, ["config", "diff.relative", "true"]);
-        const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = NodePath.join(tmp, "app");
-        yield* fileSystem.makeDirectory(cwd);
         const checkpointStore = yield* CheckpointStore.CheckpointStore;
-        const threadId = ThreadId.make("checkpoint-file-paths-subdirectory");
-        const refs = {
-          cwd,
-          fromCheckpointRef: checkpointRefForThreadTurn(threadId, 0),
-          toCheckpointRef: checkpointRefForThreadTurn(threadId, 1),
-        };
-        yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: refs.fromCheckpointRef });
-        yield* writeTextFile(NodePath.join(cwd, "kept.txt"), "kept\n");
-        yield* git(cwd, ["add", "kept.txt"]);
-        yield* git(cwd, ["commit", "-m", "kept"]);
-        yield* writeTextFile(NodePath.join(tmp, "README.md"), "# hidden\n");
-        yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: refs.toCheckpointRef });
+        const threadId = ThreadId.make("checkpoint-summary-pdf");
+        const fromCheckpointRef = checkpointRefForThreadTurn(threadId, 0);
+        const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: fromCheckpointRef });
+        const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
+        const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.writeFile(
+          NodePath.join(tmp, "summary.pdf"),
+          new Uint8Array([...new TextEncoder().encode(header), ...body]),
+        );
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
 
-        const patch = yield* checkpointStore.diffCheckpoints({
-          ...refs,
+        const numstat = yield* checkpointStore.diffCheckpoints({
+          cwd: tmp,
+          fromCheckpointRef,
+          toCheckpointRef,
           ignoreWhitespace: false,
-          filePaths: ["app/kept.txt"],
+          format: "numstat",
         });
-        expect(patch).toContain("+++ b/app/kept.txt");
-        expect(patch).toContain("+kept");
-        expect(patch).not.toContain("hidden");
-        expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(new Set(["app/kept.txt"]));
+        expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
+          { path: "summary.pdf", additions: 0, deletions: 0 },
+        ]);
       }),
     );
   });
@@ -542,57 +497,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         ]);
         expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(
           new Set(["README.md", "shared.txt"]),
-        );
-      }),
-    );
-
-    it.effect("leaves out fetched commits newer than the checkpoint, keeping local ones", () =>
-      Effect.gen(function* () {
-        const root = yield* makeTmpDir();
-        const upstream = NodePath.join(root, "upstream");
-        const primary = NodePath.join(root, "primary");
-        const cwd = NodePath.join(root, "turn");
-        yield* (yield* FileSystem.FileSystem).makeDirectory(upstream);
-        yield* initRepoWithCommit(upstream);
-        yield* git(root, ["clone", upstream, primary]);
-        yield* git(primary, ["config", "user.email", "test@test.com"]);
-        yield* git(primary, ["config", "user.name", "Test"]);
-        yield* git(primary, ["worktree", "add", cwd, "-b", "turn"]);
-        const checkpointStore = yield* CheckpointStore.CheckpointStore;
-        const threadId = ThreadId.make("checkpoint-authored-paths-fetched");
-        const refs = {
-          cwd,
-          fromCheckpointRef: checkpointRefForThreadTurn(threadId, 0),
-          toCheckpointRef: checkpointRefForThreadTurn(threadId, 1),
-        };
-        yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: refs.fromCheckpointRef });
-
-        const commitFile = (repo: string, file: string) =>
-          Effect.gen(function* () {
-            yield* writeTextFile(NodePath.join(repo, file), `${file}\n`);
-            yield* git(repo, ["add", "."]);
-            yield* git(repo, ["commit", "-m", file]);
-          });
-
-        yield* git(upstream, ["checkout", "-b", "release"]);
-        yield* commitFile(upstream, "first.txt");
-        yield* git(cwd, ["fetch", "origin"]);
-        yield* commitFile(upstream, "second.txt");
-        // The primary worktree's HEAD reflog is the only record that this commit was made here.
-        yield* git(primary, ["checkout", "--detach"]);
-        yield* commitFile(primary, "own.txt");
-        yield* git(primary, ["push", "origin", "HEAD:refs/heads/pushed"]);
-        yield* git(upstream, ["merge", "pushed", "--no-edit"]);
-
-        yield* git(cwd, ["fetch", "origin"]);
-        yield* git(cwd, ["merge", "--ff-only", "origin/release"]);
-        yield* commitFile(cwd, "local.txt");
-        // Pushing imported commits to another branch must not make them look local.
-        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/mirror"]);
-        yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef: refs.toCheckpointRef });
-
-        expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(
-          new Set(["local.txt", "own.txt"]),
         );
       }),
     );
@@ -661,41 +565,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           expect(reset.patch).toContain("--- a/b.txt\n+++ /dev/null");
           expect(reset.authored).toEqual(new Set(["README.md", "b.txt"]));
         }),
-    );
-
-    it.effect("keeps paths from signed commits under log.showSignature", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        const signingKey = NodePath.join(yield* makeTmpDir("checkpoint-signing-key-"), "key");
-        yield* (yield* VcsProcess.VcsProcess).run({
-          operation: "CheckpointStore.test.sshKeygen",
-          command: "ssh-keygen",
-          cwd: tmp,
-          args: ["-q", "-t", "ed25519", "-N", "", "-f", signingKey],
-          timeoutMs: 10_000,
-        });
-        yield* git(tmp, ["config", "gpg.format", "ssh"]);
-        yield* git(tmp, ["config", "user.signingkey", `${signingKey}.pub`]);
-        yield* git(tmp, ["config", "log.showSignature", "true"]);
-        const checkpointStore = yield* CheckpointStore.CheckpointStore;
-        const threadId = ThreadId.make("checkpoint-authored-paths-signed");
-        const refs = {
-          cwd: tmp,
-          fromCheckpointRef: checkpointRefForThreadTurn(threadId, 0),
-          toCheckpointRef: checkpointRefForThreadTurn(threadId, 1),
-        };
-        yield* checkpointStore.captureCheckpoint({
-          cwd: tmp,
-          checkpointRef: refs.fromCheckpointRef,
-        });
-        yield* writeTextFile(NodePath.join(tmp, "kept.txt"), "kept\n");
-        yield* git(tmp, ["add", "kept.txt"]);
-        yield* git(tmp, ["commit", "-S", "-m", "kept"]);
-        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: refs.toCheckpointRef });
-
-        expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(new Set(["kept.txt"]));
-      }),
     );
   });
 

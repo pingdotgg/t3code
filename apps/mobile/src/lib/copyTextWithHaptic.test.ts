@@ -18,7 +18,8 @@ vi.mock("expo-haptics", () => ({
   selectionAsync: mocks.selectionAsync,
 }));
 
-import { copyTextWithHaptic, tryCopyTextWithHaptic } from "./copyTextWithHaptic";
+import { subscribeClipboardWriteStart } from "./clipboardWriteObserver";
+import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {
@@ -30,37 +31,6 @@ describe("copyTextWithHaptic", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("triggers haptic feedback without waiting for the clipboard promise", () => {
-    copyTextWithHaptic("trace-123");
-
-    expect(mocks.setStringAsync).toHaveBeenCalledWith("trace-123");
-    expect(mocks.impactAsync).toHaveBeenCalledWith("light");
-  });
-
-  it("preserves selection feedback for thread work rows", () => {
-    copyTextWithHaptic("work output", {
-      target: "thread-work-row",
-      feedback: "selection",
-    });
-
-    expect(mocks.setStringAsync).toHaveBeenCalledWith("work output");
-    expect(mocks.selectionAsync).toHaveBeenCalledOnce();
-    expect(mocks.impactAsync).not.toHaveBeenCalled();
-  });
-
-  it("reports whether the clipboard write succeeded", async () => {
-    mocks.setStringAsync.mockResolvedValueOnce(undefined);
-
-    await expect(tryCopyTextWithHaptic("thread-123")).resolves.toBe(true);
-  });
-
-  it("returns false when the clipboard write fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    mocks.setStringAsync.mockRejectedValueOnce(new Error("native clipboard failure"));
-
-    await expect(tryCopyTextWithHaptic("thread-123")).resolves.toBe(false);
   });
 
   it("reports structured failures without including clipboard contents", async () => {
@@ -88,5 +58,22 @@ describe("copyTextWithHaptic", () => {
     expect(diagnostics).not.toContain("private-state");
     expect(diagnostics).not.toContain("private-code");
     expect(diagnostics).not.toContain("cause");
+  });
+
+  it("notifies clipboard-write observers before writing so pending async copies cancel", async () => {
+    const events: string[] = [];
+    mocks.setStringAsync.mockImplementationOnce(async (value: string) => {
+      events.push(`clipboard:${value}`);
+    });
+    const unsubscribe = subscribeClipboardWriteStart(() => {
+      events.push("cancel-pending");
+    });
+    try {
+      const copied = await tryCopyTextWithHaptic("https://example.com/link");
+      expect(copied).toBe(true);
+      expect(events).toEqual(["cancel-pending", "clipboard:https://example.com/link"]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

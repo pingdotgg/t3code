@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - writes result files.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- writes result files.
 /**
  * Drives the T3 Code iOS dev client on one simulator against an isolated server with scripted
  * replies, and grades app behavior from the dev-only probe and server state. See README.md.

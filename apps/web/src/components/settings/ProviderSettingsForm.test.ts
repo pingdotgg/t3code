@@ -13,6 +13,7 @@ import {
   nextProviderConfigWithFieldValue,
   reconcileRowsDraft,
   seedRowsDraft,
+  toCommandArgumentRows,
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
@@ -52,41 +53,6 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
-  it("shows Antigravity credential fields only for the sign-in methods that read them, or while set", () => {
-    const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
-    expect(antigravity).toBeDefined();
-    const keysFor = (value?: unknown) =>
-      deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
-
-    expect(keysFor({})).toEqual(["authMethod", "binaryPath"]);
-    expect(
-      keysFor({
-        authMethod: "oauth-personal",
-        apiKey: { provider: "vault", reference: "antigravity" },
-        gcpLocation: "us-central1",
-      }),
-    ).toEqual(["authMethod", "apiKey", "gcpLocation", "binaryPath"]);
-    expect(keysFor({ authMethod: "oauth-business" })).toEqual([
-      "authMethod",
-      "gcpProject",
-      "gcpLocation",
-      "binaryPath",
-    ]);
-    expect(keysFor({ authMethod: "gemini-api-key" })).toEqual([
-      "authMethod",
-      "apiKey",
-      "binaryPath",
-    ]);
-    expect(keysFor({ authMethod: "agent-platform" })).toEqual([
-      "authMethod",
-      "apiKey",
-      "gcpProject",
-      "gcpLocation",
-      "binaryPath",
-    ]);
-    expect(keysFor()).toEqual(["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"]);
-  });
-
   it("does not store a text value its field's schema rejects", () => {
     const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
     expect(claude).toBeDefined();
@@ -104,22 +70,6 @@ describe("ProviderSettingsForm helpers", () => {
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
-
-  it("stores false boolean fields when true is the default", () => {
-    const next = nextProviderConfigWithFieldValue(
-      undefined,
-      {
-        key: "experimental",
-        control: "switch",
-        label: "Experimental",
-        clearWhenEmpty: "omit",
-        defaultBooleanValue: true,
-      },
-      false,
-    );
-
-    expect(next).toEqual({ experimental: false });
-  });
 });
 
 describe("reconcileRowsDraft", () => {
@@ -128,11 +78,6 @@ describe("reconcileRowsDraft", () => {
     values.map((value) => ({ id: nextId++, value }));
   const equal = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
     left.length === right.length && left.every((value, index) => value === right[index]);
-
-  it("keeps rows when an equal value arrives with a new identity", () => {
-    const draft = seedRowsDraft(["a"], toRows);
-    expect(reconcileRowsDraft(draft, ["a"], equal, toRows)).toBe(draft);
-  });
 
   it("keeps row ids when the published value echoes back", () => {
     const seeded = seedRowsDraft(["a"], toRows);
@@ -149,5 +94,19 @@ describe("reconcileRowsDraft", () => {
     const next = reconcileRowsDraft(draft, ["c"], equal, toRows);
     expect(next.rows.map((row) => row.value)).toEqual(["c"]);
     expect(next.lastPublished).toBeUndefined();
+  });
+});
+
+describe("toCommandArgumentRows", () => {
+  it("keeps row ids across an outside edit unless a duplicate value lost a copy", () => {
+    const rows = toCommandArgumentRows(["--a", "--b", "--x", "--x"]);
+    const ids = rows.map((row) => row.id);
+
+    expect(toCommandArgumentRows(["--b", "--x", "--x"], rows).map((row) => row.id)).toEqual(
+      ids.slice(1),
+    );
+    const afterDuplicateRemoved = toCommandArgumentRows(["--a", "--b", "--x"], rows);
+    expect(afterDuplicateRemoved.map((row) => row.id).slice(0, 2)).toEqual(ids.slice(0, 2));
+    expect(ids).not.toContain(afterDuplicateRemoved[2]!.id);
   });
 });

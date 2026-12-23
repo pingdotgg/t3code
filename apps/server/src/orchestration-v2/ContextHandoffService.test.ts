@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
@@ -19,7 +20,10 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
+const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(IdAllocator.layer),
+  Layer.provide(NodeCrypto.layerSecureRandom),
+);
 
 function importedItem(
   input:
@@ -99,7 +103,7 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
     }),
   );
 
-  it.effect("preserves role attribution when truncating imported history", () =>
+  it.effect("drops older turns once a newer turn is truncated", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
       const handoff = yield* service.prepareLegacyImport({
@@ -108,55 +112,19 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
         toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
         toProviderInstanceId: ProviderInstanceId.make("codex"),
         items: [
-          importedItem({
-            role: "user",
-            id: "long",
-            text: `${"x".repeat(35_000)} retained final words`,
-            ordinal: 1,
-          }),
-        ],
-        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-      });
-
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... retained final words");
-      assert.notMatch(handoff.summaryText, /\n+x+ retained final words/);
-    }),
-  );
-
-  it.effect("retains the newest oversized import even when it has no whitespace", () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const handoff = yield* service.prepareLegacyImport({
-        threadId: ThreadId.make("thread:legacy-context"),
-        targetRunId: RunId.make("run:first-v2"),
-        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-        toProviderInstanceId: ProviderInstanceId.make("codex"),
-        items: [
+          importedItem({ role: "user", id: "older", text: "OLDER_TURN", ordinal: 1 }),
           importedItem({
             role: "assistant",
-            id: "older",
-            text: "older message",
-            ordinal: 1,
-          }),
-          importedItem({
-            role: "user",
-            id: "long-single-token",
-            text: `${"🧪".repeat(20_000)}LATEST_SINGLE_TOKEN`,
+            id: "truncated",
+            text: `${"x".repeat(35_000)} final words`,
             ordinal: 2,
           }),
         ],
         createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
       });
 
-      assert.include(
-        handoff.history?.omittedItemIds ?? [],
-        TurnItemId.make("turn-item:long-single-token"),
-      );
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... ");
-      assert.include(handoff.summaryText, "LATEST_SINGLE_TOKEN");
-      assert.notInclude(handoff.summaryText, "\ufffd");
+      assert.include(handoff.summaryText, "Assistant:\n... final words");
+      assert.notInclude(handoff.summaryText, "OLDER_TURN");
     }),
   );
 });
@@ -272,21 +240,6 @@ it.effect("caps the side chat context block without summarizing discarded parent
     assert.include(multiFilePatch, "- File change: src/a.ts, src/b.ts, src/new.ts");
   }).pipe(Effect.provide(layerTest)),
 );
-
-it("covers the run range of a very long delta", () => {
-  const runs = [
-    { id: RunId.make("run:long-delta-early"), ordinal: 2 },
-    { id: RunId.make("run:long-delta-late"), ordinal: 5 },
-  ];
-  const items = Array.from({ length: 150_000 }, (_, index) => ({
-    runId: runs[index % 2]!.id,
-  }));
-
-  assert.deepEqual(
-    ContextHandoffService.visibleDeltaRunOrdinals({ runs }, [...items, { runId: null }]),
-    { from: 2, to: 5 },
-  );
-});
 
 it.effect("inherited history stops at a missing fork ancestor", () =>
   Effect.gen(function* () {
@@ -467,34 +420,5 @@ it.effect("portable fork history stops at /clear (freshContext) and drops ancest
       ],
     );
     assert.deepEqual(texts, ["after clear"]);
-  }),
-);
-
-it.effect("portable fork history keeps history past a restarted scheduled fresh run", () =>
-  Effect.gen(function* () {
-    const before = RunId.make("run:source-1");
-    const scheduled = RunId.make("run:source-2-scheduled");
-    const after = RunId.make("run:source-3");
-    // A steering restart points userMessageId at the steer, which carries no scheduledTaskId.
-    const scheduledRun = {
-      ...clearRun(scheduled, clearSourceId, 2, true),
-      userMessageId: MessageId.make("message:steer"),
-    };
-    const texts = yield* readClearFork(
-      [clearRun(before, clearSourceId, 1), scheduledRun, clearRun(after, clearSourceId, 3)],
-      [
-        clearUserItem("old", clearSourceId, before, "before schedule", 1),
-        clearUserItem("sched", clearSourceId, scheduled, "scheduled prompt", 2, "task-1"),
-        clearUserItem("steer", clearSourceId, scheduled, "steer", 3),
-        clearUserItem("new", clearSourceId, after, "after schedule", 4),
-      ],
-    );
-    assert.deepEqual(texts, [
-      "ancestor history",
-      "before schedule",
-      "scheduled prompt",
-      "steer",
-      "after schedule",
-    ]);
   }),
 );

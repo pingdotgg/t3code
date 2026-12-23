@@ -1,14 +1,35 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
+
+export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+// Pi reports no compaction settings over RPC, so the extension reports its model's compaction
+// point as this status whenever a turn starts or the model changes.
+export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
+// Turns that status on; T3 sends it before each turn while background compaction is on.
+export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+// Pi's built-in compaction.reserveTokens.
+const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
+// Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
+export const PI_ANTHROPIC_FAST_MODE_MODELS = [
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-opus-5-5",
+] as const;
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -17,16 +38,28 @@ export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
+const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
+const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
+const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -62,6 +95,69 @@ function runtimeMode(): RuntimeMode {
     value === "full-access"
     ? value
     : "full-access";
+}
+
+function isInside(root: string, target: string): boolean {
+  return target.startsWith(root.endsWith(NodePath.sep) ? root : root + NodePath.sep) &&
+    target !== root;
+}
+
+// Pi's built-in edit/write normalize these forms before resolving against cwd.
+// Leave Windows shell aliases, device paths, and ambiguous names for confirmation.
+function resolveEditPath(input: string, cwd: string): string | undefined {
+  let path = input.replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g, " ");
+  if (path.startsWith("@")) path = path.slice(1);
+  if (path === "~") path = NodeOS.homedir();
+  else if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\\\"))) {
+    path = NodePath.join(NodeOS.homedir(), path.slice(2));
+  }
+  if (path.startsWith("file://")) path = NodeURL.fileURLToPath(path);
+  if (path.length === 0 || path.includes("\\0")) return;
+  if (process.platform === "win32") {
+    if (path.startsWith("/") || path.startsWith("\\\\") || /^[a-z]:(?![\\\\/])/i.test(path)) return;
+    const segments = path.replace(/^[a-z]:/i, "").split(/[\\\\/]/);
+    if (segments.some((segment) => segment !== "." && segment !== ".." &&
+      (/[. ]$/.test(segment) || /[:<>"|?*]/.test(segment) ||
+        /^(con|conin\\$|conout\\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\\.|$)/i.test(segment)))) return;
+  }
+  return NodePath.resolve(cwd, path);
+}
+
+async function isWorkspaceEdit(toolName: string, input: unknown, cwd: string): Promise<boolean> {
+  if (typeof input !== "object" || input === null || !("path" in input) ||
+    typeof input.path !== "string" || typeof cwd !== "string" || !NodePath.isAbsolute(cwd)) return false;
+  try {
+    const launchCwd = process.cwd();
+    const root = await NodeFSP.realpath(launchCwd);
+    if (cwd !== launchCwd && await NodeFSP.realpath(cwd) !== root) return false;
+    const target = resolveEditPath(input.path, cwd);
+    if (target === undefined || (!isInside(cwd, target) && !isInside(root, target))) return false;
+    let candidate = target;
+    for (;;) {
+      const real = await NodeFSP.realpath(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (toolName === "write" && error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (real !== undefined) {
+        if (candidate === target) {
+          if (!isInside(root, real)) return false;
+          const file = await NodeFSP.stat(real);
+          return file.isFile() && file.nlink === 1;
+        }
+        return (real === root || isInside(root, real)) && (await NodeFSP.stat(real)).isDirectory();
+      }
+      // A dangling symlink is an existing entry even though realpath returned ENOENT.
+      const exists = await NodeFSP.lstat(candidate).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      const parent = NodePath.dirname(candidate);
+      if (exists || parent === candidate) return false;
+      candidate = parent;
+    }
+  } catch {
+    return false;
+  }
 }
 
 // T3 keys "Always allow this session" on this text, so a cut summary ends with the
@@ -270,14 +366,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+    if (!/\\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+      const token = match[1] ?? "";
+      let end = token.length;
+      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      const name = token.slice(0, end);
+      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -300,13 +400,109 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
-  // Only a tier the active model advertises is sent; Standard sends none.
+  // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier T3 Code sends with provider requests",
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
+  });
+
+  // Off until T3 asks, so the status exists only while background compaction is on.
+  let reportsCompactionPoint = false;
+  const reportCompactionPoint = (model, ctx, cleared = false) => {
+    if (!reportsCompactionPoint) return;
+    const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+    const compaction = settings?.compaction ?? {};
+    const key = model === undefined ? undefined : model.provider + "/" + model.id;
+    const reserve = settings === undefined || key === undefined || compaction.enabled === false
+      ? undefined
+      : compaction.modelOverrides?.[key]?.reserveTokens ??
+        compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
+    const tokens = reserve === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
+    ctx.ui.setStatus(
+      COMPACTION_POINT_STATUS,
+      tokens > 0 || cleared ? JSON.stringify({ model: key, tokens, cleared: cleared || undefined }) : undefined,
+    );
+  };
+  pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
+  const invalidateCompaction = (model, ctx) => {
+    const cleared = preparedCompaction !== undefined;
+    preparedCompaction = undefined;
+    reportCompactionPoint(model, ctx, cleared);
+  };
+  pi.on("model_select", (event, ctx) => invalidateCompaction(event.model, ctx));
+  pi.on("session_shutdown", (event, ctx) => {
+    // A reload replaces the extension but keeps the same session and model.
+    if (event.reason === "reload") invalidateCompaction(undefined, ctx);
+  });
+  pi.registerCommand(COMPACTION_POINT_COMMAND, {
+    description: "Report where Pi compacts, for T3 Code's background compaction",
+    handler: async (args, ctx) => {
+      reportsCompactionPoint = args.trim() !== "off";
+      if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
+      else ctx.ui.setStatus(COMPACTION_POINT_STATUS, undefined);
+    },
+  });
+
+  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
+  // branch. A later context edit can replace or remove a message the summary already covers.
+  type PreparedCompaction = {
+    sessionFile: string;
+    model: string;
+    leafId: string;
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    estimatedTokensAfter: number;
+    usage?: unknown;
+    details?: unknown;
+  };
+  let preparedCompaction: PreparedCompaction | undefined;
+  pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
+    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    handler: async (args) => {
+      const encoded = args.trim();
+      preparedCompaction = encoded
+        ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8"))
+        : undefined;
+    },
+  });
+  pi.on("session_compact", () => {
+    preparedCompaction = undefined;
+  });
+  pi.on("session_before_compact", (event, ctx) => {
+    const prepared = preparedCompaction;
+    if (prepared === undefined || event.customInstructions) return;
+    if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
+    if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
+    const entries = event.branchEntries;
+    const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
+    const kept = entries.findIndex((entry) => entry.id === prepared.firstKeptEntryId);
+    if (leaf === -1 || kept === -1 || kept > leaf) return;
+    if (entries.slice(leaf + 1).some((entry) =>
+      entry.type === "compaction" || entry.type === "context_edit"
+    )) return;
+    // Everything since the cut stays, so skip a copy that would leave Pi over its compaction point.
+    const after =
+      prepared.estimatedTokensAfter +
+      Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
+    const contextWindow = ctx.model?.contextWindow;
+    const reserve = event.preparation.settings?.reserveTokens;
+    if (!Number.isFinite(reserve) || reserve < 0) return;
+    // Written so a missing or non-numeric value never counts as fitting.
+    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    return {
+      compaction: {
+        summary: prepared.summary,
+        firstKeptEntryId: prepared.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        usage: prepared.usage,
+        details: prepared.details,
+      },
+    };
   });
 
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it
@@ -362,11 +558,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       }
     }
     const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
-    if (
+    const advertised =
       serviceTier !== undefined &&
       Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
-    ) {
+      tiers.some((tier) => tier?.id === serviceTier);
+    // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
+    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
+        replacement.speed = "fast";
+        changed = true;
+      }
+    } else if (advertised) {
       replacement.service_tier = serviceTier;
       changed = true;
     }
@@ -383,6 +585,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const hasBuiltinToolSearch = () =>
     typeof pi.getAllTools === "function" &&
     pi.getAllTools().some((tool) => tool.name === "tool_search" && BUILTIN_TOOL_SEARCH_PATHS.has(tool.sourceInfo?.path ?? ""));
+  const isBuiltinTool = (name: string) =>
+    (pi.getAllTools?.() ?? []).some((tool) => tool.name === name && tool.sourceInfo?.source === "builtin" &&
+      (tool.sourceInfo.path === "builtin:" + name || tool.sourceInfo.path === "<builtin:" + name + ">"));
 
   const readOnlyMcpTools = new Set<string>();
   const isReadOnlyMcpTool = (name: string) => {
@@ -398,12 +603,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     const mode = runtimeMode();
     if (mode === "full-access") return;
-    if ((event.toolName === "tool_search" ? hasBuiltinToolSearch() : READ_ONLY_TOOLS.has(event.toolName)) || isReadOnlyMcpTool(event.toolName)) {
-      return;
-    }
-    if (mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(event.toolName)) {
-      return;
-    }
+    const { toolName, input } = event;
+    if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
+    if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
+    if (isReadOnlyMcpTool(toolName)) return;
+    if (
+      mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(toolName) &&
+      isBuiltinTool(toolName) && await isWorkspaceEdit(toolName, input, ctx.cwd)
+    ) return;
     const approved = await ctx.ui.confirm(
       \`Allow \${event.toolName}?\`,
       toolInputSummary(event.input),
@@ -589,7 +796,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
+    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

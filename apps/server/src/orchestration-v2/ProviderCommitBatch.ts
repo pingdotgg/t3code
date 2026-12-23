@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { withoutParentSpan } from "../serverActivation.ts";
+
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
 // While another write waits, a shared transaction stops taking jobs after this long.
@@ -389,7 +391,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         let units = batch.units;
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
       }),
-    ).pipe(Effect.ensuring(shutdown), Effect.forkScoped);
+    ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
   /**
    * Runs `effect` after queued snapshots for `threadIds` commit; omitted, after every queued
@@ -427,9 +429,13 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
     after: Effect.Effect<boolean, E2, R2>,
-    canBatch: Effect.Effect<boolean, never, R2> = Effect.succeed(true),
+    /** A snapshot that does not batch runs in order like a control, outside the shared commit. */
+    canBatch:
+      | Effect.Effect<boolean, never, R2>
+      | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
     priority?: StreamPriority,
   ) {
+    const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
     if (!enabled)
       return yield* source.pipe(
         Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
@@ -461,7 +467,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           let reply: Effect.Effect<boolean, E | E2 | CommitBatchError, R2>;
           let check = false;
           const snapshot =
-            signal._tag === "Event" && isSnapshot(signal.event) && (yield* canBatch)
+            signal._tag === "Event" && isSnapshot(signal.event) && (yield* batches(signal.event))
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {

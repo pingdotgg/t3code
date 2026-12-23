@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -15,6 +16,7 @@ import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import type { SettingsScopeSearch } from "./settingsScope";
 import {
+  countProjectDisplayNames,
   projectScopeMenuGroups,
   selectProjectAxis,
   settingsScopeEnvironmentAddress,
@@ -38,7 +40,8 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds,
   inline = false,
 }: {
-  children: string;
+  /** A line above the choices; leave it out when the page already says what to pick. */
+  children?: string;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
   target: "environment" | "all" | "project" | "checkout";
@@ -62,7 +65,9 @@ export function SettingsScopeNotice({
     target === "checkout"
       ? groups.filter((group) => !search.project || group.projectKey === search.project)
       : [null];
-  const projectGroups = projectScopeMenuGroups(groups, search);
+  const projectGroups = target === "project" ? projectScopeMenuGroups(groups, search) : [];
+  const projectNameCounts =
+    target === "project" ? countProjectDisplayNames(projectGroups) : undefined;
   const renderChoices = (group: SidebarProjectSnapshot | null) => {
     const choices: ScopeChoice[] = group
       ? group.memberProjects.map((member) => {
@@ -91,17 +96,14 @@ export function SettingsScopeNotice({
             label: group.displayName,
             secondary: [
               ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
-              ...(projectGroups.some(
-                (other) =>
-                  other.projectKey !== group.projectKey && other.displayName === group.displayName,
-              )
+              ...((projectNameCounts?.get(group.displayName) ?? 0) > 1
                 ? settingsScopeProjectMachines(group, environments).flatMap(
                     ({ primary, secondary }) => [primary, secondary].filter(Boolean),
                   )
                 : []),
               group.workspaceRoot,
             ].filter(Boolean),
-            icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
+            icon: <ProjectFavicon project={group} className="size-4 shrink-0" defer />,
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"
@@ -128,7 +130,14 @@ export function SettingsScopeNotice({
               },
             ];
     return choices.map((choice) => (
-      <div key={JSON.stringify(choice.search)} className={ITEM_ROW_CLASSNAME}>
+      <div
+        key={JSON.stringify(choice.search)}
+        className={cn(
+          ITEM_ROW_CLASSNAME,
+          target === "project" &&
+            "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
+        )}
+      >
         <Button
           size="sm-multiline"
           variant="secondary"
@@ -150,10 +159,10 @@ export function SettingsScopeNotice({
         >
           <span className="flex min-w-0 flex-1 items-center gap-3 text-left">
             {choice.icon}
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-label">{choice.label}</span>
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="min-w-0 truncate text-label">{choice.label}</span>
               {choice.secondary?.length ? (
-                <span className="flex min-w-0 flex-col text-meta text-muted-foreground">
+                <span className="flex min-w-16 flex-1 gap-2 text-meta text-muted-foreground">
                   {choice.secondary.map((detail) => (
                     <SharedTooltipTrigger
                       key={detail}
@@ -174,9 +183,11 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <p role="status" className="px-3 text-body text-muted-foreground sm:px-4">
-        {children}
-      </p>
+      {children ? (
+        <p role="status" className="px-3 text-body text-muted-foreground sm:px-4">
+          {children}
+        </p>
+      ) : null}
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (

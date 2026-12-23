@@ -54,14 +54,40 @@ const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhoo
 // The string constructor drops one leading "?", which in bare query or form text is data.
 const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
+// Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
+function paramsObject(params: URLSearchParams): Record<string, string> {
+  const first = new Map<string, string>();
+  for (const [name, value] of params) if (!first.has(name)) first.set(name, value);
+  return Object.fromEntries(first);
+}
+
+const isFormBody = (request: WebhookRequest) =>
+  (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
+  "application/x-www-form-urlencoded";
+
+// TypeScript's lib does not yet type JSON.rawJSON or the reviver's source-text context (Node 22+).
+const RawJson = JSON as unknown as {
+  rawJSON(text: string): { readonly rawJSON: string };
+  isRawJSON(value: unknown): value is { readonly rawJSON: string };
+};
+export const isWebhookRawNumber = (value: unknown): value is { readonly rawJSON: string } =>
+  RawJson.isRawJSON(value);
+
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact
+// digits as raw JSON, so they still print as numbers inside an object or list placeholder.
+const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  context?.source !== undefined &&
+  /^-?\d+$/.test(context.source)
+    ? RawJson.rawJSON(context.source)
+    : value;
+
 function parseBody(request: WebhookRequest): unknown {
-  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  if (mediaType === "application/x-www-form-urlencoded") {
-    return Object.fromEntries(parseParams(request.bodyText));
-  }
+  if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
-    return JSON.parse(request.bodyText) as unknown;
+    return JSON.parse(request.bodyText, keepUnsafeInteger) as unknown;
   } catch {
     return undefined;
   }
@@ -83,7 +109,8 @@ export function hasWebhookWildcard(expression: string): boolean {
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
   for (const [index, segment] of segments.entries()) {
-    if (current === null || typeof current !== "object") return undefined;
+    if (current === null || typeof current !== "object" || RawJson.isRawJSON(current))
+      return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
     if (!Object.hasOwn(current, key)) return undefined;
@@ -136,7 +163,11 @@ export function webhookExpressionResolver(
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
-        return segments.length === 0 ? request.bodyText : lookup(parsedBody(), segments);
+        if (segments.length === 0) return request.bodyText;
+        // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
@@ -144,7 +175,7 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(parseParams(redactQuery(request.query)));
+          return paramsObject(parseParams(redactQuery(request.query)));
         }
         return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }

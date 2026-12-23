@@ -77,13 +77,11 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
     Layer.provide(
       Layer.mergeAll(
         layerHost,
-        NodeServices.layer,
-        NodeCrypto.layer,
         IdAllocator.layer,
         Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
           resolve: () => Effect.die("ACP registry resolver must not run during replay"),
         }),
-      ),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
     // Held inbound lines must not outlive the scenario and wedge teardown.
     Layer.merge(

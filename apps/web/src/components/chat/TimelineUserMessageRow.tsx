@@ -2,10 +2,12 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { SlashCommandTimelineRow } from "./TimelineWorkGroupRows";
+import type { TimelineSlashCommand } from "./MessagesTimeline.logic";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
@@ -32,7 +34,13 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import {
+  resolveSwitchNote,
+  type SwitchNote as SwitchNotePresentation,
+} from "@t3tools/client-runtime/handoff";
 import {
   replaceComposerContextReferences,
   collectComposerContextReferences,
@@ -64,7 +72,7 @@ import {
   Redo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
-import { FreshSessionRow, HandoffNote, ModelSwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
+import { FreshSessionRow, SwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -189,9 +197,11 @@ function UserFilePreview(props: useRender.ComponentProps<"button">) {
 function UserFileCard({
   file,
   copyMarkdown,
+  className,
 }: {
   readonly file: ChatFileAttachment;
   readonly copyMarkdown: string | undefined;
+  readonly className?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -213,7 +223,10 @@ function UserFileCard({
   return (
     <div
       data-markdown-copy={copyMarkdown}
-      className="flex w-64 max-w-full items-center gap-1 rounded-2xl surface-bubble py-2 ps-2 pe-1 text-foreground"
+      className={cn(
+        "flex w-64 max-w-full items-center gap-1 rounded-2xl surface-bubble py-2 ps-2 pe-1 text-foreground",
+        className,
+      )}
     >
       {file.downloadable === false ? (
         <>
@@ -250,6 +263,57 @@ function UserFileCard({
         </>
       )}
     </div>
+  );
+}
+
+// Past this many, a message shows one fewer and folds the rest behind a toggle.
+const USER_FILE_CARDS_FOLD_AT = 4;
+
+function UserFileCards({
+  files,
+  copyMarkdownFor,
+  lastCardClassName,
+}: {
+  readonly files: ReadonlyArray<ChatFileAttachment>;
+  readonly copyMarkdownFor: (file: ChatFileAttachment) => string | undefined;
+  readonly lastCardClassName?: string | undefined;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const foldable = files.length > USER_FILE_CARDS_FOLD_AT;
+  const shown = foldable && !expanded ? files.slice(0, USER_FILE_CARDS_FOLD_AT - 1) : files;
+  const hiddenCount = files.length - shown.length;
+  return (
+    <>
+      {shown.map((file, index) => (
+        <UserFileCard
+          key={file.id}
+          file={file}
+          copyMarkdown={copyMarkdownFor(file)}
+          className={index === shown.length - 1 && !foldable ? lastCardClassName : undefined}
+        />
+      ))}
+      {foldable ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? gt`Show less`
+            : gt`${plural(
+                { count: hiddenCount },
+                {
+                  one: part`Show ${{ count: hiddenCount }} more`,
+                  other: part`Show ${{ count: hiddenCount }} more`,
+                },
+              )}`}
+        </Button>
+      ) : null}
+    </>
   );
 }
 
@@ -322,18 +386,45 @@ function UserVideoAttachment({
   );
 }
 
-export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function UserMessageRow({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
   const item = row.projectedItem?.item;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      <UserMessageContent row={row} />
+      <UserMessageContent row={row} compactCommand={compactCommand} />
     </>
   );
 }
 
-function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserMessageContent({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
+  const item = row.projectedItem?.item;
+  const source = row.switchHandoff
+    ? { handoff: row.switchHandoff, runs: ctx.runs, shownRunIds: ctx.shownRunIds }
+    : item?.type === "user_message"
+      ? item.modelSwitch
+      : undefined;
+  const providers =
+    useAtomValue(
+      source
+        ? serverEnvironment.providersValueAtom(ctx.activeThreadEnvironmentId)
+        : noSwitchProviders,
+    ) ?? EMPTY_SERVER_PROVIDERS;
+  const note = source ? resolveSwitchNote(source, providers) : null;
+  if (compactCommand)
+    return <UserTimelineRow row={row} compactCommand={compactCommand} note={note} />;
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <>
       <WorkflowOpeningBlock
@@ -343,9 +434,9 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
           ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
         }
       />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex justify-end pe-1 pt-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
     </>
@@ -355,32 +446,13 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
       toEnvironmentId={ctx.activeThreadEnvironmentId}
     />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-    <AutomationMessageRow row={row} />
+    <AutomationMessageRow row={row} note={note} />
   ) : (
-    <UserTimelineRow row={row} />
+    <UserTimelineRow row={row} note={note} />
   );
 }
 
-function userMessageHasSwitch(row: Extract<TimelineRow, { kind: "message" }>) {
-  return Boolean(
-    row.switchHandoff ||
-    (row.projectedItem?.item.type === "user_message" && row.projectedItem.item.modelSwitch),
-  );
-}
-
-function UserMessageSwitchNote({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const ctx = use(TimelineRowCtx);
-  const item = row.projectedItem?.item;
-  return row.switchHandoff ? (
-    <HandoffNote
-      environmentId={ctx.activeThreadEnvironmentId}
-      item={row.switchHandoff}
-      runs={ctx.runs}
-    />
-  ) : item?.type === "user_message" && item.modelSwitch ? (
-    <ModelSwitchNote environmentId={ctx.activeThreadEnvironmentId} modelSwitch={item.modelSwitch} />
-  ) : null;
-}
+const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
   return useRender({
@@ -397,7 +469,13 @@ function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function AutomationMessageRow({
+  row,
+  note,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: SwitchNotePresentation | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
@@ -461,9 +539,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         />
       ) : null}
       <UserMessageProjectedStatus row={row} />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex max-w-full justify-end pe-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
       {expanded ? (
@@ -559,27 +637,40 @@ function FoldedMessageHeader(props: {
 }
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const gt = useGT();
   const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of a user message that failed to send" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of a user message that was interrupted" })`Interrupted`
+        : gt({ context: "status of a user message that was cancelled" })`Cancelled`;
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="rounded-badge border border-transparent bg-error-tint px-1.5 py-0.5 text-micro text-error-foreground">
-        {status}
-      </span>
-    </div>
+    <p
+      data-user-message-status={status}
+      className={cn(
+        "pe-1 text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
+    </p>
   );
 }
 
 /** The "Sent by" line above a user message that someone other than the user sent. */
 const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
 
-function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserTimelineRow({
+  row,
+  note,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+  note: SwitchNotePresentation | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -730,6 +821,15 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+  // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
+  const filesAboveText =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !fileCardsOnly &&
+    !audioOnly &&
+    otherUserFiles.length > 0;
+  const fileCopyMarkdown = (file: ChatFileAttachment) =>
+    attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -1050,6 +1150,31 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </div>
     </div>
   );
+  if (compactCommand) {
+    return (
+      <div className="group/user-row flex min-w-0 flex-col gap-1">
+        <SlashCommandTimelineRow
+          command={compactCommand}
+          actions={
+            <div className={cn("flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>{messageActions}</div>
+          }
+        />
+        {userMessageMeta ? (
+          <UserMessageMeta
+            unread={row.projectedItem?.item.status === "pending"}
+            intent={userMessageMeta.intent}
+            label={userMessageMeta.label}
+          />
+        ) : null}
+        <UserMessageProjectedStatus row={row} />
+        {note ? (
+          <div className="flex justify-end pe-1">
+            <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       className="group/user-row @container relative flex flex-col items-end gap-1"
@@ -1082,10 +1207,28 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           {mediaBlock}
         </div>
       ) : null}
+      {filesAboveText ? (
+        <div
+          className="flex max-w-[80%] flex-col items-end gap-1"
+          onCopyCapture={onBodyCopyCapture}
+        >
+          {mediaAboveText ? null : (
+            <MessageAuthorHeading>
+              {gt({ context: "author of the user's own message" })`You`}
+            </MessageAuthorHeading>
+          )}
+          <UserFileCards
+            files={otherUserFiles}
+            copyMarkdownFor={fileCopyMarkdown}
+            lastCardClassName="rounded-br-joined"
+          />
+        </div>
+      ) : null}
       <div
         className={cn(
           "relative min-w-0 max-w-[min(80%,32.5rem)] rounded-pane text-foreground",
-          (mediaAboveText || row.groupedWithPrevious || steerLabelAbove) && "rounded-tr-joined",
+          (mediaAboveText || filesAboveText || row.groupedWithPrevious || steerLabelAbove) &&
+            "rounded-tr-joined",
           row.groupedWithNext && "rounded-br-joined",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
@@ -1097,7 +1240,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText ? null : (
+        {mediaAboveText || filesAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1150,21 +1293,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly ? (
               <div className="flex flex-col items-end gap-1" onCopyCapture={onBodyCopyCapture}>
-                {otherUserFiles.map((file) => (
-                  <UserFileCard
-                    key={file.id}
-                    file={file}
-                    copyMarkdown={
-                      attachmentReferences.find((reference) => reference.attachmentId === file.id)
-                        ?.source
-                    }
-                  />
-                ))}
+                <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
               </div>
             ) : null}
-            {!fileCardsOnly && (unchippedFiles.length > 0 || unknownAttachments.length > 0) ? (
+            {!fileCardsOnly &&
+            ((!filesAboveText && unchippedFiles.length > 0) || unknownAttachments.length > 0) ? (
               <div className="mb-2 flex flex-col gap-1">
-                {unchippedFiles.map((file) => {
+                {(filesAboveText ? [] : unchippedFiles).map((file) => {
                   const pastedText = file.source?._tag === "pasted-text";
                   const label = userMessageFileLabel(file, m);
                   const fileIdentity = (
@@ -1269,11 +1404,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
-      {!folded || expanded || userMessageHasSwitch(row) ? (
+      {!folded || expanded || note ? (
         <div
           className={cn(
             "flex w-full min-w-0 items-center justify-end gap-x-2 pe-1",
-            floatActions && !userMessageHasSwitch(row) && "@min-[37rem]:hidden",
+            floatActions && !note && "@min-[37rem]:hidden",
           )}
         >
           {!folded || expanded ? (
@@ -1287,7 +1422,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               {messageActions}
             </div>
           ) : null}
-          <UserMessageSwitchNote row={row} />
+          {note ? <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} /> : null}
         </div>
       ) : null}
     </div>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - one sha256 over two strings; Effect.Crypto is async and the digest feeds a synchronous Output.map.
+// oxlint-disable effecttsgo/node-builtin-import -- one sha256 over two strings; Effect.Crypto is async and the digest feeds a synchronous Output.map.
 import * as NodeCrypto from "node:crypto";
 
 import * as Alchemy from "alchemy";

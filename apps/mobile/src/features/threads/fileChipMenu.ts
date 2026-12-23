@@ -73,7 +73,10 @@ export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) 
 export function fileChipMenu(
   target: FileChipTarget,
   resolve: MessageResolver = m,
+  resolveLibraryKind?: (mimeType: string) => "image" | "video" | null,
 ): MarkdownFileContextMenu {
+  const metadata = fileChipMetadata(target);
+  const libraryKind = metadata ? (resolveLibraryKind?.(metadata.mimeType) ?? null) : null;
   return {
     title: target.fullPath ?? target.relativePath ?? "",
     actions: [
@@ -82,11 +85,23 @@ export function fileChipMenu(
         ? [{ id: "copy-relative-path", title: resolve(msg("Copy relative path")) }]
         : []),
       { id: "open-file", title: resolve(msg("Open in file viewer")) },
-      ...(fileChipMetadata(target)
+      ...(libraryKind !== null
+        ? [
+            {
+              id: "save-to-library",
+              title:
+                libraryKind === "video" ? resolve(msg("Save video")) : resolve(msg("Save image")),
+            },
+          ]
+        : []),
+      ...(metadata
         ? [
             {
               id: "save",
-              title: resolve(msg("Save or share")),
+              title:
+                libraryKind !== null
+                  ? resolve(msg({ context: "verb, opens the system share sheet" })`Share`)
+                  : resolve(msg("Save or share")),
             },
           ]
         : []),

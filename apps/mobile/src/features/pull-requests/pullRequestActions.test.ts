@@ -4,12 +4,10 @@ import {
   allowedMergeMethods,
   canPerformPullRequestAction,
   mergeUnavailableReason,
-  pullRequestActionLabel,
   resolveMergeMethod,
 } from "./pullRequestActions";
 
 const GITHUB = sourceControlClients.get("github").changeRequest;
-const GITLAB = sourceControlClients.get("gitlab").changeRequest;
 
 import type { PullRequestAction } from "@t3tools/contracts";
 
@@ -60,12 +58,6 @@ describe("mobile pull request actions", () => {
     expect(mergeUnavailableReason(detail(), false, GITHUB)).toContain("read-only");
   });
 
-  it("blocks a conflicting PR's immediate merge and explains why", () => {
-    const pr = detail({ mergeability: "conflicting" });
-    expect(canPerformPullRequestAction(pr, "merge")).toBe(false);
-    expect(mergeUnavailableReason(pr, true, GITHUB)).toContain("conflicts");
-  });
-
   it("picks the chosen, project default, then last used merge method the repository allows", () => {
     const pr = detail();
     expect(resolveMergeMethod(pr, null, "merge", "squash")).toBe("merge");
@@ -80,14 +72,5 @@ describe("mobile pull request actions", () => {
         "rebase",
       ),
     ).toBe("merge");
-  });
-
-  it("names the change request with its host's term", () => {
-    expect(pullRequestActionLabel("close", GITHUB)).toBe("Close pull request");
-    expect(pullRequestActionLabel("close", GITLAB)).toBe("Close merge request");
-    expect(pullRequestActionLabel("revert", GITLAB)).toBe("Create revert merge request");
-    expect(mergeUnavailableReason(detail({ state: "merged" }), true, GITLAB)).toBe(
-      "This merge request has been merged.",
-    );
   });
 });

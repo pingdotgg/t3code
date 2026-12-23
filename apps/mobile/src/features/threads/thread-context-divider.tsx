@@ -2,50 +2,76 @@ import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 export function ThreadContextDivider(props: {
   label: string;
+  detail?: string | undefined;
   icon?: AppSymbolName;
   iconColor: ColorValue;
   active?: boolean;
   failed?: boolean;
   children?: ReactNode;
 }) {
+  const hasDetail = Boolean(props.detail);
   return (
-    <View className="mb-3 flex-row items-center gap-3 px-1 py-1">
-      <View className="h-px min-w-4 flex-1 bg-separator" />
-      <View className="shrink flex-row flex-wrap items-center justify-center gap-1.5">
-        {/* One row, so a long label wraps beside its icon instead of under it. */}
-        <View className="shrink flex-row items-center gap-1.5">
-          {props.icon ? (
-            <SymbolView name={props.icon} size={12} tintColor={props.iconColor} type="monochrome" />
-          ) : null}
-          {props.active ? (
-            <ShimmeringWorkContent
-              className="flex-none"
-              textClassName="font-t3-medium"
-              compact
-              icon="brain"
-              iconSubtleColor={props.iconColor}
-              label={props.label}
-              showIcon={false}
-            />
-          ) : (
+    <View
+      className={
+        hasDetail
+          ? "mb-3 flex-row items-start gap-1.5 px-1 py-1"
+          : "mb-3 flex-row items-center gap-1.5 px-1 py-1"
+      }
+    >
+      {props.icon ? (
+        <View className={hasDetail ? "mt-0.5 shrink-0" : "shrink-0"}>
+          <SymbolView
+            name={props.icon}
+            size={13}
+            tintColor={props.failed ? undefined : props.iconColor}
+            tintColorClassName={props.failed ? "accent-danger-foreground" : undefined}
+            type="monochrome"
+          />
+        </View>
+      ) : null}
+      <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
+        {props.active ? (
+          <ShimmeringWorkContent
+            className="max-w-full flex-none"
+            textClassName="font-t3-medium"
+            compact
+            icon="brain"
+            iconSubtleColor={props.iconColor}
+            label={props.label}
+            showIcon={false}
+          />
+        ) : hasDetail ? (
+          <Text className="min-w-0 flex-1 shrink text-xs text-foreground-muted">
             <Text
               className={
                 props.failed
-                  ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
+                  ? "font-t3-medium text-xs text-danger-foreground"
+                  : "font-t3-medium text-xs text-foreground-muted"
               }
             >
               {props.label}
-            </Text>
-          )}
-        </View>
+            </Text>{" "}
+            {props.detail}
+          </Text>
+        ) : (
+          <Text
+            className={
+              props.failed
+                ? "max-w-full shrink font-t3-medium text-xs text-danger-foreground"
+                : "max-w-full shrink font-t3-medium text-xs text-foreground-muted"
+            }
+          >
+            {props.label}
+          </Text>
+        )}
         {props.children}
       </View>
-      <View className="h-px min-w-4 flex-1 bg-separator" />
     </View>
   );
 }
@@ -54,6 +80,7 @@ export interface ThreadStatusLineModel {
   readonly key: string;
   readonly icon: AppSymbolName;
   readonly label: string;
+  readonly detail?: string;
   readonly accessibilityLabel?: string;
   /** Tapping the label opens the state's detail. */
   readonly onOpen?: () => void;
@@ -65,30 +92,54 @@ export interface ThreadStatusLineModel {
   };
 }
 
-/** A thread state that closes the feed with its one action, left-aligned as on web. */
+/** A calm status bar closing the feed with its action pill, integrated and opaque over scrolled text. */
 export function ThreadStatusLine(props: {
   readonly line: ThreadStatusLineModel;
   readonly iconColor: ColorValue;
 }) {
   const { line } = props;
   const { action } = line;
+  const { surfaceTokens } = useAppearancePreferences();
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="shrink font-t3-medium text-xs text-foreground-muted" numberOfLines={1}>
-        {line.label}
-      </Text>
+      <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <Text
+          className={
+            line.detail
+              ? "shrink-0 font-t3-medium text-xs text-foreground-secondary"
+              : "min-w-0 shrink font-t3-medium text-xs text-foreground-muted"
+          }
+          numberOfLines={1}
+        >
+          {line.label}
+        </Text>
+        {line.detail ? (
+          <Text
+            className="min-w-0 flex-1 text-xs text-foreground-muted"
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {line.detail}
+          </Text>
+        ) : null}
+      </View>
     </>
   );
   return (
-    <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
+    <SurfaceFrame
+      tokens={surfaceTokens.card}
+      borderRadius={16}
+      className="mb-2.5"
+      contentClassName="flex-row items-center gap-2 px-3 py-2"
+    >
       {line.onOpen ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={line.accessibilityLabel ?? line.label}
           onPress={line.onOpen}
-          hitSlop={8}
-          className="shrink flex-row items-center gap-1.5 active:opacity-70"
+          hitSlop={6}
+          className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
         >
           {body}
         </Pressable>
@@ -96,23 +147,33 @@ export function ThreadStatusLine(props: {
         <View
           accessible
           accessibilityLabel={line.accessibilityLabel ?? line.label}
-          className="shrink flex-row items-center gap-1.5"
+          className="min-w-0 flex-1 flex-row items-center gap-2"
         >
           {body}
         </View>
       )}
-      <Text className="text-xs text-foreground-muted">·</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={action.accessibilityLabel}
         accessibilityState={{ disabled: action.disabled }}
         disabled={action.disabled}
         onPress={action.onPress}
-        hitSlop={8}
-        className={`active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
+        hitSlop={6}
+        className={action.disabled ? "shrink-0 opacity-50" : "shrink-0 active:opacity-75"}
       >
-        <Text className="font-t3-medium text-xs text-foreground">{action.label}</Text>
+        <SurfaceFrame
+          tokens={surfaceTokens.raised}
+          borderRadius={999}
+          contentClassName="px-2.5 py-1"
+        >
+          <Text
+            className="font-t3-medium text-xs"
+            style={{ color: surfaceTokens.raisedForegroundColor }}
+          >
+            {action.label}
+          </Text>
+        </SurfaceFrame>
       </Pressable>
-    </View>
+    </SurfaceFrame>
   );
 }

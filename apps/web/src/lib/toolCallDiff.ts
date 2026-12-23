@@ -11,10 +11,12 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
-  // OpenCode records a multi-file patch with an `Index:` line before each file.
-  const openCodePatch = (item.changes?.length ?? 0) > 1 && patch.startsWith("Index: ");
+  // Multi-file `Index:` (OpenCode) and `diff --git` (Codex) patches are never raw file contents.
+  const multiFilePatch =
+    (item.changes?.length ?? 0) > 1 &&
+    (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
   const rawFileOperation =
-    !openCodePatch && (change?.operation === "add" || change?.operation === "delete");
+    !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format");
@@ -59,7 +61,7 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
 }
 
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
-// Only header lines, from the start or a `diff --git` line up to the first hunk, are rewritten.
+// Only headers change: from the start, `diff --git`, `Index:`, or `---`/`+++` after an empty line.
 function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
   const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
@@ -80,7 +82,7 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   let inHeader = true;
   return patch
     .split("\n")
-    .map((line) => {
+    .map((line, index, lines) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
         // Split the names as Pierre's parser does, so a name containing a space stays whole.
@@ -88,7 +90,17 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
           /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
         return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
       }
+      if (line.startsWith("Index: ")) {
+        inHeader = true;
+        return "Index: " + relative(line.slice("Index: ".length));
+      }
       if (line.startsWith("@@")) inHeader = false;
+      else if (
+        lines[index - 1] === "" &&
+        line.startsWith("--- ") &&
+        lines[index + 1]?.startsWith("+++ ")
+      )
+        inHeader = true;
       const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
@@ -132,10 +144,22 @@ export function toolCallDiff(
           { context: 3, maxEditLength: 1_000 },
         )
       : undefined;
+  // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
+  const lastHeader = Math.max(
+    diff.text?.lastIndexOf("\ndiff --git ") ?? -1,
+    diff.text?.lastIndexOf("\nIndex: ") ?? -1,
+  );
+  const diffText =
+    diff.truncated &&
+    (item.changes?.length ?? 0) > 1 &&
+    lastHeader >= 0 &&
+    !diff.text?.includes("\n@@", lastHeader)
+      ? diff.text?.slice(0, lastHeader + 1)
+      : diff.text;
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
-      : toolCallPatch({ ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) });
+      : toolCallPatch({ ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) });
   return {
     patch: relativeHeaderPaths(patch, workspaceRoot),
     content: patch?.trim()

@@ -1,7 +1,7 @@
 import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
-const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+export const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
   server.transport.type === "stdio"

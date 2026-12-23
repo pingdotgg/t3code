@@ -17,6 +17,8 @@ import {
   Minimize2Icon,
   PlayIcon,
 } from "lucide-react";
+
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -50,6 +52,7 @@ interface ComposerPrimaryActionsProps {
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
+  stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
   isSendBusy: boolean;
@@ -62,8 +65,6 @@ interface ComposerPrimaryActionsProps {
   canResume?: boolean;
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
-  /** The dictation mic: a slot in the send and stop pill, a quiet icon before the other actions. */
-  renderSpeechAction?: ((inPill: boolean) => ReactNode) | undefined;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
@@ -105,12 +106,9 @@ const STOP_LANDED_CLICK_GUARD_MS = 500;
 const messageActionPillClassName =
   "relative isolate inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:surface-lit font-medium text-base text-primary-foreground outline-none hover:before:surface-lit-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
 
-// The mic + send pill: light gray in light mode, black in dark mode.
 const COMPOSER_PILL_CLASS_NAME =
   "relative isolate inline-flex h-8 shrink-0 items-center rounded-composer-pill surface-pill";
 
-// One 32px button slot inside the pill (send, stop, and later the mic), concentric
-// with the pill inside its 1px rim.
 // An icon button inside the pill, shared by send and the pane thumbnail's mock composer.
 export const COMPOSER_PILL_BUTTON_CLASS_NAME =
   "relative isolate flex h-full items-center justify-center gap-1 overflow-hidden rounded-composer-pill-button text-foreground outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring enabled:cursor-pointer enabled:hover:bg-foreground/8 disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none";
@@ -170,6 +168,7 @@ interface StopGenerationSlotProps {
   stopPhase: StopPhase;
   canOperateThread: boolean;
   insidePendingAction: boolean;
+  stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStopRequested: () => void;
   onInterrupt: () => void;
@@ -180,6 +179,7 @@ function StopGenerationSlot({
   stopPhase,
   canOperateThread,
   insidePendingAction,
+  stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStopRequested,
   onInterrupt,
@@ -206,7 +206,9 @@ function StopGenerationSlot({
       label={
         stopPhase === "pending"
           ? gt`Stopping…`
-          : gt({ context: "verb, stops the running agent" })`Interrupt`
+          : stopShortcutLabel
+            ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
+            : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
       <span aria-hidden className="size-2.5 rounded-xs bg-error-foreground" />
@@ -214,16 +216,9 @@ function StopGenerationSlot({
   );
 }
 
-function StopGenerationButton({
-  leading = null,
-  ...props
-}: StopGenerationSlotProps & {
-  /** The dictation mic slot that shares the pill. */
-  leading?: ReactNode;
-}) {
+function StopGenerationButton(props: StopGenerationSlotProps) {
   return (
     <ComposerSendPill className={cn(props.insidePendingAction && "sm:h-7")}>
-      {leading}
       <StopGenerationSlot {...props} />
     </ComposerSendPill>
   );
@@ -232,6 +227,7 @@ function StopGenerationButton({
 /** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
+  stopShortcutLabel = null,
   canOperateThread,
   canInterrupt,
   runId,
@@ -240,6 +236,7 @@ export function CollapsedComposerStopAction({
   onInterrupt,
 }: {
   children: ReactNode;
+  stopShortcutLabel?: string | null;
   canOperateThread: boolean;
   canInterrupt: boolean;
   runId: string | null;
@@ -248,12 +245,19 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const guardLandedClick: MouseEventHandler = (event) => {
+    if (stopPhase === "landed") event.stopPropagation();
+  };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
     isEditingQueuedMessage
   ) {
-    return children;
+    return (
+      <span className="contents" onClickCapture={guardLandedClick}>
+        {children}
+      </span>
+    );
   }
   return (
     <span
@@ -265,6 +269,7 @@ export function CollapsedComposerStopAction({
         stopPhase={stopPhase}
         canOperateThread={canOperateThread}
         insidePendingAction={false}
+        stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
         onStopRequested={() => setStopPhase("pending")}
         onInterrupt={onInterrupt}
@@ -284,6 +289,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   followUpBehavior = "steer",
   canSteer = true,
   alternateShortcutLabel = null,
+  stopShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
   isSendHeld = false,
@@ -294,7 +300,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
-  renderSpeechAction,
   onSubmitMessage,
   onResume,
   onPreviousPendingQuestion,
@@ -305,6 +310,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
 }: ComposerPrimaryActionsProps) {
   const gt = useGT();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
@@ -331,17 +337,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       stopPhase={stopPhase}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
+      stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStopRequested={() => setStopPhase("pending")}
       onInterrupt={onInterrupt}
-      leading={insidePendingAction ? null : renderSpeechAction?.(true)}
     />
   );
 
   if (pendingAction) {
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
-        {renderSpeechAction?.(false)}
         {pendingAction.questionIndex > 0 ? (
           compact ? (
             <Button
@@ -420,7 +425,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
 
   const compactTokens =
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
-      ? formatContextWindowTokens(compactBeforeSendTokens)
+      ? formatContextWindowTokens(compactBeforeSendTokens, formattingLocale)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
 
@@ -535,7 +540,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <span className={cn(keepFullHistory && "line-through")}>{compactTokens}</span>
         </SharedTooltipTrigger>
       ) : null}
-      {renderSpeechAction?.(true)}
       <Tooltip>
         {/* A span trigger keeps the tooltip reachable while send is disabled. */}
         <TooltipTrigger render={<span className="flex h-full" />}>{sendButton}</TooltipTrigger>
@@ -545,6 +549,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       {stopPhase === "pending" || stopPhase === "timedOut" ? (
         <StopGenerationSlot
           stopPhase={stopPhase}
+          stopShortcutLabel={stopShortcutLabel}
           canOperateThread={canOperateThread}
           insidePendingAction={false}
           preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
@@ -562,10 +567,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 });
 
-/**
- * The mic + send pill. Send and stop render inside it, and dictation's mic
- * joins as a sibling slot before them, so the pill keeps one shape in every state.
- */
 export function ComposerSendPill({
   className,
   children,
@@ -580,15 +581,6 @@ export function ComposerSendPill({
   );
 }
 
-// A 32px button slot of the send pill for the dictation mic and the collapsed row's send.
+// A 32px button slot of the send pill for the collapsed row's send.
 export const COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME =
   "relative isolate flex h-full w-8 items-center justify-center overflow-hidden rounded-md text-foreground outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none";
-export const COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME = cn(
-  COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
-  "opacity-64 enabled:cursor-default enabled:hover:bg-transparent",
-);
-// The mic while dictation runs: a held fill marks the slot as on, beside its changed glyph.
-export const COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME = cn(
-  COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
-  "bg-foreground/12 enabled:hover:bg-foreground/16",
-);

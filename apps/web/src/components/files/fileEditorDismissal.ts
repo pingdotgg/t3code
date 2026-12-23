@@ -45,10 +45,12 @@ export function installFileEditorDismissal({
     dismissFileEditorInteraction({ root, editor, onDismiss });
   };
 
-  document.addEventListener("pointerdown", handlePointerDown, true);
-  document.addEventListener("keydown", handleKeyDown, true);
+  // The editor's own document: a thread pop-out is another one.
+  const doc = root.ownerDocument;
+  doc.addEventListener("pointerdown", handlePointerDown, true);
+  doc.addEventListener("keydown", handleKeyDown, true);
   return () => {
-    document.removeEventListener("pointerdown", handlePointerDown, true);
-    document.removeEventListener("keydown", handleKeyDown, true);
+    doc.removeEventListener("pointerdown", handlePointerDown, true);
+    doc.removeEventListener("keydown", handleKeyDown, true);
   };
 }

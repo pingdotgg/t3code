@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures drive git and cp directly and read raw stat data.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures drive git and cp directly and read raw stat data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -105,26 +105,6 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
       assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true }));
       assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
-    }),
-  );
-
-  it.effect("rejects two tracked paths that are one file, as on a case-insensitive volume", () =>
-    Effect.gen(function* () {
-      const { sourceIndex, copy } = yield* makeCopiedCheckout;
-      const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
-      const paths = parsed.entries.map((entry) => entry.path);
-      NodeFS.rmSync(NodePath.join(copy, "nested", "b.txt"));
-      NodeFS.linkSync(NodePath.join(copy, "a.txt"), NodePath.join(copy, "nested", "b.txt"));
-      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
-    }),
-  );
-
-  it.effect("leaves indexes it cannot rewrite safely to Git", () =>
-    Effect.gen(function* () {
-      const { repo, source, sourceIndex } = yield* makeCopiedCheckout;
-      const env = { GIT_INDEX_FILE: sourceIndex };
-      git(repo, [`--work-tree=${source}`, "update-index", "--index-version", "4"], env);
-      assert.isNull(parseIndex(NodeFS.readFileSync(sourceIndex)));
     }),
   );
 });

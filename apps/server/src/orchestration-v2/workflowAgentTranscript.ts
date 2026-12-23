@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- joins the transcript path for workflowFileRead, which takes native paths
 /** Workflow members appear only in transcripts, not provider events. */
 import * as NodePath from "node:path";
 

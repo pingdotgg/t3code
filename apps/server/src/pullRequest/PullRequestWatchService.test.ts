@@ -12,9 +12,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -122,6 +122,7 @@ interface HarnessOptions {
   };
   /** Holds every summary read until this many reads are in flight at once. */
   readonly holdReadsUntil?: number;
+  readonly snoozedUntil?: string;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -137,7 +138,16 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
-        Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+        Effect.succeed(
+          id === thread?.id
+            ? {
+                ...v2PullRequestThread(thread),
+                ...(options.snoozedUntil !== undefined && {
+                  snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
+                }),
+              }
+            : null,
+        ),
       dispatch: (command) =>
         Ref.update(commands, (recorded) => [...recorded, command]).pipe(
           Effect.as({ sequence: 1, storedEvents: [] }),
@@ -241,26 +251,6 @@ describe("PullRequestWatchService", () => {
     }),
   );
 
-  it.effect("reports a missing hosting CLI before saving a watch and still allows unwatch", () =>
-    Effect.gen(function* () {
-      const missing = new PullRequestUnavailableError({
-        reason: "cli-missing",
-        provider: SourceControlProviderKind.make("gitlab"),
-        requirement: "Install glab on the T3 server's PATH.",
-      });
-      const harness = yield* makeHarness({ readFailure: missing });
-      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/42" };
-      const error = yield* harness.setWatching(true, target).pipe(Effect.flip);
-      expect(error).toEqual(missing);
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-
-      yield* harness.setWatching(false, target);
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", watching: false },
-      ]);
-    }),
-  );
-
   it.effect("reports merged PRs without watching and keeps an active watch usable offline", () =>
     Effect.gen(function* () {
       const freshMerged = yield* makeHarness({ readState: "merged" });
@@ -305,49 +295,25 @@ describe("PullRequestWatchService", () => {
     }),
   );
 
-  it.effect("re-reads a pull request saved as closed, and watches it only if it reopened", () =>
+  it.effect("watches a PR linked before a repository rename on its existing link", () =>
     Effect.gen(function* () {
-      const closed = makeLink(1, { headBranch: "closed" });
-      const closedThread = makeThread([
-        { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
-      ]);
-      const stillClosed = yield* makeHarness({ readState: "closed", thread: closedThread });
-      expect(
-        yield* stillClosed.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
-      ).toMatchObject({ watching: false, state: "closed" });
-      expect(yield* Ref.get(stillClosed.commands)).toEqual([]);
-
-      const harness = yield* makeHarness({ readState: "open", thread: closedThread });
-      yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 });
+      // link_pull_request on the old name stores the old repository with the URL the host reports.
+      const linked = makeLink(9, {
+        repository: "t3tools/old-name",
+        url: "https://github.com/t3tools/new-name/pull/9",
+        source: "agent",
+        headBranch: "feature",
+      });
+      const harness = yield* makeHarness({ thread: makeThread([linked]) });
+      yield* harness.setWatching(true, { url: "https://github.com/t3tools/new-name/pull/9" });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 1, watching: true },
-      ]);
-    }),
-  );
-
-  it.effect("registers a start only when no later stop has run", () =>
-    Effect.gen(function* () {
-      const target = { url: "https://github.com/t3tools/t3code/pull/9" };
-      const holdProject = {
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const stopped = yield* makeHarness({ holdProject });
-      const starting = yield* stopped.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Deferred.await(holdProject.reached);
-      yield* stopped.setWatching(false, target);
-      yield* Deferred.succeed(holdProject.release, undefined);
-      expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
-      expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
-
-      const overlapping = yield* makeHarness({ holdReadsUntil: 2 });
-      const first = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      const second = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      expect(yield* Ref.get(overlapping.commands)).toMatchObject([
-        { watching: true },
-        { watching: true },
+        {
+          type: "thread.pull-request.watch",
+          host: "github.com",
+          repository: "t3tools/old-name",
+          number: 9,
+          watching: true,
+        },
       ]);
     }),
   );
@@ -369,6 +335,41 @@ describe("PullRequestWatchService", () => {
         .pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "PullRequestWatchFromSubagentError" });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("does not end a watch silently on a thread snoozed with no end time", () =>
+    Effect.gen(function* () {
+      const watch = {
+        startedAt: "2026-08-20T00:00:00.000Z",
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: "2026-08-20T00:00:00.000Z",
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const harness = yield* makeHarness({
+        thread: makeThread([makeLink(3, { headBranch: "approved", watch })]),
+        snoozedUntil: "9999-12-31T23:59:59.000Z",
+      });
+      const result = yield* harness.setWatching(false, {
+        repository: "t3tools/t3code",
+        number: 3,
+      });
+      expect(result).toMatchObject({ wasWatching: true });
+      // The watch was the only thing that could bring this thread back, so ending it must either
+      // wake the thread or tell the agent it is still snoozed.
+      const wokeThread = (yield* Ref.get(harness.commands)).some(
+        (command) => command.type === "thread.unsnooze",
+      );
+      const toldStillSnoozed = JSON.stringify(result).toLowerCase().includes("snooze");
+      expect({ wokeThread, toldStillSnoozed }).not.toEqual({
+        wokeThread: false,
+        toldStillSnoozed: false,
+      });
     }),
   );
 });

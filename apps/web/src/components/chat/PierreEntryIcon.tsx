@@ -88,7 +88,7 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   return (
     <svg
       ref={(node) => {
-        if (node) ensurePierreIconSymbol(iconName);
+        if (node) ensurePierreIconSymbol(iconName, node.ownerDocument);
       }}
       aria-hidden="true"
       data-pierre-icon={iconName}

@@ -29,8 +29,13 @@ import { Badge } from "../ui/badge";
 import { Button, ContentButton } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader } from "../ui/empty";
 import { Input } from "../ui/input";
-import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
-import { WorkflowsEmpty } from "./WorkflowRunsView";
+import {
+  type DiskChange,
+  diskChange,
+  isSaveChord,
+  staleAfterSave,
+} from "./WorkflowDefinitionEditor.logic";
+import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
 const createEditor: EditorFactory<undefined, undefined> = (editorType, options, editStateKey) =>
@@ -176,6 +181,8 @@ function Surface({
     setShown(fileOf(path, source, revision));
     setEdited(null);
     setProblems([]);
+    setFailure(null);
+    setSavedOnce(false);
     setStaleAt(null);
   };
   if (source !== seen) {
@@ -214,10 +221,10 @@ function Surface({
     setSavedOnce(true);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const mac = isMacPlatform(navigator.platform);
-    if (event.key.toLowerCase() !== "s" || !(mac ? event.metaKey : event.ctrlKey)) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (!isSaveChord(event, isMacPlatform(navigator.platform))) return;
     event.preventDefault();
-    void saveNow();
+    if (!event.repeat) void saveNow();
   };
   const deleteNow = async () => {
     if (onDelete === undefined || deleting || saving) return;
@@ -260,7 +267,7 @@ function Surface({
       ? gt`Checking…`
       : dirty
         ? gt`Unsaved changes`
-        : savedOnce && problems.length === 0
+        : savedOnce && problems.length === 0 && onDisk.length === 0 && failure === null
           ? gt`Saved and running`
           : null;
 

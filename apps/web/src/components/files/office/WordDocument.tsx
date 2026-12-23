@@ -33,7 +33,7 @@ export default function WordDocument(props: {
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
-  // unless the reader has scrolled away from where they followed it (`top`).
+  // unless the reader moves from where they followed it (`top`), even if they later return there.
   const following = useRef<{
     request: number;
     laidOut: boolean;
@@ -170,12 +170,20 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
+  // Scroll events reach this capture listener from the pages scroller, including native scrollbar drags.
+  const cancelFollowingOnMove = () => {
+    const bookmarks = following.current;
+    if (scrollTop(view.current) === bookmarks.top) return;
+    bookmarks.request++;
+    bookmarks.pending = undefined;
+  };
   return (
     <div
       ref={view}
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={selectRenderedContentOnSelectAll}
+      onScrollCapture={cancelFollowingOnMove}
     >
       <OfficePages
         pages={opened.pages}

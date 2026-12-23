@@ -32,6 +32,7 @@ export function observeComposerPromptLayout(
   let multiline = false;
   let overflowing = false;
   let suffixHidden = false;
+  let suffixWrapped = false;
   let appliedActionsWidth = -1;
   let appliedActionsHeight = -1;
   let appliedOverflowing = false;
@@ -116,8 +117,16 @@ export function observeComposerPromptLayout(
           : editor.scrollHeight;
       multiline = textHeight > lineHeight * 1.5;
       overflowing = editor.scrollHeight > editor.clientHeight;
+      const hasFinePointer =
+        typeof window.matchMedia !== "function" || window.matchMedia("(any-pointer: fine)").matches;
+      const wrapSuffix = !hasFinePointer;
+      if (wrapSuffix !== suffixWrapped) {
+        suffixWrapped = wrapSuffix;
+        body.toggleAttribute("data-composer-suffix-wrap", suffixWrapped);
+      }
       // Visibility leaves layout alone, so hide the suffix before this frame paints.
-      const hideSuffix = placeholder !== null && placeholderSuffixOverflows(placeholder);
+      const hideSuffix =
+        hasFinePointer && placeholder !== null && placeholderSuffixOverflows(placeholder);
       if (hideSuffix !== suffixHidden) {
         suffixHidden = hideSuffix;
         body.toggleAttribute("data-composer-suffix-hidden", suffixHidden);
@@ -209,5 +218,6 @@ export function observeComposerPromptLayout(
     body.removeAttribute("data-composer-overflow");
     body.removeAttribute("data-composer-multiline");
     body.removeAttribute("data-composer-suffix-hidden");
+    body.removeAttribute("data-composer-suffix-wrap");
   };
 }

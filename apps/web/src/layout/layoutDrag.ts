@@ -24,6 +24,7 @@ import {
   type LayoutDirection,
   type LayoutLauncherContent,
   type LayoutState,
+  type LayoutTab,
   type LayoutTabContent,
   type LayoutTabDestination,
   type LayoutTabLocation,
@@ -47,7 +48,8 @@ import {
   isLayoutTabSelected,
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
-import { requestLayoutSurfacePlacement } from "./surfaceSync";
+import type { WorkspaceTabPageKind } from "./pageRoutes";
+import { keepLayoutPreviewFileTab, openLayoutSurfaceAt } from "./surfaceSync";
 
 export type LayoutDragSurface =
   | Exclude<RightPanelSurface, { kind: "diff" }>
@@ -57,9 +59,7 @@ export type LayoutDragSurface =
 export type LayoutDragSource =
   | { kind: "tab"; tabId: string; tabIds?: readonly string[] }
   | { kind: "thread"; threadRef: ScopedThreadRef }
-  | { kind: "pull-requests" }
-  | { kind: "issues" }
-  | { kind: "workflows" }
+  | { kind: WorkspaceTabPageKind }
   | {
       kind: "surface";
       threadRef: ScopedThreadRef;
@@ -345,15 +345,15 @@ export function layoutDragContent(source: LayoutDragContentSource): LayoutTabCon
   if (source.kind === "thread") {
     return { kind: "chat", target: { kind: "server", threadRef: source.threadRef } };
   }
-  if (source.kind === "pull-requests") return { kind: "pull-requests" };
-  if (source.kind === "issues") return { kind: "issues" };
-  if (source.kind === "workflows") return { kind: "workflows" };
   if (source.kind === "new-tab") return source.content;
-  return {
-    kind: "surface",
-    threadRef: layoutDragSurfaceOwner(source),
-    surfaceId: source.surface.id,
-  };
+  if (source.kind === "surface") {
+    return {
+      kind: "surface",
+      threadRef: layoutDragSurfaceOwner(source),
+      surfaceId: source.surface.id,
+    };
+  }
+  return { kind: source.kind };
 }
 
 function layoutDragSurfaceOwner(source: Extract<LayoutDragSource, { kind: "surface" }>) {
@@ -518,8 +518,12 @@ export function commitLayoutDrop(
   }
   if (source.kind === "tab") {
     const tabIds = dragSourceTabIds(source);
+    const movedTabs = tabIds
+      .map((id) => findLayoutTab(store.layout, (tab) => tab.id === id)?.tab)
+      .filter((tab): tab is LayoutTab => tab !== undefined);
     if (tabIds.length > 1) store.moveTabs(tabIds, destination);
     else store.moveTab(source.tabId, destination);
+    for (const tab of movedTabs) keepLayoutPreviewFileTab(tab);
   } else if (
     source.kind === "new-tab" &&
     destination.kind === "column" &&
@@ -536,9 +540,10 @@ export function commitLayoutDrop(
       source.surface.kind !== "thread-terminal" &&
       !panel.isOpen &&
       panel.surfaces.some((surface) => surface.id !== source.surface.id);
+    const open = () => openLayoutDragSurface(source.threadRef, source.surface);
     if (existing) store.moveTab(existing.tab.id, destination);
-    else if (!reopensOthers) requestLayoutSurfacePlacement(owner, destination);
-    openLayoutDragSurface(source.threadRef, source.surface);
+    if (existing || reopensOthers) open();
+    else openLayoutSurfaceAt(owner, destination, open);
     if (reopensOthers) {
       const layout = useLayoutStore.getState().layout;
       const placed = layoutDragSourceTab(layout, source);

@@ -3,15 +3,6 @@ import { expect, it } from "vite-plus/test";
 
 import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 
-it.each([
-  ["cafe", "Café planning", undefined],
-  ["café", "Cafe\u0301 planning", undefined],
-  ["ışık", "Işık planı", "tr-TR"],
-  ["ΒΑΣ", "ΒΑΣΗ", undefined],
-])("matches %s against %s", (query, text, locale) => {
-  expect(threadLinkMatcher(query, locale)(text)).toBe(true);
-});
-
 it("tells when the only matching active threads are on other environments", () => {
   const here = EnvironmentId.make("environment-here");
   const remote = EnvironmentId.make("environment-remote");

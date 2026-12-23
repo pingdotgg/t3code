@@ -67,7 +67,6 @@ export class DesktopBackendOutputLogFactory extends Context.Service<
 >()("@t3tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 export type DesktopLogAnnotations = Record<string, unknown>;
 
@@ -153,6 +152,8 @@ interface BackendOutputSession {
   readonly startDetails: string;
   readonly chunks: ReadonlyArray<BufferedBackendOutputChunk>;
   readonly byteLength: number;
+  // Continuation bytes still to drop at a trimmed stream's start, up to a whole character's tail.
+  readonly orphanBytes: Readonly<Record<"stdout" | "stderr", number>>;
 }
 
 function appendBoundedOutputChunk(
@@ -169,6 +170,8 @@ function appendBoundedOutputChunk(
       ? chunk.slice(chunk.byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES)
       : chunk.slice();
   const chunks = [...session.chunks, { streamName, chunk: retainedChunk, offset: 0 }];
+  const trimmedStreams = new Set<"stdout" | "stderr">();
+  if (retainedChunk.byteLength < chunk.byteLength) trimmedStreams.add(streamName);
   let byteLength = session.byteLength + retainedChunk.byteLength;
   let overflow = Math.max(0, byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES);
   let firstRetainedIndex = 0;
@@ -176,6 +179,7 @@ function appendBoundedOutputChunk(
   while (overflow > 0) {
     const first = chunks[firstRetainedIndex];
     if (!first) break;
+    trimmedStreams.add(first.streamName);
     const retainedByteLength = first.chunk.byteLength - first.offset;
     if (retainedByteLength <= overflow) {
       overflow -= retainedByteLength;
@@ -198,14 +202,36 @@ function appendBoundedOutputChunk(
   );
   for (let index = firstRetainedIndex; index < firstRetainedIndex + excessChunks; index += 1) {
     const chunk = chunks[index];
-    byteLength -= chunk ? chunk.chunk.byteLength - chunk.offset : 0;
+    if (!chunk) continue;
+    trimmedStreams.add(chunk.streamName);
+    byteLength -= chunk.chunk.byteLength - chunk.offset;
   }
   firstRetainedIndex += excessChunks;
 
+  const orphanBytes = { ...session.orphanBytes };
+  for (const trimmedStream of trimmedStreams) orphanBytes[trimmedStream] = 3;
+  const retained = chunks.slice(firstRetainedIndex);
+  for (const [index, output] of retained.entries()) {
+    if (orphanBytes.stdout === 0 && orphanBytes.stderr === 0) break;
+    let offset = output.offset;
+    while (orphanBytes[output.streamName] > 0 && offset < output.chunk.byteLength) {
+      if (((output.chunk[offset] ?? 0) & 0xc0) !== 0x80) {
+        orphanBytes[output.streamName] = 0;
+        break;
+      }
+      offset += 1;
+      orphanBytes[output.streamName] -= 1;
+    }
+    if (offset === output.offset) continue;
+    byteLength -= offset - output.offset;
+    retained[index] = { ...output, offset };
+  }
+
   return {
     ...session,
-    chunks: chunks.slice(firstRetainedIndex),
+    chunks: retained,
     byteLength,
+    orphanBytes,
   };
 }
 
@@ -475,6 +501,7 @@ const makeBackendOutputLogShape = (
       const writeFailure = Effect.fn("desktop.observability.backendOutput.writeFailure")(function* (
         session: BackendOutputSession,
         details: string,
+        terminal: boolean,
       ) {
         yield* writeBackendChildLogRecord(logFile, {
           message: "backend child process failure output start",
@@ -487,7 +514,14 @@ const makeBackendOutputLogShape = (
             details: session.startDetails,
           },
         });
-        for (const output of session.chunks) {
+        // Pipe reads can split a UTF-8 character, so each stream decodes across its chunks.
+        // A snapshot leaves a trailing partial character for the next read to complete.
+        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+        const lastIndex = {
+          stdout: session.chunks.findLastIndex((output) => output.streamName === "stdout"),
+          stderr: session.chunks.findLastIndex((output) => output.streamName === "stderr"),
+        };
+        for (const [index, output] of session.chunks.entries()) {
           yield* writeBackendChildLogRecord(logFile, {
             message: "backend child process output",
             level: output.streamName === "stderr" ? "ERROR" : "INFO",
@@ -496,7 +530,9 @@ const makeBackendOutputLogShape = (
               runId: session.runId,
               instanceId: id,
               stream: output.streamName,
-              text: textDecoder.decode(output.chunk.subarray(output.offset)),
+              text: decoders[output.streamName].decode(output.chunk.subarray(output.offset), {
+                stream: !terminal || index !== lastIndex[output.streamName],
+              }),
             },
           });
         }
@@ -524,6 +560,7 @@ const makeBackendOutputLogShape = (
               startDetails: sanitizeLogValue(details),
               chunks: [],
               byteLength: 0,
+              orphanBytes: { stdout: 0, stderr: 0 },
             }),
           );
         }),
@@ -541,7 +578,7 @@ const makeBackendOutputLogShape = (
         )(function* ({ details }) {
           const session = yield* Ref.get(sessionRef);
           if (Option.isSome(session)) {
-            yield* writeFailure(session.value, details);
+            yield* writeFailure(session.value, details, false);
           }
         }),
         persistFailure: Effect.fn("desktop.observability.backendOutput.persistFailure")(function* ({
@@ -549,7 +586,7 @@ const makeBackendOutputLogShape = (
         }) {
           const session = yield* Ref.modify(sessionRef, (current) => [current, Option.none()]);
           if (Option.isNone(session)) return;
-          yield* writeFailure(session.value, details);
+          yield* writeFailure(session.value, details, true);
         }),
         discardSession: Ref.set(sessionRef, Option.none()),
       } satisfies DesktopBackendOutputLogShape;

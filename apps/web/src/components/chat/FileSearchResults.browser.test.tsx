@@ -32,40 +32,32 @@ describe("FileSearchResults", () => {
       "export const second",
     ]);
   });
-
-  it("falls back to a case-insensitive highlight and skips patterns JavaScript can't run safely", async () => {
+  it("highlights every case of the pattern once a line shows the search ignored case", async () => {
     await using screen = await render(
-      <div>
-        <FileSearchResults
-          pattern="needle"
-          workspaceRoot={undefined}
-          results={[{ fileName: "a.ts", line: 1, preview: "const NEEDLE = 1;" }]}
-        />
-        <FileSearchResults
-          pattern="(?i)needle"
-          workspaceRoot={undefined}
-          results={[{ fileName: "b.ts", line: 2, preview: "const needle = 2;" }]}
-        />
-        <FileSearchResults
-          pattern="(a+)+$|needle"
-          workspaceRoot={undefined}
-          results={[{ fileName: "c.ts", line: 3, preview: `${"a".repeat(100)}!needle` }]}
-        />
-        <FileSearchResults
-          pattern="a+a+a+a+a+a+$|needle"
-          workspaceRoot={undefined}
-          results={[{ fileName: "d.ts", line: 4, preview: `${"a".repeat(1000)}!needle` }]}
-        />
-        <FileSearchResults
-          pattern={`^${"(a|aa)".repeat(40)}b$|needle`}
-          workspaceRoot={undefined}
-          results={[{ fileName: "e.ts", line: 5, preview: `${"a".repeat(60)}!needle` }]}
-        />
-      </div>,
+      <FileSearchResults
+        pattern="todo"
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 3, preview: "// TODO: rename the todo list" },
+          { fileName: "src/b.ts", line: 7, preview: "// Todo: drop this" },
+        ]}
+      />,
       { router: false },
     );
-    expect(marks(screen.container)).toEqual(["NEEDLE"]);
-    expect(screen.container.textContent).toContain("const needle = 2;");
-    expect(screen.container.textContent).toContain(`${"a".repeat(100)}!needle`);
+    expect(marks(screen.container)).toEqual(["TODO", "todo", "Todo"]);
+  });
+  it("highlights the way ripgrep reads Unicode in the pattern", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={"[🚀✨]|\\p{Emoji_Presentation}"}
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 2, preview: 'label: "🚀 Launch"' },
+          { fileName: "src/b.ts", line: 5, preview: 'done: "🎉"' },
+        ]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
   });
 });

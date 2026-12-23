@@ -47,7 +47,7 @@ export interface FileContextMenuTarget {
   readonly isDirectory?: boolean;
 }
 
-export function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): string | null {
+function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): string | null {
   const workspaceFilePath = resolveDiffPathForWorkspace({
     filePath: target.filePath,
     workspaceRoot: target.workspaceRoot,
@@ -97,6 +97,7 @@ function buildFileContextMenuItems(input: {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
+      icon: "app-window",
       children: editorIds.map((editorId) => {
         const iconImage = input.editorIcons.get(editorId);
         return {
@@ -180,7 +181,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
 
     const result = await openInEditor({
       environmentId,
-      input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },
+      input: { cwd: absolutePath, editor, position: {}, ...(reveal ? { reveal: true } : {}) },
     });
     if (result._tag !== "Failure") return;
     toastManager.add({

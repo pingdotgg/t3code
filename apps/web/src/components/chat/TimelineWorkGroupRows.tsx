@@ -11,7 +11,15 @@ import {
   type WorkGroupViewedImage,
 } from "./timelineRowContext";
 import { V2SubagentGroup } from "./TimelineV2EventRow";
-import { ApprovalWorkEntryRow } from "./TimelineWorkEntryRow";
+import {
+  ApprovalWorkEntryRow,
+  ReasoningTraceContent,
+  SimpleWorkEntryRow,
+  ThreadReadLabel,
+  threadReadLabel,
+  useThreadReadTarget,
+  ViewedImagesStrip,
+} from "./TimelineWorkEntryRow";
 import {
   ActivityShimmerOverlay,
   MESSAGE_HEADING_LEVEL,
@@ -30,13 +38,6 @@ import {
   toolIconAcceptsTint,
 } from "./TimelineToolActivityIcon";
 import { toolGroupSummaryIconName, workEntryIconName } from "./TimelineWorkEntryRow.logic";
-import {
-  ReasoningTraceContent,
-  SimpleWorkEntryRow,
-  ThreadReadLabel,
-  threadReadLabel,
-  useThreadReadTarget,
-} from "./TimelineWorkEntryRow";
 import { formatWorkingTimer, formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { WorkLogButton, WorkLogList, WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 import { type ToolActivityIcon, type OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -47,6 +48,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
@@ -64,6 +66,7 @@ import {
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
+import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import {
   Minimize2Icon,
@@ -73,6 +76,7 @@ import {
   ActivityIcon,
   TerminalIcon,
   UsersIcon,
+  CircleAlertIcon,
   CircleXIcon,
   MessageCircleQuestionMarkIcon,
   RefreshCwIcon,
@@ -81,6 +85,7 @@ import {
   CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
@@ -114,6 +119,7 @@ import { commandRunsTests } from "@t3tools/shared/toolOutput";
 import { DiffStatBlocks } from "./DiffStatLabel";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -126,14 +132,14 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
 }) {
-  const { workspaceRoot, routeThreadKey, onToggleWorkEntry } = use(TimelineRowCtx);
+  const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
   const singleItem = groupedEntries.length === 1 ? groupedEntries[0]?.projectedItem?.item : null;
   if (singleItem?.type === "approval_request") {
     return <ApprovalWorkEntryRow item={singleItem} />;
   }
-  const nonEmptyEntries = groupedEntries.filter((entry) =>
-    workEntryIsVisibleInGroup(entry, isExpandedToolGroup),
+  const nonEmptyEntries = groupedEntries.filter(
+    (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
   );
 
   if (nonEmptyEntries.length === 0) return null;
@@ -160,7 +166,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           workEntry={workEntry}
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
-          onToggleEntry={() => onToggleWorkEntry(anchorKey)}
+          groupAnchorKey={anchorKey}
         />
       ))}
     </section>
@@ -183,6 +189,7 @@ function WorkingTimer({ createdAt, clock = false }: { createdAt: string; clock?:
 const compactWorkEntryHeight = 24;
 const expandedWorkEntryHeight = 28;
 const workGroupOverflowAllowance = 2 * expandedWorkEntryHeight;
+const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -248,7 +255,6 @@ function ExpandedWorkGroupEntries({
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
-  const [fitsWithAllowance, setFitsWithAllowance] = useState(true);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
   const [appendState, setAppendState] = useState({ entries, follow: false });
   // Capture the pre-change edge once per incoming array, before new layout
@@ -268,7 +274,7 @@ function ExpandedWorkGroupEntries({
     viewedImages,
     onToggleEntry: () => onToggleWorkEntry(anchorKey),
   };
-  const updateScrollFades = () => {
+  const updateScrollFades = useStableCallback(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
@@ -282,7 +288,7 @@ function ExpandedWorkGroupEntries({
         ? previous
         : { top, bottom, viewportHeight },
     );
-  };
+  });
 
   const handleScroll = () => {
     const state = listRef.current?.getState();
@@ -317,17 +323,27 @@ function ExpandedWorkGroupEntries({
   useLayoutEffect(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
+    let hasAllowance = false;
+    const setAllowance = (allowed: boolean) => {
+      hasAllowance = allowed;
+      element.style.setProperty(
+        workGroupOverflowAllowanceVar,
+        `${allowed ? workGroupOverflowAllowance : 0}px`,
+      );
+    };
+    const overflow = () => element.scrollHeight - element.clientHeight;
     const updateLayout = () => {
-      const overflow = element.scrollHeight - element.clientHeight;
-      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
-      // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits.
+      if (!hasAllowance && overflow() <= workGroupOverflowAllowance - 1) setAllowance(true);
+      // Content can measure taller with the allowance than without it, so it is checked once
+      // applied; otherwise each resize it causes would undo it and the list would never settle.
+      if (hasAllowance && overflow() > 1) setAllowance(false);
       updateScrollFades();
     };
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [fitsWithAllowance, updateScrollFades]);
+  }, [updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-7">
@@ -383,9 +399,7 @@ function ExpandedWorkGroupEntries({
           aria-label={gt`Tool calls`}
           data-tool-group-scroll
           style={{
-            maxHeight: `calc(min(18rem, 50dvh) + ${
-              expandedContentHeight + (fitsWithAllowance ? workGroupOverflowAllowance : 0)
-            }px)`,
+            maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}
           className={cn(
             "scrollbar-gutter-stable scroll-py-6 -me-(--chat-lane-reach) overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
@@ -421,6 +435,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (
     window?.compactCommand &&
     window.items.length === 0 &&
+    window.warnings.length === 0 &&
     !window.stopping &&
     !pendingRequest &&
     !setupTurn
@@ -531,6 +546,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         />
       ) : setupRows ? (
         <div className="flex min-w-0 flex-col gap-1 pt-2">{setupRows}</div>
+      ) : null}
+      {window && window.viewedImages.length > 0 ? (
+        <div className="pt-2">
+          <ViewedImagesStrip images={window.viewedImages} />
+        </div>
       ) : null}
     </div>
   );
@@ -714,6 +734,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(
@@ -721,7 +742,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -761,7 +782,7 @@ export function LiveWorkEntryTimelineRow({
             <span className="line-clamp-4">
               <ChatMarkdown
                 inline
-                text={thoughtLine}
+                text={escapeAsterisksOutsideMath(thoughtLine)}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
                 extensions={thoughtPreviewMarkdown(gt`Thought`)}
@@ -798,7 +819,7 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
       />
@@ -812,11 +833,12 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.toolSourceKey);
   return (
     <WorkGroupHeader
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon}
+      toolIcon={row.toolIcon ?? serverIcon}
       failed={row.hasFailure}
       expanded={row.expanded}
       onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
@@ -1254,7 +1276,9 @@ function WorkingWindowView({
         aria-label={gt`Work history`}
         className={cn(
           // The gap under the bar sits inside the window, so its fade reaches the hairline.
-          "flex min-w-0 flex-col justify-end gap-1 overflow-clip pt-2 transition-[height] duration-200 ease-out motion-reduce:transition-none",
+          // The collapsed window keeps the gap inside its own scroller instead.
+          "flex min-w-0 flex-col justify-end gap-1 overflow-clip transition-[height] duration-200 ease-out motion-reduce:transition-none",
+          history !== null && "pt-2",
           open
             ? "[height:calc-size(auto,size)]"
             : "[height:calc-size(auto,min(size,220px))] not-supports-[height:calc-size(auto,size)]:max-h-[220px]",
@@ -1374,10 +1398,10 @@ function CollapsedWorkingWindow({
   }, [start]);
 
   return (
-    <div className="relative min-h-0 min-w-0 shrink-0">
+    <div className="working-window-scroll-fade relative min-h-0 min-w-0 shrink-0">
       <ScrollArea
         ref={rootRef}
-        className="h-auto max-h-[212px]"
+        className="h-auto max-h-[220px]"
         scrollFade
         scrollFadePadding={false}
         chainVerticalScroll
@@ -1391,7 +1415,7 @@ function CollapsedWorkingWindow({
           if (atEnd) setStart(Math.max(start, items.length - WORKING_WINDOW_TAIL));
         }}
       >
-        <div ref={contentRef} className="flex min-w-0 flex-col gap-1">
+        <div ref={contentRef} className="flex min-w-0 flex-col gap-1 pt-2">
           {leading}
           {start > 0 ? (
             <div
@@ -1457,9 +1481,93 @@ const WORKING_HISTORY_BATCH = 50;
 const transitionsSettled = (element: HTMLElement | null) =>
   Promise.allSettled(element?.getAnimations().map((animation) => animation.finished) ?? []);
 
+function WorkingBarWarnings({ warnings }: { readonly warnings: WorkingWindow["warnings"] }) {
+  const gt = useGT();
+  const first = warnings[0];
+  if (!first) return null;
+  const triggerLabel =
+    warnings.length === 1
+      ? (first.title ??
+        (first.repeatCount !== undefined && first.repeatCount > 1
+          ? gt`Warning ×${{ count: first.repeatCount }}`
+          : gt`Warning`))
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`${{ count: warnings.length }} warning`,
+            other: part`${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  const ariaLabel =
+    warnings.length === 1
+      ? gt`Show warning: ${{ label: first.title ?? first.message }}`
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`Show ${{ count: warnings.length }} warning`,
+            other: part`Show ${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <WorkingBarControl
+            variant="chip"
+            tone="warning"
+            aria-label={ariaLabel}
+            data-working-bar-warnings={warnings.length}
+          />
+        }
+      >
+        <CircleAlertIcon aria-hidden />
+        <span className="min-w-0 max-w-44 truncate">{triggerLabel}</span>
+      </PopoverTrigger>
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        width="md"
+        padding="compact"
+        aria-label={
+          warnings.length === 1
+            ? gt({ context: "heading of working warnings popover" })`Warning`
+            : gt({ context: "heading of working warnings popover" })`Warnings`
+        }
+      >
+        <div className="flex max-h-60 flex-col divide-y divide-divider overflow-y-auto">
+          {warnings.map((warning) => (
+            <div key={warning.id} className="flex items-start gap-2 py-2 first:pt-0.5 last:pb-0.5">
+              <CircleAlertIcon
+                aria-hidden
+                className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+              />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {warning.title ? (
+                  <p className="text-label text-warning-foreground">{warning.title}</p>
+                ) : null}
+                <p className="whitespace-pre-wrap break-words text-body text-foreground">
+                  {warning.message}
+                </p>
+              </div>
+              {warning.repeatCount !== undefined && warning.repeatCount > 1 ? (
+                <span
+                  data-work-entry-repeat-count={warning.repeatCount}
+                  className="shrink-0 text-caption text-dim-foreground tabular-nums"
+                >
+                  ×{warning.repeatCount}
+                </span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 /**
- * One item, most important first: needs you, reconnecting, failed tests,
- * then the diff. Empty until there is something to show.
+ * Trailing status on the Working header: non-fatal warnings plus one primary status
+ * (needs you, reconnecting, failed tests, setup failed, or diff).
  */
 function WorkingBarSlot({
   window,
@@ -1473,6 +1581,9 @@ function WorkingBarSlot({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const warningsControl =
+    window.warnings.length > 0 ? <WorkingBarWarnings warnings={window.warnings} /> : null;
+  let statusSlot: ReactNode = null;
   if (pendingRequest) {
     const Icon =
       pendingRequest.kind === "approval" ? ShieldQuestionMarkIcon : MessageCircleQuestionMarkIcon;
@@ -1501,7 +1612,7 @@ function WorkingBarSlot({
         : "text-info-foreground",
       (focusComposer || scrollToApproval) && "cursor-pointer",
     );
-    return (
+    statusSlot = (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1528,9 +1639,8 @@ function WorkingBarSlot({
         </TooltipPopup>
       </Tooltip>
     );
-  }
-  if (window.retryAttempt !== null) {
-    return (
+  } else if (window.retryAttempt !== null) {
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-warning-foreground">
         <RefreshCwIcon aria-hidden className="size-3" />
         <span>
@@ -1538,10 +1648,9 @@ function WorkingBarSlot({
         </span>
       </span>
     );
-  }
-  if (window.failedTests) {
+  } else if (window.failedTests) {
     const count = window.failedTests.count;
-    return (
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
         <CircleXIcon aria-hidden className="size-3" />
         {count === null
@@ -1555,9 +1664,8 @@ function WorkingBarSlot({
             )}`}
       </span>
     );
-  }
-  if (setupFailed) {
-    return (
+  } else if (setupFailed) {
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
         <CircleXIcon aria-hidden className="size-3" />
         <span>
@@ -1565,10 +1673,18 @@ function WorkingBarSlot({
         </span>
       </span>
     );
+  } else if (window.diff) {
+    statusSlot = (
+      <DiffStatBlocks additions={window.diff.additions} deletions={window.diff.deletions} />
+    );
   }
-  return window.diff ? (
-    <DiffStatBlocks additions={window.diff.additions} deletions={window.diff.deletions} />
-  ) : null;
+  if (!warningsControl && !statusSlot) return null;
+  return (
+    <>
+      {warningsControl}
+      {statusSlot}
+    </>
+  );
 }
 
 function subagentItemIsLive(status: OrchestrationV2TurnItem["status"]): boolean {
@@ -1587,7 +1703,13 @@ function workingWindowHasActiveCompaction(window: WorkingWindow | undefined): bo
 }
 
 /** A command sent on its own: the action's icon, what happened, and the command as a chip. */
-export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCommand }) {
+export function SlashCommandTimelineRow({
+  command,
+  actions,
+}: {
+  command: TimelineSlashCommand;
+  actions?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const { activeTurnStartedAt } = use(TimelineRowActivityCtx);
   const messages = useMessages();
@@ -1598,46 +1720,68 @@ export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCom
   } = presentSlashCommand(command, command.state, command.result, messages);
   const skill = command.skill ? ctx.skills.find((entry) => entry.name === command.name) : undefined;
   const compacting = command.name === "compact" && !command.skill && command.state === "running";
+  const wrapFailureDetail = command.state === "failed" && target !== null;
   return (
     <WorkLogRow
+      wrapLabel={wrapFailureDetail}
       icon={
         <Icon
           aria-hidden="true"
           className={cn(
             "size-3.5",
-            command.state === "failed" ? "text-muted-foreground" : "text-dim-foreground",
+            command.state === "failed" ? "text-error-foreground" : "text-dim-foreground",
           )}
         />
       }
       label={
-        <span className="flex min-w-0 items-center gap-1.5">
-          <WorkLogVerb
-            tone={
-              command.state === "failed" ? "error" : command.state === "done" ? "default" : "muted"
-            }
-          >
-            {compacting && activeTurnStartedAt ? (
-              <T>
-                Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
-              </T>
-            ) : (
-              verb
-            )}
-          </WorkLogVerb>
-          {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
-        </span>
+        wrapFailureDetail ? (
+          <span className="block min-w-0 wrap-break-word">
+            <WorkLogVerb tone="error">{verb}</WorkLogVerb>{" "}
+            <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
+              {target}
+            </span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <WorkLogVerb
+              tone={
+                command.state === "failed"
+                  ? "error"
+                  : command.state === "done"
+                    ? "default"
+                    : "muted"
+              }
+            >
+              {compacting && activeTurnStartedAt ? (
+                <T>
+                  Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
+                </T>
+              ) : (
+                verb
+              )}
+            </WorkLogVerb>
+            {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
+          </span>
+        )
       }
       trailing={
-        command.skill ? (
-          <SkillChipPopover
-            label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
-            description={skill ? skillPopoverDescription(skill) : null}
-            copyMarkdown={`${command.sigil}${command.name}`}
-            onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
-          />
-        ) : (
-          <SlashCommandChip name={command.name} />
-        )
+        <span className="relative flex shrink-0 items-center">
+          {actions ? (
+            <span className="pointer-events-none absolute end-full top-1/2 me-2 flex w-max shrink-0 -translate-y-1/2 group-focus-within/user-row:pointer-events-auto group-hover/user-row:pointer-events-auto pointer-coarse:pointer-events-auto">
+              {actions}
+            </span>
+          ) : null}
+          {command.skill ? (
+            <SkillChipPopover
+              label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
+              description={skill ? skillPopoverDescription(skill) : null}
+              copyMarkdown={`${command.sigil}${command.name}`}
+              onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
+            />
+          ) : (
+            <SlashCommandChip name={command.name} />
+          )}
+        </span>
       }
     />
   );

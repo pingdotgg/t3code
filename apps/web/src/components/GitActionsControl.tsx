@@ -50,11 +50,10 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
-import { useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
+import { usePaneCommands } from "~/layout/paneCommands";
 import {
   buildMenuItems,
   buildSyncMenuItems,
-  commitPushShortcutPressActs,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
@@ -126,8 +125,7 @@ import {
 } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
-import { isTerminalFocused } from "~/lib/terminalFocus";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
@@ -244,7 +242,7 @@ const inlineSuccessExpiresAt = () => Date.now() + GIT_ACTION_SUCCESS_VISIBLE_MS;
 
 type RefreshVcsStatus = (target: {
   readonly environmentId: ScopedThreadRef["environmentId"];
-  readonly input: { readonly cwd: string };
+  readonly input: { readonly cwd: string; readonly omitResult?: boolean };
 }) => Promise<unknown>;
 
 function requestVcsStatusRefresh(
@@ -255,7 +253,7 @@ function requestVcsStatusRefresh(
   if (environmentId === null || cwd === null) {
     return;
   }
-  void refresh({ environmentId, input: { cwd } });
+  void refresh({ environmentId, input: { cwd, omitResult: true } });
 }
 const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
 
@@ -542,21 +540,53 @@ function CheckoutGitActionsControl({
       : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
     : null;
 
-  const [selectionBranch, setSelectionBranch] = useState(gitStatusForActions?.refName ?? null);
+  const commitFilesStatusQuery = useEnvironmentQuery(
+    isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
+      ? vcsEnvironment.status({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd, omitWorkingTreeFiles: false },
+        })
+      : null,
+  );
+  const fullCommitFilesStatus = isCommitDialogOpen ? commitFilesStatusQuery.data : null;
+  // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
+  const hasStaleBranchFullStatus =
+    fullCommitFilesStatus !== null &&
+    gitStatusForActions !== null &&
+    fullCommitFilesStatus.refName !== gitStatusForActions.refName;
+  const commitFilesStatus = hasStaleBranchFullStatus
+    ? gitStatusForActions
+    : (fullCommitFilesStatus ?? gitStatusForActions);
+  const commitDialogIsDefaultRef = commitFilesStatus?.isDefaultRef ?? false;
+  const hasFullCommitFiles =
+    commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
+  const isAwaitingBranchCommitFiles = hasStaleBranchFullStatus && !hasFullCommitFiles;
+  const [selectionBranch, setSelectionBranch] = useState(commitFilesStatus?.refName ?? null);
   // Status can announce the checkout before the commit action reports its outcome.
   if (
-    gitStatusForActions &&
-    selectionBranch !== gitStatusForActions.refName &&
+    !isAwaitingBranchCommitFiles &&
+    commitFilesStatus &&
+    selectionBranch !== commitFilesStatus.refName &&
     featureCommitSelection?.createdBranch !== null
   ) {
-    setSelectionBranch(gitStatusForActions.refName);
+    setSelectionBranch(commitFilesStatus.refName);
     setFeatureCommitSelection(null);
-    if (featureCommitSelection?.createdBranch !== gitStatusForActions.refName) {
+    if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
       setExcludedFiles(new Set());
     }
   }
+  const rawCommitFilesError = isCommitDialogOpen
+    ? (commitFilesStatusQuery.error ?? (!hasFullCommitFiles ? gitStatusError : null) ?? null)
+    : null;
+  const isCommitFilesLoading =
+    isCommitDialogOpen &&
+    ((Boolean(commitFilesStatusQuery.isPending) &&
+      (!hasFullCommitFiles || rawCommitFilesError !== null)) ||
+      (commitFilesStatus !== null && !hasFullCommitFiles && rawCommitFilesError === null));
+  const commitFilesError = isCommitFilesLoading ? null : rawCommitFilesError;
+  const hasCurrentCommitFiles = hasFullCommitFiles && rawCommitFilesError === null;
   // Changed-file paths resolve against the worktree root from this status snapshot.
-  const workingTreeRoot = gitStatusForActions?.workingTree.rootPath ?? null;
+  const workingTreeRoot = (commitFilesStatus ?? gitStatusForActions)?.workingTree.rootPath ?? null;
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
@@ -649,7 +679,7 @@ function CheckoutGitActionsControl({
       return false;
     const actionStatus = statusOverride ?? gitStatusForActions;
     const actionBranch = actionStatus?.refName ?? null;
-    const actionIsDefaultBranch = featureBranch ? false : isDefaultRef;
+    const actionIsDefaultBranch = featureBranch ? false : (actionStatus?.isDefaultRef ?? false);
     const actionCanCommit =
       action === "commit" || action === "commit_push" || action === "commit_push_pr";
     const includesCommit =
@@ -910,30 +940,18 @@ function CheckoutGitActionsControl({
     void runGitActionWithToast({ action: "push" });
   };
 
-  const runCommitPushFromShortcut = useEffectEvent(() => runCommitPush(true));
-  const paneFocusedRef = useLayoutPaneFocusedRef();
   const handlesCommitPushShortcut =
     (presentation !== undefined || onShortcutHostChange !== undefined) && isRepo;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for the mounted git control's commit and push shortcuts
-  useEffect(() => {
-    if (!listenForShortcuts || !handlesCommitPushShortcut) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const press = {
-        paneFocused: paneFocusedRef.current,
-        defaultPrevented: event.defaultPrevented,
-        repeat: event.repeat,
-      };
-      if (!commitPushShortcutPressActs(press)) return;
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: { terminalFocus: isTerminalFocused() },
-      });
-      if (command !== "git.commitPush") return;
-      event.preventDefault();
-      runCommitPushFromShortcut();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handlesCommitPushShortcut, keybindings, listenForShortcuts, paneFocusedRef]);
+  usePaneCommands(
+    {
+      "git.commitPush": (event) => {
+        if (event.repeat) return false;
+        event.preventDefault();
+        runCommitPush(true);
+      },
+    },
+    { enabled: listenForShortcuts && handlesCommitPushShortcut },
+  );
 
   const openDialogForMenuItem = (item: GitActionMenuItem) => {
     if (!canWriteSourceControl || item.disabled) return;
@@ -949,6 +967,7 @@ function CheckoutGitActionsControl({
   };
 
   const runCommitDialog = (submission: GitCommitDialogSubmission) => {
+    if (!hasCurrentCommitFiles) return;
     setIsCommitDialogOpen(false);
     setFailedCommitMessage("");
     const commitMessage = submission.commitMessage ?? "";
@@ -956,6 +975,8 @@ function CheckoutGitActionsControl({
       action: "commit",
       ...(submission.commitMessage ? { commitMessage: submission.commitMessage } : {}),
       ...(submission.filePaths ? { filePaths: [...submission.filePaths] } : {}),
+      ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
+      statusOverride: commitFilesStatus,
       ...(submission.featureBranch ? { featureBranch: true, skipDefaultBranchPrompt: true } : {}),
     }).then((committed) => {
       // Keep a typed message for the retry unless the user already started a new one.
@@ -974,7 +995,7 @@ function CheckoutGitActionsControl({
     }
     const target = joinDiffFilePath(workingTreeRoot, filePath);
     void (async () => {
-      const result = await openInPreferredEditor(target);
+      const result = await openInPreferredEditor(target, { exactPath: true });
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;
       }
@@ -1195,11 +1216,17 @@ function CheckoutGitActionsControl({
           <TooltipPopup side="top">{changesBaseLabel}</TooltipPopup>
         </Tooltip>
       ) : null}
-      <span className="shrink-0 text-diff-addition">
-        +{formatDiffCount(changesTotals?.insertions ?? 0)}
-      </span>
-      <span className="shrink-0 text-diff-deletion">
-        -{formatDiffCount(changesTotals?.deletions ?? 0)}
+      <span
+        role="group"
+        aria-label={gt`${{ additions: changesTotals?.insertions ?? 0 }} additions, ${{ deletions: changesTotals?.deletions ?? 0 }} deletions`}
+        className="flex shrink-0 items-center gap-1"
+      >
+        <span aria-hidden="true" className="shrink-0 text-diff-addition">
+          +{formatDiffCount(changesTotals?.insertions ?? 0)}
+        </span>
+        <span aria-hidden="true" className="shrink-0 text-diff-deletion">
+          -{formatDiffCount(changesTotals?.deletions ?? 0)}
+        </span>
       </span>
     </span>
   );
@@ -1468,30 +1495,33 @@ function CheckoutGitActionsControl({
               </span>
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
-                  // A squeezed details card drops the base to keep its rows short.
-                  render={
-                    <span className="min-w-0 truncate text-muted-foreground in-data-thread-details-squeezed:hidden" />
-                  }
+                  render={<span className="min-w-0 truncate text-muted-foreground" />}
                   label={changesBaseLabel}
                   className="max-w-96 break-words"
                 >
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+              <span
+                role="group"
+                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
+              >
                 <span
+                  aria-hidden="true"
                   className={
-                    changesTotals?.insertions ? "text-diff-addition" : "text-muted-foreground"
+                    changesTotals.insertions ? "text-diff-addition" : "text-muted-foreground"
                   }
                 >
-                  +{formatDiffCount(changesTotals?.insertions ?? 0)}
+                  +{formatDiffCount(changesTotals.insertions)}
                 </span>
                 <span
+                  aria-hidden="true"
                   className={
-                    changesTotals?.deletions ? "text-diff-deletion" : "text-muted-foreground"
+                    changesTotals.deletions ? "text-diff-deletion" : "text-muted-foreground"
                   }
                 >
-                  -{formatDiffCount(changesTotals?.deletions ?? 0)}
+                  -{formatDiffCount(changesTotals.deletions)}
                 </span>
               </span>
             </span>
@@ -1506,8 +1536,14 @@ function CheckoutGitActionsControl({
             setIsCommitDialogOpen(open);
             if (!open) setExcludedFiles(new Set());
           }}
-          gitStatus={gitStatusForActions}
-          isDefaultRef={isDefaultRef}
+          gitStatus={hasCurrentCommitFiles ? commitFilesStatus : null}
+          isDefaultRef={commitDialogIsDefaultRef}
+          isLoadingFiles={isCommitFilesLoading}
+          filesError={commitFilesError}
+          onRetryFiles={() => {
+            commitFilesStatusQuery.refresh();
+            if (gitStatusError !== null) gitStatusQuery.refresh();
+          }}
           canWriteSourceControl={canWriteSourceControl}
           canChangeThreadBranch={canCreateFeatureBranch}
           folderName={target?.name ?? null}

@@ -4,7 +4,7 @@ import { msg, plural, part } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
-import type { PendingReviewComment } from "./pullRequestReviewDrafts";
+import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 
 export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosition | null {
   if (row.kind !== "line") return null;

@@ -1,7 +1,7 @@
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { SettingsIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { useState } from "react";
+import { msg, plural, T, useGT, useMessages, type Msg } from "gt-react";
+import { useRef, useState } from "react";
 import { type BackgroundActivityProfile } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -94,9 +94,11 @@ function backgroundActivityProfileSettings(profile: BackgroundActivityProfile) {
 function BackgroundActivityAdvancedDialog({
   open,
   onOpenChange,
+  finalFocus,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly finalFocus: () => HTMLElement | null;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -121,7 +123,7 @@ function BackgroundActivityAdvancedDialog({
 
   return (
     <Dialog open={open && canWriteSettings} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>
             <T>Background Activity</T>
@@ -211,7 +213,7 @@ function BackgroundActivityAdvancedDialog({
                   }
                 />
                 <span className="text-xs text-muted-foreground">
-                  <T>seconds</T>
+                  {gt`${plural({ count: automaticGitFetchIntervalSeconds }, { one: "second", other: "seconds" })}`}
                 </span>
               </div>
             </div>
@@ -250,7 +252,7 @@ function BackgroundActivityAdvancedDialog({
                   }
                 />
                 <span className="text-xs text-muted-foreground">
-                  <T>seconds</T>
+                  {gt`${plural({ count: providerHealthRefreshIntervalSeconds }, { one: "second", other: "seconds" })}`}
                 </span>
               </div>
             </div>
@@ -286,7 +288,7 @@ function BackgroundActivityAdvancedDialog({
                   }
                 />
                 <span className="text-xs text-muted-foreground">
-                  <T>seconds</T>
+                  {gt`${plural({ count: hostPowerMonitorActiveIntervalSeconds }, { one: "second", other: "seconds" })}`}
                 </span>
               </div>
             </div>
@@ -322,7 +324,7 @@ function BackgroundActivityAdvancedDialog({
                   }
                 />
                 <span className="text-xs text-muted-foreground">
-                  <T>seconds</T>
+                  {gt`${plural({ count: hostPowerMonitorIdleIntervalSeconds }, { one: "second", other: "seconds" })}`}
                 </span>
               </div>
             </div>
@@ -331,7 +333,7 @@ function BackgroundActivityAdvancedDialog({
               {BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES.map(({ key, label }) => (
                 <label
                   key={key}
-                  className="flex items-center justify-between gap-3 border-b border-border/50 px-4 py-3 last:border-b-0 sm:border-r sm:even:border-r-0"
+                  className="flex items-center justify-between gap-3 border-b border-border/50 px-4 py-3 last:border-b-0 sm:border-r sm:even:border-r-0 sm:nth-last-2:odd:border-b-0"
                 >
                   <span className="text-sm font-medium">{m(label)}</span>
                   <Switch
@@ -381,6 +383,8 @@ export function BackgroundActivitySettingsRow() {
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const [backgroundActivityDialogOpen, setBackgroundActivityDialogOpen] = useState(false);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+  const configureButtonRef = useRef<HTMLButtonElement>(null);
   const mixedBackgroundActivity = useScopedSettingsMixed(["backgroundActivity"]);
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const activeBackgroundActivityProfile = resolvedBackgroundActivity.profile;
@@ -431,6 +435,7 @@ export function BackgroundActivitySettingsRow() {
             }}
           >
             <SelectTrigger
+              ref={profileTriggerRef}
               variant="well"
               size="compact"
               className="w-full sm:w-40"
@@ -465,6 +470,7 @@ export function BackgroundActivitySettingsRow() {
             <SharedTooltipTrigger
               render={
                 <Button
+                  ref={configureButtonRef}
                   size="icon-sm"
                   variant="secondary"
                   aria-label={gt`Configure advanced background activity`}
@@ -483,6 +489,7 @@ export function BackgroundActivitySettingsRow() {
           <BackgroundActivityAdvancedDialog
             open={backgroundActivityDialogOpen && isEnvironmentScope}
             onOpenChange={setBackgroundActivityDialogOpen}
+            finalFocus={() => configureButtonRef.current ?? profileTriggerRef.current}
           />
         </>
       }

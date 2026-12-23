@@ -50,11 +50,24 @@ function sortAndDedupeIncomingShares(
 /** Serialization prevents stale loads or refreshes from restoring consumed items. */
 export class IncomingShareInbox {
   private readonly operations = new SerializedAsyncQueue();
+  // Every write to the stored drafts runs in this queue, so after an operation memory holds them.
+  private drafts: ReadonlyArray<IncomingShareDraft> | null = null;
 
   constructor(private readonly dependencies: IncomingShareInboxDependencies) {}
 
-  private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
-    return this.operations.run(operation);
+  private runExclusive(
+    operation: () => Promise<ReadonlyArray<IncomingShareDraft>>,
+  ): Promise<ReadonlyArray<IncomingShareDraft>> {
+    return this.operations.run(async () => {
+      try {
+        this.drafts = await operation();
+        return this.drafts;
+      } catch (error) {
+        // A failed operation may have changed some files, so the next refresh reads them again.
+        this.drafts = null;
+        throw error;
+      }
+    });
   }
 
   private clearNativePayloads(): void {
@@ -75,13 +88,13 @@ export class IncomingShareInbox {
 
   refresh(options: { readonly ingestNative: boolean }): Promise<ReadonlyArray<IncomingShareDraft>> {
     return this.runExclusive(async () => {
+      const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
+      // A resume without a native handoff has nothing new to read.
+      if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
+        return this.drafts;
+      }
       const loaded = await this.dependencies.loadDrafts();
       const persisted = sortAndDedupeIncomingShares(loaded);
-      if (!options.ingestNative) {
-        return persisted;
-      }
-
-      const payloads = this.dependencies.getPayloads();
       if (payloads.length === 0) {
         return persisted;
       }

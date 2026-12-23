@@ -96,6 +96,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly clipboardFragment: string;
   readonly themeJson: string;
   readonly placeholder: string;
+  readonly placeholderHint: string;
   readonly fontFamily: string;
   readonly fontSize: number;
   readonly lineHeight: number;
@@ -361,6 +362,7 @@ export function ComposerEditor({
       clipboardFragment={props.clipboardFragment ?? ""}
       themeJson={themeJson}
       placeholder={props.placeholder ?? ""}
+      placeholderHint={props.placeholderHint ?? ""}
       fontFamily={
         typeof resolvedTextStyle.fontFamily === "string" ? resolvedTextStyle.fontFamily : fontFamily
       }

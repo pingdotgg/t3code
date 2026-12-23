@@ -88,7 +88,11 @@ export function WorkItemListColumn({
     >
       {/* Beside an open review that pane holds the window's top-right corner; otherwise
           the layout pane's own edge decides. */}
-      <SettingsPaneHeader transparent trailingEdge={split || rightPanelOpen ? false : undefined}>
+      <SettingsPaneHeader
+        transparent
+        trailingEdge={split || rightPanelOpen ? false : undefined}
+        navLabel={title}
+      >
         {/* Maximized away, the open review's notch holds the pane's tabs instead. */}
         {maximizedAway ? null : (
           <SettingsTabNotch title={title} icon={icon}>

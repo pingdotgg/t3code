@@ -80,7 +80,7 @@ function StatusDot({
           <button
             type="button"
             aria-label={label}
-            className="relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden"
+            className="relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
         label={label}

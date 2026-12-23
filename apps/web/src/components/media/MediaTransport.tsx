@@ -133,7 +133,7 @@ export function MediaScrubber(props: {
         value={duration > 0 ? currentTime : 0}
         disabled={duration <= 0}
         onChange={(event) => props.onSeek(Number(event.currentTarget.value))}
-        className="absolute inset-0 m-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
+        className="absolute inset-0 m-0 w-full cursor-pointer not-forced-colors:opacity-0 disabled:cursor-default"
       />
     </span>
   );

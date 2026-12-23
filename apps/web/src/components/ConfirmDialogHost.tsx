@@ -2,12 +2,8 @@ import { msg, T, useMessages } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 
-import {
-  completeConfirmDialogClose,
-  readConfirmDialogState,
-  respondToConfirmDialog,
-  subscribeConfirmDialogHost,
-} from "../confirmDialog";
+import { confirmDialogsFor } from "../confirmDialog";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { returnKeyboardToFocusedPane } from "../layout/layoutPaneContext";
 import {
   AlertDialog,
@@ -60,23 +56,23 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 }
 
 export function ConfirmDialogHost() {
-  const state = useSyncExternalStore(
-    subscribeConfirmDialogHost,
-    readConfirmDialogState,
-    readConfirmDialogState,
-  );
+  const queue = confirmDialogsFor(useOwnerWindow());
+  const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
   const [everOpened, setEverOpened] = useState(state.status !== "idle");
   if (state.status !== "idle" && !everOpened) setEverOpened(true);
   if (!everOpened) return null;
-  return <ConfirmDialogContent state={state} />;
+  return <ConfirmDialogContent state={state} queue={queue} />;
 }
 
 function ConfirmDialogContent({
   state,
+  queue,
 }: {
-  readonly state: ReturnType<typeof readConfirmDialogState>;
+  readonly queue: ReturnType<typeof confirmDialogsFor>;
+  readonly state: ReturnType<typeof queue.read>;
 }) {
   const m = useMessages();
+  const view = useOwnerWindow();
 
   const openerRef = useRef<Element | null>(null);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
@@ -91,8 +87,8 @@ function ConfirmDialogContent({
     (state.status === "idle" ? undefined : state.confirmLabel) ?? m(msg("Confirm"));
   const showDeleteIcon =
     state.status !== "idle" && confirmVariant === "destructive" && state.deleteIcon === true;
-  const onCancel = () => respondToConfirmDialog(false);
-  const onConfirm = () => respondToConfirmDialog(true);
+  const onCancel = () => queue.respond(state, false);
+  const onConfirm = () => queue.respond(state, true);
 
   return (
     <AlertDialog
@@ -101,19 +97,20 @@ function ConfirmDialogContent({
         if (!open) onCancel();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) completeConfirmDialogClose();
+        if (!open) queue.completeClose(state);
       }}
     >
       <AlertDialogPopup
         ref={popupRef}
         className="sm:max-w-105"
         initialFocus={(openType) => {
-          openerRef.current = document.activeElement;
+          openerRef.current = view.document.activeElement;
           return initialFocus(openType);
         }}
         finalFocus={() => {
           const opener = openerRef.current;
           if (opener?.isConnected && !opener.closest("[data-layout-strip]")) return true;
+          if (view !== window) return true;
           if (returnKeyboardToFocusedPane()) return false;
           // A chat pane takes it in its composer.
           return (

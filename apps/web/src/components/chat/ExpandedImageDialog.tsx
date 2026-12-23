@@ -7,6 +7,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   ImageIcon,
+  MessageSquarePlusIcon,
   MinusIcon,
   PencilIcon,
   PlusIcon,
@@ -24,7 +25,13 @@ import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePre
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
-import { MediaActions, useMediaByteAction, type MediaActionSource } from "../media/MediaActions";
+import {
+  MediaActions,
+  type MediaActionSource,
+  useMediaActions,
+  useMediaByteAction,
+} from "../media/MediaActions";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import {
@@ -47,7 +54,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
-import { registerThreadOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -55,6 +62,41 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
+  onAttachFile?: AttachPreviewFile | undefined;
+}
+
+function AttachPreviewFileButton(props: {
+  readonly source: MediaActionSource;
+  readonly disabled: boolean;
+  readonly onAttach: AttachPreviewFile;
+}) {
+  const gt = useGT();
+  const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
+  const [attaching, setAttaching] = useState(false);
+  const disabled = props.disabled || !canReadMedia || attaching;
+  const label = gt`Add to chat`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          aria-label={label}
+          aria-disabled={disabled}
+          onClick={() => {
+            if (disabled) return;
+            setAttaching(true);
+            void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
+          }}
+          size="icon-sm"
+          variant="ghost"
+        />
+      }
+      label={label}
+      side="bottom"
+    >
+      <MessageSquarePlusIcon aria-hidden="true" />
+    </SharedTooltipTrigger>
+  );
 }
 
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
@@ -169,6 +211,7 @@ function MediaThumbnail({ item }: { item: ExpandedImageItem }) {
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
+  onAttachFile,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -300,6 +343,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
+  const imageUnavailable = item.src === null || failedImageSrc === item.src;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -524,7 +568,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                         variant={editing ? "secondary" : "ghost"}
                         aria-label={gt`Draw on image`}
                         aria-pressed={editing}
-                        disabled={showingAccessibilityDetails || editStatus.saving}
+                        disabled={
+                          showingAccessibilityDetails || imageUnavailable || editStatus.saving
+                        }
                         onClick={() => (editing ? cancelEdit() : setEditing(true))}
                       />
                     }
@@ -533,6 +579,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   >
                     <PencilIcon aria-hidden="true" />
                   </SharedTooltipTrigger>
+                ) : null}
+                {onAttachFile ? (
+                  <AttachPreviewFileButton
+                    source={actionsSource}
+                    disabled={
+                      (item.src === null && actionsSource.asset === undefined) ||
+                      (!isVideo && failedImageSrc === item.src) ||
+                      editing
+                    }
+                    onAttach={onAttachFile}
+                  />
                 ) : null}
                 {item.onCopySnapshot ? (
                   <SnapShotCopyButton onCopy={item.onCopySnapshot} side="bottom" />
@@ -623,7 +680,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   src={item.src}
                   name={item.name}
                   mimeType={itemMimeType(item)}
-                  onError={() => setFailedImageSrc(item.src)}
+                  onError={() => {
+                    setFailedImageSrc(item.src);
+                    setEditing(false);
+                    setEditStatus({ dirty: false, saving: false });
+                  }}
                   onNaturalSize={(size) => {
                     if (item.src !== null) setNaturalSize({ src: item.src, ...size });
                   }}
@@ -693,6 +754,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 type ExpandedImagePreviewState = {
   readonly threadKey: string;
   readonly preview: ExpandedImagePreview;
+  readonly fromTimeline: boolean;
 } | null;
 
 const expandedImagePreviewAtom = Atom.make<ExpandedImagePreviewState>(null).pipe(
@@ -712,8 +774,12 @@ function setExpandedImagePreview(next: ExpandedImagePreviewState): void {
   if (previous !== null && previous !== ownedSrc(next)) URL.revokeObjectURL(previous);
 }
 
-export function openExpandedImagePreview(threadKey: string, preview: ExpandedImagePreview): void {
-  setExpandedImagePreview({ threadKey, preview });
+export function openExpandedImagePreview(
+  threadKey: string,
+  preview: ExpandedImagePreview,
+  fromTimeline = false,
+): void {
+  setExpandedImagePreview({ threadKey, preview, fromTimeline });
 }
 
 function closeExpandedImagePreview(): void {
@@ -721,20 +787,27 @@ function closeExpandedImagePreview(): void {
 }
 
 // Leaving the thread's route (or the chat view) drops its preview.
-registerThreadOverlay((threadKey) => {
+registerChatOverlay((shown) => {
   const current = appAtomRegistry.get(expandedImagePreviewAtom);
-  if (current !== null && current.threadKey !== threadKey) closeExpandedImagePreview();
+  if (current !== null && !shown(current.threadKey)) closeExpandedImagePreview();
 });
 
-export function ExpandedImageDialogHost({ threadKey }: { readonly threadKey: string }) {
+export function ExpandedImageDialogHost({
+  threadKey,
+  onAttachFile,
+}: {
+  readonly threadKey: string;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
+}) {
   const state = useAtomValue(expandedImagePreviewAtom);
-  const preview = state?.threadKey === threadKey ? state.preview : null;
-  if (preview === null) return null;
+  if (state?.threadKey !== threadKey) return null;
+  const { preview, fromTimeline } = state;
   return (
     <ExpandedImageDialog
       key={expandedImageKey(preview)}
       preview={preview}
       onClose={closeExpandedImagePreview}
+      onAttachFile={fromTimeline ? onAttachFile : undefined}
     />
   );
 }

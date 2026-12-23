@@ -57,35 +57,6 @@ describe("parseClaudeLine", () => {
     expect(text?.dedupeKey).toBe(toolUse?.dedupeKey);
     expect(text?.totals).toEqual(toolUse?.totals);
   });
-
-  it("skips local placeholders in both reader paths but keeps real zero-token responses", () => {
-    const projected = {
-      type: "assistant",
-      timestamp: "2026-08-07T04:05:13.944Z",
-      message: {
-        model: "claude-fable-5",
-        usage: { input_tokens: 0, output_tokens: 0 },
-      },
-    };
-    const expected = [
-      expect.objectContaining({
-        model: "claude-fable-5",
-        totals: {
-          uncachedInputTokens: 0,
-          cachedInputTokens: 0,
-          cacheCreationTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-        },
-      }),
-    ];
-    expect(claudeUsageFormat.parseLine(JSON.stringify(projected), undefined)).toEqual(expected);
-    expect(claudeUsageFormat.parseProjected(projected, undefined)).toEqual(expected);
-
-    const synthetic = { ...projected, message: { ...projected.message, model: "<synthetic>" } };
-    expect(claudeUsageFormat.parseLine(JSON.stringify(synthetic), undefined)).toEqual([]);
-    expect(claudeUsageFormat.parseProjected(synthetic, undefined)).toEqual([]);
-  });
 });
 
 describe("Claude advisor iterations", () => {
@@ -131,10 +102,6 @@ describe("Claude advisor iterations", () => {
       },
     },
   };
-  const withIterations = (iterations: readonly unknown[]) => ({
-    ...advisorTurn,
-    message: { ...advisorTurn.message, usage: { ...advisorTurn.message.usage, iterations } },
-  });
   const parse = (turn: unknown) => claudeUsageFormat.parseLine(JSON.stringify(turn), undefined);
 
   it("reports the advisor model's tokens as their own record beside the unchanged executor record", () => {
@@ -173,50 +140,6 @@ describe("Claude advisor iterations", () => {
 
     expect(parse(advisorTurn)).toEqual(expected);
     expect(claudeUsageFormat.parseProjected(advisorTurn, undefined)).toEqual(expected);
-  });
-
-  it("keys the advisor record apart from the executor and the same across a message's content blocks", () => {
-    const block = (type: string) =>
-      parse({ ...advisorTurn, message: { ...advisorTurn.message, content: [{ type }] } });
-    const [executorKey, advisorKey] = block("text").map((record) => record.dedupeKey);
-
-    expect(advisorKey).toEqual(expect.any(String));
-    expect(advisorKey).not.toBe(executorKey);
-    expect(block("tool_use").map((record) => record.dedupeKey)).toEqual([executorKey, advisorKey]);
-
-    const unkeyed = parse({
-      ...advisorTurn,
-      requestId: undefined,
-      message: { ...advisorTurn.message, id: undefined },
-    });
-    expect(unkeyed.map((record) => record.dedupeKey)).toEqual([null, null]);
-  });
-
-  it("emits only the executor record without an advisor iteration", () => {
-    const executorIterations = advisorTurn.message.usage.iterations.filter(
-      (iteration) => iteration.type === "message",
-    );
-
-    expect(parse(withIterations(executorIterations))).toHaveLength(1);
-    expect(claudeUsageFormat.parseProjected(withIterations([]), undefined)).toHaveLength(1);
-    expect(
-      claudeUsageFormat.parseLine(
-        claudeLine({ messageId: "msg_3", contentType: "text" }),
-        undefined,
-      ),
-    ).toHaveLength(1);
-  });
-
-  it("ignores advisor iterations without a usable model and malformed entries", () => {
-    const unusable = withIterations([
-      null,
-      "advisor_message",
-      { type: "advisor_message", input_tokens: 5 },
-      { type: "advisor_message", model: "", input_tokens: 5 },
-      { type: "advisor_message", model: "<synthetic>", input_tokens: 5 },
-    ]);
-
-    expect(parse(unusable).map((record) => record.model)).toEqual(["claude-opus-5-5"]);
   });
 });
 

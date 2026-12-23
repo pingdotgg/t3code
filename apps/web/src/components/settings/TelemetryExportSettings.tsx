@@ -99,8 +99,14 @@ function endpointStatus(
 
 export function TelemetryExportSettings() {
   const gt = useGT();
-  const { environment, scope } = useSettingsScope();
-  if (scope.kind !== "environment" || !environment) {
+  const { environment, scope, connectedEnvironments } = useSettingsScope();
+  const resolvedEnvironment =
+    scope.kind === "environment"
+      ? environment
+      : connectedEnvironments?.length === 1
+        ? (environment ?? connectedEnvironments[0] ?? null)
+        : null;
+  if (!resolvedEnvironment) {
     return (
       <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
         <SettingsScopeNotice target="environment">
@@ -109,24 +115,30 @@ export function TelemetryExportSettings() {
       </SettingsSection>
     );
   }
-  return <TelemetryExportForm key={environment.environmentId} />;
+  return (
+    <TelemetryExportForm
+      key={resolvedEnvironment.environmentId}
+      environment={resolvedEnvironment}
+    />
+  );
 }
 
-function TelemetryExportForm() {
+function TelemetryExportForm({
+  environment,
+}: {
+  readonly environment: NonNullable<ReturnType<typeof useSettingsScope>["environment"]>;
+}) {
   const messages = useMessages();
   const gt = useGT();
-  const { environment } = useSettingsScope();
   const saved = useScopedSettings((settings) => settings.observability);
   const [draft, setDraft] = useState<Partial<typeof saved>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const environmentId = environment?.environmentId;
-  const canEdit = useAtomValue(
-    serverEnvironment.checkOtlpEndpoint.permissionAtom(environmentId ?? null),
-  );
+  const environmentId = environment.environmentId;
+  const canEdit = useAtomValue(serverEnvironment.checkOtlpEndpoint.permissionAtom(environmentId));
   const canCheck =
-    canEdit && environment?.serverConfig?.environment.capabilities.otlpEndpointCheck === true;
-  const running = environment?.serverConfig?.observability;
+    canEdit && environment.serverConfig?.environment.capabilities.otlpEndpointCheck === true;
+  const running = environment.serverConfig?.observability;
   const [checks, setChecks] = useState<Partial<Record<SignalKey, EndpointCheck>>>(() =>
     Object.fromEntries(
       SIGNALS.flatMap((descriptor) => {

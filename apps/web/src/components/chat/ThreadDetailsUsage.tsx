@@ -14,18 +14,20 @@ import {
   paceRemainingPercent,
   projectRunOut,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { GaugeIcon, Minimize2Icon, TimerIcon, TrendingUpIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useId, useState, type ReactNode } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -65,7 +67,7 @@ export interface ThreadDetailsUsageInput {
   readonly contextWindow: ContextWindowSnapshot | null;
 }
 
-/** Provider limits grouped by provider as plain numbers with tints for low or fast-burning windows. */
+/** Provider limits grouped by provider as plain numbers, colored for low or fast-burning windows. */
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
@@ -315,12 +317,12 @@ export function ThreadDetailsContext({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
   const [collapsed, setCollapsed] = useLocalStorage(
     "thread-details:collapsed:Context breakdown",
     true,
     Schema.Boolean,
   );
+  const locale = useFormattingLocale();
   if (!usage) {
     return (
       <ThreadDetailsSection title={gt`Context window`} variant="usage">
@@ -333,10 +335,12 @@ export function ThreadDetailsContext({
       </ThreadDetailsSection>
     );
   }
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used = maxTokens !== null ? Math.max(0, Math.min(100, usage.usedPercentage ?? 0)) : null;
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
-  const maxTokensFormatted = maxTokens !== null ? formatContextWindowTokens(maxTokens) : null;
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  const maxTokensFormatted =
+    maxTokens !== null ? formatContextWindowTokens(maxTokens, locale) : null;
   const contextLabel =
     maxTokensFormatted !== null
       ? used !== null
@@ -351,30 +355,51 @@ export function ThreadDetailsContext({
         onOpenChange={(open) => setCollapsed(!open)}
       >
         <div className="flex min-w-0 items-center gap-1">
-          <CollapsibleTrigger
-            aria-label={contextLabel}
-            render={<ThreadDetailsControl part="row" className="min-w-0 flex-1" />}
-          >
-            <GaugeIcon className="size-4 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">
-              {gt({ context: "context window row label" })`Context`}
-            </span>
-            <span className="flex flex-1 items-center gap-1.5">
-              {used !== null ? (
-                <span className="min-w-12 flex-1">
-                  <ContextWindowSegments usage={usage} minSegmentWidth={2} />
-                </span>
-              ) : null}
-              <span
-                className={cn(
-                  "shrink-0 text-end tabular-nums text-muted-foreground",
-                  used === null && "ms-auto",
-                )}
-              >
-                {used !== null ? `${Math.round(used)}%` : usedTokens}
+          <Tooltip>
+            <CollapsibleTrigger
+              aria-label={contextLabel}
+              render={
+                <TooltipTrigger
+                  render={<ThreadDetailsControl part="row" className="min-w-0 flex-1" />}
+                />
+              }
+            >
+              <GaugeIcon className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">
+                {gt({ context: "context window row label" })`Context`}
               </span>
-            </span>
-          </CollapsibleTrigger>
+              <span className="flex flex-1 items-center gap-1.5">
+                {used !== null ? (
+                  <span className="min-w-12 flex-1">
+                    <ContextWindowSegments usage={usage} minSegmentWidth={2} />
+                  </span>
+                ) : null}
+                <span
+                  className={cn(
+                    "shrink-0 text-end tabular-nums text-muted-foreground",
+                    used === null && "ms-auto",
+                  )}
+                >
+                  {used !== null ? `${Math.round(used)}%` : usedTokens}
+                </span>
+              </span>
+            </CollapsibleTrigger>
+            <TooltipPopup side="left" sideOffset={12}>
+              <div className="flex flex-col gap-0.5 text-muted-foreground">
+                <span className="text-foreground">{contextLabel}</span>
+                {inputTokens !== null ? (
+                  <span>
+                    {cachedInputTokens !== null && cachedInputTokens > 0
+                      ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                      : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {outputTokens !== null ? (
+                  <span>{gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}</span>
+                ) : null}
+              </div>
+            </TooltipPopup>
+          </Tooltip>
           {onCompact ? (
             <Tooltip>
               <TooltipTrigger
@@ -474,10 +499,12 @@ function LimitTile({
   readonly accountLabel?: string | undefined;
   readonly fullWidth: boolean;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const timeLeft = paceTimeLeft !== undefined ? paceTimeLeft : paceRemainingPercent(window, now);
   const runsOutText = runsOutBeforeReset ? formatRunsOutIn(window, now, m) : null;
   const tone = limitTone(left, runsOutBeforeReset);
@@ -497,7 +524,9 @@ function LimitTile({
   const displayLabel = modelLabel ?? window.label;
   const wide = fullWidth || isWideLimitLabel(displayLabel);
   const ariaLabel = [
-    gt`${{ label: window.label }}: ${{ left }}% left`,
+    showUsed
+      ? gt`${{ label: window.label }}: ${{ used: displayed }}% used`
+      : gt`${{ label: window.label }}: ${{ left }}% left`,
     accountLabel,
     runsOutText,
     !runsOutText && pace ? m(PACE_LABEL[pace]) : null,
@@ -523,34 +552,33 @@ function LimitTile({
             <Link
               to="/usage"
               aria-label={ariaLabel}
-              className={cn(
-                "relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring",
-                tone === "error"
-                  ? "bg-error-tint text-error-foreground hover:brightness-95 dark:hover:brightness-110"
-                  : tone === "warning"
-                    ? "bg-warning-tint text-warning-foreground hover:brightness-95 dark:hover:brightness-110"
-                    : "hover:surface-ghost-hover",
-              )}
+              className="relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow hover:surface-ghost-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring"
             />
           }
         >
-          <span className={cn("truncate", tone === null && "text-foreground")}>{displayLabel}</span>
+          <span className="truncate text-foreground">{displayLabel}</span>
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-0.5 tabular-nums",
-              tone === null && "text-strong-foreground",
+              tone === "error"
+                ? "text-error-foreground"
+                : tone === "warning"
+                  ? "text-warning-foreground"
+                  : "text-strong-foreground",
             )}
           >
             {runsOutBeforeReset ? <TrendingUpIcon className="size-3 shrink-0" aria-hidden /> : null}
             <Text variant="meta" tone="inherit" numeric emphasis>
-              {left}%
+              {displayed}%
             </Text>
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left" sideOffset={12}>
           <div className="flex flex-col gap-0.5 text-muted-foreground">
             <span className="text-foreground">
-              {gt`${{ label: window.label }}: ${{ left }}% left`}
+              {showUsed
+                ? gt`${{ label: window.label }}: ${{ used: displayed }}% used`
+                : gt`${{ label: window.label }}: ${{ left }}% left`}
             </span>
             {accountLabel ? <span>{accountLabel}</span> : null}
             {runsOutText ? (
@@ -633,7 +661,9 @@ function StatusRow({
       >
         {icon}
         <span className="min-w-0 truncate">{label}</span>
-        <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">{value}</span>
+        <span className="ms-auto shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
+          {value}
+        </span>
         {description ? (
           <span id={descriptionId} hidden>
             {description}

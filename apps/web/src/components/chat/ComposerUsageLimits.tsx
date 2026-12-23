@@ -8,6 +8,7 @@ import {
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -30,6 +31,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
+import { InlineCodeText } from "../InlineCodeText";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { Badge } from "../ui/badge";
@@ -294,7 +296,7 @@ function UsageLimitsAccounts({
                   </div>
                   {notice ? (
                     <Text variant="meta" tone="muted">
-                      {notice}
+                      <InlineCodeText text={notice} />
                     </Text>
                   ) : (
                     <LimitWindows
@@ -331,7 +333,7 @@ function UsageLimitsAccounts({
       })}
       {report.notices.map((notice) => (
         <span key={notice} className="text-meta text-muted-foreground">
-          {notice}
+          <InlineCodeText text={notice} />
         </span>
       ))}
     </>
@@ -462,13 +464,38 @@ export function resolveLowLimitSignal(
   };
 }
 
+const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How many of an environment's threads each provider instance ran in the last 30 days. */
+export function countRecentProviderThreads(
+  threads: ReadonlyArray<
+    Pick<
+      EnvironmentThreadShell,
+      "environmentId" | "providerInstanceId" | "latestUserMessageAt" | "createdAt"
+    >
+  >,
+  environmentId: EnvironmentId,
+  now = Date.now(),
+): ReadonlyMap<ProviderInstanceId, number> {
+  const counts = new Map<ProviderInstanceId, number>();
+  for (const thread of threads) {
+    if (thread.environmentId !== environmentId) continue;
+    if (now - Date.parse(thread.latestUserMessageAt ?? thread.createdAt) > RECENT_THREAD_WINDOW_MS)
+      continue;
+    counts.set(thread.providerInstanceId, (counts.get(thread.providerInstanceId) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /**
- * Another ready provider to move to: one whose own session is not low, the
- * roomiest first. Providers that report no limits come after those that do.
+ * Another ready provider to move to: one whose own session is not low, the one
+ * that ran the most recent threads first, then the roomiest. Providers that
+ * report no limits come after those that do.
  */
 export function resolveLowLimitSwitchTarget(
   current: ServerProvider,
   providers: readonly ServerProvider[],
+  recentThreads: ReadonlyMap<ProviderInstanceId, number> = new Map(),
 ): ServerProvider | null {
   const candidates = providers.flatMap((provider) => {
     if (
@@ -483,9 +510,17 @@ export function resolveLowLimitSwitchTarget(
     }
     const limits = ownSessionLimit(provider);
     if (limits && isLowLimit(limits.window)) return [];
-    return [{ provider, remaining: limits?.remainingPercent ?? -1 }];
+    return [
+      {
+        provider,
+        threads: recentThreads.get(provider.instanceId) ?? 0,
+        remaining: limits?.remainingPercent ?? -1,
+      },
+    ];
   });
-  candidates.sort((left, right) => right.remaining - left.remaining);
+  candidates.sort(
+    (left, right) => right.threads - left.threads || right.remaining - left.remaining,
+  );
   return candidates[0]?.provider ?? null;
 }
 
@@ -515,29 +550,80 @@ export function isLowLimitDismissed(
 }
 
 /** Ticks once a minute; the rest of the composer does not re-render with it. */
-function LowLimitTiming({ window }: { readonly window: ServerProviderUsageWindow }) {
+function LowLimitTiming({
+  window,
+  limits,
+}: {
+  readonly window: ServerProviderUsageWindow;
+  readonly limits: LimitsSource | null;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const minute = useNowMinute();
   const now = Date.parse(`${minute}:00.000Z`);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const remaining = remainingPercent(window);
+  const label = <span className="tabular-nums">{gt`${{ percent: remaining }}% left`}</span>;
+  const tooltipBody = (
+    <div className="flex flex-col gap-1">
+      <Text variant="meta">{gt`${{ window: window.label }} window`}</Text>
+      {[formatResetsIn(window, now, messages), formatRunsOutIn(window, now, messages)]
+        .filter((part) => part !== null)
+        .map((part) => (
+          <Text key={part} variant="meta">
+            {part}
+          </Text>
+        ))}
+    </div>
+  );
+  if (!limits) {
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<Badge size="lg" variant="warning" tabIndex={0} />}>
+          {label}
+        </TooltipTrigger>
+        <TooltipPopup>{tooltipBody}</TooltipPopup>
+      </Tooltip>
+    );
+  }
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Badge size="lg" variant="warning" tabIndex={0} />}>
-        {gt`${{ percent: remainingPercent(window) }}% left`}
-      </TooltipTrigger>
-      <TooltipPopup>
-        <div className="flex flex-col gap-1">
-          <Text variant="meta">{gt`${{ window: window.label }} window`}</Text>
-          {[formatResetsIn(window, now, messages), formatRunsOutIn(window, now, messages)]
-            .filter((part) => part !== null)
-            .map((part) => (
-              <Text key={part} variant="meta">
-                {part}
-              </Text>
-            ))}
-        </div>
-      </TooltipPopup>
-    </Tooltip>
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <Badge
+                  size="lg"
+                  variant="warning"
+                  render={
+                    <button
+                      type="button"
+                      data-badge-trigger=""
+                      aria-label={gt`${{ percent: remaining }}% left, show usage limits`}
+                    />
+                  }
+                />
+              }
+            />
+          }
+        >
+          {label}
+        </TooltipTrigger>
+        <TooltipPopup>{tooltipBody}</TooltipPopup>
+      </Tooltip>
+      <PopoverPopup
+        ref={popupRef}
+        initialFocus={popupRef}
+        aria-label={gt`Usage limits`}
+        side="top"
+        align="start"
+        padding="compact"
+        className="w-[min(32rem,calc(100vw-2rem))]"
+      >
+        <LimitsPopoverReport source={limits} />
+      </PopoverPopup>
+    </Popover>
   );
 }
 
@@ -546,29 +632,6 @@ export interface LimitsSource {
   readonly instanceId: ProviderInstanceId;
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
-}
-
-function LimitsPopover({ source }: { readonly source: LimitsSource }) {
-  const gt = useGT();
-  const popupRef = useRef<HTMLDivElement>(null);
-  return (
-    <Popover>
-      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
-        {gt({ context: "button that opens usage limits" })`Limits`}
-      </PopoverTrigger>
-      <PopoverPopup
-        ref={popupRef}
-        initialFocus={popupRef}
-        aria-label={gt`Usage limits`}
-        side="top"
-        align="end"
-        padding="compact"
-        className="w-[min(32rem,calc(100vw-2rem))]"
-      >
-        <LimitsPopoverReport source={source} />
-      </PopoverPopup>
-    </Popover>
-  );
 }
 
 function LimitsPopoverReport({ source }: { readonly source: LimitsSource }) {
@@ -611,30 +674,36 @@ export function lowLimitBannerItem({
   readonly onDismissed: (dismissals: LowLimitDismissals) => void;
   readonly resolve?: MessageResolver;
 }): ComposerBannerStackItem {
+  const provider = providerName(signal.driver);
+  const switchFullLabel = switchTarget
+    ? resolve(
+        msg`Switch to ${{ provider: providerName(switchTarget.driver, switchTarget.displayName) }}`,
+      )
+    : null;
   return {
     id: `low-limit:${signal.key}`,
     variant: "warning",
     icon: <GaugeIcon />,
     title: (
-      <span className="inline-flex items-center gap-2">
-        <Text variant="meta">
-          {resolve(msg`${{ provider: providerName(signal.driver) }} usage low`)}
-        </Text>
-        <LowLimitTiming window={signal.window} />
+      <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+        <span className="min-w-0 truncate">{resolve(msg`${{ provider }} usage low`)}</span>
+        <LowLimitTiming window={signal.window} limits={limits} />
       </span>
     ),
-    actions: (
-      <>
-        {limits ? <LimitsPopover source={limits} /> : null}
-        {switchTarget ? (
-          <Button size="xs" variant="ghost-muted" onClick={() => onSwitch(switchTarget)}>
-            {resolve(
-              msg`Switch to ${{ provider: providerName(switchTarget.driver, switchTarget.displayName) }}`,
-            )}
-          </Button>
-        ) : null}
-      </>
-    ),
+    actions:
+      switchTarget && switchFullLabel ? (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-label={switchFullLabel}
+          onClick={() => onSwitch(switchTarget)}
+        >
+          <span className="@max-[500px]:hidden">{switchFullLabel}</span>
+          <span className="hidden @max-[500px]:inline">
+            {resolve(msg({ context: "compact button that switches to another provider" })`Switch`)}
+          </span>
+        </Button>
+      ) : undefined,
     dismissLabel: resolve(msg("Dismiss low usage notice")),
     onDismiss: () => {
       sessionLowLimitDismissals = new Map(sessionLowLimitDismissals).set(

@@ -20,6 +20,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import {
   Empty,
   EmptyContent,
@@ -149,6 +150,7 @@ function itemSummary({
       : version
     : null;
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
+  const renderedInstallHint = <InlineCodeText text={installHint} />;
   if (isVcsNotReady(item)) {
     return (
       <span>
@@ -163,7 +165,7 @@ function itemSummary({
     return (
       <span>
         <T>
-          Not available on this server: <Var>{installHint}</Var>
+          Not available on this server: <Var>{renderedInstallHint}</Var>
         </T>
       </span>
     );
@@ -196,7 +198,7 @@ function itemSummary({
       return (
         <span>
           <T>
-            Available. <Var>{installHint}</Var>
+            Available. <Var>{renderedInstallHint}</Var>
           </T>
         </span>
       );
@@ -219,7 +221,7 @@ function itemSummary({
         <span>
           <T>
             Sign in with{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
+            <code className="rounded-kbd surface-well px-1 py-px font-mono text-caption text-foreground">
               <Var>{item.executable}</Var>
             </code>{" "}
             on the server host to enable change request features.
@@ -249,7 +251,7 @@ function itemSummary({
   return <span>{toolVersion ?? <T>Available</T>}</span>;
 }
 
-export function DiscoveryItemRow({
+function DiscoveryItemRow({
   item,
   offered,
   children,

@@ -12,11 +12,24 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   offline and auth failures wait for an explicit wakeup.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
-  reports are often wrong, especially for loopback). Only a failed probe replaces the socket.
+  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
+  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
+  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
+  wins. On mobile, a passed probe also keeps
+  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
+  update.
+- Android stops JS timers while the app is in the background (iOS runs them only during its short
+  background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
+  reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
   only to relay registrations and must never discard directly paired environments.
+- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
+  compatible environment the T3 Connect account lists, so clients connect to all of them without
+  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
+  catalog records each removal so a removed environment is not saved again; registering it by hand
+  or the sign-out cleanup forgets the record.
 
 ## HTTP authorization vs. socket lifetime
 
@@ -37,7 +50,22 @@ active connections stay manageable without extending the credential's lifetime.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
   settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first.
+  on absence must verify with the family or server first. Clients commit a cursor after each
+  delta, so the shell stream sends a live child row only after every row its walk to a listed
+  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
+  client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
+  authoritative snapshot in place of the child. A resumed stream trusts only the root.
+
+## Machines that are often offline
+
+- A server measures its own uptime and sets
+  [`alwaysOn`](../../packages/contracts/src/environment.ts) on its descriptor. `false` marks a
+  machine that is often offline, such as a laptop. Clients read it from the cached server
+  configuration, because the answer matters most while the machine does not answer.
+- Code that waits for every environment, or reports one that fails to connect, must skip an
+  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
+  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
+  version), a device that is offline itself, and environments the user opened stay as they are.
 
 ## Subscriptions, caching, and mutations
 

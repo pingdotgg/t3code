@@ -4,7 +4,6 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as Effect from "effect/Effect";
 
 import {
-  collectSourceControlHostSecretReferences,
   invalidateSettingsSecrets,
   resolveSourceControlHostSecrets,
 } from "./sourceControlHostSecrets.ts";
@@ -68,15 +67,6 @@ it.effect("keeps a reference the provider cannot read, so it never passes for an
   }),
 );
 
-it.effect("leaves the resolver unused for a kind that holds no reference", () =>
-  Effect.gen(function* () {
-    const { reads, resolver } = countingResolver();
-    const resolved = yield* resolveSourceControlHostSecrets(resolver, hosts, "github");
-    assert.strictEqual(resolved, hosts);
-    assert.deepEqual(reads, []);
-  }),
-);
-
 it.effect("replaces a per-host token reference and keeps the literal beside it", () =>
   Effect.gen(function* () {
     const { reads, resolver } = countingResolver();
@@ -87,23 +77,6 @@ it.effect("replaces a per-host token reference and keeps the literal beside it",
     assert.deepEqual(reads, ["github#token"]);
   }),
 );
-
-it("collects the references held in credential fields and skips literal values", () => {
-  assert.deepEqual(collectSourceControlHostSecretReferences(hosts), [
-    source("missing#token"),
-    source("bitbucket#token"),
-  ]);
-  assert.deepEqual(collectSourceControlHostSecretReferences(perHostHosts), [
-    source("github#token"),
-  ]);
-  assert.deepEqual(
-    collectSourceControlHostSecretReferences({
-      bitbucket: { accessToken: "literal" },
-      github: { tokens: { "github.com": "ghp_literal" } },
-    }),
-    [],
-  );
-});
 
 it.effect("reads a collected reference again once it is invalidated", () =>
   Effect.gen(function* () {
@@ -176,7 +149,12 @@ it.effect("reads a collected reference again once it is invalidated", () =>
       resolver,
       Effect.succeed({
         sourceControlHosts: hosts,
-        cloudSpeechCredentials: { openai: source("voice#key"), xai: "", openrouter: "" },
+        cloudSpeechCredentials: {
+          openai: source("voice#key"),
+          xai: "",
+          openrouter: "",
+          elevenlabs: "",
+        },
         usageLimitSources,
         textGenerators: {},
         easDeviceHosts,

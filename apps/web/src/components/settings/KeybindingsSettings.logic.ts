@@ -9,10 +9,12 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -22,6 +24,7 @@ import {
   shortcutForContext,
   shortcutKeyFromEvent,
 } from "../../keybindings";
+import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -90,7 +93,7 @@ export const DEFAULT_WHEN_VARIABLE =
   ) ?? "terminalFocus";
 const KNOWN_WHEN_VARIABLES = new Set(DEFAULT_WHEN_VARIABLES);
 
-export function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
+function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
   const parts: string[] = [];
   if (shortcut.modKey) parts.push("mod");
   if (shortcut.metaKey) parts.push("meta");
@@ -282,65 +285,6 @@ export function keybindingConflictLabels(
   return [...new Set(conflicts)].toSorted();
 }
 
-export interface KeybindingGroup {
-  readonly id: string;
-  readonly title: string | Msg;
-  readonly rows: ReadonlyArray<KeybindingRow>;
-}
-
-const KEYBINDING_GROUPS = [
-  {
-    id: "navigation",
-    title: msg("Navigation"),
-    prefixes: [
-      "navigation",
-      "sidebar",
-      "rightPanel",
-      "commandPalette",
-      "filePicker",
-      "projectSearch",
-      "editor",
-    ],
-  },
-  { id: "threads", title: msg("Threads"), prefixes: ["thread", "chat", "pullRequest"] },
-  { id: "composer", title: msg("Composer"), prefixes: ["composer", "modelPicker"] },
-  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal"] },
-  { id: "preview", title: msg("Preview & diff"), prefixes: ["preview", "diff"] },
-  {
-    id: "appearance",
-    title: msg("Appearance"),
-    prefixes: ["theme", "appearance", "themeEditor"],
-  },
-  { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
-] as const;
-const OTHER_KEYBINDING_GROUP = {
-  id: "other",
-  title: msg({ context: "keybinding group" })`Other`,
-} as const;
-
-function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string | Msg } {
-  const prefix = String(command).split(".")[0] ?? "";
-  return (
-    KEYBINDING_GROUPS.find((group) => (group.prefixes as ReadonlyArray<string>).includes(prefix)) ??
-    OTHER_KEYBINDING_GROUP
-  );
-}
-
-export function groupKeybindingRows(
-  rows: ReadonlyArray<KeybindingRow>,
-): ReadonlyArray<KeybindingGroup> {
-  const rowsByGroup = new Map<string, Array<KeybindingRow>>();
-  for (const row of rows) {
-    const group = keybindingGroupFor(row.command);
-    const bucket = rowsByGroup.get(group.id);
-    if (bucket) bucket.push(row);
-    else rowsByGroup.set(group.id, [row]);
-  }
-  return [...KEYBINDING_GROUPS, OTHER_KEYBINDING_GROUP].flatMap((group) => {
-    const groupRows = rowsByGroup.get(group.id);
-    return groupRows ? [{ id: group.id, title: group.title, rows: groupRows }] : [];
-  });
-}
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
@@ -425,9 +369,9 @@ export function buildKeybindingRows(
   return rowsWithConflicts;
 }
 
-// Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "e\u0301".
+// Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
 function matchesSearchQuery(text: string, query: string): boolean {
-  return text.normalize("NFC").toLowerCase().includes(query.trim().normalize("NFC").toLowerCase());
+  return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
 export function commandMatchesQuery(
@@ -557,6 +501,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "composer.sendAlternate": msg("Send with the opposite queue or steer action"),
   "composer.sendBackground": msg("Start in background"),
   "composer.sendAndNewThread": msg("Send and start a new thread"),
+  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
   "composer.dictation": msg("Start or finish dictation"),
   "composer.host": msg("Choose machine"),
   "composer.effort": msg("Choose effort"),
@@ -578,7 +523,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "thread.editQueuedMessage": msg("Edit last queued message"),
   "thread.previous": msg("Previous thread"),
   "thread.next": msg("Next thread"),
-  "thread.copyReference": msg("Copy link to pull request or thread"),
+  "thread.copyReference": msg("Copy link to right panel or thread"),
   "thread.settle": msg("Settle thread"),
   "thread.pin": msg("Pin thread"),
   "thread.undo": msg("Undo last thread action"),
@@ -623,6 +568,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "composer.cycleHost": msg("Composer: Cycle Host"),
   "composer.increaseEffort": msg("Composer: Increase Effort"),
   "composer.decreaseEffort": msg("Composer: Decrease Effort"),
+  "thread.popout": msg("Thread: Pop Out into Window"),
   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
   "rightPanel.new": msg("Right Panel: New"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
@@ -658,6 +604,8 @@ function recordedLayoutShortcutKey(
   event: Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "altKey">,
   platform: string,
 ): string {
+  const letterKey = duplicateSymbolLetterKey(event, getKeyboardLayoutMap());
+  if (letterKey) return letterKey;
   const physicalKey = shortcutKeyFromEvent(event, platform);
   const layoutKey = event.key.toLowerCase();
   if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
@@ -703,17 +651,24 @@ function normalizeShortcutKeyToken(key: string): string | null {
 }
 
 export function keybindingFromKeyboardEvent(
-  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
+    Partial<Pick<KeyboardEvent, "getModifierState">>,
   platform: string,
   options?: {
     readonly layoutCharacter?: boolean;
   },
 ): string | null {
-  const keyToken = normalizeShortcutKeyToken(
-    options?.layoutCharacter
-      ? recordedLayoutShortcutKey(event, platform)
-      : shortcutKeyFromEvent(event, platform),
-  );
+  const key = options?.layoutCharacter
+    ? recordedLayoutShortcutKey(event, platform)
+    : shortcutKeyFromEvent(event, platform);
+  // Matching resolves a dead letter key (US Mac Option+E) to its letter, except under AltGr off macOS.
+  const deadLetter =
+    key === "dead" &&
+    (event.altKey || event.metaKey || event.ctrlKey) &&
+    (isMacPlatform(platform) || !event.getModifierState?.("AltGraph"))
+      ? event.code.match(/^Key([A-Z])$/)?.[1]
+      : undefined;
+  const keyToken = normalizeShortcutKeyToken(deadLetter ?? key);
   if (!keyToken) return null;
 
   const parts: string[] = [];

@@ -20,6 +20,14 @@ const STATUS = `toint(['attributes.http.response.status_code'])`;
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
+// The 5-minute cron records primary CPU and Hyperdrive pool pressure on this span.
+const DATABASE_HEALTH = `name == "relay.database_health.sample"`;
+const databaseHealthValue = (field: string) =>
+  `todouble(['attributes.custom']['relay.database_health.${field}'])`;
+
+// A connect cut off by the relay deadline is interrupted, not errored, so only
+// an uninterrupted span without an error counts as connected.
+const CONNECTED = `error != true and tostring(['attributes.custom']['effect.fiber.interrupted']) != "true"`;
 
 // Status codes, not span errors: a request cut off by the relay deadline ends
 // as an interrupted span with no error flag, but still answers 504.
@@ -89,7 +97,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `['${dataset}']`,
         `| where name == "relay.environment_connector.connect"`,
         `| extend environment = tostring(['attributes.custom']['relay.environment_id'])`,
-        `| summarize environments = dcount(environment), connected = dcountif(environment, error != true)`,
+        `| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED})`,
         `| project reachable_pct = iff(environments >= 1000, 100.0 * connected / environments, 100.0)`,
       ].join("\n"),
     operator: "Below",
@@ -180,6 +188,58 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     triggerFromNRuns: 2,
   },
   {
+    id: "RelayDatabaseQueueingMonitor",
+    severity: "page",
+    name: "T3 Connect relay: database queries waiting",
+    description:
+      "p90 of the replay-proof insert over 10 min, in ms: queries queue for a Hyperdrive connection or a CPU-bound primary. Healthy: ~28 ms, never above 45 since 2026-12-08. 2026-12-07 outage: seconds.",
+    query: (dataset) =>
+      `['${dataset}']\n| where name == "relay.dpop_proofs.consume"\n| summarize p90 = percentile(duration, 90), n = count()\n| where n >= 500\n| project p90_ms = p90 / 1000000`,
+    operator: "Above",
+    threshold: 60,
+    rangeMinutes: 10,
+    triggerFromNRuns: 2,
+  },
+  {
+    id: "RelayDatabaseCpuMonitor",
+    severity: "page",
+    name: "T3 Connect relay: database CPU high",
+    description:
+      "Average primary Postgres CPU over 15 min, read from PlanetScale every 5 min. PlanetScale calls ~70% healthy; at 100% every query waits, as in the 2026-12-07 outage.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| summarize cpu_pct = avg(${databaseHealthValue("primary_cpu_pct")})`,
+    operator: "Above",
+    threshold: 85,
+    rangeMinutes: 15,
+    triggerFromNRuns: 2,
+  },
+  {
+    id: "RelayHyperdriveWaitingMonitor",
+    severity: "page",
+    name: "T3 Connect relay: Hyperdrive clients waiting",
+    description:
+      "Lowest 5-min peak of clients waiting for a Hyperdrive connection over 15 min (at least two readings), so one burst cannot page; it needs queueing in every reading. Healthy: under 10; bursts of hundreds for under a minute are normal. Repeated means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| extend w = ${databaseHealthValue("hyperdrive_waiting_clients_max")}\n| summarize readings = countif(isnotnull(w)), lowest = min(w)\n| extend waiting = iff(readings >= 2, lowest, 0.0)\n| project waiting`,
+    operator: "AboveOrEqual",
+    threshold: 25,
+    rangeMinutes: 15,
+  },
+  {
+    id: "RelayDatabaseHealthMissingMonitor",
+    severity: "warn",
+    name: "T3 Connect relay: database metrics missing",
+    description:
+      "Primary CPU readings in 30 min. Healthy: 6. Zero means the CPU alert is blind: usually the PlanetScale metrics token (PLANETSCALE_METRICS_TOKEN, 90-day expiry) expired. Create a new one with read_metrics_endpoints and update both GitHub secrets.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH} and isnotnull(${databaseHealthValue("primary_cpu_pct")})\n| summarize readings = count()`,
+    operator: "Below",
+    threshold: 1,
+    rangeMinutes: 30,
+    intervalMinutes: 15,
+    alertOnNoData: true,
+  },
+  {
     id: "RelayTunnelCleanupStoppedMonitor",
     // Pages because nothing else surfaces it: unnoticed, it ran 2026-11-15..18 while 27k+ idle tunnels piled up.
     severity: "page",
@@ -263,7 +323,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     timeSeries(
       "reachability",
       "Environments reachable per 30 min (%)",
-      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, error != true) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
+      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
     ),
     timeSeries(
       "tunnel",
@@ -286,6 +346,11 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
       "postgres",
       "Postgres query time",
       `${source}\n| where name == "postgres"\n| summarize p50 = percentile(duration, 50), p90 = percentile(duration, 90) by bin_auto(_time)`,
+    ),
+    timeSeries(
+      "database-health",
+      "Primary CPU (%) and Hyperdrive clients waiting",
+      `${source}\n| where ${DATABASE_HEALTH}\n| summarize cpu_pct = avg(${databaseHealthValue("primary_cpu_pct")}), waiting_clients = max(${databaseHealthValue("hyperdrive_waiting_clients_max")}), pool_size = max(${databaseHealthValue("hyperdrive_pool_size_max")}) by bin_auto(_time)`,
     ),
     timeSeries(
       "push",

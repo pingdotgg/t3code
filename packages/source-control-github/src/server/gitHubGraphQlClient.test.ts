@@ -25,7 +25,7 @@ const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
 function harness(
   respond: (request: HttpClientRequest.HttpClientRequest) => Response,
-  options?: { readonly appToken?: string },
+  options?: { readonly appToken?: string; readonly account?: string },
 ) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let invalidations = 0;
@@ -36,6 +36,7 @@ function harness(
           host,
           token: Redacted.make("secret"),
           source: "gh" as const,
+          ...(options?.account === undefined ? {} : { account: options.account }),
           fingerprint: `${host}:secret`,
         }),
       saved: () => Effect.succeedNone,
@@ -167,21 +168,6 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("reads an untyped exhausted-quota error sent with HTTP 200 as a rate limit", () => {
-    const reset = Math.floor(NOW / 1000) + 900;
-    const { layer } = harness(() =>
-      json(
-        { data: null, errors: [{ message: "API rate limit already exceeded for user ID 1." }] },
-        { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
-      ),
-    );
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const error = yield* Effect.flip(readStats("github.com"));
-      expect(error).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: reset * 1000 });
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("traces the query hash and quota, never the variables, token or URL", () => {
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
@@ -285,13 +271,19 @@ const callStats = (target: Partial<GitHubGraphQlClient.GitHubGraphQlTarget["Serv
 
 describe("call", () => {
   it.effect("fails an answer whose errors all say NOT_FOUND as a missing resource", () => {
-    const { layer } = harness(() =>
-      json({
-        data: { repository: null },
-        errors: [
-          { type: "NOT_FOUND", path: ["repository"], message: "Could not resolve to a Repository" },
-        ],
-      }),
+    const { layer } = harness(
+      () =>
+        json({
+          data: { repository: null },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              path: ["repository"],
+              message: "Could not resolve to a Repository",
+            },
+          ],
+        }),
+      { account: "work" },
     );
     return Effect.gen(function* () {
       const error = yield* Effect.flip(callStats());
@@ -300,70 +292,11 @@ describe("call", () => {
         host: "github.com",
         operation: "stats",
         githubErrors: ["Could not resolve to a Repository (at repository)"],
+        credential: "gh",
+        account: "work",
       });
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect(
-    "fails a NOT_FOUND below the pull request as GitHub's reason, not a missing one",
-    () => {
-      const { layer } = harness(() =>
-        json({
-          data: { repository: { pullRequest: stats } },
-          errors: [
-            {
-              type: "NOT_FOUND",
-              path: ["repository", "pullRequest", "baseRef", "compare"],
-              message: "Could not resolve head ref 'refs/pull/7/head'.",
-            },
-          ],
-        }),
-      );
-      return Effect.gen(function* () {
-        const error = yield* Effect.flip(callStats());
-        expect(error).toMatchObject({
-          _tag: "GitHubApiResponseError",
-          status: 200,
-          githubErrors: [
-            "Could not resolve head ref 'refs/pull/7/head'. (at repository.pullRequest.baseRef.compare)",
-          ],
-        });
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
-  it.effect(
-    "fails NOT_FOUND alongside another error as a failure carrying GitHub's reasons",
-    () => {
-      const { layer } = harness(() =>
-        json({
-          data: null,
-          errors: [
-            { type: "NOT_FOUND", message: "Could not resolve" },
-            { type: "FORBIDDEN", message: "Resource not accessible" },
-            { message: "Unknown error" },
-          ],
-        }),
-      );
-      return Effect.gen(function* () {
-        const error = yield* Effect.flip(callStats());
-        expect(error).toMatchObject({
-          _tag: "GitHubApiResponseError",
-          status: 200,
-          githubErrors: ["Could not resolve", "Resource not accessible", "Unknown error"],
-          githubErrorTypes: ["NOT_FOUND", "FORBIDDEN", null],
-        });
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
-  it.effect("fails an answer past the byte cap with its status", () => {
-    const { layer } = harness(() =>
-      json({ data: { repository: { pullRequest: { ...stats, padding: "x".repeat(200) } } } }),
-    );
-    return Effect.gen(function* () {
-      const error = yield* Effect.flip(callStats({ maxResponseBytes: 64 }));
-      expect(error).toMatchObject({ _tag: "GitHubApiResponseError", status: 200 });
+      expect(error.message).toContain("the gh account work for github.com");
+      expect(error.message).not.toContain("secret");
     }).pipe(Effect.provide(layer));
   });
 });

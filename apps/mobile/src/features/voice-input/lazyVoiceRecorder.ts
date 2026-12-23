@@ -18,7 +18,7 @@ export interface VoiceRecordingInput {
 export interface NativeVoiceRecorder<TStatus, TRecorderState> {
   readonly uri: string | null;
   prepareToRecordAsync(): Promise<void>;
-  record(options: { readonly forDuration: number }): void;
+  record(): void;
   stop(): Promise<void>;
   getStatus(): TRecorderState;
   addListener(
@@ -66,13 +66,16 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
     subscription?.remove();
     subscription = null;
     retired = released;
-    void pending.then(() => {
-      if (retired === released) {
-        retiredUri = released.uri;
-        retired = null;
-      }
-      released.release();
-    });
+    void pending
+      .then(() => {
+        try {
+          if (retired === released) retiredUri = released.uri;
+        } finally {
+          if (retired === released) retired = null;
+          released.release();
+        }
+      })
+      .catch(() => {});
   };
 
   return {
@@ -122,9 +125,9 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
         }),
       );
     },
-    record(options) {
+    record() {
       if (!recorder) throw new Error(m(msg("The voice recorder isn’t ready. Try again.")));
-      recorder.record(options);
+      recorder.record();
     },
     stop() {
       return recorder ? track(recorder.stop()) : Promise.resolve();

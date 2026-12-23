@@ -58,7 +58,9 @@ function IssueRowImpl({
         PAGE_ROW_SKIP_CLASS,
         // The browser anchors scrolling on the selected row; a write that moves it to the top
         // would drag the list there with it.
-        selected ? "bg-selection-subtle [overflow-anchor:none]" : PAGE_ROW_HOVER_CLASS,
+        selected
+          ? "bg-selection-subtle forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 [overflow-anchor:none]"
+          : PAGE_ROW_HOVER_CLASS,
       )}
     >
       <button

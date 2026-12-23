@@ -6,38 +6,12 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { SidebarProvider } from "../components/ui/sidebar";
 import { Route } from "./_chat.settings";
-
-vi.mock("../components/AppRouteModal", () => ({
-  AppRouteModal: ({ children }: { children: ReactNode }) => children,
-  AppRouteModalClose: () => null,
-}));
-vi.mock("../components/settings/SettingsSidebarNav", () => ({
-  SettingsSidebarNav: () => null,
-}));
-vi.mock("../components/settings/SettingsBreadcrumb", () => ({
-  SettingsBreadcrumb: ({ pathname }: { pathname: string }) => <h1>{pathname}</h1>,
-}));
-vi.mock("../components/settings/SettingsScopeContext", () => ({
-  useOptionalSettingsScope: () => null,
-  SettingsScopeProvider: ({ children }: { children: ReactNode }) => children,
-  useSettingsScope: () => ({
-    scope: { kind: "all" },
-    search: {},
-    connectedEnvironments: [],
-  }),
-}));
-vi.mock("../state/environments", async (original) => ({
-  ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({ environments: [] }),
-}));
-vi.mock("../components/settings/SettingsPanels", () => ({
-  RestoreDeviceDefaultsButton: () => null,
-}));
 
 function deferred() {
   let resolve!: () => void;
@@ -77,19 +51,28 @@ it("keeps the breadcrumb with the rendered page while the next route loads", asy
     defaultPendingMs: Infinity,
   });
   await router.load();
-  await using screen = await render(<RouterProvider router={router} />);
-  await expect.element(screen.getByText("General body")).toBeVisible();
+  await using _screen = await render(
+    <SidebarProvider>
+      <RouterProvider router={router} />
+    </SidebarProvider>,
+    {
+      // This test drives its own router and pending navigation.
+      router: false,
+    },
+  );
+  const breadcrumb = page.getByRole("navigation", { name: "Settings breadcrumb" });
+  await expect.element(page.getByText("General body")).toBeVisible();
 
   const navigation = router.navigate({ to: "/settings/appearance" });
   try {
     await act(() => loading.promise);
-    await expect.element(screen.getByRole("heading")).toHaveTextContent("/settings/general");
-    await expect.element(screen.getByText("General body")).toBeVisible();
+    await expect.element(breadcrumb.getByText("General")).toBeVisible();
+    await expect.element(page.getByText("General body")).toBeVisible();
   } finally {
     pending.resolve();
     await act(() => navigation);
   }
 
-  await expect.element(screen.getByRole("heading")).toHaveTextContent("/settings/appearance");
-  await expect.element(screen.getByText("Appearance body")).toBeVisible();
+  await expect.element(breadcrumb.getByText("Appearance")).toBeVisible();
+  await expect.element(page.getByText("Appearance body")).toBeVisible();
 });

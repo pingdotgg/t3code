@@ -47,10 +47,16 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         t.updated_at AS "updatedAt"
       FROM orchestration_v2_projection_threads AS t
       JOIN json_each(t.payload_json, '$.pullRequests') AS link
-      WHERE json_extract(link.value, '$.number') = ${key.number}
-        AND json_extract(link.value, '$.source') != 'stack-dismissed'
-        AND t.deleted_at IS NULL
-        AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+      WHERE t.deleted_at IS NULL
+        AND (CASE WHEN json_valid(t.payload_json)
+             THEN json_type(t.payload_json, '$.pullRequests[0]')
+             END) IS NOT NULL
+        AND CASE
+          WHEN json_extract(link.value, '$.number') = ${key.number}
+            AND json_extract(link.value, '$.source') != 'stack-dismissed'
+          THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          ELSE 0
+        END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
     const threads = rows

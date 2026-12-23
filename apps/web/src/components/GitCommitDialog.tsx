@@ -20,6 +20,7 @@ import {
 } from "./ui/dialog";
 import { Label } from "./ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
 type CommitBranchTarget = "current" | "new";
@@ -73,6 +74,11 @@ function CommitFileRows({
               type="button"
               className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
               aria-label={gt`Open ${{ path: file.path }}`}
+              aria-description={
+                isExcluded
+                  ? undefined
+                  : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+              }
               disabled={!canOpenFiles}
               onClick={() => onOpenFile(file.path)}
             >
@@ -89,16 +95,22 @@ function CommitFileRows({
                 )}
               </span>
             </button>
-            <span
-              className={cn(
-                "shrink-0 font-mono text-meta tabular-nums",
-                isExcluded ? "text-dim-foreground" : "text-muted-foreground",
-              )}
-            >
-              {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
-              {file.insertions > 0 && file.deletions > 0 ? " " : ""}
-              {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
-            </span>
+            {file.insertions > 0 || file.deletions > 0 ? (
+              <span
+                role="group"
+                aria-label={gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`}
+                className={cn(
+                  "shrink-0 font-mono text-meta tabular-nums",
+                  isExcluded ? "text-dim-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span aria-hidden="true">
+                  {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
+                  {file.insertions > 0 && file.deletions > 0 ? " " : ""}
+                  {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
+                </span>
+              </span>
+            ) : null}
           </div>
         );
       })}
@@ -115,6 +127,9 @@ export function GitCommitDialog({
   onOpenChange,
   gitStatus,
   isDefaultRef,
+  isLoadingFiles = false,
+  filesError = null,
+  onRetryFiles,
   canWriteSourceControl,
   canChangeThreadBranch,
   canOpenFiles,
@@ -129,6 +144,9 @@ export function GitCommitDialog({
   onOpenChange: (open: boolean) => void;
   gitStatus: VcsStatusResult | null;
   isDefaultRef: boolean;
+  isLoadingFiles?: boolean;
+  filesError?: string | null;
+  onRetryFiles?: () => void;
   canWriteSourceControl: boolean;
   /** A new branch also moves the thread onto it. */
   canChangeThreadBranch: boolean;
@@ -286,7 +304,23 @@ export function GitCommitDialog({
                 </span>
               ) : null}
             </div>
-            {allFiles.length === 0 ? (
+            {isLoadingFiles ? (
+              <div className="flex items-center py-2">
+                <Spinner size="sm" />
+              </div>
+            ) : filesError !== null ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-card surface-card-settings px-3 py-2 text-meta text-destructive-foreground"
+              >
+                <span className="min-w-0 break-words">{filesError}</span>
+                {onRetryFiles ? (
+                  <Button variant="secondary" size="xs" onClick={onRetryFiles}>
+                    <T>Retry</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : allFiles.length === 0 ? (
               <p className="rounded-card surface-card-settings px-3 py-2 text-body text-muted-foreground">
                 <T>No changed files.</T>
               </p>

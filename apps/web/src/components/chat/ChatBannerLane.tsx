@@ -1,20 +1,25 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2ProviderFailureClass,
-  ProviderInstanceId,
-  ServerProvider,
-  ThreadId,
-  UsageLimitSourceSnapshots,
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type OrchestrationV2ProviderFailureClass,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ThreadId,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import { type Dispatch, type SetStateAction, useState } from "react";
 import { getDefaultServerModel } from "../../providerModels";
+import { useQuietThreadShellsSelect } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import {
   dismissProviderStatusBannerForSession,
   providerStatusBannerItem,
 } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, threadErrorBannerItem } from "./ThreadErrorBanner";
 import {
+  countRecentProviderThreads,
   isLowLimitDismissed,
   lowLimitBannerItem,
   readLowLimitDismissals,
@@ -71,6 +76,10 @@ export function useChatBannerLane(input: {
   } = input;
   const messages = useMessages();
   const [lowLimitDismissals, setLowLimitDismissals] = useState(readLowLimitDismissals);
+  const { environments } = useEnvironments();
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const lowLimitSignal = resolveLowLimitSignal(
     activeProviderStatus,
     providerStatuses,
@@ -83,13 +92,27 @@ export function useChatBannerLane(input: {
   );
   const lowLimitVisible =
     lowLimitSignal !== null && !isLowLimitDismissed(lowLimitDismissals, lowLimitSignal);
-  const lowLimitSwitchTarget =
-    lowLimitVisible && activeProviderStatus !== null && canSwitchProvider
-      ? resolveLowLimitSwitchTarget(activeProviderStatus, providerStatuses)
-      : null;
+  const switchOffered = lowLimitVisible && activeProviderStatus !== null && canSwitchProvider;
+  // Thread shells are read only for a shown notice, and only a new target renders.
+  const lowLimitSwitchTargetId = useQuietThreadShellsSelect(
+    (threads) =>
+      activeProviderStatus === null
+        ? null
+        : (resolveLowLimitSwitchTarget(
+            activeProviderStatus,
+            providerStatuses,
+            countRecentProviderThreads(threads, environmentId),
+          )?.instanceId ?? null),
+    switchOffered,
+  );
+  const lowLimitSwitchTarget = switchOffered
+    ? (providerStatuses.find((provider) => provider.instanceId === lowLimitSwitchTargetId) ?? null)
+    : null;
   const items: ComposerBannerStackItem[] = [];
   const providerItem = providerStatusBannerItem({
     environmentId,
+    environmentLabel,
+    canManageProviders,
     status: providerStatus,
     onDismiss: () => dismissProviderStatusBannerForSession(providerStatusDismissalKey),
     onOpenProviderSetup,

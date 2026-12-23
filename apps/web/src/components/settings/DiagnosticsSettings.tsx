@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { Fragment, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import type {
   ServerProcessDiagnosticsEntry,
@@ -33,6 +34,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import { formatBytes } from "../../lib/formatBytes";
+import { useResourceTelemetry } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
@@ -52,7 +54,11 @@ import {
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
-import { formatCpuTime, formatHistoryWindowLabel } from "./ResourceTelemetryDiagnostics.logic";
+import {
+  formatCpuPercent,
+  formatCpuTime,
+  formatHistoryWindowLabel,
+} from "./ResourceTelemetryDiagnostics.logic";
 import {
   SettingsPageContainer,
   SettingsNote,
@@ -60,19 +66,14 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { Badge } from "../ui/badge";
+import { StatusDot } from "../ui/status-dot";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const NUMBER_FORMAT = new Intl.NumberFormat();
 /** Shown in place of a total the process monitor could not measure. */
 const UNAVAILABLE_VALUE = "-";
-
-function formatCount(value: number): string {
-  return NUMBER_FORMAT.format(value);
-}
-
 function RelativeTimeNoWrap(props: { value: DateTime.Utc }) {
   const relative = useRelativeTimeState(DateTime.formatIso(props.value));
   if (relative.status !== "relative") return null;
@@ -89,23 +90,20 @@ function isStaleProcessSignalMessage(message: string | undefined): boolean {
 }
 
 function StatTooltip({ label, children }: { label: string; children: ReactNode }) {
+  const gt = useGT();
   return (
     <SharedTooltipTrigger
       render={
-        <button
-          type="button"
-          className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-dim-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring"
-          aria-label={`${label} details`}
-        >
+        <Button size="icon-micro" variant="bare" aria-label={gt`${{ label }} details`}>
           <InfoIcon className="size-3" />
-        </button>
+        </Button>
       }
       label={children}
     />
   );
 }
 
-function StatBlock({
+export function StatBlock({
   label,
   value,
   tooltip,
@@ -117,14 +115,14 @@ function StatBlock({
   tone?: "default" | "warning" | "danger";
 }) {
   return (
-    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
+    <div className="min-w-0 border-divider px-4 py-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-1.5 text-caption text-dim-foreground">
         <span className="min-w-0 truncate">{label}</span>
         {tooltip ? <StatTooltip label={label}>{tooltip}</StatTooltip> : null}
       </div>
       <div
         className={cn(
-          "mt-1 truncate font-mono text-lg font-semibold tabular-nums text-foreground",
+          "mt-1 truncate font-mono text-title tabular-nums text-foreground",
           tone === "warning" && "text-warning-foreground",
           tone === "danger" && "text-destructive",
         )}
@@ -139,19 +137,19 @@ function StatsGrid({ children }: { children: ReactNode }) {
   return (
     <div className="relative grid grid-cols-2 sm:grid-cols-4">
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border/60"
+        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-divider"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-border/60 sm:hidden"
+        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-divider sm:hidden"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-border/60 sm:block"
+        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-divider sm:block"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-border/60 sm:block"
+        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-divider sm:block"
         aria-hidden
       />
       {children}
@@ -170,14 +168,12 @@ function OverviewTile({
   tooltip?: ReactNode;
 }) {
   return (
-    <div className="min-w-0 rounded-xl surface-card-settings px-3 py-2.5">
+    <div className="min-w-0 rounded-card surface-card-settings px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-1.5 text-meta text-dim-foreground">
         <span className="min-w-0 truncate">{label}</span>
         {tooltip ? <StatTooltip label={label}>{tooltip}</StatTooltip> : null}
       </div>
-      <div className="mt-1 truncate text-xl font-semibold tabular-nums text-strong-foreground">
-        {value}
-      </div>
+      <div className="mt-1 truncate text-title tabular-nums text-strong-foreground">{value}</div>
     </div>
   );
 }
@@ -204,13 +200,13 @@ function DiagnosticsTable({
           <col key={column.label} className={column.width} />
         ))}
       </colgroup>
-      <thead className="border-b border-border/60 text-caption text-dim-foreground">
+      <thead className="border-b border-divider text-caption text-dim-foreground">
         <tr>
           {columns.map((column) => (
             <th
               key={column.label}
               className={cn(
-                "whitespace-nowrap px-3 py-2.5 font-semibold first:pl-4 last:pr-4 first:sm:pl-5 last:sm:pr-5",
+                "whitespace-nowrap px-3 py-2.5 first:pl-4 last:pr-4 first:sm:pl-5 last:sm:pr-5",
                 column.numeric && "text-right",
               )}
             >
@@ -219,7 +215,7 @@ function DiagnosticsTable({
           ))}
         </tr>
       </thead>
-      <tbody className="divide-y divide-border/60">{children}</tbody>
+      <tbody className="divide-y divide-divider">{children}</tbody>
     </table>
   );
 }
@@ -334,7 +330,7 @@ function ProcessNameCell({
       ) : (
         <span className="size-5 shrink-0" aria-hidden="true" />
       )}
-      <span className="size-1.5 shrink-0 rounded-full bg-success/80" />
+      <StatusDot tone="success" />
       <div className="min-w-0">
         <div className="truncate text-label text-strong-foreground">{name}</div>
         <Tooltip>
@@ -403,7 +399,7 @@ function ProcessDiagnosticsTable({
   };
 
   return (
-    <div className="border-t border-border/60">
+    <div className="border-t border-divider">
       <ScrollArea
         radius="none"
         chainVerticalScroll
@@ -414,29 +410,29 @@ function ProcessDiagnosticsTable({
         <table className="w-full table-fixed text-left text-meta">
           <colgroup>
             <col />
-            <col className="w-18" />
-            <col className="w-22" />
+            <col className="w-20" />
             <col className="w-24" />
+            <col className="w-28" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-caption text-dim-foreground">
+          <thead className="sticky top-0 z-10 border-b border-divider surface-card-fill text-caption text-dim-foreground">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="whitespace-nowrap px-4 py-2 sm:pl-5">
                 <T>Process</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>CPU</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Memory</T>
               </th>
-              <th className="p-2 font-semibold sm:pr-4">
+              <th className="p-2 sm:pr-4">
                 <span className="sr-only">
                   <T context="column header for the process signal buttons">Signal</T>
                 </span>
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/50">
+          <tbody className="divide-y divide-divider">
             {visibleProcesses.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-4 text-meta text-muted-foreground sm:px-5">
@@ -453,10 +449,10 @@ function ProcessDiagnosticsTable({
                     onToggle={toggleProcess}
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.rssBytes)}
                 </td>
                 <td className="p-2 align-middle sm:pr-4">
@@ -500,19 +496,14 @@ function ResourceHistoryProcessNameCell({
       }
     >
       <span className="size-5 shrink-0" aria-hidden="true" />
-      <span
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          process.isServerRoot ? "bg-warning/90" : "bg-success/80",
-        )}
-      />
+      <StatusDot tone={process.isServerRoot ? "warning" : "success"} />
       <div className="min-w-0">
         <div className="truncate text-label text-strong-foreground">{name}</div>
         <Tooltip>
           <TooltipTrigger render={<RowDetail>{gt`PID ${{ pid: process.pid }}`}</RowDetail>} />
           <TooltipPopup side="top" variant="code">
             <span className="grid gap-1">
-              <span>{gt`Now ${{ percent: process.currentCpuPercent.toFixed(1) }}%`}</span>
+              <span>{gt`Now ${{ percent: formatCpuPercent(process.currentCpuPercent) }}%`}</span>
               <span>{process.command}</span>
             </span>
           </TooltipPopup>
@@ -535,8 +526,14 @@ function ProcessResourceHistoryChart({
   const maxCpuPercent = Math.max(1, ...buckets.map((bucket) => bucket.maxCpuPercent));
 
   return (
-    <div className="border-t border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted/10 p-2">
+    <div className="border-t border-divider px-4 py-3 sm:px-5">
+      <div className="mb-2 flex items-center justify-between gap-2 text-caption text-dim-foreground tabular-nums">
+        <span>
+          <T>CPU average & peak</T>
+        </span>
+        <span>{gt`Scale: 0–${{ max: maxCpuPercent.toFixed(0) }}%`}</span>
+      </div>
+      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-control surface-well p-2">
         {buckets.map((bucket) => {
           const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
           const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
@@ -547,20 +544,20 @@ function ProcessResourceHistoryChart({
                 <div className="flex h-full min-w-1 flex-1 items-end">
                   <div className="relative h-full w-full">
                     <span className="sr-only">
-                      {gt`Average CPU ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak CPU ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+                      {gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
                     </span>
                     <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15 transition-colors"
+                      className="absolute inset-x-0 bottom-0 rounded-t-kbd bg-foreground opacity-20 transition-colors"
                       style={{ height: `${peakHeight}%` }}
                     />
                     <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60 transition-colors"
+                      className="absolute inset-x-0 bottom-0 rounded-t-kbd bg-foreground opacity-70 transition-colors"
                       style={{ height: `${averageHeight}%` }}
                     />
                   </div>
                 </div>
               }
-              label={gt`Avg ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
             />
           );
         })}
@@ -613,7 +610,7 @@ function ProcessResourceHistoryTable({
   }, null);
 
   return (
-    <div className="border-t border-border/60">
+    <div className="border-t border-divider">
       <ScrollArea
         chainVerticalScroll
         scrollFade
@@ -623,31 +620,31 @@ function ProcessResourceHistoryTable({
         <table className="w-full table-fixed text-left text-meta">
           <colgroup>
             <col />
-            <col className="w-20" />
-            <col className="w-18" />
-            <col className="w-18" />
             <col className="w-22" />
+            <col className="w-20" />
+            <col className="w-20" />
+            <col className="w-24" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-caption text-dim-foreground">
+          <thead className="sticky top-0 z-10 border-b border-divider surface-card-fill text-caption text-dim-foreground">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="whitespace-nowrap px-4 py-2 sm:pl-5">
                 <T>Process</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>CPU time</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Average</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="whitespace-nowrap px-3 py-2 text-right">
                 <T>Peak</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold sm:pr-5">
+              <th className="whitespace-nowrap px-3 py-2 text-right sm:pr-5">
                 <T>Max mem</T>
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/50">
+          <tbody className="divide-y divide-divider">
             {processes.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-4 text-meta text-muted-foreground sm:px-5">
@@ -667,16 +664,16 @@ function ProcessResourceHistoryTable({
                     }
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatCpuTime(process.cpuSecondsApprox, m)}
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.avgCpuPercent.toFixed(1)}%
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.avgCpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums sm:pr-5">
+                <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums sm:pr-5">
                   {formatBytes(process.maxRssBytes)}
                 </td>
               </tr>
@@ -761,6 +758,7 @@ export function DiagnosticsSettingsPanel() {
 function DiagnosticsSettingsBody() {
   const gt = useGT();
   const m = useMessages();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const { environment } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
@@ -805,13 +803,18 @@ function DiagnosticsSettingsBody() {
       : serverEnvironment.processDiagnostics({ environmentId, input: {} }),
     m,
   );
+  const nativeTelemetry = useResourceTelemetry(canReadDiagnostics ? environmentId : null);
+  const hasNativeResourceTimeline =
+    nativeTelemetry.data !== null &&
+    nativeTelemetry.data.health.native.status !== "unavailable" &&
+    nativeTelemetry.data.health.native.status !== "stopped";
   const {
     data: resourceData,
     error: resourceError,
     isPending: isResourcePending,
     refresh: refreshResources,
   } = useEnvironmentQuery(
-    environmentId === null || !canReadDiagnostics
+    environmentId === null || !canReadDiagnostics || hasNativeResourceTimeline
       ? null
       : serverEnvironment.processResourceHistory({
           environmentId,
@@ -865,7 +868,7 @@ function DiagnosticsSettingsBody() {
     canReadDiagnostics &&
     !isInitialLoading &&
     !isProcessInitialLoading &&
-    !isResourceInitialLoading
+    (!isResourceInitialLoading || hasNativeResourceTimeline)
   ) {
     setExportFormEnvironmentId(environmentId);
   }
@@ -976,7 +979,7 @@ function DiagnosticsSettingsBody() {
   if (!canReadDiagnostics) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-muted-foreground">
           {environmentId === null
             ? gt`Connect an environment to see diagnostics.`
             : diagnosticsAccess.isPending
@@ -990,7 +993,7 @@ function DiagnosticsSettingsBody() {
   return (
     <SettingsPageContainer width="expanded">
       <section className="space-y-2">
-        <h2 className="text-meta text-dim-foreground">
+        <h2 className="text-title text-dim-foreground">
           <T>Overview</T>
         </h2>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1004,7 +1007,7 @@ function DiagnosticsSettingsBody() {
               processTotalsUnavailable
                 ? UNAVAILABLE_VALUE
                 : processData
-                  ? `${processData.totalCpuPercent.toFixed(1)}%`
+                  ? `${formatCpuPercent(processData.totalCpuPercent)}%`
                   : "..."
             }
             tooltip={gt`Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
@@ -1026,7 +1029,7 @@ function DiagnosticsSettingsBody() {
               processTotalsUnavailable
                 ? UNAVAILABLE_VALUE
                 : processData
-                  ? formatCount(processData.processCount)
+                  ? countFormat.format(processData.processCount)
                   : "..."
             }
           />
@@ -1098,7 +1101,7 @@ function DiagnosticsSettingsBody() {
           description={gt`Recorded in the current trace files.`}
           control={
             <span className="font-mono text-body tabular-nums text-foreground">
-              {data ? formatCount(data.recordCount) : "..."}
+              {data ? countFormat.format(data.recordCount) : "..."}
             </span>
           }
         />
@@ -1106,7 +1109,7 @@ function DiagnosticsSettingsBody() {
           title={gt`Failures`}
           description={
             data && data.commonFailures[0]
-              ? gt`${{ count: formatCount(data.commonFailures[0].count) }} in ${{ span: data.commonFailures[0].name }}`
+              ? gt`${{ count: countFormat.format(data.commonFailures[0].count) }} in ${{ span: data.commonFailures[0].name }}`
               : gt`Spans that ended with an error.`
           }
           control={
@@ -1116,8 +1119,8 @@ function DiagnosticsSettingsBody() {
                   ? gt`${plural(
                       { count: data.failureCount },
                       {
-                        one: part`${{ formatted: formatCount(data.failureCount) }} failed`,
-                        other: part`${{ formatted: formatCount(data.failureCount) }} failed`,
+                        one: part`${{ formatted: countFormat.format(data.failureCount) }} failed`,
+                        other: part`${{ formatted: countFormat.format(data.failureCount) }} failed`,
                       },
                     )}`
                   : gt({ context: "no failed spans" })`None`}
@@ -1136,7 +1139,7 @@ function DiagnosticsSettingsBody() {
           }
           control={
             <Badge variant={data && data.slowSpanCount > 0 ? "warning" : "secondary"}>
-              {data ? formatCount(data.slowSpanCount) : "..."}
+              {data ? countFormat.format(data.slowSpanCount) : "..."}
             </Badge>
           }
         />
@@ -1144,7 +1147,7 @@ function DiagnosticsSettingsBody() {
           <SettingsRow
             title={gt`Parse errors`}
             description={gt`Trace lines that could not be read.`}
-            control={<Badge variant="warning">{formatCount(data.parseErrorCount)}</Badge>}
+            control={<Badge variant="warning">{countFormat.format(data.parseErrorCount)}</Badge>}
           />
         ) : null}
         {openLogsDirectoryError || traceDiagnosticsError || error ? (
@@ -1240,7 +1243,7 @@ function DiagnosticsSettingsBody() {
                   <ExpandableText text={failure.cause} />
                 </td>
                 <td className="py-3 pr-4 pl-3 text-right align-top font-mono tabular-nums sm:pr-5">
-                  {formatCount(failure.count)}
+                  {countFormat.format(failure.count)}
                 </td>
               </tr>
             ))}
@@ -1305,9 +1308,9 @@ function DiagnosticsSettingsBody() {
                   <div>
                     <RelativeTimeNoWrap value={event.seenAt} />
                   </div>
-                  <span className="mt-1 inline-flex rounded-badge bg-secondary px-1.5 py-0.5 text-caption uppercase text-foreground">
-                    {event.level}
-                  </span>
+                  <Badge variant="secondary" size="sm" className="mt-1">
+                    <span className="uppercase">{event.level}</span>
+                  </Badge>
                 </td>
                 <td className="px-3 py-3 align-top">
                   <div className="truncate text-meta text-strong-foreground">{event.spanName}</div>
@@ -1349,10 +1352,10 @@ function DiagnosticsSettingsBody() {
                   <SpanName name={span.name} />
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 text-right align-top font-mono tabular-nums">
-                  {formatCount(span.count)}
+                  {countFormat.format(span.count)}
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 text-right align-top font-mono tabular-nums">
-                  {formatCount(span.failureCount)}
+                  {countFormat.format(span.failureCount)}
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 text-right align-top font-mono tabular-nums">
                   {formatDiagnosticsDuration(span.averageDurationMs)}
@@ -1369,89 +1372,91 @@ function DiagnosticsSettingsBody() {
       </SettingsSection>
       <ResourceTelemetryDiagnostics environmentId={environmentId} />
 
-      <SettingsSection
-        title={gt`Resource history`}
-        headerAction={
-          <div className="flex items-center gap-1.5">
-            <ResourceHistoryWindowSelector
-              selectedWindowMs={resourceWindowMs}
-              onSelect={setResourceWindowMs}
+      {!hasNativeResourceTimeline ? (
+        <SettingsSection
+          title={gt`Resource history`}
+          headerAction={
+            <div className="flex items-center gap-1.5">
+              <ResourceHistoryWindowSelector
+                selectedWindowMs={resourceWindowMs}
+                onSelect={setResourceWindowMs}
+              />
+              <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
+              <DiagnosticsRefreshButton
+                isPending={isResourcePending}
+                label={gt`Refresh resource history`}
+                onClick={refreshResources}
+              />
+            </div>
+          }
+        >
+          <StatsGrid>
+            <StatBlock
+              label={gt`CPU Time`}
+              value={
+                resourceTotalsUnavailable
+                  ? UNAVAILABLE_VALUE
+                  : resourceData
+                    ? formatCpuTime(resourceData.totalCpuSecondsApprox, m)
+                    : "..."
+              }
+              tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
             />
-            <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
-            <DiagnosticsRefreshButton
-              isPending={isResourcePending}
-              label={gt`Refresh resource history`}
-              onClick={refreshResources}
+            <StatBlock
+              label={gt`Samples`}
+              value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : "..."}
+              tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
             />
-          </div>
-        }
-      >
-        <StatsGrid>
-          <StatBlock
-            label={gt`CPU Time`}
-            value={
-              resourceTotalsUnavailable
-                ? UNAVAILABLE_VALUE
-                : resourceData
-                  ? formatCpuTime(resourceData.totalCpuSecondsApprox, m)
+            <StatBlock
+              label={gt`Interval`}
+              value={
+                resourceData
+                  ? resourceData.sampleIntervalMs === 0
+                    ? gt`On demand`
+                    : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
                   : "..."
-            }
-            tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
-          />
-          <StatBlock
-            label={gt`Samples`}
-            value={resourceData ? formatCount(resourceData.retainedSampleCount) : "..."}
-            tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
-          />
-          <StatBlock
-            label={gt`Interval`}
-            value={
-              resourceData
-                ? resourceData.sampleIntervalMs === 0
-                  ? gt`On demand`
-                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
-                : "..."
-            }
-          />
-          <StatBlock
-            label={gt`Processes`}
-            value={
-              resourceTotalsUnavailable
-                ? UNAVAILABLE_VALUE
-                : resourceData
-                  ? formatCount(resourceData.topProcesses.length)
-                  : "..."
-            }
-          />
-        </StatsGrid>
-        {resourceNote ? (
-          <div className="border-t border-border/60">
-            {/* Live processes already states this reason; do not repeat it. */}
-            {resourceNote === processNote ? (
-              <EmptyRows label={gt({ context: "resource history status" })`Unavailable`} />
-            ) : (
-              <SettingsNote icon={<CircleSlashIcon className="text-dim-foreground" />}>
-                {resourceNote}
-              </SettingsNote>
-            )}
-          </div>
-        ) : null}
-        {resourceTotalsUnavailable ? null : (
-          <>
-            {resourceData && resourceData.topProcesses.length > 0 ? (
-              <ProcessResourceHistoryChart buckets={resourceData.buckets} />
-            ) : null}
-            <ProcessResourceHistoryTable
-              processes={resourceData?.topProcesses ?? []}
-              emptyLabel={
-                isResourceInitialLoading
-                  ? gt`Collecting process resource samples...`
-                  : gt`No process resource samples found for this window.`
               }
             />
-          </>
-        )}
-      </SettingsSection>
+            <StatBlock
+              label={gt`Processes`}
+              value={
+                resourceTotalsUnavailable
+                  ? UNAVAILABLE_VALUE
+                  : resourceData
+                    ? countFormat.format(resourceData.topProcesses.length)
+                    : "..."
+              }
+            />
+          </StatsGrid>
+          {resourceNote ? (
+            <div className="border-t border-divider">
+              {/* Live processes already states this reason; do not repeat it. */}
+              {resourceNote === processNote ? (
+                <EmptyRows label={gt({ context: "resource history status" })`Unavailable`} />
+              ) : (
+                <SettingsNote icon={<CircleSlashIcon className="text-dim-foreground" />}>
+                  {resourceNote}
+                </SettingsNote>
+              )}
+            </div>
+          ) : null}
+          {resourceTotalsUnavailable ? null : (
+            <>
+              {resourceData && resourceData.topProcesses.length > 0 ? (
+                <ProcessResourceHistoryChart buckets={resourceData.buckets} />
+              ) : null}
+              <ProcessResourceHistoryTable
+                processes={resourceData?.topProcesses ?? []}
+                emptyLabel={
+                  isResourceInitialLoading
+                    ? gt`Collecting process resource samples...`
+                    : gt`No process resource samples found for this window.`
+                }
+              />
+            </>
+          )}
+        </SettingsSection>
+      ) : null}
       {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
     </SettingsPageContainer>
   );

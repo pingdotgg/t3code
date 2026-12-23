@@ -29,6 +29,17 @@ export interface CdpRelayConnection {
   readonly event: (method: string, params: unknown, sessionId: string | undefined) => void;
 }
 
+const EXTRA_PAGE_NETWORK_EVENTS: ReadonlySet<string> = new Set([
+  "Network.requestWillBeSent",
+  "Network.responseReceived",
+  "Network.requestWillBeSentExtraInfo",
+  "Network.responseReceivedExtraInfo",
+  "Network.dataReceived",
+  "Network.loadingFinished",
+  "Network.loadingFailed",
+]);
+const EXTRA_PAGE_RUNTIME_EVENTS: ReadonlySet<string> = new Set(["Runtime.consoleAPICalled"]);
+
 interface CdpCommand {
   readonly id: number;
   readonly method: string;
@@ -144,6 +155,10 @@ export function createCdpRelayConnection(
   let downloadEventsEnabled = false;
   /** Relay-created page sessions share one real debugger; child frame sessions retain their own ids. */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  const extraNetworkEnabled = new Set<string>();
+  const extraRuntimeEnabled = new Set<string>();
+  // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
+  const bindingsBySession = new Map<string, Set<string>>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -225,6 +240,9 @@ export function createCdpRelayConnection(
         const sessionId = command.params?.["sessionId"];
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
+          extraNetworkEnabled.delete(sessionId);
+          extraRuntimeEnabled.delete(sessionId);
+          bindingsBySession.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
@@ -254,6 +272,20 @@ export function createCdpRelayConnection(
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
+    if (owner !== undefined) {
+      if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
+      else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
+    }
+    const binding = command.params?.["name"];
+    if (child === undefined && typeof binding === "string") {
+      const sessionId = command.sessionId!;
+      if (command.method === "Runtime.addBinding") {
+        const names = bindingsBySession.get(sessionId) ?? new Set();
+        bindingsBySession.set(sessionId, names.add(binding));
+      } else if (command.method === "Runtime.removeBinding") {
+        bindingsBySession.get(sessionId)?.delete(binding);
+      }
+    }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
       return Promise.resolve({});
@@ -411,8 +443,24 @@ export function createCdpRelayConnection(
         else target.ackScreencastFrame(frameId);
         return;
       }
-      for (const [id, kind] of sessions)
-        if (kind === "page") send({ method, params, sessionId: id });
+      if (method === "Page.frameResized") {
+        // Buffered frames belong to the previous viewport. Keep the consumer ack slots.
+        skippedFrames.clear();
+        releaseHeldFramesWithoutHolders();
+      }
+      const binding =
+        method === "Runtime.bindingCalled"
+          ? ((params as { name?: string } | null)?.name ?? "")
+          : undefined;
+      for (const [id, kind] of sessions) {
+        if (kind !== "page") continue;
+        if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        if (id !== PAGE_SESSION_ID) {
+          if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
+          if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
+        }
+        send({ method, params, sessionId: id });
+      }
     },
   };
 }

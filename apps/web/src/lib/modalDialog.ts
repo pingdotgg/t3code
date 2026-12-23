@@ -11,6 +11,6 @@ const MODAL_DIALOG_SELECTOR = [
  * shortcuts (layout keys, tab and panel toggles, the hold menu) yield to it so
  * nothing moves behind the backdrop and the dialog keeps its own Escape.
  */
-export function isModalDialogOpen(): boolean {
-  return openLayerMatches(MODAL_DIALOG_SELECTOR);
+export function isModalDialogOpen(doc?: Document): boolean {
+  return openLayerMatches(MODAL_DIALOG_SELECTOR, doc);
 }

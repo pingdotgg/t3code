@@ -1,4 +1,5 @@
 import {
+  Bot,
   ChevronDown,
   FileDiff,
   Files,
@@ -36,6 +37,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { observeResize } from "~/lib/observeResize";
 import { openLayerMatches } from "~/lib/openLayers";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 
 import {
@@ -53,6 +55,7 @@ export type LauncherSurfaceKind =
   | "pull-request"
   | "pull-requests"
   | "device"
+  | "subagents"
   | "side-chat";
 
 const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
@@ -133,6 +136,13 @@ export const SURFACE_LAUNCHER_ENTRIES: ReadonlyArray<{
     icon: Smartphone,
     shortcut: "M",
     hint: msg("Available from a thread."),
+  },
+  {
+    kind: "subagents",
+    label: msg("Subagents"),
+    icon: Bot,
+    shortcut: "A",
+    hint: msg("No subagents in this thread yet."),
   },
 ];
 
@@ -294,7 +304,7 @@ export function surfaceShortcutActionForKey<
  * (`contenteditable="false"`) to an editable host around them, matching
  * ComposerPendingUserInputPanel's typing guard.
  */
-export function surfaceShortcutTargetsTypingContext(
+function surfaceShortcutTargetsTypingContext(
   target: { closest(selectors: string): unknown } | null,
 ): boolean {
   return (
@@ -309,7 +319,7 @@ export function surfaceShortcutTargetsTypingContext(
  * the pane), so this runs from the window rather than the launcher.
  */
 function launcherHasFocus(launcher: HTMLElement | null): boolean {
-  const active = document.activeElement;
+  const active = launcher?.ownerDocument.activeElement;
   return !!launcher && !!active && (launcher.contains(active) || active.contains(launcher));
 }
 
@@ -347,7 +357,7 @@ function moveLauncherFocus(launcher: HTMLElement | null, event: KeyboardEvent): 
   const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
   if (!vertical && event.key !== "ArrowRight" && event.key !== "ArrowLeft") return false;
   if (!launcherHasFocus(launcher)) return false;
-  const active = document.activeElement;
+  const active = launcher.ownerDocument.activeElement;
   const rows = launcherRows(launcher);
   if (rows.length === 0) return false;
   const index = rows.findIndex((row) => row === active);
@@ -376,9 +386,10 @@ export function useSurfaceLauncherKeys(input: {
   readonly enabled?: boolean;
 }): void {
   const { launcherRef, activeRef } = input;
+  const view = useOwnerWindow();
   const handler = useEffectEvent((event: KeyboardEvent) => {
     if (input.enabled === false || !activeRef.current) return;
-    if (openLayerMatches(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
+    if (openLayerMatches(LAUNCHER_SHORTCUT_BLOCKING_LAYERS, view.document)) return;
     if (moveLauncherFocus(launcherRef.current, event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -393,7 +404,7 @@ export function useSurfaceLauncherKeys(input: {
     const action = surfaceShortcutActionForKey(input.actions, event);
     if (!action) return;
     const target = event.composedPath()[0] ?? event.target;
-    if (target instanceof Element && surfaceShortcutTargetsTypingContext(target)) return;
+    if (isElementOfAnyWindow(target) && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
     action.onClick();
@@ -405,13 +416,14 @@ export function useSurfaceLauncherKeys(input: {
         {},
         {
           capture: true,
+          view,
           onKeyDown: (event) => {
             handler(event);
             return event.defaultPrevented;
           },
         },
       ),
-    [],
+    [view],
   );
 }
 
@@ -637,9 +649,10 @@ export function useLauncherElement(
   const [attach] = useState(() => (node: HTMLDivElement | null) => {
     launcherRef.current = node;
     if (!node || !activeRef.current) return;
-    const active = document.activeElement;
+    const active = node.ownerDocument.activeElement;
     // Focus held outside the strip (the palette, the sidebar's search) stays.
-    if (active && active !== document.body && !active.closest("[data-layout-strip]")) return;
+    if (active && active !== node.ownerDocument.body && !active.closest("[data-layout-strip]"))
+      return;
     const target = focusFirstRowRef.current ? launcherFocusTarget(node) : node;
     target.focus({ preventScroll: true });
   });

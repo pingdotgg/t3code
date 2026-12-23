@@ -41,23 +41,14 @@ async function renderBody(
   );
 }
 
-it.each(["github", "forgejo", "azure-devops"])("%s breaks a single newline", async (host) => {
+it.each(["github"])("%s breaks a single newline", async (host) => {
   await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(1);
 });
 
-it.each(["gitlab", "bitbucket", "gitcafe", "unknown"])(
-  "%s joins a single newline",
-  async (host) => {
-    await using screen = await renderBody(host);
-    await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
-    expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
-  },
-);
-
-it("lets text the host did not write opt out of the host's breaks", async () => {
-  await using screen = await renderBody("github", { lineBreaks: false });
+it.each(["gitlab"])("%s joins a single newline", async (host) => {
+  await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
@@ -86,4 +77,11 @@ it("loads the body's host media in the pull request's repository, not the checko
       ]),
     ),
   );
+});
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
 });

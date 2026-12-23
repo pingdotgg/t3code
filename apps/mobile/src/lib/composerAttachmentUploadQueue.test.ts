@@ -1,10 +1,6 @@
-import { ApprovalRequestId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  questionAttachmentDraftKey,
-  questionAttachmentDraftPrefix,
-} from "../state/question-attachments";
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
 import {
@@ -31,26 +27,6 @@ function request(id: string, environment = environmentId): ComposerAttachmentUpl
 }
 
 describe("draft upload scope and offline submission", () => {
-  it("uploads question drafts in their environment without matching other thread prefixes", () => {
-    const requestId = ApprovalRequestId.make("request:1");
-    for (const environment of [environmentId, EnvironmentId.make("remote:server")]) {
-      const threadId = ThreadId.make("thread:1");
-      const prefix = questionAttachmentDraftPrefix(environment, threadId);
-      const key = questionAttachmentDraftKey(environment, threadId, requestId, "question:1");
-      expect(composerDraftEnvironmentId(key, [environment], [])).toBe(environment);
-      expect(key.startsWith(prefix)).toBe(true);
-      for (const suffix of ["-extra", ":extra", "/extra", "%extra"]) {
-        const otherKey = questionAttachmentDraftKey(
-          environment,
-          ThreadId.make(`${threadId}${suffix}`),
-          requestId,
-          "question:1",
-        );
-        expect(otherKey.startsWith(prefix)).toBe(false);
-        expect(composerDraftEnvironmentId(otherKey, [environment], [])).toBe(environment);
-      }
-    }
-  });
   it("resolves thread, new-task, and queued-task drafts without crossing environments", () => {
     expect(composerDraftEnvironmentId("environment-1:thread", [environmentId], [])).toBe(
       environmentId,

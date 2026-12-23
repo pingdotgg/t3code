@@ -212,12 +212,22 @@ export function claudeReportedModels(
     if (reportsGatewayModel && !CLAUDE_CODE_FAMILY_ALIASES.has(valueId)) {
       hasNonCatalogModels = true;
     }
-    if (ids.some((id) => known.has(id))) continue;
-    for (const id of ids) known.add(id);
+    // Claude Code lists a model that ANTHROPIC_DEFAULT_*_MODEL names only as the family rows.
+    const routedModel =
+      CLAUDE_CODE_FAMILY_ALIASES.has(valueId) &&
+      resolvedId !== "" &&
+      !catalogIds.has(resolvedId) &&
+      !catalogIds.has(stripClaudeBackendDecoration(resolvedId)) &&
+      !catalogIds.has(resolvedId.replace(/-\d{8}$/, ""))
+        ? stripClaudeContextWindowSuffix(info.resolvedModel ?? "")
+        : undefined;
+    const rowIds = routedModel ? [resolvedId] : ids;
+    if (rowIds.some((id) => known.has(id))) continue;
+    for (const id of rowIds) known.add(id);
     const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
     models.push({
-      slug,
-      name: info.displayName.trim() || slug,
+      slug: routedModel ?? slug,
+      name: routedModel ?? (info.displayName.trim() || slug),
       isCustom: false,
       capabilities: {
         optionDescriptors: efforts.length

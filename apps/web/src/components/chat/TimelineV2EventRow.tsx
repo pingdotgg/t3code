@@ -20,22 +20,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "subagent") {
     return (
       <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
-        <V2SubagentGroup key={row.id} row={row} />
-      </WorkLogBlock>
-    );
-  }
-  if (item.type === "run_interrupt_result") {
-    return (
-      <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
-        <V2LifecycleRow
-          environmentId={ctx.activeThreadEnvironmentId}
-          item={item}
-          runs={ctx.runs}
-          onOpenThread={ctx.onOpenThread}
-          onRetryWorkspacePreparation={
-            retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
-          }
-        />
+        <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />
       </WorkLogBlock>
     );
   }
@@ -75,17 +60,23 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
-  return (
+  const lifecycleRow = (
     <V2LifecycleRow
       environmentId={ctx.activeThreadEnvironmentId}
       item={item}
       resourceSummary={row.resourceSummary}
-      runs={ctx.runs}
       onOpenThread={ctx.onOpenThread}
       onRetryWorkspacePreparation={
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
       }
     />
+  );
+  return item.type === "run_interrupt_result" ? (
+    <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
+      {lifecycleRow}
+    </WorkLogBlock>
+  ) : (
+    lifecycleRow
   );
 }
 
@@ -104,7 +95,6 @@ export const V2SubagentGroup = memo(function V2SubagentGroup({
             environmentId={ctx.activeThreadEnvironmentId}
             key={item.id}
             item={item}
-            runs={ctx.runs}
             onOpenThread={ctx.onOpenThread}
           />
         ) : null,

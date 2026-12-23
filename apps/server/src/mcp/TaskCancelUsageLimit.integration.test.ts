@@ -5,6 +5,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -506,4 +508,199 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
       assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+// A parent whose turn ended while its delegate keeps running, as t3_thread_list shows it.
+const withListedDelegate = <A, E>(
+  check: (input: {
+    readonly service: OrchestratorMcpService.OrchestratorMcpService["Service"];
+    readonly parentThreadId: ThreadId;
+    readonly otherThreadId: ThreadId;
+    readonly taskId: NodeId;
+    readonly listedTaskId: string;
+    readonly scopeOf: (threadId: ThreadId) => McpInvocationScope;
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("task-listed-delegate");
+    const turns: Array<StartedTurn> = [];
+    const layerTest = makeLayer(
+      makeAdapter(cwd, turns, () => Effect.void),
+      new Map(),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const projectId = ProjectId.make("project:task-listed-delegate");
+      const parentThreadId = ThreadId.make("thread:task-listed-delegate-parent");
+      const otherThreadId = ThreadId.make("thread:task-listed-delegate-other");
+      const turnRunning = () =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-parent"),
+        threadId: parentThreadId,
+        projectId,
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-other"),
+        threadId: otherThreadId,
+        projectId,
+        title: "Other",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:start-parent"),
+        text: "Delegate a long task",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const childRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Run sleep 900",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+
+      // The parent ends its turn while its delegate keeps running.
+      const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
+      const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
+        .providerTurns[0]!;
+      const parentSettled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === parentRun.id &&
+            event.payload.status !== "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      const now = yield* DateTime.now;
+      yield* Effect.forEach(
+        [
+          {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...parentTurn, status: "completed", completedAt: now },
+          },
+          {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: parentTurn.providerThreadId,
+            providerTurnId: parentTurn.id,
+            runOrdinal: parent.turn.runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        (event) => Queue.offer(parent.events, event),
+        { discard: true },
+      );
+      yield* Fiber.join(parentSettled);
+      yield* worker.drain();
+
+      const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
+        environmentId: EnvironmentId.make("environment:task-listed-delegate"),
+        requestNamespace: `provider-session:${threadId}`,
+        thread: {
+          threadId,
+          providerSessionId: `provider-session:${threadId}`,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      });
+      const owner = scopeOf(parentThreadId);
+      const listed = yield* service.listThreads(owner, { allProjects: true });
+      const pending = listed.threads.find(
+        (thread) => thread.threadId === parentThreadId,
+      )!.pendingBackgroundTasks;
+      const row = (pending ?? []).find((entry) => entry.childThreadId === task.childThreadId);
+      assert.isDefined(row);
+
+      yield* check({
+        service,
+        parentThreadId,
+        otherThreadId,
+        taskId: task.id,
+        listedTaskId: row!.taskId,
+        scopeOf,
+      });
+    }).pipe(Effect.provide(layerTest));
+  });
+
+// The id t3_thread_list shows for a delegate must be one task_status and task_cancel take.
+it.effect("task_status takes the id t3_thread_list shows for a running delegate", () =>
+  withListedDelegate(({ service, parentThreadId, listedTaskId, scopeOf }) =>
+    Effect.gen(function* () {
+      const status = yield* service
+        .taskStatus(scopeOf(parentThreadId), NodeId.make(listedTaskId))
+        .pipe(Effect.result);
+      assert.isTrue(
+        Result.isSuccess(status),
+        `task_status rejected the listed id ${listedTaskId}: ${Result.isFailure(status) ? status.failure.message : ""}`,
+      );
+    }),
+  ),
+);
+
+// Only the delegating thread can reach its task. Any other thread is told which thread owns it.
+it.effect("task_status from another thread names the thread that owns the task", () =>
+  withListedDelegate(({ service, parentThreadId, otherThreadId, taskId, scopeOf }) =>
+    Effect.gen(function* () {
+      const failure = yield* service.taskStatus(scopeOf(otherThreadId), taskId).pipe(Effect.flip);
+      assert.equal(failure.code, "task_not_found");
+      assert.include(failure.message, parentThreadId);
+    }),
+  ),
 );

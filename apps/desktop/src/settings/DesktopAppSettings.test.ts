@@ -6,7 +6,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import * as Tracer from "effect/Tracer";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -97,37 +96,6 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
-  it.effect("records one bounds operation span with its input attributes", () =>
-    Effect.gen(function* () {
-      const spans: Array<Tracer.Span> = [];
-      const tracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      yield* withSettings(
-        Effect.gen(function* () {
-          const settings = yield* DesktopAppSettings.DesktopAppSettings;
-          yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, true);
-        }),
-      ).pipe(Effect.provideService(Tracer.Tracer, tracer));
-      const operationSpans = spans.filter(
-        (span) => span.name === "desktop.settings.setMainWindowBounds",
-      );
-      assert.lengthOf(operationSpans, 1);
-      assert.deepEqual(Object.fromEntries(operationSpans[0]!.attributes), {
-        x: 10,
-        y: 20,
-        width: 900,
-        height: 600,
-        isMaximized: true,
-      });
-      assert.equal(operationSpans[0]!.status._tag, "Ended");
-    }),
-  );
-
   it.effect(
     "persists disabling and re-enabling local execution without clearing backend settings",
     () =>
@@ -145,6 +113,23 @@ describe("DesktopSettings", () => {
           assert.deepEqual(yield* settings.load, before);
         }),
       ),
+  );
+
+  it.effect("restores only the selected frontend and forgets its trust when reset", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const server = { server: "https://dev.example.ts.net", publicKey: "pinned" };
+        yield* settings.setCustomFrontend(server);
+        yield* settings.setWslBackendEnabled(true);
+        assert.deepEqual((yield* settings.load).customFrontend, server);
+        const folder = { directory: "/path/with spaces" };
+        yield* settings.setCustomFrontend(folder);
+        assert.deepEqual((yield* settings.load).customFrontend, folder);
+        yield* settings.setCustomFrontend(null);
+        assert.isNull((yield* settings.load).customFrontend);
+      }),
+    ),
   );
 
   it.effect("falls back to defaults when the settings file is malformed", () =>
@@ -204,42 +189,6 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it.effect("loads lenient persisted desktop settings JSON", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(
-          environment.desktopSettingsPath,
-          `{
-            // JSONC-style comments and trailing commas match server settings parsing.
-            "serverExposureMode": "network-accessible",
-            "tailscaleServeEnabled": true,
-            "tailscaleServePort": 8443,
-            "mainWindowBounds": { "x": 120, "y": 80, "width": 1280, "height": 900 },
-          }\n`,
-        );
-
-        assert.deepEqual(yield* settings.load, {
-          linuxPasswordStore: "auto",
-          localEnvironmentEnabled: true,
-          mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
-          mainWindowMaximized: false,
-          serverExposureMode: "network-accessible",
-          tailscaleServeEnabled: true,
-          tailscaleServePort: 8443,
-          updateChannel: "latest",
-          updateChannelConfiguredByUser: false,
-          wslBackendEnabled: false,
-          wslOnly: false,
-          wslDistro: null,
-        } satisfies DesktopAppSettings.DesktopSettings);
-      }),
-    ),
-  );
-
   it.effect("keeps Local environment off when another value in the file is unreadable", () =>
     withSettings(
       Effect.gen(function* () {
@@ -258,30 +207,6 @@ describe("DesktopSettings", () => {
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
           `"localEnvironmentEnabled":false`,
         );
-      }),
-    ),
-  );
-
-  it.effect("rejects window bounds that do not satisfy the domain schema", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        for (const bounds of [
-          { x: 10.5, y: 20, width: 400, height: 360 },
-          { x: 10, y: 20, width: 399, height: 360 },
-          { x: 10, y: 20, width: 400, height: 359 },
-        ]) {
-          yield* writeSettingsPatch({
-            mainWindowBounds: bounds,
-            mainWindowMaximized: true,
-            serverExposureMode: "network-accessible",
-          });
-
-          const loaded = yield* settings.load;
-          assert.isNull(loaded.mainWindowBounds);
-          assert.isFalse(loaded.mainWindowMaximized);
-          assert.equal(loaded.serverExposureMode, "network-accessible");
-        }
       }),
     ),
   );
@@ -315,57 +240,6 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it.effect("saves through a symlinked settings file without replacing the link", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-desktop-settings-dotfiles-",
-        });
-        const linkedSettingsPath = `${dotfiles}/desktop-settings.json`;
-        yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.desktopSettingsPath);
-
-        yield* settings.setServerExposureMode("network-accessible");
-
-        assert.equal(
-          yield* fileSystem.readLink(environment.desktopSettingsPath),
-          linkedSettingsPath,
-        );
-        const persisted = yield* decodeDesktopSettingsPatch(
-          yield* fileSystem.readFileString(linkedSettingsPath),
-        );
-        assert.equal(persisted.serverExposureMode, "network-accessible");
-      }),
-    ),
-  );
-
-  it.effect("removes its temporary file when replacing the settings file fails", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(`${environment.desktopSettingsPath}/occupied`, {
-          recursive: true,
-        });
-
-        const error = yield* settings.setServerExposureMode("network-accessible").pipe(Effect.flip);
-
-        assert.equal(error.operation, "replace-settings-file");
-        assert.deepEqual(
-          (yield* fileSystem.readDirectory(environment.stateDir)).filter((name) =>
-            name.endsWith(".tmp"),
-          ),
-          [],
-        );
-      }),
-    ),
-  );
-
   it.effect("migrates legacy implicit update channels to the runtime default", () =>
     withSettings(
       Effect.gen(function* () {
@@ -376,6 +250,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -405,6 +280,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,

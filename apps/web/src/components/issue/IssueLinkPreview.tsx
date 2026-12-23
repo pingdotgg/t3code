@@ -6,6 +6,7 @@ import { useRef, useState, type ComponentPropsWithoutRef, type ReactElement } fr
 import { RelativeTime } from "~/components/RelativeTime";
 import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
+import { textDirection } from "~/textDirection";
 
 import {
   WorkItemPreviewCardAuthor,
@@ -89,7 +90,9 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
         state={state}
         stateLabel
       />
-      <WorkItemPreviewCardTitle>{detail.title}</WorkItemPreviewCardTitle>
+      <WorkItemPreviewCardTitle dir={textDirection(detail.title)}>
+        {detail.title}
+      </WorkItemPreviewCardTitle>
       <WorkItemPreviewCardAuthor
         actor={detail.author}
         opened={

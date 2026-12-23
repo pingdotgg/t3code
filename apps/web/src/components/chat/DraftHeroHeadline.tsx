@@ -7,6 +7,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   FolderPlusIcon,
   FoldersIcon,
+  ListTreeIcon,
   MessageSquareDashedIcon,
   PinIcon,
   PinOffIcon,
@@ -21,10 +22,13 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -193,6 +197,7 @@ export function ProjectPickerRows({
             project={targetProject}
             fallbackProjects={groupIconFallbacks(group.memberProjects, targetProject)}
             className="size-4 shrink-0"
+            defer
           />
         }
         label={targetProject.title}
@@ -299,11 +304,19 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const model = useProjectPickerModel(activeProjectRef, draftId);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
+  const groupName = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
+  );
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const sendsToGroup =
+    environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
+      ?.serverConfig?.settings.threadGroupsEnabled === true;
   const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const hasResolvedProject = activeProjectTitle !== null;
@@ -315,6 +328,9 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -336,7 +352,9 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      const projectRef = scopeProjectRef(project.environmentId, project.id);
+      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -351,19 +369,19 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
   const chooseEntry = (entry: ProjectPickerEntry) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
-    selectProject(entry.targetProject);
+    void selectProject(entry.targetProject);
   };
 
   // The hero used to be a sentence; screen readers still get one.
   const headingLabel = isScratchDraft
     ? gt`What should we work on?`
     : hasResolvedProject
-      ? gt`What should we build in ${{ project: activeProjectTitle }}?`
+      ? gt`What should we build in ${{ project: resolvedProjectTitle }}?`
       : model.canChooseProject
         ? gt`Choose a project to start`
         : gt`Add a project to start`;
@@ -400,9 +418,21 @@ export function DraftHeroHeadline({
               onSelectProject: (project) => selectProject(project),
             })
           }
-          onNoProject={() => void startScratch()}
+          onNoProject={() =>
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            })
+          }
         />
       </div>
+      {groupName === null || !sendsToGroup ? null : (
+        <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-meta text-muted-foreground">
+          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -427,7 +457,7 @@ export function DraftProjectGroupLabel({ children }: { readonly children: string
 }
 
 const DRAFT_PROJECT_ROW_CLASS =
-  "group/row relative flex h-8.5 shrink-0 items-center rounded-item not-data-disabled:hover:surface-ghost-hover has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-inset has-[>button:focus-visible]:ring-ring data-selected:surface-selected-soft";
+  "group/row relative flex h-8.5 shrink-0 items-center rounded-item not-data-disabled:hover:surface-ghost-hover has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-inset has-[>button:focus-visible]:ring-ring forced-colors:has-[>button:focus-visible]:outline-2 forced-colors:has-[>button:focus-visible]:outline-solid forced-colors:has-[>button:focus-visible]:-outline-offset-2 data-selected:surface-selected-soft";
 const DRAFT_PROJECT_ROW_BUTTON_CLASS =
   "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left outline-none disabled:cursor-default disabled:opacity-64";
 const DRAFT_PROJECT_ROW_LABEL_CLASS =
@@ -481,6 +511,8 @@ export function DraftProjectRow(props: {
     >
       <DraftProjectRowButton
         aria-current={props.selected ? "true" : undefined}
+        // The selected row stands for the draft's project picker: opening the thread keeps focus here.
+        data-draft-project-trigger={props.selected ? "" : undefined}
         disabled={props.disabled}
         onClick={props.onSelect}
         onFocus={props.onFocus}

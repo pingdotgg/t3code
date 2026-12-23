@@ -17,6 +17,7 @@ import {
   emptySelection,
   isSelected,
   changeBatches,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -26,15 +27,6 @@ import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { readableFailure } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
-
-function matches(candidate: PullRequestLabelCandidate, query: string): boolean {
-  if (query.length === 0) return true;
-  const needle = query.toLowerCase();
-  return (
-    candidate.name.toLowerCase().includes(needle) ||
-    (candidate.description ?? "").toLowerCase().includes(needle)
-  );
-}
 
 export function PullRequestLabelPicker({
   environmentId,
@@ -61,7 +53,7 @@ export function PullRequestLabelPicker({
   });
 
   const all = candidatesQuery.data?.candidates ?? [];
-  const candidates = all.filter((entry) => matches(entry, query));
+  const candidates = matchingPullRequestLabels(all, query);
   const isChecked = (candidate: PullRequestLabelCandidate) =>
     isSelected(draft, candidate.name, candidate.isApplied);
   const appliedCount = all.filter(isChecked).length;

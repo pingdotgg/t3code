@@ -28,6 +28,7 @@ import {
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
+  type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
   parseCliVersionResult,
@@ -53,6 +54,7 @@ const FX_MODEL_CAPABILITIES = createModelCapabilities({
 /** fx's built-in backends, in the order its `provider` option lists them. */
 const FX_BUILT_IN_BACKENDS = [
   { id: "gateway", name: "Vercel AI Gateway", login: "fx login" },
+  { id: "google", name: "Google", login: "fx login google" },
   { id: "codex", name: "Codex subscription", login: "fx login codex" },
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
 ] as const;
@@ -167,8 +169,8 @@ const runFxCli = Effect.fn("runFxCli")(function* (
   );
 });
 
-/** Stdout of a successful run, or none. Never opens an ACP session, which fx would save. */
-const readFxCli = (
+/** Never opens an ACP session, which fx would save. */
+const runFxProbe = (
   settings: FxSettings,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
@@ -176,10 +178,25 @@ const readFxCli = (
 ) =>
   runFxCli(settings, args, environment, cwd).pipe(
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("fx", AUTH_PROBE_TIMEOUT_MS, environment)),
+    Effect.orElseSucceed(() => Option.none<CommandResult>()),
+  );
+
+/** Stdout of a successful run, or none. */
+const readFxCli = (
+  settings: FxSettings,
+  args: ReadonlyArray<string>,
+  environment: NodeJS.ProcessEnv,
+  cwd?: string,
+) =>
+  runFxProbe(settings, args, environment, cwd).pipe(
     Effect.map(Option.filter((output) => output.code === 0)),
     Effect.map(Option.map((output) => output.stdout)),
-    Effect.orElseSucceed(() => Option.none<string>()),
   );
+
+// Older fx releases reject newer built-in backends with "unknown configured provider".
+const isUnknownFxBackend = (output: CommandResult) =>
+  output.code !== 0 &&
+  /unknown (?:configured )?provider/i.test(`${output.stdout}\n${output.stderr}`);
 
 /**
  * `fx status --json`: `auth` names the login method, `missing` when signed
@@ -256,8 +273,15 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
   const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const statusOutput = yield* runFxProbe(settings, ["status", "--json"], env);
+  if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
+    return undefined;
+  }
   const status = Option.getOrUndefined(
-    Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
+    Option.flatMap(
+      Option.filter(statusOutput, (output) => output.code === 0),
+      (output) => decodeFxStatus(output.stdout),
+    ),
   );
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
@@ -337,14 +361,14 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       decodeFxStatus,
     ),
   );
-  const backends = yield* Effect.forEach(
+  const backends = (yield* Effect.forEach(
     [
       ...FX_BUILT_IN_BACKENDS,
       ...(yield* readFxConfiguredBackends(environment)).map((id) => ({ id, name: id })),
     ],
     (backend) => probeFxBackend(settings, probeEnvironment, backend),
     { concurrency: "unbounded" },
-  );
+  )).filter((backend) => backend !== undefined);
   const defaultModel = nonEmptyTrimmed(status?.model);
   const defaultBackend = backends.find(
     (backend) => backend.id === fxStatusBackend(status?.model_source),

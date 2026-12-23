@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // An eval script, not server code: it reads and writes files directly.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
@@ -115,6 +115,13 @@ const passes = (rows: ReadonlyArray<typeof Row.Type>, model: string, id: string)
   return own.length > 0 && own.filter((row) => row.problems.length > 0).length < own.length / 2;
 };
 
+// Read before the run: the baseline may be the results file this run overwrites.
+const baseline = values.baseline
+  ? NodeFS.readFileSync(values.baseline, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => decodeRow(line))
+  : undefined;
 NodeFS.mkdirSync(outDirectory, { recursive: true });
 const summary = await Effect.runPromise(
   Effect.gen(function* () {
@@ -127,12 +134,12 @@ const summary = await Effect.runPromise(
       ),
       ({ model, entry, index }) =>
         sample(entry, model, index).pipe(
-          Effect.catchDefect((defect) =>
+          Effect.catchCause((cause) =>
             Effect.succeed({
               model,
               case: entry.id,
               sample: index,
-              problems: [`The sample did not run: ${String(defect)}`],
+              problems: [`The sample did not run: ${String(cause)}`],
               tokens: 0,
             }),
           ),
@@ -144,12 +151,6 @@ const summary = await Effect.runPromise(
       NodePath.join(outDirectory, "results.ndjson"),
       rows.map((row) => encodeRow(row)).join("\n") + "\n",
     );
-    const baseline = values.baseline
-      ? NodeFS.readFileSync(values.baseline, "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => decodeRow(line))
-      : undefined;
     const words = skill.split(/\s+/).length;
     const lines = [`skill ${skillFile}, ${words} words, ${count} samples per case`, ""];
     lines.push("| model | case | samples passed | verdict | baseline |", "|---|---|---|---|---|");

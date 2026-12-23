@@ -14,8 +14,10 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { CopyTextButton } from "./CopyTextButton";
 
 export function ProposedPlanCard(props: {
@@ -25,6 +27,7 @@ export function ProposedPlanCard(props: {
   readonly renderMarkdown: (text: string) => ReactNode;
 }) {
   const gt = useGT();
+  const { surfaceTokens } = useAppearancePreferences();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
@@ -58,7 +61,12 @@ export function ProposedPlanCard(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <SurfaceFrame
+      tokens={surfaceTokens.panel}
+      borderRadius={20}
+      className="mb-3"
+      contentClassName="gap-3 p-4"
+    >
       <View className="flex-row items-center gap-2">
         <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
           {proposedPlanTitle(props.markdown) ?? gt`Proposed plan`}
@@ -83,6 +91,6 @@ export function ProposedPlanCard(props: {
           }
         />
       </View>
-    </View>
+    </SurfaceFrame>
   );
 }

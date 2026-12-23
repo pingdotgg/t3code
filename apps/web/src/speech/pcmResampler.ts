@@ -1,18 +1,26 @@
 const TARGET_RATE = 16_000;
 
-/** Low-pass before downsampling, preserving filter and sample phase across capture blocks. */
+// Browsers can deliver microphone samples slightly past ±1; the server rejects those.
+const clamp = (sample: number) => Math.max(-1, Math.min(1, sample));
+
+/**
+ * Low-pass before downsampling, preserving filter and sample phase across capture blocks. Slower
+ * rates, such as a Bluetooth headset on its 8 kHz call profile, are interpolated up instead.
+ */
 export class PcmResampler {
   private readonly coefficients: Float64Array;
   private readonly history: Float32Array;
   private position = 0;
   private phase = 0;
+  private previous = 0;
   private readonly ratio: number;
 
   constructor(sampleRate: number) {
-    if (sampleRate < TARGET_RATE)
-      throw new Error("Microphone sample rate must be at least 16 kHz.");
+    if (!(sampleRate > 0)) throw new Error("Invalid microphone sample rate.");
     this.ratio = sampleRate / TARGET_RATE;
-    this.coefficients = new Float64Array(sampleRate === TARGET_RATE ? 1 : 63);
+    // The first interpolated sample lands on the first input sample.
+    if (this.ratio < 1) this.phase = 1;
+    this.coefficients = new Float64Array(sampleRate <= TARGET_RATE ? 1 : 63);
     this.history = new Float32Array(this.coefficients.length);
     const middle = (this.coefficients.length - 1) / 2;
     const cutoff = 7_200 / sampleRate;
@@ -29,6 +37,15 @@ export class PcmResampler {
 
   push(samples: Float32Array): Float32Array {
     const output: number[] = [];
+    if (this.ratio < 1) {
+      for (const sample of samples) {
+        for (; this.phase <= 1; this.phase += this.ratio)
+          output.push(clamp(this.previous + (sample - this.previous) * this.phase));
+        this.phase -= 1;
+        this.previous = sample;
+      }
+      return Float32Array.from(output);
+    }
     for (const sample of samples) {
       this.history[this.position] = sample;
       this.phase += 1;
@@ -39,7 +56,7 @@ export class PcmResampler {
           const index = (this.position - tap + this.history.length) % this.history.length;
           value += this.history[index]! * this.coefficients[tap]!;
         }
-        output.push(Math.max(-1, Math.min(1, value)));
+        output.push(clamp(value));
       }
       this.position = (this.position + 1) % this.history.length;
     }

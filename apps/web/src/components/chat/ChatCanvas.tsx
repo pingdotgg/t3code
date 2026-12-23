@@ -185,6 +185,12 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
+  const frame = layout.overlapsChat ? layout.frame : null;
+  const height = model.container.height;
+  // A floating preview over the lower half of the chat covers the timeline's last rows.
+  const previewEndInset =
+    !frame || frame.y + frame.height / 2 < height / 2 ? null : Math.ceil(height - frame.y);
+  const timelineContext = { previewEndInset, registerTimeline };
   const htmlPreviewLane =
     layout.htmlPreview.width > layout.chat.width
       ? {
@@ -194,7 +200,7 @@ export function ChatCanvas({
       : null;
   return (
     <ChatCanvasContext value={context}>
-      <ChatCanvasTimelineContext value={registerTimeline}>
+      <ChatCanvasTimelineContext value={timelineContext}>
         <div
           {...props}
           ref={elementRef}

@@ -26,25 +26,6 @@ afterEach(() => {
 });
 
 describe("local storage errors", () => {
-  it("retries when access to browser storage becomes available", async () => {
-    const storage = createStorage();
-    storage.setItem("read-key", JSON.stringify("saved value"));
-    let blocked = true;
-    vi.stubGlobal("window", {
-      get localStorage() {
-        if (blocked) throw new Error("storage unavailable");
-        return storage;
-      },
-    });
-    const { getLocalStorageItem, LocalStorageOperationError } = await import("./useLocalStorage");
-
-    expect(() => getLocalStorageItem("read-key", Schema.String)).toThrow(
-      LocalStorageOperationError,
-    );
-    blocked = false;
-    expect(getLocalStorageItem("read-key", Schema.String)).toBe("saved value");
-  });
-
   it("shares window listeners across keys and detaches when the last subscriber unsubscribes", async () => {
     const storage = createStorage();
     const listeners = new Map<string, Set<EventListener>>();

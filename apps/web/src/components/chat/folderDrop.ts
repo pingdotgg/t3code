@@ -1,5 +1,10 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID, type EnvironmentId } from "@t3tools/contracts";
+import {
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type EnvironmentId,
+  type ProviderRuntimeModeLimit,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 
 import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
@@ -10,9 +15,15 @@ export function folderDropTarget(input: {
   localEnvironmentDisabled: boolean;
   environmentId: EnvironmentId;
   primaryEnvironmentId: EnvironmentId | null;
+  hostEnvironmentId?: string | null;
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
   isDesktopRenderer: boolean;
   primaryRunsInWsl: boolean;
+  /**
+   * False where a path would replace an upload that works. A saved loopback address can be a
+   * forward to another machine, which does not share this disk.
+   */
+  trustSavedLoopback?: boolean;
 }): FolderDropTarget {
   if (
     !input.localEnvironmentDisabled &&
@@ -21,10 +32,18 @@ export function folderDropTarget(input: {
   ) {
     return input.primaryRunsInWsl ? { wslBackendId: PRIMARY_LOCAL_ENVIRONMENT_ID } : "local";
   }
-  if (!input.isDesktopRenderer || input.connection === null) return "remote";
-  const backendId = desktopLocalBackendId(input.connection.target);
-  if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };
-  return isSavedLoopbackConnection(input.connection) ? "local" : "remote";
+  if (!input.isDesktopRenderer) return "remote";
+  if (input.connection !== null) {
+    const backendId = desktopLocalBackendId(input.connection.target);
+    if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };
+  }
+  if (input.hostEnvironmentId != null && input.environmentId === input.hostEnvironmentId) {
+    return "local";
+  }
+  if (input.connection === null) return "remote";
+  return input.trustSavedLoopback !== false && isSavedLoopbackConnection(input.connection)
+    ? "local"
+    : "remote";
 }
 
 // A direct saved connection to loopback shares the desktop's filesystem; SSH forwards do not.
@@ -42,10 +61,26 @@ function isSavedLoopbackConnection({
   }
 }
 
-export function resolveDroppedFolderPath(
-  folder: File,
+export function resolveLocalFilePath(
+  file: File,
   getPathForFile: ((file: File) => string) | undefined,
 ): string | null {
-  const path = getPathForFile?.(folder);
+  const path = getPathForFile?.(file);
   return typeof path === "string" && path.length > 0 ? path : null;
+}
+
+export function canFallbackLocalFileToPath(input: {
+  readonly runtimeMode: RuntimeMode;
+  readonly runtimeModeCeilingDenial: string | undefined;
+  readonly runtimeModeLimits: ReadonlyArray<ProviderRuntimeModeLimit>;
+  readonly canInsertComposerText: boolean;
+  readonly target: FolderDropTarget;
+}): boolean {
+  return (
+    input.target !== "remote" &&
+    input.canInsertComposerText &&
+    input.runtimeMode === "full-access" &&
+    input.runtimeModeCeilingDenial === undefined &&
+    !input.runtimeModeLimits.some((limit) => limit.mode === "full-access")
+  );
 }

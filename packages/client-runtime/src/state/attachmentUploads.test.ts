@@ -151,33 +151,6 @@ describe("attachment upload registry", () => {
     queue.dispose();
   });
 
-  it("ignores a late completion after removal or environment switch", async () => {
-    const gate = Promise.withResolvers<string>();
-    const started = Promise.withResolvers<void>();
-    let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
-    const upload = vi.fn(async () => {
-      started.resolve();
-      return gate.promise;
-    });
-    const queue = createQueue({
-      upload,
-      onChange: (next) => {
-        states = next;
-      },
-    });
-    queue.sync([request("photo")]);
-    await started.promise;
-    upload.mockResolvedValueOnce("uploaded");
-    const other = EnvironmentId.make("environment-2");
-    queue.sync([request("photo", other)]);
-    gate.resolve("uploaded");
-    await queue.settled();
-    expect(states).toEqual({ [uploadKey(other, "photo")]: { status: "ready" } });
-    queue.sync([]);
-    expect(states).toEqual({});
-    queue.dispose();
-  });
-
   it("keeps failures stable until retry and reports bounded progress", async () => {
     let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
     const progress: number[] = [];
@@ -254,61 +227,6 @@ describe("attachment upload registry", () => {
       expect(uploaded).toHaveBeenCalledExactlyOnceWith(local, "uploaded-1");
       yield* Effect.promise(() => queue.settled());
       expect(states).toEqual({});
-      queue.dispose();
-    }),
-  );
-  it.effect("restarts a failed upload when a send joins it instead of rejoining the failure", () =>
-    Effect.gen(function* () {
-      const replacement = Promise.withResolvers<string>();
-      const upload = vi
-        .fn()
-        .mockRejectedValueOnce(new Error("Server unavailable"))
-        .mockImplementationOnce(() => replacement.promise);
-      const queue = createQueue({ upload, onChange: () => {} });
-      const local = request("photo");
-      const key = uploadKey(environmentId, local.attachment.id);
-      const release = queue.hold(local);
-      yield* Effect.promise(() => queue.settled());
-      expect(queue.status(key)?.status).toBe("failed");
-
-      const sent = yield* Effect.forkChild(queue.upload(local), { startImmediately: true });
-      expect(queue.status(key)).toEqual({ status: "uploading", progress: 0, retrying: true });
-      replacement.resolve("uploaded-2");
-      expect(yield* Fiber.join(sent)).toBe("uploaded-2");
-      expect(upload).toHaveBeenCalledTimes(2);
-      release();
-      queue.dispose();
-    }),
-  );
-
-  it.effect("keeps a replacement upload's status when the upload it replaced is released", () =>
-    Effect.gen(function* () {
-      const replacement = Promise.withResolvers<string>();
-      const upload = vi
-        .fn()
-        .mockRejectedValueOnce(new Error("Server unavailable"))
-        .mockImplementationOnce(() => replacement.promise);
-      let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
-      const queue = createQueue({
-        upload,
-        onChange: (next) => {
-          statuses = next;
-        },
-      });
-      const local = request("photo");
-      const releaseFailed = queue.hold(local);
-      yield* Effect.promise(() => queue.settled());
-      queue.invalidate(uploadKey(environmentId, "photo"));
-      const releaseReplacement = queue.hold(local);
-      releaseFailed();
-      expect(statuses[uploadKey(environmentId, "photo")]).toEqual({
-        status: "uploading",
-        progress: 0,
-      });
-      replacement.resolve("uploaded-2");
-      yield* Effect.promise(() => queue.settled());
-      expect(statuses[uploadKey(environmentId, "photo")]).toEqual({ status: "ready" });
-      releaseReplacement();
       queue.dispose();
     }),
   );

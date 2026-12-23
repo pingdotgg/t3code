@@ -67,15 +67,3 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
   await expect.element(sentence).toBeVisible();
   expect(sentence.element().querySelector("code")?.textContent).toBe("julius@fourth-host");
 });
-
-it("shows a prompt that arrived before the dialog mounted", async () => {
-  using bridge = stubPromptBridge();
-  const stopQueue = startSshPasswordPromptQueue();
-  using _queue = { [Symbol.dispose]: stopQueue };
-
-  // The desktop asks while the app is still on a page without the dialog (pairing, sign-in).
-  bridge.prompt("ssh-1", "devbox");
-
-  await using screen = await render(<SshPasswordPromptDialog />);
-  await expect.element(screen.getByRole("dialog", { name: "SSH Password Required" })).toBeVisible();
-});

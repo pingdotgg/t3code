@@ -1,25 +1,15 @@
-import type { ClientSettings } from "@t3tools/contracts/settings";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
-
-const persistence = vi.hoisted(() => ({
-  getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
-  setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
-}));
-
-vi.mock("~/localApi", () => ({
-  ensureLocalApi: () => ({ persistence }),
-}));
-
+import { ensureLocalApi } from "../localApi";
 import { ClientSettingsRecoveryGate } from "./ClientSettingsRecoveryGate";
 
 describe("ClientSettingsRecoveryGate", () => {
   it("holds the app on a failed settings read until Retry reads them", async () => {
     using _error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    persistence.getClientSettings
-      .mockReset()
+    using getClientSettings = vi
+      .spyOn(ensureLocalApi().persistence, "getClientSettings")
       .mockRejectedValueOnce(new Error("storage unavailable"))
       .mockResolvedValue(null);
     await using screen = await render(
@@ -33,6 +23,6 @@ describe("ClientSettingsRecoveryGate", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await expect.element(screen.getByText("App")).toBeVisible();
-    expect(persistence.getClientSettings).toHaveBeenCalledTimes(2);
+    expect(getClientSettings).toHaveBeenCalledTimes(2);
   });
 });

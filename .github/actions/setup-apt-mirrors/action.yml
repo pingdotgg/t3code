@@ -5,11 +5,26 @@ runs:
   steps:
     - shell: bash
       run: |
+        mirrors=(
+          https://archive.ubuntu.com/ubuntu
+          https://mirrors.edge.kernel.org/ubuntu
+          https://mirror.math.princeton.edu/pub/ubuntu
+        )
+        # apt tries every file on a stalled server before the next one, so each dead mirror adds
+        # 5s per file. Ask each mirror once and list only those that answer (all if none do).
+        codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+        live=()
+        for mirror in "${mirrors[@]}"; do
+          if curl -fsI --max-time 4 "$mirror/dists/$codename/InRelease" > /dev/null; then
+            live+=("$mirror")
+          else
+            echo "::warning::APT mirror $mirror did not answer in 4s; skipping it"
+          fi
+        done
+        (( ${#live[@]} )) || live=("${mirrors[@]}")
+
         # Replace the existing Blacksmith mirror list as well as direct sources.
-        printf '%s\tpriority:%s\n' \
-          https://archive.ubuntu.com/ubuntu 1 \
-          https://mirrors.edge.kernel.org/ubuntu 2 \
-          https://mirror.math.princeton.edu/pub/ubuntu 3 \
+        for i in "${!live[@]}"; do printf '%s\tpriority:%s\n' "${live[i]}" "$((i + 1))"; done \
           | sudo tee /etc/apt/blacksmith-ubuntu-mirrors.txt > /dev/null
 
         # APT's mirror transport retries each file against the next server.

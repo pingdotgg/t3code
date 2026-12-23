@@ -286,6 +286,7 @@ export function ArchivedThreadsPanel() {
         ARCHIVE_ACTIONS.map(({ action, label }) => ({
           id: action,
           label: m(label),
+          icon: action === "unarchive" ? "archive-restore" : "trash",
           destructive: action === "delete",
         })),
         position,
@@ -320,12 +321,18 @@ export function ArchivedThreadsPanel() {
             <Tooltip>
               <TooltipTrigger render={<span tabIndex={0} />}>
                 <T>
-                  Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                  Archived{" "}
+                  <Var>
+                    <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                  </Var>
                 </T>
               </TooltipTrigger>
               <TooltipPopup side="top">
                 <T>
-                  Created <RelativeTime timestamp={thread.createdAt} />
+                  Created{" "}
+                  <Var>
+                    <RelativeTime timestamp={thread.createdAt} />
+                  </Var>
                 </T>
               </TooltipPopup>
             </Tooltip>

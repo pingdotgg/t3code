@@ -19,11 +19,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { Select, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
+
+import { holdScrollTop } from "./holdLinkedNodeInView";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -267,17 +269,20 @@ function RailEntry({
             ) : null
           }
         >
-          <T>
-            <Var>
-              <Actor actor={entry.actor} />
-            </Var>{" "}
-            <Verb>
-              opened this{" "}
-              <Select value={term} mr="merge request" cr="change request">
-                pull request
-              </Select>
-            </Verb>
-          </T>
+          {/* A long login gives way first; the verb keeps its line and truncates only when the pane is narrower. */}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <T>
+              <Var>
+                <Actor actor={entry.actor} />
+              </Var>{" "}
+              <Verb className="max-w-full shrink-0 truncate">
+                opened this{" "}
+                <Select value={term} mr="merge request" cr="change request">
+                  pull request
+                </Select>
+              </Verb>
+            </T>
+          </span>
         </RailRow>
       );
     case "merged":
@@ -332,22 +337,26 @@ function RailEntry({
             onClick={() => onOpenCommit(commit.oid)}
             className="group flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-2 rounded-row text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {author ? <PullRequestActorAvatar actor={author} /> : null}
-            <span
-              className={cn(
-                "min-w-0 flex-1 text-foreground group-hover:underline",
-                defaultOpen ? "whitespace-normal break-words" : "truncate",
-              )}
-            >
-              {commit.messageHeadline || gt`Untitled commit`}
+            {/* A subject too long for the line wraps; the avatar, sha, checks and time stay on its first line. */}
+            <span className="flex min-w-0 flex-1 items-start gap-2">
+              {author ? (
+                <span className="flex h-lh shrink-0 items-center">
+                  <PullRequestActorAvatar actor={author} />
+                </span>
+              ) : null}
+              <span className="min-w-0 flex-1 break-words text-foreground group-hover:underline">
+                {commit.messageHeadline || gt`Untitled commit`}
+              </span>
+              <span className="flex h-lh shrink-0 items-center gap-2">
+                <code className="font-mono text-meta text-muted-foreground">
+                  {commit.oid.slice(0, 7)}
+                </code>
+                {commit.checks ? <CommitChecksPill checks={commit.checks} /> : null}
+                <time dateTime={entry.at} className="text-meta text-muted-foreground">
+                  <TimelineRelativeTime timestamp={entry.at} />
+                </time>
+              </span>
             </span>
-            <code className="shrink-0 font-mono text-meta text-muted-foreground">
-              {commit.oid.slice(0, 7)}
-            </code>
-            {commit.checks ? <CommitChecksPill checks={commit.checks} /> : null}
-            <time dateTime={entry.at} className="shrink-0 text-meta text-muted-foreground">
-              <TimelineRelativeTime timestamp={entry.at} />
-            </time>
           </button>
         </li>
       );
@@ -562,6 +571,11 @@ function NewSinceDivider({ lastSeen }: { lastSeen: number }) {
   );
 }
 
+// Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
+const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed review bodies, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+
 export function PullRequestTimelineTab({
   scrollerRef,
   detail,
@@ -585,11 +599,20 @@ export function PullRequestTimelineTab({
 }) {
   const entries = buildPullRequestRail(detail);
   const defaultOpen = entries.length <= 3;
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
   const [choices, setChoices] = useState<{
-    url: string;
+    key: string;
     rows: Record<string, boolean>;
-  }>({ url: detail.url, rows: {} });
-  const rows = choices.url === detail.url ? choices.rows : {};
+  }>(() => ({
+    key: disclosureKey,
+    rows: Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []),
+  }));
+  const rows =
+    choices.key === disclosureKey
+      ? choices.rows
+      : Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []);
   const ordered = order === "newest" ? entries : entries.toReversed();
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
   const lastSeen = useTimelineLastSeen(detail.url);
@@ -602,6 +625,22 @@ export function PullRequestTimelineTab({
       : order === "newest"
         ? ordered.findIndex((entry) => !isNew(entry))
         : ordered.findIndex(isNew);
+  const listRef = useRef<LegendListRef | null>(null);
+  const stopHolding = useRef<(() => void) | null>(null);
+  const restoringScroll = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scroller = listRef.current?.getScrollableNode();
+    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    if (!scroller || scrollTop === 0) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
+  useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
@@ -609,7 +648,10 @@ export function PullRequestTimelineTab({
 
   return (
     <LegendList<PullRequestRailEntry>
-      ref={(list: LegendListRef | null) => scrollerRef?.(list?.getScrollableNode() ?? null)}
+      ref={(list: LegendListRef | null) => {
+        listRef.current = list;
+        scrollerRef?.(list?.getScrollableNode() ?? null);
+      }}
       data={ordered}
       extraData={{
         detail,
@@ -623,50 +665,61 @@ export function PullRequestTimelineTab({
         rows,
       }}
       keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
-      renderItem={({ item: entry, index }) => (
-        <>
-          {index === dividerIndex && lastSeen !== null ? (
-            <div className="relative before:absolute before:inset-y-0 before:left-[11.5px] before:w-px before:bg-border">
-              <NewSinceDivider lastSeen={lastSeen} />
+      renderItem={({ item: entry, index }) => {
+        const key = `${entry.kind}:${entry.id}`;
+        return (
+          <>
+            {index === dividerIndex && lastSeen !== null ? (
+              <div className="relative before:absolute before:inset-y-0 before:left-[11.5px] before:w-px before:bg-border">
+                <NewSinceDivider lastSeen={lastSeen} />
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                "relative before:absolute before:left-[11.5px] before:w-px before:bg-border",
+                index === 0 ? "before:top-2" : "before:top-0",
+                index === ordered.length - 1
+                  ? index === 0
+                    ? "before:h-1"
+                    : "before:h-3"
+                  : "before:bottom-0",
+              )}
+            >
+              <RailEntry
+                entry={entry}
+                detail={detail}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                newestCommitAt={newestCommitAt}
+                onOpenCommit={onOpenCommit}
+                onOpenCode={onOpenCode}
+                onOpenHost={openOnHost}
+                onAddToChat={onAddToChat}
+                defaultOpen={defaultOpen}
+                open={rows[key]}
+                onOpenChange={(open) => {
+                  const saved =
+                    timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+                  timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+                  setChoices((current) => ({
+                    key: disclosureKey,
+                    rows: {
+                      ...(current.key === disclosureKey ? current.rows : Object.fromEntries(saved)),
+                      [key]: open,
+                    },
+                  }));
+                }}
+              />
             </div>
-          ) : null}
-          <div
-            className={cn(
-              "relative before:absolute before:left-[11.5px] before:w-px before:bg-border",
-              index === 0 ? "before:top-2" : "before:top-0",
-              index === ordered.length - 1
-                ? index === 0
-                  ? "before:h-1"
-                  : "before:h-3"
-                : "before:bottom-0",
-            )}
-          >
-            <RailEntry
-              entry={entry}
-              detail={detail}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              newestCommitAt={newestCommitAt}
-              onOpenCommit={onOpenCommit}
-              onOpenCode={onOpenCode}
-              onOpenHost={openOnHost}
-              onAddToChat={onAddToChat}
-              defaultOpen={defaultOpen}
-              open={rows[`${entry.kind}:${entry.id}`]}
-              onOpenChange={(open) =>
-                setChoices((current) => ({
-                  url: detail.url,
-                  rows: {
-                    ...(current.url === detail.url ? current.rows : {}),
-                    [`${entry.kind}:${entry.id}`]: open,
-                  },
-                }))
-              }
-            />
-          </div>
-        </>
-      )}
+          </>
+        );
+      }}
       estimatedItemSize={140}
+      onScroll={(event) => {
+        if (!restoringScroll.current) {
+          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+        }
+      }}
       tabIndex={-1}
       data-workspace-focus-default
       className="h-full px-4 outline-none"

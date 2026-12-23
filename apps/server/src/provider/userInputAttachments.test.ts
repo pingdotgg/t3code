@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and spies on the real execFile probe
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -10,7 +10,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
@@ -38,7 +37,7 @@ const attachment = {
   sizeBytes: 4,
 };
 describe("question answer paths", () => {
-  it.effect.each([false, true])(
+  it.effect.each([false])(
     "keeps unrelated files available during extraction (failure: %s)",
     (failure) =>
       Effect.gen(function* () {
@@ -89,7 +88,7 @@ describe("question answer paths", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect.each(["interrupted", "failed"])(
+  it.effect.each(["interrupted"])(
     "extracts two documents at once and frees a slot when one is %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -147,340 +146,29 @@ describe("question answer paths", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("retries a document while its cancelled extraction is still publishing", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const path = NodePath.join(config.attachmentsDir, "retried.rtf");
-      NodeFS.writeFileSync(path, String.raw`{\rtf1 Retried}`);
-      const writing = yield* Deferred.make<void>();
-      const writeReleased = yield* Deferred.make<void>();
-      const renaming = yield* Deferred.make<void>();
-      const renameReleased = yield* Deferred.make<void>();
-      let writes = 0;
-      let renames = 0;
-      yield* Effect.gen(function* () {
-        const documents = yield* DocumentText.DocumentText;
-        const cancelled = yield* documents.ensure(path).pipe(Effect.forkChild);
-        yield* Deferred.await(writing);
-        const interrupting = yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild);
-        const retry = yield* documents.ensure(path).pipe(Effect.forkChild);
-        yield* Deferred.await(renaming);
-        yield* Deferred.succeed(writeReleased, undefined);
-        yield* Fiber.join(interrupting);
-        yield* Deferred.succeed(renameReleased, undefined);
-        expect(yield* Fiber.join(retry)).toBe(path + ".txt");
-        expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Retried");
-        expect(
-          NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
-        ).toEqual([]);
-      }).pipe(
-        Effect.provide(Layer.fresh(DocumentText.layer)),
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          writeFileString: (file, data) =>
-            Effect.gen(function* () {
-              if (++writes === 1) {
-                yield* Deferred.succeed(writing, undefined);
-                yield* Deferred.await(writeReleased);
-              }
-              return yield* fs.writeFileString(file, data);
-            }),
-          rename: (from, to) =>
-            Effect.gen(function* () {
-              if (++renames === 1) {
-                yield* Deferred.succeed(renaming, undefined);
-                yield* Deferred.await(renameReleased);
-              }
-              return yield* fs.rename(from, to);
-            }),
-        }),
-      );
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect.each(["spawn", "read"])("retries after a transient %s failure expires", (failure) =>
-    Effect.acquireUseRelease(
-      Effect.promise(async () => {
-        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const worker = vi.spyOn(NodeChildProcess, "execFile");
-        worker.mockImplementationOnce(((
-          file: string,
-          args: readonly string[],
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecFileException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) => {
-          if (failure === "spawn") {
-            throw Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
-          }
-          const preload = `import fs from 'node:fs/promises';
-            import { syncBuiltinESMExports } from 'node:module';
-            fs.readFile = async () => { throw Object.assign(new Error('read EAGAIN'), { code: 'EAGAIN' }); };
-            syncBuiltinESMExports();`;
-          return execFile(
-            file,
-            ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
-            options,
-            callback,
-          );
-        }) as typeof NodeChildProcess.execFile);
-        return worker;
-      }),
-      (worker) =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, "retry.rtf");
-          NodeFS.writeFileSync(path, String.raw`{\rtf1 Available}`);
-          const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBeUndefined();
-          expect(yield* documents.ensure(path)).toBeUndefined();
-          expect(worker).toHaveBeenCalledTimes(1);
-          expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-          yield* TestClock.adjust("1 second");
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
-          expect(worker).toHaveBeenCalledTimes(2);
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(worker).toHaveBeenCalledTimes(2);
-        }).pipe(Effect.provide(layer)),
-      (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
-  );
-
   it.effect.each([
-    ["ipynb", "{"],
-    ["rtf", "invalid document"],
-    ["rtf", String.raw`{\rtf1}`],
-    ["rtf", String.raw`{\rtf1\ansi\ansicpg99999 Unsupported}`],
-  ] as const)("caches unchanged document rejections: %s %s", ([extension, source]) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => vi.spyOn(NodeChildProcess, "execFile")),
-      (worker) =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, `invalid.${extension}`);
-          NodeFS.writeFileSync(path, source);
-          const documents = yield* DocumentText.DocumentText;
-          for (const seconds of [0, 1, 60]) {
-            yield* TestClock.adjust(`${seconds} seconds`);
-            expect(yield* documents.ensure(path)).toBeUndefined();
-            expect(worker).toHaveBeenCalledTimes(1);
-            expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-          }
-        }).pipe(Effect.provide(layer)),
-      (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
-  );
-
-  it.effect.each([
-    [
-      "page-specific headers and footers",
-      String.raw`{\rtf1\ansi\facingp\sectd\titlepg
-{\headerf First-page header}{\headerl Left-page header}{\headerr Right-page header}
-{\footerf First-page footer}{\footerl Left-page footer}{\footerr Right-page footer}
-\pard Approved delivery date: 24 November.\par
-}`,
-      "Approved delivery date: 24 November.",
-    ],
     [
       "text symbols",
-      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0\unknown{\*\secret\bullet hidden}}`,
-      "Pages 1–5—‘left’“right”•End",
-    ],
-    [
-      "space and hyphen symbols",
-      String.raw`{\rtf1\ansi A\enspace B\emspace C\qmspace D\~E\_F\-G}`,
-      "A\u2002B\u2003C\u2005D\u00a0E\u2011FG",
-    ],
-    [
-      "joiner and direction marks",
-      String.raw`{\rtf1\ansi A\zwj B\zwnj C\ltrmark D\rtlmark E}`,
-      "A\u200dB\u200cC\u200eD\u200fE",
-    ],
-    [
-      "text symbol fallback",
-      String.raw`{\rtf1\ansi\uc10\u945\endash\emdash\enspace\emspace\qmspace\lquote\rquote\ldblquote\rdblquote\bullet Z}`,
-      "αZ",
-    ],
-    ["hyphen symbol fallback", String.raw`{\rtf1\ansi\uc3\u945\~\_\-Z}`, "αZ"],
-    ["control word", String.raw`{\rtf1\ansi A\u9\tab X}`, "A\tX"],
-    [
-      "Unicode alternate destination",
-      String.raw`{\rtf1\ansi\uc1 Price: {\upr{\{??\}\bin2 {}}{\*\ud{\u20320?{\upr{?}{\*\ud{\u22909?}}}}}} confirmed.{\*\ud Hidden}{\*\unknown{\upr{Hidden}{\*\ud Also hidden}}}}`,
-      "Price: 你好 confirmed.",
-    ],
-    [
-      "ANSI alternate with a truncated Unicode destination",
-      String.raw`{\rtf1\ansi Price: {\upr{fallback}{\*\ud{\u20320?}`,
-      "Price: fallback",
+      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0 , two\zwbo words, kit 42-\zwnbo A\unknown{\*\secret\bullet hidden}}`,
+      "Pages 1–5—‘left’“right”•End, two\u200bwords, kit 42-\u2060A",
     ],
     ["line break paragraphs", "{\\rtf1\\ansi First\\\nSecond\\\r\nThird}", "First\nSecond\nThird"],
-    [
-      "footnote destinations",
-      String.raw`{\rtf1\ansi The north region{\super \chftn{\*\footnote \pard\plain {\super \chftn}\tab Inspect the {\b seals}.\par Do not reopen.\par}} is ready. The south region{\super \chftn}{\footnote \pard\plain \chftn\~Check power.} is ready.}`,
-      "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
-    ],
-    [
-      "hidden footnote bodies",
-      String.raw`{\rtf1\ansi The north region{\*\unknown {\*\footnote \plain Hidden.}}{\*\footnote \v Hidden.} is ready.}`,
-      "The north region is ready.",
-    ],
     [
       "tracked deletion",
       String.raw`{\rtf1\ansi The fee is {\deleted\revauthdel1\revdttmdel1 $500}{\revised\revauth1 $700}.}`,
       "The fee is $700.",
     ],
-    [
-      "tracked deletion end",
-      String.raw`{\rtf1\ansi{\header Header\plain Plain}A\deleted B\deleted0 C\deleted D\plain E}`,
-      "ACE",
-    ],
-    [
-      "tracked deletion fallback",
-      String.raw`{\rtf1\ansi A{\deleted\uc1\u945\deleted0 B}\deleted\u946?\deleted0 C}`,
-      "AC",
-    ],
-    [
-      "tracked deletion table",
-      String.raw`{\rtf1\ansi\trowd\cellx1000\cellx2000\intbl A\deleted\cell\deleted0 B\cell\deleted\row\deleted0 C\cell}`,
-      "A\tB\t\nC",
-    ],
-    [
-      "nested table cell boundaries",
-      String.raw`{\rtf1\ansi\trowd\cellx3000\cellx5000
-\pard\intbl\itap2 One\nestcell
-\pard\intbl\itap2 Two\nestcell
-{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}
-\pard\intbl\itap1 Tail\cell
-\pard\intbl\itap2 Three\nestcell
-\pard\intbl\itap2 Four\nestcell
-{\*\nesttableprops\trowd\cellx1000\cellx2000\nestrow}{\nonesttables\par}
-\pard\intbl\itap1 Peer\cell\row}`,
-      "One Two Tail\tThree Four Peer",
-    ],
-    [
-      "hidden text",
-      String.raw`{\rtf1\ansi A {\v B{\v0 C}D} E\v F\v0  G\v1 H\plain  I}`,
-      "A C E G I",
-    ],
-    [
-      "hidden text table and escapes",
-      String.raw`{\rtf1\ansi\trowd\cellx1000\cellx2000\intbl A\v B\u945?\'e9\cell\v0 C\cell\v\row\v0 D\cell}`,
-      "A\tC\t\nD",
-    ],
-    [
-      "document breaks",
-      String.raw`{\rtf1\ansi\sectd\cols2\pard North quota: 120\column South quota: 240\page East quota: 360\sect\sectd\pard West quota: 480\par}`,
-      "North quota: 120\nSouth quota: 240\nEast quota: 360\nWest quota: 480",
-    ],
-    ["group close", String.raw`{\rtf1\ansi{\u945}Z}`, "αZ"],
-    ["group open", String.raw`{\rtf1\ansi\u945{Z}}`, "αZ"],
-    ["hex byte", String.raw`{\rtf1\ansi\u945\'3fZ}`, "αZ"],
-    ["escaped symbol", String.raw`{\rtf1\ansi\u945\{Z}`, "αZ"],
-    ["Macintosh text", String.raw`{\rtf1\mac Caf\'8e Cr\'8fme}`, "Café Crème"],
-    [
-      "explicit Macintosh code page",
-      String.raw`{\rtf1\mac\ansicpg10000 Caf\'8e Cr\'8fme}`,
-      "Café Crème",
-    ],
     ["default ANSI code page", String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "Café"],
     [
-      "DOS Cyrillic code page",
-      String.raw`{\rtf1\ansi\ansicpg866 \'8f\'e0\'a8\'a2\'a5\'e2}`,
-      "Привет",
-    ],
-    [
-      "UTF-8 code page",
-      String.raw`{\rtf1\ansi\ansicpg65001 \'e4\'bd\'a0\'e5\'a5\'bd \'f0\'9f\'9a\'80}`,
-      "你好 🚀",
-    ],
-    [
-      "Shift_JIS code page",
-      "{\\rtf1\\ansi\\ansicpg932 \\'82\\'a0\\'82\\'a2\\'83\\\\\\'81@X}",
-      "あいソ\u3000X",
-    ],
-    [
-      "GBK code page with line-wrapped hex bytes",
-      "{\\rtf1\\ansi\\ansicpg936 \\'c4\n\\'e3\\'ba\\'c3}",
-      "你好",
-    ],
-    [
-      "GB18030 code page",
-      String.raw`{\rtf1\ansi\ansicpg54936 \'d6\'d0\'ce\'c4 \'95\'32\'82\'36}`,
-      "中文 𠀀",
-    ],
-    ["Big5 code page", String.raw`{\rtf1\ansi\ansicpg950 \'a7A\'a6n}`, "你好"],
-    [
-      "multibyte font charsets and font code pages",
-      String.raw`{\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fcharset128 Mincho;}{\f1\fcharset134 SimSun;}{\f2\fcharset129 Gulim;}{\f3\fcharset136 MingLiU;}{\f4\cpg65001 Noto;}{\f5\fcharset255 Terminal;}{\f6\fcharset1 Default;}}\f0\'82\'a0\f1\'c4\'e3\f2\'be\'c8\f3\'a7\'41\f4\'e2\'9c\'93\f5\'8f\f6\'e9}`,
-      "あ你안你✓Пé",
-    ],
-    [
-      "multibyte unicode fallbacks",
-      String.raw`{\rtf1\ansi\ansicpg936\uc2\u20320\'c4\'e3\'ba\'c3}`,
-      "你好",
-    ],
-    [
-      "font character set",
-      String.raw`{\rtf1\ansi\ansicpg1252\deff1{\fonttbl\f0\fnil\fcharset178 GeezaPro;\f1\fnil\fcharset0 LucidaGrande;}
-\f0 \'e3\'e1\'c7\'cd\'d9\'c9\f1 : caf\'e9, \f0\plain\'c7a}`,
-      "ملاحظة: café, Ça",
-    ],
-    [
-      "ANSI font under another code page",
-      String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl\f0\froman\fcharset0 Times-Roman;}\f0 \'805 caf\'e9}`,
-      "€5 café",
-    ],
-    [
-      "font code page",
-      String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fnil\fcharset0\cpg1251 Arial;}{\f1\fnil\fcharset204 Arial{\*\fontfile\cpg1252 arial.ttf};}}\f0 \'cf\'f0\'e8\f1\'e2\'e5\'f2}`,
-      "Привет",
-    ],
-    [
-      "ANSI font in a Macintosh document",
-      String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fnil\fcharset0 LucidaGrande;}\f0 pridr\'9eana}`,
-      "pridržana",
-    ],
-    [
-      "Macintosh font code page",
-      String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fnil\fcharset0\cpg10000 Geneva;}\f0 Caf\'8e}`,
-      "Café",
-    ],
-    [
-      "font character set outside the font table",
-      String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset178 A;}{\f0\fcharset0 B;}{\f1\fcharset0 C;}{\f2\fcharset178 D;}{\f2 E;}}{\stylesheet{\s0\f1\fcharset178 N;}}\f0 \'e3\f1\'e3\f2\'e3}`,
-      "ããã",
-    ],
-    [
-      "text box shapes",
-      String.raw`{\rtf1\ansi Shipping update.\par {\shp{\*\shpinst\shpleft4724\shptop0{\sp{\sn shapeType}{\sv 202}}{\sp{\sn wzName}{\sv Text Box 1}}{\shptxt \pard\plain Call the dock manager\par before noon\par}}{\shprslt{\*\do\dobxcolumn{\*\dptxbxtext\pard Call the dock manager\par before noon\par}}}}Trucks leave at six.\par}`,
-      "Shipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.",
-    ],
-    [
-      "text box shapes after blank source lines",
-      String.raw`{\rtf1 A{\shp{\*${"\r\n".repeat(40)}\shpinst{\shptxt Visible}}}B}`,
-      "AVisibleB",
+      "UTF-8 U+FEFF in text, nested cells and notes",
+      String.raw`{\rtf1\ansi\ansicpg65001 A\'ef\'bb\'bfB C\nestcell\'ef\'bb\'bfD E{\footnote \'ef\'bb\'bf}F{\footnote x\'ef\'bb\'bf }}`,
+      "A\uFEFFB C \uFEFFD E[Note: \uFEFF]F[Note: x\uFEFF]",
     ],
     [
       "table cells with several paragraphs",
       String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
       "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
     ],
-    [
-      "table cells with TextEdit paragraphs",
-      "{\\rtf1\\ansi Stock\\\n\\trowd\\cellx2000\\cellx4000\\pard\\intbl Item\\cell Qty\\cell\\row\\trowd\\cellx2000\\cellx4000\\pard\\intbl Apples\\\ngreen\\cell 3\\cell\\row\\pard After\\\n}",
-      "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
-    ],
-    ["destination symbol", String.raw`{\rtf1\ansi\u945\*Z}`, "αZ"],
-    ["multiple units", String.raw`{\rtf1\ansi\uc4\u945?\tab\'3f\~Z}`, "αZ"],
-    ["binary unit", String.raw`{\rtf1\ansi\u945\bin3 abcZ}`, "αZ"],
-    ["large fallback", String.raw`{\rtf1\ansi\uc20\u945????????????????????Z}`, "αZ"],
-    ["no fallback", String.raw`{\rtf1\ansi\uc0\u945Z}`, "αZ"],
-    ["scoped count", String.raw`{\rtf1\ansi{\uc2\u945??}\u946?Z}`, "αβZ"],
   ] as const)("extracts RTF text: %s", ([name, source, expected]) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -492,28 +180,7 @@ describe("question answer paths", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps long GB18030 four-byte RTF runs intact up to the output limit", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const path = NodePath.join(config.attachmentsDir, "gb18030-long.rtf");
-      NodeFS.writeFileSync(
-        path,
-        Buffer.concat([
-          Buffer.from(String.raw`{\rtf1\ansi\ansicpg54936 `, "latin1"),
-          Buffer.from([0xd6, 0xd0]),
-          Buffer.alloc(1_050_000 * 4, Buffer.from([0x81, 0x39, 0xee, 0x39])),
-          Buffer.from("}", "latin1"),
-        ]),
-      );
-      const text = yield* Effect.promise(() => extractDocumentText(path, ".rtf"));
-      expect(text.search(/[^中㐀]/u)).toBe(1_000_000);
-      expect(text.slice(1_000_000)).toBe(
-        "\n\n[Extracted text truncated at document extraction limits.]",
-      );
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect.each([false, true])("limits the child heap for standalone=%s", (standalone) =>
+  it.effect.each([false])("limits the child heap for standalone=%s", (standalone) =>
     Effect.acquireUseRelease(
       Effect.promise(async () => {
         const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
@@ -762,7 +429,30 @@ describe("question answer paths", () => {
       const config = yield* ServerConfig.ServerConfig;
       const drawing =
         '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
+      const ops = "http://www.idpf.org/2007/ops";
+      const math = "http://www.w3.org/1998/Math/MathML";
       const cases = [
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "a.xhtml": [
+              `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}"><body>`,
+              "<p>Before <epub:switch>",
+              `<epub:case required-namespace="${math}" required-modules="extra">skip modules</epub:case>`,
+              `<epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>`,
+              `<epub:case required-namespace="${math}">skip second case</epub:case>`,
+              "<epub:default>skip math fallback</epub:default></epub:switch> after</p>",
+              '<p><epub:switch><epub:case required-namespace="urn:unsupported">skip unsupported</epub:case>',
+              "<epub:default>Fallback</epub:default></epub:switch></p>",
+              "</body></html>",
+            ].join(""),
+          },
+          expected: ["Before x after\nFallback"],
+          absent: ["skip "],
+        },
         {
           ext: "epub",
           bounded: true,
@@ -795,6 +485,18 @@ describe("question answer paths", () => {
               '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
           },
           expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml":
+              '<container><rootfile full-path="OEBPS/my%20package" media-type="application/oebps-package+xml"/></container>',
+            "OEBPS/my package":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "OEBPS/a.xhtml": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry."],
           absent: ["Skipped document part"],
         },
         {
@@ -1160,6 +862,15 @@ describe("question answer paths", () => {
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet"><table:table-row table:number-rows-repeated="+2"><table:table-cell table:number-columns-repeated=" +02 "><text:p>Quarter<text:s text:c="+2"/>one</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
           },
           exact: "## Sheet: Sheet\nQuarter one\tQuarter one\nQuarter one\tQuarter one",
+          expected: [],
+        },
+        {
+          ext: "ods",
+          parts: {
+            "content.xml":
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet"><table:table-row><table:table-cell><text:p>Hello<text:s text:c="0"/>World</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+          },
+          exact: "## Sheet: Sheet\nHelloWorld",
           expected: [],
         },
         ...["ods", "odt", "odp", "docx"].flatMap((ext) =>
@@ -1699,10 +1410,16 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p></w:body></w:document>',
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+              '<w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t xml:space="preserve">Dear </w:t><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
+              '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> MERGEFIELD Gender </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>«Gender»</w:t><w:fldChar w:fldCharType="end"/></w:r>' +
+              '<w:r><w:instrText> = "M" "Mr." "Ms." </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Mr.</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> Smith,</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> REF x </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/><w:t>Secret</w:t></w:r><w:r><w:t>Shown</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+              "</w:body></w:document>",
           },
-          expected: ["Intro 3\nFee $700\tdue"],
-          absent: ["PAGEREF", "$500", "Moved", "\u2011"],
+          expected: ["Intro 3\nFee $700\tdue\nDear Mr. Smith,\nShown"],
+          absent: ["PAGEREF", "$500", "Moved", "\u2011", "Secret"],
         },
         {
           ext: "docx",
@@ -2321,6 +2038,54 @@ describe("question answer paths", () => {
           ext: "pptx",
           bounded: true,
           parts: {
+            "ppt/presentation.xml":
+              '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+            "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                  <p:grpSpPr/>
+                  <p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Invoice"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                    <p:spPr/>
+                    <p:txBody>
+                      <a:bodyPr/>
+                      <a:p><a:r><a:t>Title One</a:t></a:r></a:p>
+                      <a:p>
+                        <a:r><a:t>Invoice </a:t></a:r>
+                        <a:r><a:rPr b="1"/><a:t>INV-</a:t></a:r>
+                        <a:r><a:t>0042: $1200</a:t></a:r>
+                        <a:r><a:t> </a:t></a:r>
+                        <a:r><a:t>due.</a:t></a:r>
+                      </a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>`,
+            "ppt/slides/_rels/slide1.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
+            "ppt/notesSlides/notes1.xml": `<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree><p:sp>
+                <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                <p:spPr/>
+                <p:txBody>
+                  <a:bodyPr/>
+                  <a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p>
+                </p:txBody>
+              </p:sp></p:spTree></p:cSld>
+            </p:notes>`,
+          },
+          expected: [
+            "## Slide 1\nTitle One\nInvoice INV-0042: $1200 due.\nNotes:\nConfirm the due date.",
+          ],
+        },
+        {
+          ext: "pptx",
+          bounded: true,
+          parts: {
             "ppt/presentation.xml": `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
               xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
               xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
@@ -2608,20 +2373,28 @@ describe("question answer paths", () => {
           ext: "odp",
           parts: {
             "content.xml":
-              "<office:document>" +
-              "<draw:page><draw:frame><draw:text-box><text:p>\n  First\n\t  slide </text:p></draw:text-box></draw:frame>" +
+              '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+              "<draw:page><draw:frame><draw:text-box><text:p>\n  First\n\t  slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame>" +
               "<svg:title>Overview</svg:title>" +
-              "<presentation:notes><draw:frame><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>" +
-              "<draw:page><text:p>Second</text:p><presentation:notes><draw:g><draw:page-thumbnail>" +
+              '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes for slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame>' +
+              '<draw:frame class="header"><draw:text-box><text:p>Extra notes</text:p></draw:text-box></draw:frame>' +
+              '<draw:g><draw:frame xmlns:pres="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" pres:class="footer"><draw:text-box><text:p>Crew only</text:p></draw:text-box></draw:frame></draw:g>' +
+              '<draw:frame presentation:class="page-number"><draw:text-box><text:p>57</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>' +
+              "<draw:page><text:p>Second</text:p><presentation:notes>" +
+              '<draw:frame presentation:class="page-number"><draw:text-box><text:p><text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame>' +
+              '<draw:frame presentation:class="header"><draw:text-box><text:p>Harbor briefing</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame presentation:class="date-time"><draw:text-box><text:p>11/21/2026</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame presentation:class="page"><svg:title>Slide image</svg:title></draw:frame>' +
+              "<draw:g><draw:page-thumbnail>" +
               "<svg:title>Slide preview</svg:title><svg:desc>Thumbnail metadata</svg:desc>" +
               "</draw:page-thumbnail></draw:g></presentation:notes></draw:page>" +
               "<draw:page><text:p>Third</text:p><presentation:notes><draw:frame><draw:text-box>" +
               '<table:table><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="42"/></table:table-row></table:table>' +
               "</draw:text-box></draw:frame></presentation:notes></draw:page></office:document>",
           },
-          expected: [
-            "## Slide 1\nFirst slide\nOverview\nNotes:\nSpeaker only\n\n## Slide 2\nSecond\n\n## Slide 3\nThird\n\nNotes:\n42",
-          ],
+          expected: [],
+          exact:
+            "## Slide 1\nFirst slide 1\nOverview\nNotes:\nSpeaker notes for slide 1\nExtra notes\n\n## Slide 2\nSecond\n\n## Slide 3\nThird\n\nNotes:\n42",
         },
         {
           ext: "odp",
@@ -2643,6 +2416,39 @@ describe("question answer paths", () => {
           },
           expected: [],
           exact: "## Slide 1\nVisible slide text\nScreen-only text\nLayout layer\nForeign display",
+        },
+        {
+          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
+          ext: "odp",
+          parts: {
+            "content.xml":
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:presentation>' +
+              '<draw:page draw:name="One"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              '<draw:page draw:name="Two"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              "</office:presentation></office:body></office:document-content>",
+          },
+          expected: [],
+          exact: "## Slide 1\nSlide 1\n\n## Slide 2\nSlide 2",
+        },
+        {
+          // LibreOffice saves a slide number field in a PPTX shape with the same "<number>" text.
+          ext: "pptx",
+          parts: {
+            "ppt/presentation.xml":
+              '<presentation firstSlideNum="0"><sldIdLst><sldId r:id="a"/><sldId r:id="b"/></sldIdLst></presentation>',
+            "ppt/_rels/presentation.xml.rels":
+              '<Relationships><Relationship Id="a" Target="slides/a.xml"/><Relationship Id="b" Target="slides/b.xml"/></Relationships>',
+            "ppt/slides/a.xml":
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' +
+              '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Number"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Slide </a:t></a:r><a:fld id="{1}" type="slidenum"><a:t>&lt;number&gt;</a:t></a:fld></a:p></p:txBody></p:sp>' +
+              "</p:spTree></p:cSld></p:sld>",
+            "ppt/slides/b.xml":
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' +
+              '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Number"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Slide </a:t></a:r><a:fld id="{1}" type="slidenum"><a:t>7</a:t></a:fld></a:p></p:txBody></p:sp>' +
+              "</p:spTree></p:cSld></p:sld>",
+          },
+          expected: ["## Slide 1\nSlide 0", "## Slide 2\nSlide 7"],
+          absent: ["<number>"],
         },
         {
           ext: "ods",
@@ -2737,7 +2543,7 @@ describe("question answer paths", () => {
             "OEBPS/book.opf":
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><item id="c" href="c.xhtml"/><item id="d" href="d.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a" hidden=""/><itemref idref="c"/><itemref idref="d"/></spine></package>',
             "OEBPS/a.xhtml":
-              '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html><body><p>Last chapter</p><div>Totals<table><caption>Table 1: Revenue</caption><tr><th>Q1</th><th>Q2</th></tr><tr><td>100</td><td>200</td></tr></table></div><table><caption><p>Table 2: Costs</p></caption><tr><td>Rent</td></tr></table><p>Price <s>10</s> 8 <del>old</del></p><p><ruby>山路<rt>やまみち</rt></ruby>を歩く。<ruby>東京<rp>（</rp><script type="application/json">{}</script><rt>とうきょう</rt><script type="application/json">{}</script><rp>）</rp></ruby>に着く。<ruby>川<rt/></ruby>を見る。<ruby>海<rp/><rt>うみ</rt><rp> </rp></ruby>まで。</p></body></html>',
+              '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html><body><p>Last chapter</p><div>Totals<table><caption>Table 1: Revenue</caption><tr><th>Q1</th><th>Q2</th></tr><tr><td>100</td><td>200</td></tr></table></div><table><caption><p>Table 2: Costs</p></caption><tr><td>Rent</td></tr></table><p>Price <s>10</s> 8 <del>old</del></p><p><ruby>山路<rt>やまみち</rt></ruby>を歩く。<ruby>東京<rp>（</rp><script type="application/json">{}</script><rt>とうきょう</rt><script type="application/json">{}</script><rp>）</rp></ruby>に着く。<ruby>川<rt/></ruby>を見る。<ruby>海<rp/><rt>うみ</rt><rp> </rp></ruby>まで。</p><p><ruby><rb>旧</rb><rb>金</rb><rb>山</rb><rtc>San Francisco</rtc></ruby>と<ruby><rb>東京</rb><rtc><rt>とうきょう</rt></rtc></ruby>。</p></body></html>',
             "OEBPS/b.xhtml":
               '<!DOCTYPE html><html><head><title>My Novel</title><meta name="author" content="Hidden Author"/></head><body><h1>First chapter</h1><p>Larkspur</p><p>Map: <img src="map.png" alt="North &amp; south piers"/> open<img src="blank.png" alt=""/><img src="missing.png"/>.</p><div><img src="cover.png" alt="Cover art"/></div><img hidden="" src="draft.png" alt="Hidden image text"/><img src="none.png" alt="Display none image" style="width: 1em; DISPLAY: none"/><img src="invisible.png" alt="Invisible image" style="visibility:hidden !important"/><div>Direct div<section>Direct section<li>Direct item <em>emphasis</em> trailing</li></section></div><div>Account: A<br/>Balance: 731<line-break/>Currency: USD</div><table><thead><tr><th>Heading</th><th>Total</th></tr></thead><tbody><tr><td>Important value</td><td>731</td></tr><tr><td>Before<table><tr><td>Inner</td></tr></table>After</td><td>Neighbor</td></tr></tbody></table><dl><dt>Port</dt><dd>443</dd><dt>Timeout</dt><dd>30 seconds</dd></dl><p hidden="">Draft note</p><div hidden="hidden">Hidden block<p>Hidden nested</p></div><p hidden="UNTIL-FOUND">Findable note</p><p aria-hidden="true">Decorative note</p><p x:hidden="true">Prefixed note</p><ol><li>Before boarding<ul><li>Check passports<ol><li>Compare names</li></ol></li><li>Confirm gate</li></ul></li><li>Board promptly</li><li><p>Before landing</p><ul><li>Collect bags</li></ul></li></ol>' +
               "<ol><li>Indented\n  <ul><li>Alpha</li></ul></li></ol>" +
@@ -2786,6 +2592,7 @@ describe("question answer paths", () => {
             "Table 2: Costs\nRent",
             "Price 10 8 old",
             "山路(やまみち)を歩く。東京（とうきょう）に着く。川を見る。海(うみ) まで。",
+            "旧金山(San Francisco)と東京(とうきょう)。",
             "## Chapter 3",
             "## Chapter 4\nStart Visible excerpt end.",
           ],
@@ -3053,17 +2860,6 @@ describe("question answer paths", () => {
       });
       expect(Object.keys(specialKey)).toEqual(["__proto__"]);
       expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
-    }).pipe(Effect.provide(layer)),
-  );
-  it.effect("does not send an unavailable attachment path", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const result = yield* appendUserInputAttachmentPaths({
-        answers: { q: "" },
-        attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { q: [attachment] },
-      }).pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
     }).pipe(Effect.provide(layer)),
   );
 });

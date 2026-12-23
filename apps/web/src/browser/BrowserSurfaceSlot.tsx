@@ -1,5 +1,11 @@
+import { T } from "gt-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { Button } from "../components/ui/button";
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { useOwnerWindow } from "../lib/ownerWindow";
+import { useReturnToMainWindow } from "../threadPopoutActions";
 
 import { observeResize } from "../lib/observeResize";
 import {
@@ -179,7 +185,7 @@ function placeAboveWebview(
   aboveWebviewWritten.set(layer, { width, height, transform, clipPath, inert });
 }
 
-export function BrowserSurfaceSlot(props: {
+interface BrowserSurfaceSlotProps {
   readonly tabId: string;
   readonly visible: boolean;
   readonly cornerRadius?: number;
@@ -191,7 +197,40 @@ export function BrowserSurfaceSlot(props: {
   readonly aboveWebviewLabel?: string;
   /** Page overlays (find bar, agent cursor) that must paint above the webview. */
   readonly children?: ReactNode;
-}) {
+}
+
+/**
+ * Where a desktop-hosted browser page shows. The page is a webview in the main window, and
+ * Electron destroys a webview that moves to another document, so a thread pop-out offers the
+ * way back to it instead. Only that explicit action moves the thread.
+ */
+export function BrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
+  return useOwnerWindow() === window ? (
+    <MainWindowBrowserSurfaceSlot {...props} />
+  ) : (
+    <BrowserInMainWindow className={props.className} />
+  );
+}
+
+function BrowserInMainWindow({ className }: { readonly className?: string | undefined }) {
+  const returnToMainWindow = useReturnToMainWindow();
+  return (
+    <Empty className={className}>
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>This browser tab is in the main window</T>
+        </EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" variant="secondary" onClick={() => returnToMainWindow?.()}>
+          <T>Return to main window to view browser</T>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
     visible,
@@ -314,13 +353,17 @@ export function BrowserSurfaceSlot(props: {
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
-    const stopObserving = observeResize(observed, () => {
+    const onGeometryChange = () => {
       update("start");
       kickBrowserSurfaceTracking();
-    });
+    };
+    const stopObserving = observeResize(observed, onGeometryChange);
+    // A sheet slides in with a transform, which moves the slot without resizing anything.
+    sheet?.addEventListener("transitionend", onGeometryChange);
     return () => {
       if (slotRef.current === element) slotRef.current = null;
       stopObserving();
+      sheet?.removeEventListener("transitionend", onGeometryChange);
       stopTracking();
       if (updateRef.current === update) updateRef.current = null;
       lease.release();

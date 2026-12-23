@@ -118,6 +118,8 @@ const Inspected = Schema.Struct({
       }),
     ),
   ),
+  // The text a chart draws counts toward its scripts: titles, series, categories, axis titles, formats and data labels.
+  charts: Schema.optional(Schema.Array(Schema.Struct({ chart: Schema.optional(Schema.Unknown) }))),
 });
 
 const decodeInspected = Schema.decodeUnknownOption(Inspected);
@@ -141,8 +143,9 @@ function scripts(text: string): FallbackScript[] {
 }
 
 /**
- * Reads the families, styles and scripts a deck's text uses, from its slides, layouts, masters and theme. When the
- * engine's inspection does not decode, the slides' own runs stand in, without theme fonts or hidden flags.
+ * Reads the families, styles and scripts a deck's text uses, from its slides, layouts, masters and theme, and the
+ * scripts its charts use. When the engine's inspection does not decode, the slides' own runs stand in, without theme
+ * fonts, chart text or hidden flags.
  */
 export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
   return pipe(
@@ -193,6 +196,7 @@ export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
           (family) => (family?.startsWith("+") ? "" : (family ?? "")),
           minor,
           inspected.slides.map((slide) => slide.hidden ?? false),
+          (inspected.charts ?? []).flatMap((chart) => chartStrings(chart.chart)).join(""),
         );
       },
     }),
@@ -374,6 +378,7 @@ function summarize(
   resolve: (family: string | null | undefined) => string,
   theme: string,
   hidden: readonly boolean[],
+  chartText = "",
 ): DeckText {
   const families = new Map<
     string,
@@ -409,9 +414,22 @@ function summarize(
           (left, right) => styleRank(left) - styleRank(right),
         ),
       })),
-    scripts: scripts(text),
+    scripts: scripts(text + chartText),
     hidden,
   };
+}
+
+/** Chart fields that name a font or the workbook cells behind a series, which the chart never draws. */
+const undrawnChartKeys = new Set(["font", "categoryFormula", "valueFormula"]);
+
+function chartStrings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(chartStrings);
+  if (typeof value !== "object" || value === null) return [];
+
+  return Object.entries(value).flatMap(([key, entry]) =>
+    undrawnChartKeys.has(key) ? [] : chartStrings(entry),
+  );
 }
 
 function rank(entry: readonly [string, { readonly weight: number }], body: string) {

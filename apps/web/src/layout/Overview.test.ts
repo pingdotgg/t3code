@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-
-vi.mock(import("../motion/stripCamera"), () => ({ settleStripCamera: () => {} }));
+import { describe, expect, it } from "vite-plus/test";
 
 import { overviewRowShift, selectOverviewStage, selectOverviewStartPaneIds } from "./Overview";
 import { rememberWorkspaceCamera } from "../motion/workspaceSwitch";

@@ -1,5 +1,6 @@
-export function isPreviewFocused(): boolean {
-  const activeElement = document.activeElement;
+/** `doc` is the window to ask about: each thread pop-out has its own focus. */
+export function isPreviewFocused(doc: Document = document): boolean {
+  const activeElement = doc.activeElement;
   if (!(activeElement instanceof HTMLElement)) return false;
   if (!activeElement.isConnected) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
@@ -13,10 +14,10 @@ export function isPreviewFocused(): boolean {
 }
 
 /** Focus is in a browser, not in another tab the side panel shell hosts (diff, files, pull requests). */
-export function isBrowserFocused(): boolean {
-  if (!isPreviewFocused()) return false;
-  const kind = document.activeElement?.closest<HTMLElement>("[data-right-panel-surface-kind]")
-    ?.dataset.rightPanelSurfaceKind;
+export function isBrowserFocused(doc: Document = document): boolean {
+  if (!isPreviewFocused(doc)) return false;
+  const kind = doc.activeElement?.closest<HTMLElement>("[data-right-panel-surface-kind]")?.dataset
+    .rightPanelSurfaceKind;
   return kind === undefined || kind === "preview";
 }
 

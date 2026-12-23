@@ -21,7 +21,37 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 /** Added to the answer, never sent: names the credential an errored answer was given to. */
 const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
+const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
+
+/**
+ * The credential a refused answer was given to, as the not-found error records it, and whether
+ * every miss is under `repository`: GitHub then read the repository with that credential.
+ */
+export const refusedCredential = (
+  error: GraphQLClientError.GraphQLClientError,
+): {
+  readonly credential?: GitHubCredentials.GitHubCredentialSource;
+  readonly account?: string;
+  readonly repositoryVisible?: true;
+} => {
+  const errors = error.reason._tag === "ResponseError" ? error.reason.errors : [];
+  const repositoryVisible =
+    errors.length > 0 &&
+    errors.every(({ path }) => path !== undefined && path.length > 1 && path[0] === "repository");
+  const headers =
+    (error.reason._tag === "ResponseError" ? error.reason.headers : undefined) ?? Headers.empty;
+  const credential = Option.filter(
+    Headers.get(headers, CREDENTIAL_SOURCE_HEADER),
+    isCredentialSource,
+  );
+  const account = Headers.get(headers, CREDENTIAL_ACCOUNT_HEADER);
+  return {
+    ...(Option.isSome(credential) ? { credential: credential.value } : {}),
+    ...(Option.isSome(account) ? { account: account.value } : {}),
+    ...(repositoryVisible ? { repositoryVisible } : {}),
+  };
+};
 
 /** One client serves all hosts; each call must supply its target. */
 export class GitHubGraphQlTarget extends Context.Service<
@@ -48,8 +78,8 @@ function queryHash(query: string): string {
 
 /**
  * Whether every error is a NOT_FOUND on a lookup: a root field (with its list items),
- * `repository.pullRequest` or `repository.issueOrPullRequest`. A NOT_FOUND deeper down is one
- * field GitHub could not resolve.
+ * `repository.issue`, `repository.pullRequest` or `repository.issueOrPullRequest`. A NOT_FOUND
+ * deeper down is one field GitHub could not resolve.
  */
 export const isNotFoundOnly = (error: unknown): boolean =>
   GraphQLClientError.isGraphQLClientError(error) &&
@@ -61,7 +91,7 @@ export const isNotFoundOnly = (error: unknown): boolean =>
         path.slice(1).every((segment) => typeof segment === "number") ||
         (path.length === 2 &&
           path[0] === "repository" &&
-          (path[1] === "pullRequest" || path[1] === "issueOrPullRequest"))),
+          (path[1] === "issue" || path[1] === "pullRequest" || path[1] === "issueOrPullRequest"))),
   );
 
 /** GitHub's message for each error in an answer, with the field it names. */
@@ -96,7 +126,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
-            (headers, source) =>
+            (headers, held) =>
               next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(
                 Effect.map((answer) => {
                   const status = answer.status;
@@ -106,20 +136,43 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                     headers: responseHeaders,
                     ...(answer.errors === undefined ? {} : { graphqlErrors: answer.errors }),
                   });
-                  const withheld = (answer.errors ?? []).some(
-                    (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
-                  );
+                  const errors = answer.errors ?? [];
+                  // A missing PR or issue in a repository this credential read is missing for
+                  // every credential; asking again would blame whichever one cannot read it.
+                  const missingInRepository =
+                    errors.length > 0 &&
+                    errors.every(
+                      ({ type, path }) =>
+                        type === "NOT_FOUND" &&
+                        path?.length === 2 &&
+                        /^(?:_\d+_)?repository$/.test(String(path[0])),
+                    );
+                  const withheld =
+                    !missingInRepository &&
+                    errors.some(
+                      (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
+                    );
                   return rateLimited
                     ? { _tag: "RateLimited" as const, status, headers: responseHeaders }
                     : {
                         _tag: "Ok" as const,
-                        // The source is local; never trust one GitHub's answer carries.
+                        // The origin is local; never trust one GitHub's answer carries.
                         value: {
                           ...answer,
-                          headers:
-                            source === undefined
-                              ? Headers.remove(responseHeaders, CREDENTIAL_SOURCE_HEADER)
-                              : Headers.set(responseHeaders, CREDENTIAL_SOURCE_HEADER, source),
+                          headers: Headers.setAll(
+                            Headers.remove(
+                              Headers.remove(responseHeaders, CREDENTIAL_SOURCE_HEADER),
+                              CREDENTIAL_ACCOUNT_HEADER,
+                            ),
+                            {
+                              ...(held.source === undefined
+                                ? {}
+                                : { [CREDENTIAL_SOURCE_HEADER]: held.source }),
+                              ...(held.account === undefined
+                                ? {}
+                                : { [CREDENTIAL_ACCOUNT_HEADER]: held.account }),
+                            },
+                          ),
                         },
                         withheld,
                         status,
@@ -258,15 +311,8 @@ const fromClientError = (
     operation: target.operation,
     githubErrors: describeErrors(error),
   };
-  const credential = Option.filter(
-    Headers.get(reason.headers ?? Headers.empty, CREDENTIAL_SOURCE_HEADER),
-    isCredentialSource,
-  );
   return isNotFoundOnly(error)
-    ? new GitHubRequestPolicy.GitHubApiNotFoundError({
-        ...context,
-        ...(Option.isSome(credential) ? { credential: credential.value } : {}),
-      })
+    ? new GitHubRequestPolicy.GitHubApiNotFoundError({ ...context, ...refusedCredential(error) })
     : new GitHubRequestPolicy.GitHubApiResponseError({
         ...context,
         status: reason.status ?? 200,

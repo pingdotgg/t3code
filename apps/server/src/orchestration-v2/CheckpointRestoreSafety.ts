@@ -15,6 +15,8 @@ import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
+// Failed stays out: errored sessions can keep streaming into the worktree.
+const STOPPED_SUBAGENT_STATUSES = new Set(["completed", "interrupted", "cancelled"]);
 
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
@@ -45,13 +47,27 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
       // Storage cleanup may have removed the worktree; rollback recreates it.
-      const resolve = (target: string) =>
-        fileSystem.realPath(target).pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "NotFound",
-            (_error) => Effect.succeed(path.resolve(target)),
-          ),
-        );
+      const resolve = Effect.fnUntraced(function* (target: string) {
+        let cursor = path.resolve(target);
+        const trailing: Array<string> = [];
+        for (;;) {
+          const resolved = yield* fileSystem.realPath(cursor).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              (_error) => Effect.succeed(null),
+            ),
+          );
+          if (resolved !== null) {
+            return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.toReversed());
+          }
+          const parent = path.dirname(cursor);
+          if (parent === cursor) {
+            return trailing.length === 0 ? cursor : path.join(cursor, ...trailing.toReversed());
+          }
+          trailing.push(path.basename(cursor));
+          cursor = parent;
+        }
+      });
       const cwd = yield* resolve(scope.cwd);
       const worktreeCwd = yield* resolve(worktreePath);
       shared = cwd !== worktreeCwd;
@@ -108,7 +124,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           // Native children can be runless; their completion lives on the parent's task record.
           if (
             otherThread.worktreePath === worktreePath &&
-            (otherThread.status === "completed" ||
+            (STOPPED_SUBAGENT_STATUSES.has(otherThread.status) ||
               (nativeSubagent && otherThread.status === "idle" && other.runs.length === 0)) &&
             otherThread.activeRunId === null &&
             !isLiveSubagentShell(otherThread) &&
@@ -128,11 +144,13 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
                 candidate.id === taskNodeId && candidate.childThreadId === otherThread.id,
             );
             if (
-              task?.status === "completed" &&
+              task !== undefined &&
+              STOPPED_SUBAGENT_STATUSES.has(task.status) &&
               task.origin === (nativeSubagent ? "provider_native" : "app_owned")
             ) {
-              if (!nativeSubagent) continue;
-              // Runless shells omit background work; inspect the raw records before restoring files.
+              if (!nativeSubagent && task.status === "completed") continue;
+              // Runless shells omit background work, and a stop can leave tool work unsettled;
+              // inspect the raw records before restoring files.
               const { providerThreads, turnItems } = yield* projections.getThreadRecords(
                 otherThread.id,
                 ["providerThreads", "turnItems"],
@@ -197,14 +215,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           for (const candidate of paths) {
             if (checkedPaths.has(candidate)) continue;
             checkedPaths.add(candidate);
-            const otherCwd = yield* fileSystem.realPath(candidate).pipe(
-              Effect.catchIf(
-                (error) => error.reason._tag === "NotFound",
-                (_error) => Effect.succeed(null),
-              ),
-            );
+            const otherCwd = yield* resolve(candidate);
             if (
-              otherCwd !== null &&
               restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
             ) {
               shared = true;

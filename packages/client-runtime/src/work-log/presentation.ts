@@ -19,7 +19,7 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
@@ -69,13 +69,42 @@ export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
-    item.status === "running" ||
+    isOrchestrationV2WorkActive(item.status) ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted" ||
     item.beforeTokenCount === undefined ||
     item.afterTokenCount === undefined
   ) {
     return null;
   }
   return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
+}
+
+export function formatMcpServerDisplayName(server: string): string {
+  const trimmed = server.trim();
+  const pluginScoped = /^plugin:[^:]+:([^:\s].*)$/.exec(trimmed);
+  if (pluginScoped?.[1]) return pluginScoped[1].trim();
+  const pluginBare = /^plugin:([^:\s][^:]*)$/.exec(trimmed);
+  if (pluginBare?.[1]) return pluginBare[1].trim();
+  return trimmed;
+}
+
+const INLINE_PLUGIN_MCP_SERVER_RE = /\bplugin:[^\s:"'`,;()[\]{}]+:([^\s:"'`,;()[\]{}]+)/g;
+
+export function formatSystemNoticeDisplayText(
+  message: string,
+  mcpSignIn?: { readonly server: string } | undefined,
+): string {
+  let formatted = message;
+  const server = mcpSignIn?.server;
+  if (server) {
+    const displayName = formatMcpServerDisplayName(server);
+    if (displayName && displayName !== server) {
+      formatted = formatted.replaceAll(server, displayName);
+    }
+  }
+  return formatted.replace(INLINE_PLUGIN_MCP_SERVER_RE, "$1");
 }
 
 export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
@@ -408,6 +437,10 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
   ));
 }
 
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",
@@ -501,21 +534,11 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
-  const viewedImagePath = entry.viewedImagePath?.trim();
-  if (
-    viewedImagePath !== undefined &&
-    !/[\r\n]/.test(viewedImagePath) &&
-    isWorkspaceImagePreviewPath(viewedImagePath)
-  ) {
-    return viewedImagePath;
-  }
-  const detail = entry.detail?.trim();
-  return toolGroupAction(entry) === "read" &&
-    detail !== undefined &&
-    !/[\r\n]/.test(detail) &&
-    isWorkspaceImagePreviewPath(detail)
-    ? detail
-    : null;
+  return (
+    viewedImagePreviewPath(entry.viewedImagePath) ??
+    (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
+    null
+  );
 }
 
 /** Distinct images the agent opened across a tool group, in viewing order. */
@@ -825,6 +848,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "mcp-server-update":
+    case "mcp-server-remove":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":
@@ -848,6 +873,7 @@ function summarizedSteps(
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: M = mFallback,
+  locale?: string,
 ): {
   summary: string;
   hasFailure: boolean;
@@ -946,8 +972,15 @@ export function summarizeToolGroup(
       ),
     );
   }
+  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+  // catalog's summary labels are lowercased; keep this list in step with that catalog.
+  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
+  const lowercaseGermanLead =
+    /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
+    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
+      ? label
+      : label.charAt(0).toLowerCase() + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
@@ -980,13 +1013,97 @@ export function toolGroupSummaryKind(
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
+const isBlank = (char: string) => char === "" || /\s/.test(char);
+const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+const isPathSeparator = (char: string) => char === "/" || char === "\\";
+
+// Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
+// globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
+// a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
+// `**/*.ts, **/foo/** and dist/**` is three globs.
+function stripBoldMarkers(text: string): string {
+  if (!text.includes("**")) return text;
+  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+    (match) => [match.index, match.index + match[0].length] as const,
+  );
+  const removed = new Set<number>();
+  let pathPairs: number[] = [];
+  let pathRuns: number[] = [];
+  let openers: Array<{
+    index: number;
+    end: number;
+    certain: boolean;
+    path: boolean;
+    unclosed: boolean;
+  }> = [];
+  let scanned = 0;
+  // A thought is read while it streams, so bold that has not closed yet is still bold.
+  const endParagraph = () => {
+    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
+      for (const index of pathPairs) removed.add(index);
+    }
+    openers = [];
+    pathPairs = [];
+    pathRuns = [];
+  };
+  for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
+    const index = match.index;
+    const end = index + match[0].length;
+    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
+    if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
+    scanned = end;
+    const prev = text[index - 1] ?? "";
+    const next = text[end] ?? "";
+    if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
+    // A backslash escapes the asterisk after it.
+    if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
+    const leftFlanking =
+      !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
+    const rightFlanking =
+      !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
+    const opener = openers.at(-1);
+    if (opener && rightFlanking) {
+      const inner = text.slice(opener.end, index);
+      const certain = opener.certain || (!leftFlanking && prev !== "/");
+      const aroundPath = opener.path && prev === "/" && !inner.includes("*");
+      if (certain || !/\s/.test(inner) || aroundPath) {
+        if (!certain && aroundPath) pathPairs.push(opener.index, index);
+        else removed.add(opener.index).add(index);
+        openers.pop();
+        continue;
+      }
+    }
+    if (!leftFlanking) continue;
+    openers.push({
+      index,
+      end,
+      // After a closing bracket it is an exponent: `(a+b)**2`.
+      certain: !rightFlanking && !isPathSeparator(next) && !/[)\]}]/.test(prev),
+      path: !rightFlanking && isPathSeparator(next),
+      unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
+    });
+  }
+  endParagraph();
+  let stripped = "";
+  let from = 0;
+  for (const index of [...removed].sort((a, b) => a - b)) {
+    stripped += text.slice(from, index);
+    from = index + 2;
+  }
+  return stripped + text.slice(from);
+}
+
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = (heading ?? markdown)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
-    .replace(/`+|\*\*|~~/g, "")
-    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
+  const text = stripBoldMarkers(
+    (heading ?? markdown)
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
+  )
+    .replace(/`+|~~/g, "")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
   if (heading !== undefined) return text;
@@ -1003,4 +1120,211 @@ export function formatRunningFor(elapsedMs: number, resolve: M = mFallback): str
   return resolve(
     msg({ context: "how long a running command has run so far" })`for ${{ duration }}`,
   );
+}
+
+function normalizeFailureComparisonText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s"'`()[\]{}.,;:!?—–-]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Providers such as Claude Code emit a synthetic assistant reply carrying the same
+ * error text as the failed turn result (sometimes differing by a redaction bracket or
+ * 500-char truncation). Match conservatively so real partial replies are never hidden.
+ */
+export function isDuplicateFailureMessage(failureMessage: string, candidateText: string): boolean {
+  const normFailure = normalizeFailureComparisonText(failureMessage);
+  const normCandidate = normalizeFailureComparisonText(candidateText);
+  if (normFailure.length === 0 || normCandidate.length === 0) return false;
+  if (normFailure === normCandidate) return true;
+  const shorterNorm = Math.min(normFailure.length, normCandidate.length);
+  const longerNorm = Math.max(normFailure.length, normCandidate.length);
+  if (shorterNorm < 40) return false;
+  if (!normFailure.startsWith(normCandidate) && !normCandidate.startsWith(normFailure)) {
+    return false;
+  }
+  const shorterRaw = Math.min(failureMessage.trim().length, candidateText.trim().length);
+  return shorterNorm / longerNorm >= 0.75 || shorterRaw >= 400;
+}
+
+export interface ReadableErrorParts {
+  readonly summary: string;
+  readonly guidance: string | null;
+  readonly details: string | null;
+}
+
+const EMBEDDED_ERROR_STATUS = /^(?:API Error|Error|HTTP)\s*:?\s*(\d{3})\b/iu;
+const DIAGNOSTIC_PAREN_MARKER =
+  /\b(?:providers?=|model=|last (?:upstream )?error:|error_description|request_id=|trace_id=|cf-ray|upstream\s+error)|\[REDACTED\]/iu;
+const GUIDANCE_SENTENCE_BREAK =
+  /\.\s+(?=(?:This |If |Please |Try |Check |Retry |Wait |Contact |Start |Run |You ))/u;
+const LONG_ERROR_CHAR_THRESHOLD = 260;
+const LONG_ERROR_LINE_THRESHOLD = 4;
+const LONG_ERROR_SUMMARY_MAX_CHARS = 180;
+
+function extractJsonErrorFields(payload: unknown): {
+  readonly message: string | null;
+  readonly type: string | null;
+} | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  const nested =
+    typeof record.error === "object" && record.error !== null
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const rawMessage =
+    nested && typeof nested.message === "string" && nested.message.trim().length > 0
+      ? nested.message
+      : typeof record.message === "string" && record.message.trim().length > 0
+        ? record.message
+        : null;
+  const rawType =
+    nested && typeof nested.type === "string" && nested.type.trim().length > 0
+      ? nested.type.trim()
+      : nested && typeof nested.code === "string" && nested.code.trim().length > 0
+        ? nested.code.trim()
+        : typeof record.type === "string" &&
+            record.type.trim().length > 0 &&
+            record.type.trim().toLowerCase() !== "error"
+          ? record.type.trim()
+          : null;
+  return rawMessage !== null || rawType !== null ? { message: rawMessage, type: rawType } : null;
+}
+
+function findMatchingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function compactSummaryLine(trimmed: string): string {
+  const firstLine = trimmed
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const candidate = firstLine ?? trimmed;
+  if (candidate.length <= LONG_ERROR_SUMMARY_MAX_CHARS) return candidate;
+  const sentenceEnd = /[.?!](?=\s)/u.exec(candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS));
+  if (sentenceEnd && sentenceEnd.index >= 24) {
+    return candidate.slice(0, sentenceEnd.index + 1);
+  }
+  const cut = candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace >= 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/**
+ * Separates raw API, gateway, and JSON errors into a scannable summary, optional
+ * human guidance, and full raw diagnostics. Short plain errors stay single-part
+ * (`details: null`) so callers render them with zero extra chrome.
+ */
+export function parseReadableError(raw: string): ReadableErrorParts {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { summary: raw, guidance: null, details: null };
+  }
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed));
+      if (fields?.message !== null && fields?.message !== undefined) {
+        return {
+          summary: fields.message,
+          guidance: null,
+          details: trimmed !== fields.message.trim() ? trimmed : null,
+        };
+      }
+      if (fields?.type) {
+        return { summary: fields.type, guidance: null, details: trimmed };
+      }
+    } catch {
+      // Fall through to non-JSON parsing.
+    }
+  }
+
+  const jsonStart = trimmed.indexOf("{");
+  const jsonEnd = trimmed.lastIndexOf("}");
+  if (jsonStart > 0 && jsonEnd > jsonStart) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)));
+      if (fields !== null) {
+        const prefix = trimmed.slice(0, jsonStart).trim();
+        const status = EMBEDDED_ERROR_STATUS.exec(prefix)?.[1] ?? null;
+        const core = fields.message?.trim() || fields.type;
+        if (core) {
+          const after = trimmed
+            .slice(jsonEnd + 1)
+            .replace(/^[\s.;:]+/u, "")
+            .trim();
+          const summaryBase = status ? `API Error ${status}: ${core}` : core;
+          const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+          return {
+            summary: shortParentheticalAfter ? `${summaryBase} ${after}` : summaryBase,
+            guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+            details: trimmed,
+          };
+        }
+      }
+    } catch {
+      // Embedded braces were not valid JSON; continue.
+    }
+  }
+
+  let searchFrom = 0;
+  while (searchFrom < trimmed.length) {
+    const openIndex = trimmed.indexOf(" (", searchFrom);
+    if (openIndex < 0) break;
+    const parenStart = openIndex + 1;
+    const closeIndex = findMatchingParen(trimmed, parenStart);
+    const segment =
+      closeIndex > parenStart
+        ? trimmed.slice(parenStart, closeIndex + 1)
+        : trimmed.slice(parenStart);
+    if (!DIAGNOSTIC_PAREN_MARKER.test(segment)) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    const head = trimmed.slice(0, openIndex).trimEnd();
+    if (head.length < 8) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    let after = "";
+    if (closeIndex > parenStart) {
+      after = trimmed
+        .slice(closeIndex + 1)
+        .replace(/^[\s.;:]+/u, "")
+        .trim();
+    } else {
+      const guidanceBreak = GUIDANCE_SENTENCE_BREAK.exec(segment);
+      if (guidanceBreak) {
+        after = segment.slice(guidanceBreak.index + guidanceBreak[0].length).trim();
+      }
+    }
+    const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+    return {
+      summary: shortParentheticalAfter ? `${head} ${after}` : head,
+      guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+      details: trimmed,
+    };
+  }
+
+  const lines = trimmed.split(/\r?\n/u);
+  if (trimmed.length > LONG_ERROR_CHAR_THRESHOLD || lines.length > LONG_ERROR_LINE_THRESHOLD) {
+    const summary = compactSummaryLine(trimmed);
+    if (summary !== trimmed) {
+      return { summary, guidance: null, details: trimmed };
+    }
+  }
+
+  return { summary: raw, guidance: null, details: null };
 }

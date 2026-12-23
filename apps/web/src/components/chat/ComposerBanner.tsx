@@ -12,16 +12,19 @@ export type ComposerBannerVariant = "default" | "error" | "info" | "success" | "
 // The muted text token, not raw --muted-foreground: surface styles lift the detail's dim token.
 const variantColors: Record<ComposerBannerVariant, string> = {
   default: "[--composer-banner-tint:var(--contrast-muted-foreground)]",
-  error: "[--composer-banner-tint:var(--error-foreground)]",
+  error:
+    "[--composer-banner-tint:var(--error-foreground)] [--composer-banner-detail:var(--foreground)]",
   info: "[--composer-banner-tint:var(--update-foreground)]",
   success: "[--composer-banner-tint:var(--success-foreground)]",
-  warning: "[--composer-banner-tint:var(--warning-foreground)]",
+  warning:
+    "[--composer-banner-tint:var(--warning-foreground)] [--composer-banner-detail:var(--foreground)]",
 };
 
 /** A row's title: the row's tint tells it apart from the detail, never size or weight. */
-export const composerBannerTitleClassName = "min-w-0 truncate text-(--composer-banner-tint)";
+export const composerBannerTitleClassName =
+  "min-w-0 truncate text-(--composer-banner-tint) [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:align-bottom";
 export const composerBannerDetailClassName =
-  "w-0 min-w-0 grow truncate text-dim-foreground [&_[data-slot=inline-button]]:inline-block [&_[data-slot=inline-button]]:max-w-full [&_[data-slot=inline-button]]:truncate [&_[data-slot=inline-button]]:align-bottom [&_[data-slot=inline-button]:not(:hover)]:text-inherit";
+  "w-0 min-w-0 grow truncate text-(--composer-banner-detail,var(--contrast-dim-foreground)) [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom [&_:is([data-slot=inline-button],[data-slot=popover-trigger]):not(:hover)]:text-inherit";
 
 /** One section of the tray's status region. */
 function Attachment({ className, ...props }: ComponentProps<"div">) {
@@ -83,9 +86,8 @@ function Row({ className, render, ...props }: useRender.ComponentProps<"div">) {
     render,
     props: mergeProps<"div">(
       {
-        // Narrow rows wrap their actions under the text, right-aligned.
         className: cn(
-          "flex min-h-7 w-full min-w-0 flex-wrap items-center gap-x-1.5 text-start",
+          "flex min-h-7 w-full min-w-0 flex-nowrap items-center gap-x-1.5 text-start",
           className,
         ),
       },
@@ -112,11 +114,7 @@ function Content({ className, ...props }: ComponentProps<"span">) {
   return (
     <span
       data-slot="composer-banner-content"
-      className={cn(
-        // The end margin leaves the controls' own gap between the text and the first control.
-        "-me-1 flex min-w-0 max-w-[calc(100%-var(--spacing)*5)] grow basis-0 items-center gap-1.5",
-        className,
-      )}
+      className={cn("flex min-w-[min(30%,7.5rem)] flex-1 items-center gap-1.5", className)}
       {...props}
     />
   );
@@ -126,7 +124,10 @@ function Actions({ className, ...props }: ComponentProps<"span">) {
   return (
     <span
       data-slot="composer-banner-actions"
-      className={cn("ms-auto flex flex-none items-center justify-end gap-0.5", className)}
+      className={cn(
+        "ms-auto flex min-w-0 shrink flex-nowrap items-center justify-end gap-0.5",
+        className,
+      )}
       {...props}
     />
   );

@@ -2,6 +2,7 @@ import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 const actions = vi.hoisted(() => ({
@@ -85,6 +86,21 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
     </section>
   ),
 }));
+vi.mock(import("./ProviderSetupSection"), async (original) => ({
+  ...(await original()),
+  ProviderWizardAntigravitySetupStep: (props: {
+    environmentId: string;
+    instanceId: string;
+    onFinish: () => void;
+  }) => (
+    <section aria-label="Antigravity setup step">
+      {props.environmentId}/{props.instanceId}
+      <button type="button" onClick={props.onFinish}>
+        Finish Antigravity setup
+      </button>
+    </section>
+  ),
+}));
 
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
@@ -114,10 +130,6 @@ function button(label: string) {
   return found!;
 }
 const click = (label: string) => act(async () => button(label).click());
-const radio = (label: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
-    (element) => element.textContent?.trim() === label,
-  );
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
   expect(found, selector).not.toBeNull();
@@ -128,16 +140,6 @@ async function type(selector: string, value: string) {
   await act(async () => input(selector).blur());
 }
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
-
-async function prepareCodexInstance() {
-  await using stack = new AsyncDisposableStack();
-  const screen = stack.use(await render(dialog()));
-  await click("Configure manually");
-  await type("#add-provider-label", "Work");
-  await click("Next");
-  stack.move();
-  return screen;
-}
 
 function setup() {
   actions.canManageProviders = true;
@@ -167,46 +169,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
         displayName: "Codex",
         config: { setupMode: "existing" },
       },
-    });
-  });
-
-  it("includes the explicitly added default accent color when creating a provider", async () => {
-    setup();
-    await using _screen = await render(dialog());
-    await click("Show more");
-    await click("Use Kilo Code");
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>('button[aria-label="Add accent color for Kilo Code"]')!
-        .click(),
-    );
-    await click("Add color");
-    await click("Continue to sign-in");
-
-    expect(settingsHooks.mutate).toHaveBeenCalledWith({
-      operation: "create",
-      instanceId: "acpRegistry_kilo_code",
-      instance: expect.objectContaining({ accentColor: "#2563eb" }),
-    });
-  });
-
-  it("keeps fx and the ACP Registry under Show more", async () => {
-    setup();
-    await using _screen = await render(dialog());
-    expect(radio("Codex")).toBeDefined();
-    expect(radio("fx")).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Use Kilo Code");
-
-    await click("Show more");
-    button("Use Kilo Code");
-    await act(async () => radio("fx")!.click());
-    await click("Next");
-    await click("Next");
-    await click("Add instance");
-    expect(settingsHooks.mutate).toHaveBeenCalledWith({
-      operation: "create",
-      instanceId: "fx",
-      instance: { driver: "fx", enabled: true, displayName: "fx" },
     });
   });
 
@@ -297,65 +259,61 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(signInStep()).toBeNull();
   });
 
-  it("rejects a queued save after the provider grant is revoked", async () => {
+  it("advances Antigravity into the in-dialog setup step and keeps the footer visible at 600px and 900px heights", async () => {
     setup();
-    await using screen = await prepareCodexInstance();
-    const save = button("Add instance");
-    actions.canManageProviders = false;
-    // Click before React renders the revoked grant.
-    await act(async () => save.click());
-
-    expect(settingsHooks.mutate).not.toHaveBeenCalled();
-    expect(actions.toast).not.toHaveBeenCalled();
-    expect(actions.onOpenChange).not.toHaveBeenCalled();
-    await screen.rerender(dialog());
-    expect(button("Add instance").disabled).toBe(true);
-  });
-
-  it("advances the identity step on Enter only when the instance ID is valid", async () => {
-    setup();
+    await page.viewport(1024, 600);
     await using _screen = await render(dialog());
-    await click("Configure manually");
+    const cancelAt600 = page.getByRole("button", { name: "Cancel" });
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
 
-    await userEvent.fill(input("#add-provider-instance-id"), "bad id!");
-    await userEvent.keyboard("{Enter}");
-    expect(document.querySelector("#add-provider-instance-id-error")?.textContent).toBeTruthy();
-    expect(button("Next")).toBeDefined();
+    await page.viewport(1024, 900);
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(900);
 
-    await userEvent.fill(input("#add-provider-instance-id"), "codex_work");
-    await userEvent.keyboard("{Enter}");
-    expect(button("Add instance")).toBeDefined();
+    await page.viewport(1024, 600);
+    await userEvent.click(page.getByRole("radio", { name: "Antigravity" }));
+    await click("Next");
+    await click("Next");
+    await click("Continue to setup");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "antigravity",
+      instance: {
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        displayName: "Antigravity",
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    const setupStep = document.querySelector('[aria-label="Antigravity setup step"]');
+    expect(setupStep?.textContent).toContain("remote-device/antigravity");
+    await click("Finish Antigravity setup");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("submits the ACP registry identity step on Enter", async () => {
+  it("pins WizardHeader and WizardFooter while scrolling only WizardPanel on tall steps", async () => {
     setup();
-    const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
-    settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
+    await page.viewport(1024, 600);
     await using _screen = await render(dialog());
     await click("Show more");
-    await click("Use Kilo Code");
+    await click("Use local command");
 
-    await act(async () => input("#add-provider-label").focus());
-    await userEvent.keyboard("{Enter}");
-    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
-    expect(settingsHooks.mutate).toHaveBeenCalledWith(
-      expect.objectContaining({ operation: "create", instanceId: "acpRegistry_kilo_code" }),
-    );
-    await act(async () => mutation.resolve({ _tag: "Success", value: {} }));
-  });
+    const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!;
+    const viewport = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-popup"] [data-slot="scroll-area-viewport"]',
+    )!;
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    const next = page.getByRole("button", { name: "Next" });
 
-  it("derives a fallback instance ID for non-Latin labels and advances to Config", async () => {
-    setup();
-    settingsHooks.read.mockReturnValue({
-      providerInstances: { codex: { driver: "codex", enabled: true } },
-    });
-    await using _screen = await render(dialog());
-    await click("Configure manually");
-    await type("#add-provider-label", "Работа");
-
-    expect(input("#add-provider-instance-id").value).toBe("codex_2");
-    await click("Next");
-    expect(document.querySelector("#add-provider-instance-id-error")).toBeNull();
-    expect(button("Add instance")).toBeDefined();
+    await expect.element(cancel).toBeVisible();
+    await expect.element(next).toBeVisible();
+    expect(header.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+    expect(viewport.contains(header)).toBe(false);
+    expect(viewport.contains(footer)).toBe(false);
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight));
   });
 });

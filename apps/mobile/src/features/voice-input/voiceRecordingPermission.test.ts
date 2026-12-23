@@ -50,3 +50,21 @@ it("keeps dictation alive while Android's permission activity backgrounds the ap
   expect(interrupted).toHaveBeenCalledOnce();
   recording.dispose();
 });
+
+it("releases a canceled permission wait before the app returns to the foreground", async () => {
+  changeAppState("active");
+  const permission = Promise.withResolvers<{ granted: boolean; canAskAgain: boolean }>();
+  mocks.request.mockReturnValue(permission.promise);
+  const controller = new AbortController();
+  const recording = createVoiceRecordingPermission(vi.fn());
+  const result = recording.requestPermission(controller.signal);
+
+  changeAppState("background");
+  permission.resolve({ granted: true, canAskAgain: true });
+  await permission.promise;
+  controller.abort();
+  expect(await result).toMatchObject({ granted: true });
+
+  recording.dispose();
+  changeAppState("active");
+});

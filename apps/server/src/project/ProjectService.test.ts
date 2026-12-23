@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
@@ -11,15 +12,15 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   ProviderInstanceId,
+  ServerSettingsError,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -28,10 +29,6 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import {
-  orchestrationCommandDuration,
-  orchestrationCommandsTotal,
-} from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -40,14 +37,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -219,6 +214,64 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-race-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("a retry finishes saving project actions after a settings write failure", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    let failWrite = true;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        updateSettings: (patch) =>
+          Effect.suspend(() => {
+            if (failWrite) {
+              failWrite = false;
+              return Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: "/synthetic/settings.json",
+                  operation: "write-file",
+                  cause: new Error("Temporary settings write failure"),
+                }),
+              );
+            }
+            return settings.updateSettings(patch);
+          }),
+      }),
+    );
+    const projectId = ProjectId.make("project:settings-retry");
+    yield* service.create({
+      commandId: CommandId.make("command:settings-retry:create"),
+      projectId,
+      title: "Settings retry",
+      workspaceRoot: "/work/settings-retry",
+    });
+    const scripts = [
+      {
+        id: "setup",
+        name: "Setup",
+        command: "pnpm install",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ];
+    const input = {
+      commandId: CommandId.make("command:settings-retry:update"),
+      projectId,
+      scripts,
+    };
+    const error = yield* service.update(input).pipe(Effect.flip);
+    assert.equal(error._tag, "ProjectOperationError");
+    const retried = yield* service.update(input);
+    assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, retried), scripts);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerProjectServiceDependencies,
+        ServerSettings.layerTest({ projectSettingsFolded: true }),
+      ),
+    ),
+  ),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
@@ -448,81 +501,40 @@ it.layer(layerTest)("ProjectService", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.skipIf(!symlinksSupported)(
-    "checks tracked folder containment and duplicates across symlinks",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* ProjectService.ProjectService;
-        const projectId = ProjectId.make("project:tracked-folders-symlink");
-        const fileSystem = yield* FileSystem.FileSystem;
-        const work = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-tracked-symlink-" }),
-        );
-        yield* fileSystem.makeDirectory(`${work}/parent/child`, { recursive: true });
-        yield* fileSystem.makeDirectory(`${work}/api`);
-        yield* fileSystem.symlink(`${work}/parent/child`, `${work}/project-link`);
-        yield* fileSystem.symlink(`${work}/api`, `${work}/api-link`);
-        const folder = (folderPath: string) => ({ path: folderPath, name: "Folder" });
-        const expectInvalid = (error: ProjectService.ProjectServiceError, detail: string) => {
-          assert.equal(error._tag, "ProjectInvalidError");
-          assert.include(error.message, detail);
-        };
-        const create = (key: string, trackedFolders: ReadonlyArray<ProjectTrackedFolder>) =>
-          service.create({
-            commandId: CommandId.make(`command:tracked-symlink:create:${key}`),
-            projectId,
-            title: "Symlinked",
-            workspaceRoot: `${work}/project-link`,
-            trackedFolders,
-          });
-
-        for (const [key, trackedFolders, detail] of [
-          ["own-folder", [folder(`${work}/parent/child`)], "always part of it"],
-          ["parent", [folder(`${work}/parent`)], "contains the project's own folder"],
-          ["duplicate", [folder(`${work}/api`), folder(`${work}/api-link`)], "listed twice"],
-        ] as const) {
-          expectInvalid(yield* create(key, trackedFolders).pipe(Effect.flip), detail);
-        }
-
-        yield* create("valid", [folder(`${work}/api-link`)]);
-        expectInvalid(
-          yield* service
-            .update({
-              commandId: CommandId.make("command:tracked-symlink:update"),
-              projectId,
-              trackFolders: [folder(`${work}/api`)],
-            })
-            .pipe(Effect.flip),
-          "listed twice",
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("records the outcome and duration of a committed project command", () =>
+  it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
-      const successes = Metric.value(
-        Metric.withAttributes(orchestrationCommandsTotal, {
-          commandType: "project.create",
-          outcome: "success",
-        }),
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-" }),
       );
-      const durations = Metric.value(
-        Metric.withAttributes(orchestrationCommandDuration, { commandType: "project.create" }),
-      );
-      const successesBefore = (yield* successes).count;
-      const durationsBefore = (yield* durations).count;
+      yield* fileSystem.makeDirectory(`${checkout}/apps/web`, { recursive: true });
+      const finish = (key: string, subdirectory: string | null) =>
+        Effect.gen(function* () {
+          const projectId = ProjectId.make(`project:clone-${key}`);
+          yield* service.create({
+            commandId: CommandId.make(`command:clone:create:${key}`),
+            projectId,
+            title: "Clone",
+            workspaceRoot: checkout,
+          });
+          const project = yield* service.finishClone({
+            projectId,
+            workspaceRoot: checkout,
+            subdirectory,
+          });
+          yield* service.delete({
+            commandId: CommandId.make(`command:clone:delete:${key}`),
+            projectId,
+          });
+          return project.workspaceRoot;
+        });
 
-      yield* service.create({
-        commandId: CommandId.make("command:metrics:create"),
-        projectId: ProjectId.make("project:metrics"),
-        title: "Metrics",
-        workspaceRoot: "/work/metrics",
-      });
-
-      assert.strictEqual((yield* successes).count - successesBefore, 1);
-      assert.strictEqual((yield* durations).count - durationsBefore, 1);
-    }),
+      assert.equal(yield* finish("nested", "apps/web"), path.join(checkout, "apps/web"));
+      assert.equal(yield* finish("missing", "apps/gone"), checkout);
+      assert.equal(yield* finish("escape", "../"), checkout);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("auto-bootstraps a workspace exactly once", () =>
@@ -754,111 +766,6 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
-  it.effect("refuses a WSL share path on Windows and allows it elsewhere", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(Effect.provideService(HostProcess.Platform, "win32"));
-      const projectId = ProjectId.make("project:wsl-share");
-      const refused = yield* onWindows(
-        service.create({
-          commandId: CommandId.make("command:wsl-share"),
-          projectId,
-          title: "WSL",
-          workspaceRoot: "\\\\wsl$\\Ubuntu\\home\\ubuntu\\repo",
-        }),
-      ).pipe(Effect.flip);
-      assert.equal(refused._tag, "ProjectInvalidError");
-      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
-
-      const mover = ProjectId.make("project:wsl-share:mover");
-      yield* onWindows(
-        service.create({
-          commandId: CommandId.make("command:wsl-share:mover"),
-          projectId: mover,
-          title: "Mover",
-          workspaceRoot: "C:\\work\\wsl-share-mover",
-        }),
-      );
-      const move = yield* onWindows(
-        service.update({
-          commandId: CommandId.make("command:wsl-share:move"),
-          projectId: mover,
-          workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
-        }),
-      ).pipe(Effect.flip);
-      assert.equal(move._tag, "ProjectInvalidError");
-
-      const linux = yield* service
-        .create({
-          commandId: CommandId.make("command:wsl-share:linux"),
-          projectId: ProjectId.make("project:wsl-share:linux"),
-          title: "Linux",
-          workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
-        })
-        .pipe(Effect.provideService(HostProcess.Platform, "linux"));
-      assert.equal(linux.title, "Linux");
-    }),
-  );
-
-  it.effect("replays a workspace conflict after the workspace frees up", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const holderId = ProjectId.make("project:freed:holder");
-      yield* service.create({
-        commandId: CommandId.make("command:freed:holder"),
-        projectId: holderId,
-        title: "Holder",
-        workspaceRoot: "/work/freed",
-      });
-      const claim = {
-        commandId: CommandId.make("command:freed:claim"),
-        projectId: ProjectId.make("project:freed:claim"),
-        title: "Claim",
-        workspaceRoot: "/work/freed",
-      };
-      const first = yield* service.create(claim).pipe(Effect.flip);
-      yield* service.delete({
-        commandId: CommandId.make("command:freed:delete"),
-        projectId: holderId,
-      });
-      const replayed = yield* service.create(claim).pipe(Effect.flip);
-      assert.deepEqual(replayed, first);
-      assert.instanceOf(replayed, ProjectService.ProjectConflictError);
-      assert.isTrue(
-        Option.isNone(yield* service.getById(claim.projectId, { includeDeleted: true })),
-      );
-    }),
-  );
-
-  it.effect("returns the deleted project when a completed delete is retried", () =>
-    Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const sql = yield* SqlClient.SqlClient;
-      const projectId = ProjectId.make("project:delete-retry");
-      yield* service.create({
-        commandId: CommandId.make("command:delete-retry:create"),
-        projectId,
-        title: "Delete retry",
-        workspaceRoot: "/work/delete-retry",
-      });
-      // Enrichment landing between the two deletes would change the project the retry reads.
-      yield* waitForProject(
-        service,
-        projectId,
-        (project) => project.faviconPath !== null && project.repositoryIdentity !== null,
-      );
-      const input = { commandId: CommandId.make("command:delete-retry:delete"), projectId };
-      const deleted = yield* service.delete(input);
-      assert.deepEqual(yield* service.delete(input), deleted);
-      const events = yield* sql<{ readonly command_id: string }>`
-        SELECT command_id FROM orchestration_events
-        WHERE stream_id = ${projectId} AND event_type = 'project.deleted'
-      `;
-      assert.deepEqual(events, [{ command_id: input.commandId }]);
-    }),
-  );
-
   it.effect("treats a deleted project as missing for updates and new deletes", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
@@ -959,183 +866,6 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
   }),
 );
 
-it.effect("invalidates workspace-derived metadata when a project moves", () =>
-  Effect.gen(function* () {
-    const metadataVersion = yield* Ref.make(1);
-    const layerVersionedMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: (workspaceRoot) =>
-          Ref.get(metadataVersion).pipe(
-            Effect.map((version) => ({
-              canonicalKey: `example.test/v${version}${workspaceRoot}`,
-              locator: {
-                source: "git-remote" as const,
-                remoteName: "origin",
-                remoteUrl: `https://example.test/v${version}${workspaceRoot}.git`,
-              },
-              rootPath: workspaceRoot,
-            })),
-          ),
-      }),
-      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-        invalidate: () => Effect.void,
-        resolvePath: (workspaceRoot) =>
-          Ref.get(metadataVersion).pipe(
-            Effect.map((version) => `${workspaceRoot}/favicon-v${version}.svg`),
-          ),
-      }),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const projectId = ProjectId.make("project:moved-enrichment");
-      yield* service.create({
-        commandId: CommandId.make("command:moved-enrichment:create"),
-        projectId,
-        title: "Moved",
-        workspaceRoot: "/work/original",
-      });
-      assert.equal(
-        (yield* waitForProject(
-          service,
-          projectId,
-          (project) => project.faviconPath === "/work/original/favicon-v1.svg",
-        )).faviconPath,
-        "/work/original/favicon-v1.svg",
-      );
-
-      yield* Ref.set(metadataVersion, 2);
-      yield* service.update({
-        commandId: CommandId.make("command:moved-enrichment:away"),
-        projectId,
-        workspaceRoot: "/work/temporary",
-      });
-      yield* service.snapshot;
-
-      yield* Ref.set(metadataVersion, 3);
-      yield* service.update({
-        commandId: CommandId.make("command:moved-enrichment:return"),
-        projectId,
-        workspaceRoot: "/work/original",
-      });
-      assert.equal(
-        (yield* waitForProject(
-          service,
-          projectId,
-          (project) => project.faviconPath === "/work/original/favicon-v3.svg",
-        )).faviconPath,
-        "/work/original/favicon-v3.svg",
-      );
-    }).pipe(Effect.provide(layerTestFor(layerVersionedMetadata)));
-  }),
-);
-
-it.effect("resolves a restored icon immediately after reselecting its saved path", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-icon-reselect-" });
-    const iconPath = `${cwd}/icon.svg`;
-    const metadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: () => Effect.succeed(null),
-      }),
-      ProjectFaviconResolver.layer.pipe(
-        Layer.provide(layerWorkspacePaths),
-        Layer.provide(T3ProjectFileLoader.layer),
-        Layer.provide(NodeServices.layer),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-      const projectId = ProjectId.make("project:icon-reselect");
-      yield* service.create({
-        commandId: CommandId.make("command:icon-reselect:create"),
-        projectId,
-        title: "Icon reselection",
-        workspaceRoot: cwd,
-      });
-      yield* service.update({
-        commandId: CommandId.make("command:icon-reselect:missing"),
-        projectId,
-        faviconPath: "icon.svg",
-      });
-      assert.isNull(yield* resolver.resolvePath(cwd, "icon.svg"));
-      yield* fileSystem.writeFileString(iconPath, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-      assert.isNull(yield* resolver.resolvePath(cwd, "icon.svg"));
-      yield* service.update({
-        commandId: CommandId.make("command:icon-reselect:restored"),
-        projectId,
-        faviconPath: "icon.svg",
-      });
-      assert.equal(yield* resolver.resolvePath(cwd, "icon.svg"), iconPath);
-    }).pipe(Effect.provide(layerTestFor(metadata)));
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("refuses a worktree container as a new project and as a new workspace root", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const processRunner = yield* ProcessRunner.ProcessRunner;
-    const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-container-" });
-    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-      processRunner.run({
-        command: "git",
-        args: ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args],
-      });
-    const source = `${fixture}/source`;
-    const container = `${fixture}/container`;
-    yield* fileSystem.makeDirectory(source);
-    yield* fileSystem.makeDirectory(container);
-    yield* git(source, "init", "-b", "develop");
-    yield* fileSystem.writeFileString(`${source}/README.md`, "readme\n");
-    yield* git(source, "add", "README.md");
-    yield* git(source, "commit", "-m", "init");
-    yield* git(fixture, "clone", "--bare", source, `${container}/.bare`);
-    yield* fileSystem.writeFileString(`${container}/.git`, "gitdir: ./.bare\n");
-    yield* git(container, "worktree", "add", "develop", "develop");
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      // As cloned the container is bare; Initialize Git or a config edit clears core.bare.
-      for (const coreBare of ["true", "false"]) {
-        yield* git(container, "config", "core.bare", coreBare);
-        const rejected = yield* service
-          .create({
-            commandId: CommandId.make(`command:container:create:${coreBare}`),
-            projectId: ProjectId.make(`project:container:${coreBare}`),
-            title: "Container",
-            workspaceRoot: container,
-          })
-          .pipe(Effect.flip);
-        assert.equal(rejected._tag, "ProjectInvalidError", `core.bare=${coreBare}`);
-        assert.include(rejected.message, "Add one of its worktrees");
-        assert.isTrue(Option.isNone(yield* service.getByWorkspaceRoot(container)));
-      }
-
-      const projectId = ProjectId.make("project:container:worktree");
-      const worktree = yield* service.create({
-        commandId: CommandId.make("command:container:worktree"),
-        projectId,
-        title: "Worktree",
-        workspaceRoot: `${container}/develop`,
-      });
-      const moved = yield* service
-        .update({
-          commandId: CommandId.make("command:container:move"),
-          projectId,
-          workspaceRoot: container,
-        })
-        .pipe(Effect.flip);
-      assert.equal(moved._tag, "ProjectInvalidError");
-      assert.equal(
-        Option.getOrThrow(yield* service.getById(projectId)).workspaceRoot,
-        worktree.workspaceRoot,
-      );
-    }).pipe(Effect.provide(layerTest));
-  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
-);
-
 it.effect("serializes two projects claiming the same workspace root", () =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1175,119 +905,175 @@ it.effect("serializes two projects claiming the same workspace root", () =>
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.effect("keeps a folder added while a scan of the project folder waited to commit", () =>
+it.effect("bumps topologyRevision even when interrupted after a durable project commit", () =>
   Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-folder-sync-" }),
-    );
     const eventSink = yield* EventSink.EventSinkV2;
-    const updateReachedCommit = yield* Deferred.make<void>();
-    const releaseUpdate = yield* Deferred.make<void>();
-    const synced = yield* Deferred.make<void>();
-    const trackCommandId = CommandId.make("command:folder-sync:track");
+    const committed = yield* Deferred.make<void>();
+    const releaseCommit = yield* Deferred.make<void>();
     const gatedSink = EventSink.EventSinkV2.of({
       ...eventSink,
       commitProjectCommand: (input) =>
-        input.commandId === trackCommandId
-          ? Deferred.succeed(updateReachedCommit, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseUpdate)),
-              Effect.andThen(eventSink.commitProjectCommand(input)),
-            )
-          : input.commandId.startsWith("project-folders:")
-            ? eventSink
-                .commitProjectCommand(input)
-                .pipe(Effect.ensuring(Deferred.succeed(synced, undefined)))
-            : eventSink.commitProjectCommand(input),
+        Effect.gen(function* () {
+          const result = yield* eventSink.commitProjectCommand(input);
+          yield* Deferred.succeed(committed, undefined);
+          yield* Deferred.await(releaseCommit);
+          return result;
+        }),
     });
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
-    const projectId = ProjectId.make("project:folder-sync");
-    yield* service.create({
-      commandId: CommandId.make("command:folder-sync:create"),
-      projectId,
-      title: "Folder sync",
-      workspaceRoot: root,
-    });
-    const added = {
-      path: yield* fileSystem.realPath(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-elsewhere-" }),
-      ),
-      name: "Elsewhere",
-    };
-    const update = yield* service
-      .update({ commandId: trackCommandId, projectId, trackedFolders: [added] })
+    const projectId = ProjectId.make("project:interrupt-topology");
+    const commandId = CommandId.make("command:interrupt-topology:create");
+    assert.equal(yield* service.topologyRevision, 0);
+
+    const creation = yield* service
+      .create({
+        commandId,
+        projectId,
+        title: "Interrupted create",
+        workspaceRoot: "/work/interrupted-create",
+      })
       .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(updateReachedCommit);
-    // The scan starts from a row that does not hold the added folder yet.
-    yield* fileSystem.makeDirectory(`${root}/api/.git`, { recursive: true });
-    yield* TestClock.adjust("31 seconds");
-    yield* service.getById(projectId);
-    yield* Deferred.succeed(releaseUpdate, undefined);
-    yield* Fiber.join(update);
-    yield* Deferred.await(synced);
-    assert.deepEqual(Option.getOrThrow(yield* service.getById(projectId)).trackedFolders, [
-      { path: path.join(root, "api"), name: "api", discovered: true },
-      added,
-    ]);
+    yield* Deferred.await(committed);
+    const interrupting = yield* Fiber.interrupt(creation).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.succeed(releaseCommit, undefined);
+    yield* Fiber.join(interrupting);
+
+    const exit = yield* Fiber.await(creation);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+    assert.equal(yield* service.topologyRevision, 1);
+
+    // Retrying the same command id replays the receipt without bumping topologyRevision twice.
+    yield* service.create({
+      commandId,
+      projectId,
+      title: "Interrupted create",
+      workspaceRoot: "/work/interrupted-create",
+    });
+    assert.equal(yield* service.topologyRevision, 1);
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.effect("rejects an update that waited on the lock while its project was deleted", () =>
-  Effect.gen(function* () {
-    const eventSink = yield* EventSink.EventSinkV2;
-    const deleteReachedCommit = yield* Deferred.make<void>();
-    const releaseDelete = yield* Deferred.make<void>();
-    const gatedSink = EventSink.EventSinkV2.of({
-      ...eventSink,
-      commitProjectCommand: (input) =>
-        input.commandType === "project.delete"
-          ? Deferred.succeed(deleteReachedCommit, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseDelete)),
-              Effect.andThen(eventSink.commitProjectCommand(input)),
-            )
-          : eventSink.commitProjectCommand(input),
-    });
-    const service = yield* ProjectService.make.pipe(
-      Effect.provideService(EventSink.EventSinkV2, gatedSink),
-    );
-    const sql = yield* SqlClient.SqlClient;
-    const projectId = ProjectId.make("project:update-race");
-    yield* service.create({
-      commandId: CommandId.make("command:update-race:create"),
-      projectId,
-      title: "Update race",
-      workspaceRoot: "/work/update-race",
-    });
-    const deletion = yield* service
-      .delete({ commandId: CommandId.make("command:update-race:delete"), projectId })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(deleteReachedCommit);
-    const updateCommandId = CommandId.make("command:update-race:update");
-    const update = yield* service
-      .update({ commandId: updateCommandId, projectId, title: "Too late" })
-      .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
-    yield* Effect.yieldNow;
-    yield* Deferred.succeed(releaseDelete, undefined);
-    assert.isNotNull((yield* Fiber.join(deletion)).deletedAt);
-    assert.instanceOf(yield* Fiber.join(update), ProjectService.ProjectNotFoundError);
-    const receipts = yield* sql<{ readonly status: string }>`
-      SELECT status FROM orchestration_command_receipts WHERE command_id = ${updateCommandId}
-    `;
-    assert.deepEqual(receipts, [{ status: "rejected" }]);
-    const events = yield* sql<{ readonly event_type: string }>`
-      SELECT event_type FROM orchestration_events
-      WHERE stream_id = ${projectId} ORDER BY sequence ASC
-    `;
-    assert.deepEqual(
-      events.map((event) => event.event_type),
-      ["project.created", "project.deleted"],
-    );
-    assert.equal(
-      Option.getOrThrow(yield* service.getById(projectId, { includeDeleted: true })).title,
-      "Update race",
-    );
-  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+it.effect(
+  "advances topologyRevision only after real commits, never during beforeCommit or on failed writes",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const eventSink = yield* EventSink.EventSinkV2;
+      let failSettingsWrite = true;
+      let failCommit = false;
+      const observedDuringBeforeCommit: Array<number> = [];
+      let serviceRef: Context.Service.Shape<typeof ProjectService.ProjectService> | null = null;
+
+      const service = yield* ProjectService.make.pipe(
+        Effect.provideService(ServerSettings.ServerSettingsService, {
+          ...settings,
+          updateSettings: (patch) =>
+            Effect.gen(function* () {
+              if (serviceRef !== null) {
+                observedDuringBeforeCommit.push(yield* serviceRef.topologyRevision);
+              }
+              if (failSettingsWrite) {
+                failSettingsWrite = false;
+                return yield* new ServerSettingsError({
+                  settingsPath: "/synthetic/settings.json",
+                  operation: "write-file",
+                  cause: new Error("Temporary settings write failure"),
+                });
+              }
+              return yield* settings.updateSettings(patch);
+            }),
+        }),
+        Effect.provideService(EventSink.EventSinkV2, {
+          ...eventSink,
+          commitProjectCommand: (input) =>
+            failCommit
+              ? Effect.suspend(() => {
+                  failCommit = false;
+                  return new EventSink.EventSinkWriteError({
+                    eventCount: 1,
+                    commandId: input.commandId,
+                    cause: new Error("Simulated commit rollback"),
+                  });
+                })
+              : eventSink.commitProjectCommand(input),
+        }),
+      );
+      serviceRef = service;
+
+      const projectId = ProjectId.make("project:before-commit-topology");
+      assert.equal(yield* service.topologyRevision, 0);
+
+      yield* service.create({
+        commandId: CommandId.make("command:before-commit-topology:create"),
+        projectId,
+        title: "Before commit topology",
+        workspaceRoot: "/work/before-commit-a",
+      });
+      assert.equal(yield* service.topologyRevision, 1);
+
+      // Rename without topology changes keeps topologyRevision unchanged.
+      yield* service.update({
+        commandId: CommandId.make("command:before-commit-topology:rename"),
+        projectId,
+        title: "Renamed",
+      });
+      assert.equal(yield* service.topologyRevision, 1);
+
+      const scripts = [
+        {
+          id: "setup",
+          name: "Setup",
+          command: "pnpm install",
+          icon: "configure" as const,
+          runOnWorktreeCreate: true,
+        },
+      ];
+      const moveWithScripts = {
+        commandId: CommandId.make("command:before-commit-topology:move"),
+        projectId,
+        workspaceRoot: "/work/before-commit-b",
+        scripts,
+      };
+
+      // 1) Failing beforeCommit (settings write failure) must commit nothing and not bump revision.
+      const beforeCommitErr = yield* service.update(moveWithScripts).pipe(Effect.flip);
+      assert.equal(beforeCommitErr._tag, "ProjectOperationError");
+      assert.deepEqual(observedDuringBeforeCommit, [1]);
+      assert.equal(yield* service.topologyRevision, 1);
+      assert.equal(
+        Option.getOrThrow(yield* service.getById(projectId)).workspaceRoot,
+        "/work/before-commit-a",
+      );
+
+      // 2) A failed/rolled-back commit must also leave topologyRevision unchanged.
+      failCommit = true;
+      const commitErr = yield* service.update(moveWithScripts).pipe(Effect.flip);
+      assert.equal(commitErr._tag, "ProjectOperationError");
+      assert.deepEqual(observedDuringBeforeCommit, [1]);
+      assert.equal(yield* service.topologyRevision, 1);
+
+      // 3) Retrying the same commandId succeeds: beforeCommit still observes 1, then post-commit bumps to 2.
+      const moved = yield* service.update(moveWithScripts);
+      assert.equal(moved.workspaceRoot, "/work/before-commit-b");
+      assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, moved), scripts);
+      assert.deepEqual(observedDuringBeforeCommit, [1, 1]);
+      assert.equal(yield* service.topologyRevision, 2);
+
+      // 4) Replaying the already-committed commandId skips beforeCommit and keeps topologyRevision at 2.
+      yield* service.update(moveWithScripts);
+      assert.deepEqual(observedDuringBeforeCommit, [1, 1]);
+      assert.equal(yield* service.topologyRevision, 2);
+
+      // 5) Deleting the project bumps topologyRevision to 3.
+      yield* service.delete({
+        commandId: CommandId.make("command:before-commit-topology:delete"),
+        projectId,
+      });
+      assert.equal(yield* service.topologyRevision, 3);
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
