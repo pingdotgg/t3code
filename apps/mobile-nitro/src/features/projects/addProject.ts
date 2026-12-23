@@ -173,6 +173,7 @@ export async function openExistingProject(
     cloneRemoteUrl !== undefined &&
     !isSameRepositoryIdentity(existing.repositoryIdentity, {
       canonicalKey: sourceControlClients.repositoryKeyFromRemote(cloneRemoteUrl),
+      locator: { remoteUrl: cloneRemoteUrl },
     })
   ) {
     return false;

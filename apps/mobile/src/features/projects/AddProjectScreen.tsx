@@ -867,6 +867,7 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
       clone &&
       !isSameRepositoryIdentity(existing.repositoryIdentity, {
         canonicalKey: sourceControlClients.repositoryKeyFromRemote(clone.remoteUrl),
+        locator: { remoteUrl: clone.remoteUrl },
       })
     ) {
       return false;

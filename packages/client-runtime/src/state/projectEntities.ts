@@ -1,9 +1,13 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import {
+  repositoryGroupingKeyOf,
+  type RepositoryIdentity,
+  type ScopedProjectRef,
+} from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { writtenRepositoryKey } from "@t3tools/shared/git";
+import { writtenSshRepositoryKey } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -14,6 +18,20 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
+
+function groupingKeys(identity: RepositoryIdentity) {
+  const key = repositoryGroupingKeyOf(identity);
+  const { remoteUrl } = identity.origin ?? identity.locator;
+  return { key, written: writtenSshRepositoryKey(key, remoteUrl) };
+}
+
+/** The key names a short SSH host as written, so another machine's ssh config may map it. */
+function isUnmapped(identity: RepositoryIdentity): boolean {
+  // Most hosts have a dot, which saves parsing their remote.
+  if (/^[^/]*\./u.test(repositoryGroupingKeyOf(identity))) return false;
+  const { key, written } = groupingKeys(identity);
+  return key === written;
+}
 
 export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -57,23 +75,18 @@ export function createEnvironmentProjectAtoms(input: {
   });
 
   // Written repository key to the key machines that map its host agree on; null when they do not.
+  // It reads every project, so only a project that no mapping reached may ask for it.
   let previousMappedKeys: ReadonlyMap<string, string | null> = new Map();
   const mappedRepositoryKeysAtom = Atom.make((get) => {
     const next = new Map<string, string | null>();
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+    const environmentIds = [...enabledEnvironmentIds(get(input.catalogValueAtom))];
+    for (const environmentId of environmentIds.length > 1 ? environmentIds : []) {
       for (const { repositoryIdentity } of get(environmentProjectsAtom(environmentId))) {
         if (!repositoryIdentity) continue;
-        const { canonicalKey, locator, origin } = repositoryIdentity;
-        for (const [key, remoteUrl] of [
-          [canonicalKey, locator.remoteUrl],
-          [origin?.canonicalKey, origin?.remoteUrl],
-        ]) {
-          if (key === undefined || remoteUrl === undefined) continue;
-          const written = writtenRepositoryKey(key, remoteUrl);
-          if (written === null) continue;
-          const known = next.get(written);
-          next.set(written, known === undefined || known === key ? key : null);
-        }
+        const { key, written } = groupingKeys(repositoryIdentity);
+        if (written === null || written === key) continue;
+        const known = next.get(written);
+        next.set(written, known === undefined || known === key ? key : null);
       }
     }
     if (
@@ -102,10 +115,12 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      const sharedKey = source?.repositoryIdentity
-        ? (get(mappedRepositoryKeysAtom).get(repositoryGroupingKeyOf(source.repositoryIdentity)) ??
-          null)
-        : null;
+      const sharedKey =
+        source?.repositoryIdentity && isUnmapped(source.repositoryIdentity)
+          ? (get(mappedRepositoryKeysAtom).get(
+              repositoryGroupingKeyOf(source.repositoryIdentity),
+            ) ?? null)
+          : null;
       if (
         source === previousSource &&
         scratch === previousIsScratch &&

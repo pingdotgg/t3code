@@ -11,6 +11,7 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
 import { foldLatinDiacritics, foldSearchText } from "./path.ts";
+import { isSshRemoteUrl } from "./sourceControl.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
@@ -266,37 +267,41 @@ export function normalizeGitRemoteUrl(value: string): string {
 }
 
 /**
- * The key a repository has on a machine whose ssh config does not map the host written in its
- * remote. Null when the key already names the written host.
+ * The key an SSH remote with a short host has on a machine whose ssh config does not map that
+ * host, which is `canonicalKey` itself when this machine does not. Null for any other remote.
  */
-export function writtenRepositoryKey(canonicalKey: string, remoteUrl: string): string | null {
-  const [writtenHost = ""] = normalizeGitRemoteUrl(remoteUrl).split("/", 1);
+export function writtenSshRepositoryKey(
+  canonicalKey: string,
+  remoteUrl: string | undefined,
+): string | null {
+  if (remoteUrl === undefined || !isSshRemoteUrl(remoteUrl)) return null;
+  const [host = ""] = normalizeGitRemoteUrl(remoteUrl).split("/", 1);
   const slash = canonicalKey.indexOf("/");
-  return slash < 0 || writtenHost === "" || canonicalKey.slice(0, slash) === writtenHost
+  return slash < 0 || host === "" || host.includes(".")
     ? null
-    : `${writtenHost}${canonicalKey.slice(slash)}`;
+    : `${host}${canonicalKey.slice(slash)}`;
 }
 
 interface RepositoryKeySource {
   readonly canonicalKey: string;
-  readonly locator?: { readonly remoteUrl: string } | undefined;
+  readonly locator: { readonly remoteUrl: string };
 }
 
 /**
- * Whether two machines' identities name one repository: by key, or by the written remote when only
- * one machine's ssh config maps its host. Two different mappings of one alias stay distinct.
+ * Whether two machines' identities name one repository: by key, or by the same written SSH remote
+ * when one machine's ssh config does not map its host. Two different mappings stay distinct.
  */
 export function isSameRepositoryIdentity(
   left: RepositoryKeySource | null | undefined,
   right: RepositoryKeySource | null | undefined,
 ): boolean {
   if (!left || !right) return false;
-  const isWrittenKeyOf = (key: string, { canonicalKey, locator }: RepositoryKeySource) =>
-    locator !== undefined && writtenRepositoryKey(canonicalKey, locator.remoteUrl) === key;
+  if (left.canonicalKey === right.canonicalKey) return true;
+  const written = writtenSshRepositoryKey(left.canonicalKey, left.locator.remoteUrl);
   return (
-    left.canonicalKey === right.canonicalKey ||
-    isWrittenKeyOf(left.canonicalKey, right) ||
-    isWrittenKeyOf(right.canonicalKey, left)
+    written !== null &&
+    written === writtenSshRepositoryKey(right.canonicalKey, right.locator.remoteUrl) &&
+    (written === left.canonicalKey || written === right.canonicalKey)
   );
 }
 

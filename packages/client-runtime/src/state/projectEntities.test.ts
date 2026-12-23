@@ -98,8 +98,8 @@ describe("project scratch identity", () => {
 });
 
 describe("one repository on machines with different ssh configs", () => {
-  // [host in the remote, host ssh maps it to], one per machine.
-  const groupsOf = (machines: ReadonlyArray<readonly [string, string]>) => {
+  // [host in the remote, host ssh maps it to, scheme], one per machine.
+  const groupsOf = (machines: ReadonlyArray<readonly [string, string, string?]>) => {
     const ids = machines.map((_, index) => EnvironmentId.make(`machine-${index}`));
     const projects = createEnvironmentProjectAtoms({
       catalogValueAtom: Atom.make({
@@ -121,7 +121,7 @@ describe("one repository on machines with different ssh configs", () => {
         ),
       }),
       snapshotAtom: Atom.family((id: EnvironmentId) => {
-        const [written, resolved] = machines[ids.indexOf(id)]!;
+        const [written, resolved, scheme = "ssh"] = machines[ids.indexOf(id)]!;
         return Atom.make({
           ...v2ShellSnapshot,
           projects: [
@@ -132,7 +132,7 @@ describe("one repository on machines with different ssh configs", () => {
                 locator: {
                   source: "git-remote" as const,
                   remoteName: "origin",
-                  remoteUrl: `ssh://git@${written}:2222/owner/repo.git`,
+                  remoteUrl: `${scheme}://git@${written}:2222/owner/repo.git`,
                 },
               },
             },
@@ -184,6 +184,22 @@ describe("one repository on machines with different ssh configs", () => {
         ["work", "b.example"],
       ],
       [1, 1, 1],
+    ],
+    [
+      "one alias maps to the other alias's name",
+      [
+        ["office", "git"],
+        ["git", "github.com"],
+      ],
+      [1, 1],
+    ],
+    [
+      "an HTTPS remote names the other machine's alias",
+      [
+        ["git", "git", "https"],
+        ["git", "github.com"],
+      ],
+      [1, 1],
     ],
   ] as const)("groups checkouts when %s", (_name, machines, expected) => {
     expect(groupsOf(machines)).toEqual(expected);

@@ -7,6 +7,7 @@ import {
   branchNameFromTitle,
   formatGeneratedBranchName,
   isBareGitConfig,
+  isSameRepositoryIdentity,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
   parseGitRemoteRepository,
@@ -375,5 +376,36 @@ describe("formatGeneratedBranchName", () => {
         instructions: "",
       }),
     ).toBe("feat/add-search");
+  });
+});
+
+describe("isSameRepositoryIdentity", () => {
+  const identity = (host: string, remoteUrl: string) => ({
+    canonicalKey: `${host}/org/repo`,
+    locator: { remoteUrl },
+  });
+  const mapped = identity("github.com", "git@git:org/repo.git");
+
+  it.each([
+    ["the same remote without a mapping", identity("git", "ssh://git@git:2222/org/repo.git"), true],
+    [
+      "another alias mapped to that alias's name",
+      identity("git", "git@office:org/repo.git"),
+      false,
+    ],
+    [
+      "an HTTPS remote on a host with that name",
+      identity("git", "https://git/org/repo.git"),
+      false,
+    ],
+    ["another mapping of the alias", identity("a.example", "git@git:org/repo.git"), false],
+    [
+      "another remote with the same key",
+      identity("github.com", "https://github.com/org/repo"),
+      true,
+    ],
+  ])("compares a mapped SSH remote with %s", (_name, other, expected) => {
+    expect(isSameRepositoryIdentity(mapped, other)).toBe(expected);
+    expect(isSameRepositoryIdentity(other, mapped)).toBe(expected);
   });
 });
