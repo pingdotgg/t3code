@@ -62,16 +62,18 @@ import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
 export function ToolsServerScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { serverKey } = useRoute().params as SettingsRoutes["ToolsServer"];
-  const tools = useTools();
+  const { serverKey, ...params } = useRoute().params as SettingsRoutes["ToolsServer"];
+  const [everywhere, setEverywhere] = useState(params.everywhere === true);
+  const tools = useTools(everywhere);
   const row = tools.rows.find((entry) => entry.key === serverKey);
   // Keeps the title while the page slides away after Remove.
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
-  const openServer = (key: string) => {
-    if (key !== serverKey) navigation.push("ToolsServer", { serverKey: key });
+  const openServer = (key: string, all = everywhere) => {
+    if (key !== serverKey) navigation.push("ToolsServer", { serverKey: key, everywhere: all });
+    else if (all) setEverywhere(true);
   };
-  const onAdded = useAddedServerSignIn(tools.rows, openServer);
+  const onAdded = useAddedServerSignIn(tools.environments, openServer);
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: name ?? m(msg("MCP server")) }} />
@@ -205,9 +207,7 @@ function ServerPage(props: {
   const agents = toolAgents(row);
   const removal = toolRemoval(row, projectSelected);
   const shownEnvironments = sortMatrixEnvironments(row, environments).filter(
-    (environment) =>
-      row.project === undefined ||
-      row.cells.some((cell) => cell.environment.environmentId === environment.environmentId),
+    (environment) => row.project === undefined || row.states.has(environment.environmentId),
   );
   const locks = row.cells.flatMap((cell) => {
     const { lock } = toolCellActions(row, cell, projectSelected);

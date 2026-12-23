@@ -1,15 +1,16 @@
 import {
+  ADDED_SIGN_IN_LIMIT_MS,
+  addedServerReport,
   gatewayOffNote,
   toolAddLock,
   toolRowNote,
   toolsLoading,
-  type ToolRow,
+  type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
-import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,7 +25,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
-import { useTools } from "./tools";
+import { useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
 
 /**
@@ -47,9 +48,9 @@ export function SettingsToolsRouteScreen() {
       ? null
       : toolAddLock(online[0], projectSelected);
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
-  const open = (serverKey: string) =>
-    pushSettingsPage(navigation, "SettingsToolsServer", { serverKey });
-  const signIn = useAddedServerSignIn(rows, open);
+  const open = (serverKey: string, everywhere = false) =>
+    pushSettingsPage(navigation, "SettingsToolsServer", { serverKey, everywhere });
+  const signIn = useAddedServerSignIn(environments, form !== null, open);
   return (
     <SettingsScreen title={gt`Tools`} menus={[environmentMenu]}>
       <ScrollView
@@ -115,11 +116,14 @@ export function SettingsToolsRouteScreen() {
 /**
  * Signs in to a server that was just added at an address, once its environment reports that it
  * offers one. Added to several, its page opens instead, where each environment signs in by itself.
+ * A sign-in the user has open, or a screen they moved on to, is never interrupted.
  */
 export function useAddedServerSignIn(
-  rows: ReadonlyArray<ToolRow>,
-  openServer: (key: string) => void,
+  shown: ReadonlyArray<ToolsEnvironment>,
+  formOpen: boolean,
+  openServer: (key: string, everywhere: boolean) => void,
 ) {
+  const focused = useIsFocused();
   const [added, setAdded] = useState<{
     readonly name: string;
     readonly environmentId: EnvironmentId;
@@ -128,31 +132,41 @@ export function useAddedServerSignIn(
     readonly environmentId: EnvironmentId;
     readonly target: McpSignInTarget;
   } | null>(null);
-  const cell = rows
-    .find((row) => row.key === added?.name)
-    ?.cells.find(({ environment }) => environment.environmentId === added?.environmentId);
-  const reported = cell?.gateway !== undefined;
-  const offers = cell?.gateway !== undefined && offersMcpSignIn(cell.gateway);
-  if (added !== null && reported) {
+  const environment = useToolsEnvironment(added?.environmentId ?? null);
+  const report = added === null ? "waiting" : addedServerReport(environment, added.name);
+  if (added !== null && report !== "waiting") {
     setAdded(null);
-    if (offers) {
+    if (report === "sign-in" && signingIn === null && !formOpen && focused) {
       setSigningIn({
         environmentId: added.environmentId,
         target: { gateway: true, server: added.name },
       });
     }
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer ends a request no report answers
+  useEffect(() => {
+    if (added === null) return;
+    const timer = setTimeout(() => setAdded(null), ADDED_SIGN_IN_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [added]);
   return {
     added: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
       if (environmentIds.length === 1) {
         setAdded({ name, environmentId: environmentIds[0]! });
-      } else openServer(name);
+        return;
+      }
+      openServer(
+        name,
+        environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
+      );
     },
     start: (environmentId: EnvironmentId, target: McpSignInTarget) =>
       setSigningIn({ environmentId, target }),
     sheet:
       signingIn === null ? null : (
         <McpSignInSheet
+          // Its page and pasted address belong to one environment's sign-in.
+          key={`${signingIn.environmentId}:${signingIn.target.server}`}
           environmentId={signingIn.environmentId}
           target={signingIn.target}
           onClose={() => setSigningIn(null)}

@@ -12,10 +12,12 @@ import {
   addsWithoutForm,
   buildToolRows,
   saveServerDraftTo,
+  settleToolFormSave,
   toolAddSource,
   toolFormChoice,
   toolFormTargets,
   type ToolsEnvironment,
+  writeToolAction,
 } from "./toolsMatrix.ts";
 
 const read = <A>(data: A | null, failed = false) => ({
@@ -171,11 +173,41 @@ describe("tools matrix", () => {
     expect(dropped.waiting.map(({ picked }) => picked)).toEqual([true]);
     expect(dropped.complete).toBe(false);
 
+    // Trying the others again while it's away must not forget that it may have landed.
+    const other = environment("b", {});
+    const retried = settleToolFormSave(choice, draft, new Set(), { saved: [other], failed: [] });
+    expect(retried.attempt?.outcome.failed.map(({ environment }) => environment.label)).toEqual([
+      "a",
+    ]);
+
     const back = environment("a", { mcpServers: { docs: server } });
     expect(targets(back)).toMatchObject({ complete: true, landed: true, failure: null });
     // Another server by that name, or a draft changed since, isn't what was sent.
-    const other = environment("a", { mcpServers: { docs: http("https://other.example") } });
-    expect(targets(other).complete).toBe(false);
+    const different = environment("a", { mcpServers: { docs: http("https://other.example") } });
+    expect(targets(different).complete).toBe(false);
     expect(targets(back, { ...draft, url: "https://new.example" }).complete).toBe(false);
+  });
+
+  it("turns off every spelling of a name on a server that takes the whole list", async () => {
+    const legacy = environment(
+      "a",
+      { disabledAgentMcpServers: ["other"] },
+      {
+        agentMcpServerUpdates: false,
+        agents: read({ servers: [copy("Linear Docs"), copy("linear-docs")] }),
+      },
+    );
+    const row = buildToolRows([legacy], [], null).find(({ key }) => key === "linear-docs")!;
+    const patches: unknown[] = [];
+    await writeToolAction("agent-off", row, row.cells, () => ({
+      signOut: async () => AsyncResult.success(undefined),
+      save: async (patch) => {
+        patches.push(patch);
+        return AsyncResult.success(undefined);
+      },
+    }));
+    expect(patches.at(-1)).toEqual({
+      disabledAgentMcpServers: ["other", "Linear Docs", "linear-docs"],
+    });
   });
 });
