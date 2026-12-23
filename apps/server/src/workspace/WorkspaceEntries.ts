@@ -804,7 +804,11 @@ export const make = Effect.gen(function* () {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
     // Filter while streaming so files past any output size stay reachable by search,
     // and keep only the first paths in sort order to bound memory.
-    const query = foldSearchText(input.query ?? "");
+    const query = input.query?.toLowerCase() ?? "";
+    const foldedQuery = foldSearchText(query);
+    // Folding composes marks it keeps ("α\u0301" -> "ά"), so the plain match stays too.
+    const matchesQuery = (entry: string) =>
+      entry.toLowerCase().includes(query) || foldSearchText(entry).includes(foldedQuery);
     let paths: Array<string> = [];
     let truncated = false;
     let pending = Buffer.alloc(0);
@@ -821,7 +825,7 @@ export const make = Effect.gen(function* () {
       for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
         const entry = buffer.toString("utf8", start, end);
         start = end + 1;
-        if (entry.length > 0 && !entry.endsWith("/") && foldSearchText(entry).includes(query)) {
+        if (entry.length > 0 && !entry.endsWith("/") && matchesQuery(entry)) {
           paths.push(entry);
           if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
         }
