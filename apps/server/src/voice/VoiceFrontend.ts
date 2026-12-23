@@ -1,13 +1,12 @@
+import type { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  AuthSessionId,
-  ProjectId,
   VoiceBridgeError,
   VoiceBridgeSessionEvent,
   VoiceBridgeSnapshot,
   VoiceBridgeToolName,
   VoiceFrontendKind,
   VoiceLiveSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 

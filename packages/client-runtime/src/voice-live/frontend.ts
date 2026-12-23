@@ -1,5 +1,5 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ProjectId,
   VoiceBridgeSessionEvent,
   VoiceBridgeSnapshot,
   VoiceFrontendKind,
@@ -11,7 +11,7 @@ import type {
   VoiceLiveStartSessionInput,
   VoiceLiveStartSessionResult,
   VoiceSpokenUpdate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 
 export type VoiceLiveFrontendState =
   | "idle"

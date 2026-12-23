@@ -3,14 +3,18 @@ import {
   CommandId,
   MessageId,
   type IsoDateTime,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type Project,
   type ProjectId,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import {
   VoiceBridgeError,
   type VoiceBridgeConfirmationAction,
   type VoiceBridgeSessionEvent,
@@ -18,7 +22,7 @@ import {
   type VoiceBridgeThreadSnapshot,
   type VoiceFrontendKind,
   type VoiceLiveSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";

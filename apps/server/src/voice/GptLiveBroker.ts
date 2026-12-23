@@ -1,12 +1,12 @@
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
 import {
-  type AuthSessionId,
-  CloudSpeechApiKey,
-  isSecretReference,
   VoiceBridgeError,
   VoiceLiveSessionId,
   type VoiceLiveStartSessionInput,
   type VoiceLiveStartSessionResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

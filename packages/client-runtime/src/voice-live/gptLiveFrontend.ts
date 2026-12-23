@@ -1,9 +1,9 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ProjectId,
   VoiceBridgeSessionEvent,
   VoiceBridgeSnapshot,
   VoiceLiveSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

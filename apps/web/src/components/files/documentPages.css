@@ -67,6 +67,16 @@ p[data-rtf-whitespace] {
 ul[data-odf-unmarked] > li {
   list-style: none;
 }
+/* Safari before 27.3 ignores `content` on ::marker, so each checkbox is a list-style-type string. */
+li[data-odf-bullet="☐"] {
+  list-style-type: "☐ ";
+}
+li[data-odf-bullet="☑"] {
+  list-style-type: "☑ ";
+}
+li[data-odf-bullet="☒"] {
+  list-style-type: "☒ ";
+}
 li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";

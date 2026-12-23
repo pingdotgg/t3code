@@ -1,11 +1,11 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ProjectId,
   VoiceBridgePendingApproval,
   VoiceBridgeProjectSnapshot,
   VoiceBridgeSnapshot,
   VoiceBridgeThreadSnapshot,
   VoiceBridgeToolName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceBridge";
 
 import type { VoiceBridgePromptContext, VoiceBridgeToolDefinition } from "./VoiceFrontend.ts";
 

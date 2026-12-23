@@ -9,14 +9,10 @@ import {
   type VoiceLiveFrontendState,
   type VoiceLiveMediaTrack,
 } from "@t3tools/client-runtime/voice-live";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type VoiceBridgeSnapshot,
-  type VoiceLiveSessionId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VoiceBridgeSnapshot, VoiceLiveSessionId } from "@t3tools/contracts/voiceBridge";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";

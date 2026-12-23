@@ -1,10 +1,5 @@
-import {
-  IsoDateTime,
-  ProjectId,
-  ThreadId,
-  VoiceLiveSessionId,
-  type VoiceBridgeSnapshot,
-} from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VoiceLiveSessionId, type VoiceBridgeSnapshot } from "@t3tools/contracts/voiceBridge";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type {
