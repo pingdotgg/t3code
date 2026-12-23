@@ -704,12 +704,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The activity shimmers rest for half of each cycle. Any running step keeps the display
+   pipeline awake at the refresh rate, so the hold is what lets the GPU and panel idle. */
 @keyframes live-tool-shine {
   from {
     background-position:
       -4.5rem 0,
       0 0;
+    animation-timing-function: steps(30);
   }
+  50%,
   to {
     background-position:
       calc(100% + 4.5rem) 0,
@@ -728,7 +732,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       100% 100%;
     background-repeat: no-repeat;
     background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
+    animation: live-tool-shine 4.4s infinite;
     animation-play-state: var(--visible-animation-state, paused);
   }
 }
@@ -742,7 +746,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);
+    animation-timing-function: steps(30);
   }
+  50%,
   to {
     transform: translateX(100%);
   }
@@ -751,7 +757,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @keyframes live-activity-focus-counter {
   from {
     transform: translateX(0);
+    animation-timing-function: steps(30);
   }
+  50%,
   to {
     transform: translateX(-100%);
   }
@@ -787,7 +795,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation: live-activity-focus 4.4s infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -800,7 +808,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation: live-activity-focus-counter 4.4s infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
