@@ -20,8 +20,10 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as Claims from "../../orchestration-v2/AttachmentClaims.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import type * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -55,6 +57,12 @@ export class HandoffImport extends Context.Service<
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    /** Copies a move's uploads into its thread. A file that cannot be copied is named, not fatal. */
+    readonly claimAttachments: (input: {
+      readonly threadId: ThreadId;
+      readonly uploadOwner: string;
+      readonly attachments: NonNullable<OrchestratorMcpThreadImportInput["messageAttachments"]>;
+    }) => Effect.Effect<ThreadImportService.ImportedAttachments, never, DocumentText.DocumentText>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
@@ -65,6 +73,14 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+
+  const discardUpload = (attachmentId: string) =>
+    deletePendingAttachment(attachmentId).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.ignore,
+      Effect.andThen(uploadOwners.forget(attachmentId)),
+    );
 
   const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
     attachmentId: string,
@@ -92,13 +108,7 @@ const make = Effect.gen(function* () {
         message: "The upload was not found. Upload it again.",
       });
     }
-    const cleanupPendingUpload = deletePendingAttachment(attachmentId).pipe(
-      Effect.provideService(ServerConfig.ServerConfig, config),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.ignore,
-      Effect.andThen(uploadOwners.forget(attachmentId)),
-    );
-    return { bundlePath, cleanupPendingUpload };
+    return { bundlePath, cleanupPendingUpload: discardUpload(attachmentId) };
   });
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
@@ -234,7 +244,56 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  const claimAttachments: HandoffImport["Service"]["claimAttachments"] = Effect.fn(
+    "HandoffImport.claimAttachments",
+  )(function* (input) {
+    const claimedPaths: Array<string> = [];
+    const undo = Effect.suspend(() => Claims.releaseClaimedAttachments(claimedPaths)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+    const left: Array<string> = [];
+    const claimed = yield* Effect.forEach(input.attachments, (file) =>
+      (uploadOwners.owns(file.attachment.id, input.uploadOwner)
+        ? Claims.claimPendingAttachments({
+            threadId: input.threadId,
+            attachments: [file.attachment],
+          })
+        : Effect.fail(new Claims.AttachmentClaimError({ message: UPLOAD_OWNER_REFUSAL }))
+      ).pipe(
+        Effect.map((result) => {
+          claimedPaths.push(...result.claimedPaths);
+          const { id, name, mimeType } = result.attachments[0]!;
+          return [{ ...file, attachment: { ...file.attachment, id, name, mimeType } }];
+        }),
+        Effect.catch((cause) =>
+          Effect.logWarning("thread-import.attachment-left", { cause }).pipe(
+            Effect.map(() => {
+              left.push(file.attachment.name);
+              return [];
+            }),
+          ),
+        ),
+        // A copied file is always recorded for undo.
+        Effect.uninterruptible,
+      ),
+    ).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.onError(() => undo),
+    );
+    return {
+      claimed: claimed.flat(),
+      left,
+      undo,
+      commit: Effect.forEach(input.attachments, (file) =>
+        uploadOwners.owns(file.attachment.id, input.uploadOwner)
+          ? discardUpload(file.attachment.id)
+          : Effect.void,
+      ).pipe(Effect.asVoid),
+    };
+  });
+
+  return HandoffImport.of({ applyBundle, claimAttachments, destination });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

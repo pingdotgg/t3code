@@ -3939,6 +3939,19 @@
   "8b89c0dbe806dc05": ["Nie udało się przenieść na ", ["machine"]],
   "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "99203222db28dd1c": "Ta kopia jest tylko do odczytu.",
+  "962b76cf16f4c88f": [
+    "Ta kopia jest tylko do odczytu. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " załącznika nie udało się przenieść."],
+        "few": [["count"], " załączników nie udało się przenieść."],
+        "many": [["count"], " załączników nie udało się przenieść."],
+        "other": [["count"], " załącznika nie udało się przenieść."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Anulowanie…",
   "7741c39a6118bd1b": "Zostaw tutaj",
   "be370e07948a1bd6": ["Otwórz na ", ["machine"]],

@@ -250,6 +250,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
+    DocumentText.DocumentText,
   ],
 })
   .annotate(Tool.Destructive, true)

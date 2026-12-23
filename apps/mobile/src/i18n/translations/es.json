@@ -3816,6 +3816,17 @@
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "99203222db28dd1c": "Esta copia es de solo lectura.",
+  "962b76cf16f4c88f": [
+    "Esta copia es de solo lectura. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo adjunto no se pudo mover."],
+        "other": [["count"], " archivos adjuntos no se pudieron mover."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelando…",
   "7741c39a6118bd1b": "Dejarlo aquí",
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],

@@ -11812,6 +11812,19 @@
   "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "99203222db28dd1c": "Ta kopia jest tylko do odczytu.",
+  "962b76cf16f4c88f": [
+    "Ta kopia jest tylko do odczytu. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " załącznika nie udało się przenieść."],
+        "few": [["count"], " załączników nie udało się przenieść."],
+        "many": [["count"], " załączników nie udało się przenieść."],
+        "other": [["count"], " załącznika nie udało się przenieść."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Otwórz na ", ["machine"]],
   "8b89c0dbe806dc05": ["Nie udało się przenieść na ", ["machine"]],
   "54aa046892677e0e": "Spróbuj ponownie",

@@ -1,14 +1,18 @@
 import {
+  AgentAttachmentCreateUploadUrlInput,
+  type ChatAttachment,
   CommandId,
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
+  MAX_HANDOFF_ATTACHMENTS,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestratorMcpImportedAttachment,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -28,17 +32,21 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { attachmentsLeftText } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -187,6 +195,66 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
     cause,
   });
 
+const decodeUploadInput = Schema.decodeUnknownOption(AgentAttachmentCreateUploadUrlInput);
+
+interface MovedMessage {
+  readonly message: OrchestratorMcpImportedMessage;
+  readonly files: ReadonlyArray<
+    Pick<OrchestratorMcpImportedAttachment, "reference"> & { readonly attachment: ChatAttachment }
+  >;
+}
+
+/** What the import says and carries, given the files uploaded so far by their id here. */
+const importedConversation = (
+  history: ReadonlyArray<MovedMessage>,
+  uploads: ReadonlyMap<string, OrchestratorMcpImportedAttachment["attachment"]>,
+  now: DateTime.Utc,
+) => {
+  const left = history.flatMap(({ files }) =>
+    files.flatMap(({ attachment }) => (uploads.has(attachment.id) ? [] : [attachment.name])),
+  );
+  const note: ReadonlyArray<MovedMessage> =
+    left.length === 0
+      ? []
+      : [
+          {
+            message: {
+              role: "assistant",
+              text: attachmentsLeftText(left),
+              createdAt: DateTime.formatIso(now),
+            },
+            files: [],
+          },
+        ];
+  const kept = [
+    // A message that was only files has nothing to show without them.
+    ...history.filter(
+      ({ message, files }) =>
+        message.text.trim() !== "" || files.some(({ attachment }) => uploads.has(attachment.id)),
+    ),
+    ...note,
+  ].slice(-2_000);
+  const carried = kept.flatMap(({ files }, message) =>
+    files.flatMap(({ attachment, reference }): ReadonlyArray<OrchestratorMcpImportedAttachment> => {
+      const uploaded = uploads.get(attachment.id);
+      return uploaded === undefined
+        ? []
+        : [
+            {
+              message,
+              attachment: uploaded,
+              ...(reference === undefined ? {} : { reference }),
+            },
+          ];
+    }),
+  );
+  return {
+    messages: kept.map(({ message }) => message),
+    attachments: carried.slice(-MAX_HANDOFF_ATTACHMENTS),
+    left: left.length,
+  };
+};
+
 const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   if (moved === undefined) return undefined;
   if (moved.pushedCommit) return `Its work is on the remote at commit ${moved.pushedCommit}.`;
@@ -235,6 +303,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -529,14 +598,13 @@ const make = Effect.gen(function* () {
         Effect.flatMap((records) =>
           DateTime.now.pipe(
             Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
+              const chunks: Array<MovedMessage> = reports.map((text) => ({
+                message: { role: "assistant", text, createdAt: DateTime.formatIso(now) },
+                files: [],
               }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
+              const messages: Array<MovedMessage> = [];
               let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+                (sum, { message }) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
@@ -544,23 +612,40 @@ const make = Effect.gen(function* () {
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  message.delegatedCompletion !== undefined
                 )
                   continue;
+                const files =
+                  message.role !== "user"
+                    ? []
+                    : message.attachments.map((attachment) => {
+                        const record = message.context?.records.find(
+                          (candidate) =>
+                            (candidate.kind === "image" || candidate.kind === "file") &&
+                            "attachmentId" in candidate &&
+                            candidate.attachmentId === attachment.id,
+                        );
+                        return {
+                          attachment,
+                          ...(record === undefined
+                            ? {}
+                            : { reference: { contextId: record.contextId, label: record.label } }),
+                        };
+                      });
+                if (message.text.trim() === "" && files.length === 0) continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
                   text: message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1 + files.length * 1_024;
                 if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
+                messages.push({ message: imported, files });
               }
               if (chunks.length > 0) {
                 // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
+                const user = messages.findIndex(({ message }) => message.role === "user");
+                const assistant = messages.findIndex(({ message }) => message.role === "assistant");
                 messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
               return messages.reverse();
@@ -577,28 +662,17 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Uploads the bundle there through its signed upload route. */
-  const upload = Effect.fn("ThreadHandoff.upload")(function* (
+  /** Uploads a file there through its signed upload route. Refused means that file, not the link. */
+  const uploadFile = Effect.fn("ThreadHandoff.uploadFile")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
-      readonly snapshot?: string;
-    },
+    file: typeof AgentAttachmentCreateUploadUrlInput.Type,
+    filePath: string,
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
-    const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
     const prepared = yield* forwarding
       .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name:
-            packed.snapshot === undefined
-              ? "scratch.tar"
-              : `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType,
-          sizeBytes: packed.bundleBytes,
-        },
+        upload: file,
       })
       .pipe(Effect.mapError(fromRemote));
     const resolved = yield* links
@@ -608,11 +682,11 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
         ),
       );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
+    const bytes = yield* fileSystem.readFile(filePath).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
-            reason: "failed",
+            reason: "refused",
             message: "The bundle could not be read.",
             cause,
           }),
@@ -622,7 +696,7 @@ const make = Effect.gen(function* () {
     const response = yield* httpClient
       .execute(
         HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
-          HttpClientRequest.setBody(HttpBody.uint8Array(bytes, mimeType)),
+          HttpClientRequest.setBody(HttpBody.uint8Array(bytes, file.mimeType)),
         ),
       )
       .pipe(
@@ -639,7 +713,7 @@ const make = Effect.gen(function* () {
       // The route answers a refusal with its reason as text.
       const detail = (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).trim();
       return yield* new ThreadHandoffError({
-        reason: "failed",
+        reason: "refused",
         message: `The linked environment refused the upload (HTTP ${response.status})${
           detail === "" ? "." : `: ${detail.slice(0, 300)}`
         }`,
@@ -647,6 +721,85 @@ const make = Effect.gen(function* () {
     }
     return prepared.attachmentId;
   });
+
+  const upload = (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
+      readonly snapshot?: string;
+    },
+    beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
+  ) =>
+    uploadFile(
+      scope,
+      environmentId,
+      {
+        type: "file",
+        name:
+          packed.snapshot === undefined ? "scratch.tar" : `${packed.snapshot.slice(0, 12)}.bundle`,
+        mimeType: packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle",
+        sizeBytes: packed.bundleBytes,
+      },
+      packed.bundlePath,
+      beforeSend,
+    );
+
+  /**
+   * Uploads the conversation's files, adding each to `uploads` so a retry sends only the rest.
+   * A file that is gone here or refused there stays behind; a lost link fails the attempt.
+   */
+  const uploadAttachments = (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    history: ReadonlyArray<MovedMessage>,
+    uploads: Map<string, OrchestratorMcpImportedAttachment["attachment"]>,
+  ) =>
+    Effect.forEach(
+      new Map(
+        history
+          .flatMap(({ files }) =>
+            files.map(({ attachment }) => [attachment.id, attachment] as const),
+          )
+          .slice(-MAX_HANDOFF_ATTACHMENTS),
+      ).values(),
+      Effect.fnUntraced(function* (attachment) {
+        if (uploads.has(attachment.id)) return;
+        const filePath = resolveAttachmentPath({ attachmentsDir, attachment });
+        if (filePath === null) return;
+        const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+        if (Option.isNone(info)) return;
+        const { type, name } = attachment;
+        const file = Option.getOrUndefined(
+          decodeUploadInput({
+            type,
+            name,
+            mimeType: attachment.mimeType.toLowerCase(),
+            sizeBytes: Number(info.value.size),
+          }),
+        );
+        if (file === undefined) return;
+        const id = yield* uploadFile(scope, environmentId, file, filePath).pipe(
+          Effect.catchIf(
+            (error) => error.reason === "refused",
+            () => Effect.undefined,
+          ),
+        );
+        if (id === undefined) return;
+        const sent = { name, mimeType: file.mimeType, sizeBytes: file.sizeBytes, id };
+        const source = "source" in attachment ? attachment.source : undefined;
+        uploads.set(
+          attachment.id,
+          file.type === "file"
+            ? {
+                type: "file",
+                ...sent,
+                ...(source !== undefined && "_tag" in source ? { source } : {}),
+              }
+            : { type: "image", ...sent },
+        );
+      }),
+      { concurrency: 4, discard: true },
+    );
 
   type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
   // Subagent snapshot commits belong to a particular upload. Repacking can change their ids.
@@ -657,6 +810,8 @@ const make = Effect.gen(function* () {
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
+    /** Attachments already uploaded there, by their id here. */
+    readonly attachments: Map<string, OrchestratorMcpImportedAttachment["attachment"]>;
   }
   const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
@@ -667,7 +822,9 @@ const make = Effect.gen(function* () {
     const threadId = thread.id;
     const previous = recovering.get(threadId);
     const recovery: Recovery =
-      previous?.handoffId === handoff.handoffId ? previous : { handoffId: handoff.handoffId };
+      previous?.handoffId === handoff.handoffId
+        ? previous
+        : { handoffId: handoff.handoffId, attachments: new Map() };
     const stopRecovering = () => {
       if (recovering.get(threadId) === recovery) recovering.delete(threadId);
     };
@@ -675,6 +832,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     let replaceBundle = false;
+    let attachmentsLeft = 0;
     const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
@@ -845,6 +1003,18 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const history = yield* conversation(threadId, subagentReports(subagents, extras));
+      const now = yield* DateTime.now;
+      const packConversation = Effect.gen(function* () {
+        // Confirming alone creates nothing, so it needs no files.
+        if (!confirmOnly) {
+          yield* uploadAttachments(scope, handoff.environmentId, history, recovery.attachments);
+        }
+        const packed = importedConversation(history, recovery.attachments, now);
+        attachmentsLeft = confirmOnly ? 0 : packed.left;
+        return packed;
+      });
+      let sent = yield* packConversation;
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -856,30 +1026,53 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         Effect.suspend(() =>
-          forwarding.call(
-            scope,
-            ProjectToolkit.tools.t3_thread_import,
-            handoff.environmentId,
-            scratch === undefined ? args : { ...args, scratch },
-          ),
+          forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, {
+            ...args,
+            messages: sent.messages,
+            ...(sent.attachments.length === 0 ? {} : { messageAttachments: sent.attachments }),
+            ...(scratch === undefined ? {} : { scratch }),
+          }),
         );
       const group = thread.group;
-      const sendImport = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      const sendImport = importWith(group ? { ...importArgs, group } : importArgs).pipe(
+        Effect.catchIf(
+          (error) =>
+            (refusesArgument(error, "group") || refusesArgument(error, "messageAttachments")) &&
+            !refusesArgument(error, "subagentBranches"),
+          (error) =>
+            Effect.gen(function* () {
+              if (refusesArgument(error, "messageAttachments")) {
+                // An older peer takes no files: the thread still moves, and its history says so.
+                const uploaded = [...recovery.attachments.values()];
+                recovery.attachments.clear();
+                sent = importedConversation(history, new Map(), now);
+                attachmentsLeft = sent.left;
+                yield* Effect.forEach(
+                  uploaded,
+                  ({ id }) =>
+                    forwarding
+                      .call(
+                        scope,
+                        AttachmentToolkit.tools.t3_attachment_discard,
+                        handoff.environmentId,
+                        { attachmentId: id },
+                      )
+                      .pipe(Effect.ignore),
+                  { discard: true },
+                ).pipe(Effect.forkIn(handoffs));
+              }
+              return yield* importWith(
+                group && !refusesArgument(error, "group") ? { ...importArgs, group } : importArgs,
+              );
+            }),
+        ),
+      );
       // Older importers treated a failed shell lookup as absence. Their workspace
       // refusals need an independent read of this exact move before releasing the source.
       const importThere = sendImport.pipe(
@@ -970,7 +1163,14 @@ const make = Effect.gen(function* () {
           uncertain = !missing;
           return yield* fromRemote(reply.failure);
         }
-        const replacement = yield* Effect.result(uploadScratch);
+        // Whatever forgot the archive's upload forgot the attachments' too.
+        recovery.attachments.clear();
+        const replacement = yield* Effect.result(
+          packConversation.pipe(
+            Effect.tap((packed) => Effect.sync(() => void (sent = packed))),
+            Effect.andThen(uploadScratch),
+          ),
+        );
         if (replacement._tag === "Failure") {
           uncertain = handoff.confirmingImport === true && !missing;
           return yield* replacement.failure;
@@ -989,6 +1189,7 @@ const make = Effect.gen(function* () {
             reply.failure.message === "The upload was not found. Upload it again.")
       ) {
         delete recovery.upload;
+        recovery.attachments.clear();
         // Only a confirmed miss lets a missing checkout end the move. A second
         // lost upload stays scheduled until the next sweep.
         uncertain =
@@ -1023,12 +1224,14 @@ const make = Effect.gen(function* () {
       stopRecovering();
       return yield* result.failure;
     }
+    const left = attachmentsLeft + (result.success.attachmentsLeft ?? 0);
     const departed: OrchestrationV2ThreadHandoff = {
       state: "departed",
       handoffId: handoff.handoffId,
       environmentId: handoff.environmentId,
       label: handoff.label,
       threadId: result.success.threadId,
+      ...(left === 0 ? {} : { attachmentsLeft: left }),
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();

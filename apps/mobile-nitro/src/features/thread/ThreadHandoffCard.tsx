@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadAwaitsAdoption,
+  threadDepartedDetail,
+} from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -205,7 +208,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     handoff.state === "pending"
       ? m(msg("Sending a message keeps it here instead."))
       : handoff.state === "departed"
-        ? m(msg("This copy is read-only."))
+        ? m(threadDepartedDetail(handoff))
         : handoff.state === "failed"
           ? handoff.lastError
           : null;

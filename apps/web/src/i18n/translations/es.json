@@ -10790,6 +10790,17 @@
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "99203222db28dd1c": "Esta copia es de solo lectura.",
+  "962b76cf16f4c88f": [
+    "Esta copia es de solo lectura. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo adjunto no se pudo mover."],
+        "other": [["count"], " archivos adjuntos no se pudieron mover."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "54aa046892677e0e": "Volver a intentar",

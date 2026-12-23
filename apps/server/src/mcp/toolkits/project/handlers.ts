@@ -37,6 +37,7 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -851,6 +852,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   subagentBranches: input.subagentBranches,
                   uploadOwner,
                 });
+        const { messageAttachments: attachments } = input;
+        const documents = yield* DocumentText.DocumentText;
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
@@ -863,6 +866,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            ...(attachments === undefined
+              ? {}
+              : {
+                  claimAttachments: (threadId) =>
+                    handoffs
+                      .claimAttachments({ threadId, uploadOwner, attachments })
+                      .pipe(Effect.provideService(DocumentText.DocumentText, documents)),
+                }),
           })
           .pipe(
             Effect.mapError(

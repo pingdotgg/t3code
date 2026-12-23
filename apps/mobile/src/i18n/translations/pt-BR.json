@@ -3814,6 +3814,17 @@
   "8b89c0dbe806dc05": ["Não foi possível mover para ", ["machine"]],
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
   "99203222db28dd1c": "Esta cópia é somente leitura.",
+  "962b76cf16f4c88f": [
+    "Esta cópia é somente leitura. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anexo não pôde ser movido."],
+        "other": [["count"], " anexos não puderam ser movidos."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelando…",
   "7741c39a6118bd1b": "Manter aqui",
   "be370e07948a1bd6": ["Abrir em ", ["machine"]],

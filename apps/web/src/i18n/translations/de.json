@@ -10929,6 +10929,17 @@
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
+  "962b76cf16f4c88f": [
+    "Diese Kopie ist schreibgeschützt. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anhang konnte nicht verschoben werden."],
+        "other": [["count"], " Anhänge konnten nicht verschoben werden."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "54aa046892677e0e": "Erneut versuchen",

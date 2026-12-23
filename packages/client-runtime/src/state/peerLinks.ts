@@ -14,6 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { msg, part, plural } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -351,6 +352,14 @@ export const threadHandoffClosesComposer = (
   handoff: ThreadHandoff | null | undefined,
 ): handoff is Extract<ThreadHandoff, { state: "departing" | "departed" }> =>
   handoff?.state === "departing" || handoff?.state === "departed";
+
+/** What the copy left behind says once its thread moved. */
+export const threadDepartedDetail = (handoff: Extract<ThreadHandoff, { state: "departed" }>) => {
+  const count = handoff.attachmentsLeft;
+  return count === undefined
+    ? msg("This copy is read-only.")
+    : msg`This copy is read-only. ${plural({ count }, { one: part`${{ count }} attachment could not be moved.`, other: part`${{ count }} attachments could not be moved.` })}`;
+};
 
 const EXPIRY_WARNING_DAYS = 5;
 

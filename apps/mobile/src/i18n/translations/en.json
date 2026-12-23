@@ -3754,6 +3754,17 @@
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "99203222db28dd1c": "This copy is read-only.",
+  "962b76cf16f4c88f": [
+    "This copy is read-only. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " attachment could not be moved."],
+        "other": [["count"], " attachments could not be moved."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelling…",
   "7741c39a6118bd1b": "Keep it here",
   "be370e07948a1bd6": ["Open on ", ["machine"]],

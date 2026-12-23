@@ -154,6 +154,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     return {
       url,
       auth,
+      /** Where its upload route and tools store files. */
+      attachmentsDir: Context.get(authContext, ServerConfig.ServerConfig).attachmentsDir,
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
       bearers,

@@ -3833,6 +3833,17 @@
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
   "99203222db28dd1c": "Cette copie est en lecture seule.",
+  "962b76cf16f4c88f": [
+    "Cette copie est en lecture seule. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pièce jointe n’a pas pu être déplacée."],
+        "other": [["count"], " pièces jointes n’ont pas pu être déplacées."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Annulation…",
   "7741c39a6118bd1b": "Le garder ici",
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],

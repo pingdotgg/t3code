@@ -3789,6 +3789,17 @@
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
   "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "99203222db28dd1c": "Den här kopian är skrivskyddad.",
+  "962b76cf16f4c88f": [
+    "Den här kopian är skrivskyddad. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bilaga kunde inte flyttas."],
+        "other": [["count"], " bilagor kunde inte flyttas."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Avbryter…",
   "7741c39a6118bd1b": "Behåll den här",
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],

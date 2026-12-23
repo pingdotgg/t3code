@@ -10755,6 +10755,17 @@
   "9fc74d4e879282e0": ["Flyttas till ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Den här tråden fortsätter på ", ["machine"]],
   "99203222db28dd1c": "Den här kopian är skrivskyddad.",
+  "962b76cf16f4c88f": [
+    "Den här kopian är skrivskyddad. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bilaga kunde inte flyttas."],
+        "other": [["count"], " bilagor kunde inte flyttas."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
   "54aa046892677e0e": "Försök igen",

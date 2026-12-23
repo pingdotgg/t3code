@@ -10867,6 +10867,17 @@
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "99203222db28dd1c": "Cette copie est en lecture seule.",
+  "962b76cf16f4c88f": [
+    "Cette copie est en lecture seule. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pièce jointe n’a pas pu être déplacée."],
+        "other": [["count"], " pièces jointes n’ont pas pu être déplacées."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "54aa046892677e0e": "Réessayer",

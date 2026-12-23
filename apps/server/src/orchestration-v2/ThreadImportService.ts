@@ -5,6 +5,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2LinkOrigin,
+  type OrchestratorMcpImportedAttachment,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
   type ProviderInteractionMode,
@@ -73,6 +74,16 @@ export interface ImportedWorkspace {
   readonly commit?: Effect.Effect<void>;
 }
 
+/** The uploads an import copied into its thread. */
+export interface ImportedAttachments {
+  readonly claimed: ReadonlyArray<OrchestratorMcpImportedAttachment>;
+  /** Names of the files that could not be copied. */
+  readonly left: ReadonlyArray<string>;
+  readonly undo: Effect.Effect<void>;
+  /** Discards the uploads once the thread is durably written. */
+  readonly commit: Effect.Effect<void>;
+}
+
 /**
  * Creates a thread here from another environment's conversation. Its history is run-less and
  * marked imported, so the first run gets it as context whatever the provider. Ids derive from
@@ -89,6 +100,8 @@ export class ThreadImportService extends Context.Service<
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
+        /** Copies `messageAttachments` into the thread, only when this import creates it. */
+        readonly claimAttachments?: (threadId: ThreadId) => Effect.Effect<ImportedAttachments>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -118,8 +131,46 @@ const make = Effect.gen(function* () {
   const historyEvents = (
     threadId: ThreadId,
     messages: OrchestratorMcpThreadImportInput["messages"],
-  ): ReadonlyArray<OrchestrationV2DomainEvent> =>
-    messages.flatMap((message, index) =>
+    files: ImportedAttachments | undefined,
+    now: DateTime.Utc,
+  ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+    const filesOf = Map.groupBy(files?.claimed ?? [], (file) => file.message);
+    const history: ReadonlyArray<ImportedHistory.ImportedHistoryMessage> = [
+      ...messages.map((message, index) => {
+        const own = message.role === "user" ? filesOf.get(index) : undefined;
+        if (own === undefined) return message;
+        const records = own.flatMap(({ attachment: { id, type, ...file }, reference }) =>
+          reference === undefined
+            ? []
+            : [
+                {
+                  version: 1 as const,
+                  ...reference,
+                  kind: type,
+                  attachmentId: id,
+                  name: file.name,
+                  mimeType: file.mimeType,
+                  sizeBytes: file.sizeBytes,
+                },
+              ],
+        );
+        return {
+          ...message,
+          attachments: own.map((file) => file.attachment),
+          ...(records.length === 0 ? {} : { context: { version: 1 as const, records } }),
+        };
+      }),
+      ...(files === undefined || files.left.length === 0
+        ? []
+        : [
+            {
+              role: "assistant" as const,
+              text: ImportedHistory.attachmentsLeftText(files.left),
+              createdAt: DateTime.formatIso(now),
+            },
+          ]),
+    ];
+    return history.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
         prefix: IMPORT_EVENT_PREFIX,
         threadId,
@@ -127,12 +178,13 @@ const make = Effect.gen(function* () {
         message,
       }),
     );
+  };
 
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
   )(function* (input) {
     const threadId = yield* importedThreadId(crypto, input.source);
-    const created = yield* imports.withLock(
+    const { created, attachmentsLeft } = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
         const existing = yield* threads
@@ -140,8 +192,17 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
         let landed = existing;
         let workspace: ImportedWorkspace | undefined;
+        let files: ImportedAttachments | undefined;
         if (existing === null) {
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
+          files = yield* (input.claimAttachments?.(threadId) ?? Effect.undefined).pipe(
+            Effect.onError(() => workspace?.undo ?? Effect.void),
+          );
+          const undo = Effect.andThen(workspace?.undo ?? Effect.void, files?.undo ?? Effect.void);
+          const commit = Effect.andThen(
+            workspace?.commit ?? Effect.void,
+            files?.commit ?? Effect.void,
+          );
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -192,7 +253,7 @@ const make = Effect.gen(function* () {
                   occurredAt: now,
                   payload: thread,
                 },
-                ...historyEvents(threadId, input.messages),
+                ...historyEvents(threadId, input.messages, files, now),
               ],
             })
             .pipe(
@@ -208,15 +269,11 @@ const make = Effect.gen(function* () {
                 ),
               ),
               // The checkout was made for a thread that now does not exist.
-              Effect.tapError(() => workspace?.undo ?? Effect.void),
+              Effect.tapError(() => undo),
               // An interrupt can land after the write committed; the thread then owns the checkout.
               Effect.onInterrupt(() =>
                 threads.getThreadShell(threadId).pipe(
-                  Effect.flatMap((written) =>
-                    written === null
-                      ? (workspace?.undo ?? Effect.void)
-                      : (workspace?.commit ?? Effect.void),
-                  ),
+                  Effect.flatMap((written) => (written === null ? undo : commit)),
                   // A lookup that fails says nothing about the write: keep the checkout.
                   Effect.ignore,
                 ),
@@ -239,11 +296,18 @@ const make = Effect.gen(function* () {
         if (workspace?.commit !== undefined) {
           yield* workspace.commit;
         }
-        return landed === null;
+        if (files !== undefined) yield* files.commit;
+        return { created: landed === null, attachmentsLeft: files?.left.length ?? 0 };
       }),
     );
     const runId = yield* startContinuation(threadId, input);
-    return { threadId, projectId: input.projectId, created, runId };
+    return {
+      threadId,
+      projectId: input.projectId,
+      created,
+      runId,
+      ...(attachmentsLeft === 0 ? {} : { attachmentsLeft }),
+    };
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */

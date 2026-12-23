@@ -10830,6 +10830,17 @@
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Esta thread continua em ", ["machine"]],
   "99203222db28dd1c": "Esta cópia é somente leitura.",
+  "962b76cf16f4c88f": [
+    "Esta cópia é somente leitura. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anexo não pôde ser movido."],
+        "other": [["count"], " anexos não puderam ser movidos."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Abrir em ", ["machine"]],
   "8b89c0dbe806dc05": ["Não foi possível mover para ", ["machine"]],
   "54aa046892677e0e": "Tentar novamente",

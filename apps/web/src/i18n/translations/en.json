@@ -10633,6 +10633,17 @@
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "99203222db28dd1c": "This copy is read-only.",
+  "962b76cf16f4c88f": [
+    "This copy is read-only. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " attachment could not be moved."],
+        "other": [["count"], " attachments could not be moved."]
+      }
+    ]
+  ],
   "be370e07948a1bd6": ["Open on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "54aa046892677e0e": "Try again",

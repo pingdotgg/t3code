@@ -220,6 +220,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     threadId: ThreadId,
+    /** How many message attachments could not move with the thread. */
+    attachmentsLeft: Schema.optionalKey(PositiveInt),
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),

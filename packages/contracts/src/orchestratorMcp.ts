@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
@@ -21,6 +22,8 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { AgentChatFileAttachment, ChatImageAttachment } from "./chatAttachment.ts";
+import { ComposerContextId, ImageContextRecord } from "./composerContext.ts";
 import {
   ScheduledTask,
   ScheduledTaskRunStatus,
@@ -788,6 +791,24 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
+export const MAX_HANDOFF_ATTACHMENTS = 1_000;
+
+/** A file of an imported user message, uploaded with t3_attachment_prepare_upload. */
+export const OrchestratorMcpImportedAttachment = Schema.Struct({
+  /** The message's index in `messages`; a message's files keep their order in the list. */
+  message: NonNegativeInt,
+  // A screenshot's `source` holds a recursive tree, which breaks tool schemas.
+  attachment: Schema.Union([
+    ChatImageAttachment.mapFields(Struct.omit(["source"])),
+    AgentChatFileAttachment,
+  ]),
+  /** Where the message's text names the file, as a `t3-context://` reference. */
+  reference: Schema.optional(
+    Schema.Struct({ contextId: ComposerContextId, label: ImageContextRecord.fields.label }),
+  ),
+});
+export type OrchestratorMcpImportedAttachment = typeof OrchestratorMcpImportedAttachment.Type;
+
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
@@ -831,6 +852,12 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+  // Top-level, so an older receiver refuses it instead of silently dropping the files.
+  messageAttachments: Schema.optional(
+    Schema.Array(OrchestratorMcpImportedAttachment).check(
+      Schema.isMaxLength(MAX_HANDOFF_ATTACHMENTS),
+    ),
+  ),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });
@@ -855,6 +882,8 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
   /** False when this import already happened; the thread is returned as it is. */
   created: Schema.Boolean,
   runId: Schema.NullOr(RunId),
+  /** How many of `messageAttachments` could not be kept here. */
+  attachmentsLeft: Schema.optional(NonNegativeInt),
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
