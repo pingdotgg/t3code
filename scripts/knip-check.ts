@@ -38,6 +38,8 @@ const EXPORT_WORKSPACES = [
   "packages/provider-cursor",
   "packages/provider-fx",
   "packages/provider-kiro",
+  "packages/provider-vibe",
+  "packages/vibe-app-server",
   "packages/secret-provider-core",
   "packages/secret-provider-definitions",
   "packages/secret-provider-onepassword",

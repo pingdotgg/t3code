@@ -75,6 +75,22 @@ describe("new thread model fallback", () => {
   };
   it.each([
     ["exhausted default", {}, fallback],
+    [
+      "informational window",
+      {
+        providers: [
+          {
+            ...limited,
+            usageLimits: {
+              ...limited.usageLimits!,
+              windows: [{ ...window, usedPercent: 100, informational: true }],
+            },
+          },
+          available,
+        ],
+      },
+      selection,
+    ],
     ["explicit selection", { explicitSelection: selection }, selection],
     ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }, selection],
     [
