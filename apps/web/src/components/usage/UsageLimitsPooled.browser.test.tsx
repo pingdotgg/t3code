@@ -49,6 +49,47 @@ function claude(instanceId: string, usedPercent: number, resetsAt: string): Serv
   };
 }
 
+it("shows the ChatGPT connection alongside a Codex subscription with limit bars", async () => {
+  const personal = {
+    ...claude("codex", 30, "2026-01-03T00:00:00.000Z"),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Personal",
+  };
+  const shared = {
+    ...personal,
+    instanceId: ProviderInstanceId.make("codex_shared"),
+    displayName: "Shared",
+    auth: { status: "authenticated" as const, subscriptionSharing: true },
+    usageLimits: {
+      checkedAt: personal.checkedAt,
+      windows: [],
+      unavailable: { reason: "unsupported" as const },
+      externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
+    },
+  };
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers: [personal, shared] },
+              },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: /70% left/ }).first()).toBeVisible();
+  await expect.element(screen.getByText("Shared on Local")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Manage usage" })).toBeVisible();
+});
+
 it.each([
   ["default account resets first", "2026-01-03T00:00:00.000Z", "2026-01-07T00:00:00.000Z"],
   ["second account resets first", "2026-01-07T00:00:00.000Z", "2026-01-03T00:00:00.000Z"],

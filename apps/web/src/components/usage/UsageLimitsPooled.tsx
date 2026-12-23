@@ -16,10 +16,9 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -747,46 +746,7 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-/** A provider that already has limit bars keeps its external usage note behind an info button. */
-function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
-  return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        render={<Button size="icon-micro" variant="ghost-muted" aria-label={link.label} />}
-      >
-        <InfoIcon className="size-3.5" />
-      </PopoverTrigger>
-      <PopoverPopup
-        side="bottom"
-        align="start"
-        width="md"
-        padding="compact"
-        aria-label={link.label}
-      >
-        <div className="flex flex-col items-start gap-1.5 text-xs">
-          <p className="text-foreground">
-            <ExternalUsageMessage link={link} />
-          </p>
-          <p className="break-words text-muted-foreground">{link.accounts.join(", ")}</p>
-          <span className="-ms-2">
-            <ManageUsageButton link={link} />
-          </span>
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-function PoolSection({
-  pool,
-  now,
-  links,
-}: {
-  readonly pool: LimitPool;
-  readonly now: number;
-  readonly links: readonly ExternalUsageLink[];
-}) {
+function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -804,9 +764,6 @@ function PoolSection({
           />
           {label}
         </h2>
-        {links.map((link) => (
-          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
-        ))}
       </div>
       {windows.map((window) => {
         const details =
@@ -842,9 +799,6 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
-  const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
-  );
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -857,13 +811,7 @@ export function UsageLimitsPooled({
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
+          <PoolSection key={pool.driver} pool={pool} now={now} />
         ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
@@ -908,7 +856,7 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
-      {unplacedLinks.map((link) => (
+      {externalLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
