@@ -5373,12 +5373,12 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         .eventsOf("turn_item.updated")
         .flatMap((event) =>
           event.turnItem.type === "command_execution"
-            ? [[event.turnItem.status, event.turnItem.completionWake]]
+            ? [[event.turnItem.status, event.turnItem.completionWake, event.toolNode?.status]]
             : [],
         );
       assert.deepEqual(commands, [
-        ["running", "always"],
-        ["completed", "always"],
+        ["running", "always", "running"],
+        ["completed", "always", "completed"],
       ]);
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -6029,9 +6029,9 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "terminalizes leftover nonpersistent dynamic tools while keeping persistent monitors alive",
-    () =>
+  it.effect.each(["completed", "interrupted"] as const)(
+    "terminalizes leftover dynamic tools and lets a persistent monitor outlive the turn (%s)",
+    (monitorStatus) =>
       Effect.gen(function* () {
         const completeMonitor = yield* Deferred.make<void>();
         const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
@@ -6093,6 +6093,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   },
                 });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                if (monitorStatus === "interrupted") return;
                 yield* controller.schedule(
                   Deferred.await(completeMonitor).pipe(
                     Effect.andThen(
@@ -6116,7 +6117,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
               }),
           },
         });
-        yield* thread.turn("Wait.");
+        const { turn } = yield* thread.turn("Wait.");
         const statusesFor = (nativeId: string) =>
           harness
             .eventsOf("turn_item.updated")
@@ -6131,15 +6132,35 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         assert.deepEqual(statusesFor("persistent-monitor"), ["running"]);
         assert.isTrue(yield* hasPendingBackgroundWork);
 
-        yield* Deferred.succeed(completeMonitor, undefined);
+        if (monitorStatus === "interrupted") {
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+        } else {
+          yield* Deferred.succeed(completeMonitor, undefined);
+        }
         yield* harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
             e.turnItem.type === "dynamic_tool" &&
             e.turnItem.nativeItemRef?.nativeId === "persistent-monitor" &&
-            e.turnItem.status === "completed",
+            e.turnItem.status === monitorStatus,
         );
+        assert.deepEqual(statusesFor("persistent-monitor"), ["running", monitorStatus]);
         assert.isFalse(yield* hasPendingBackgroundWork);
+
+        for (const nativeId of ["persistent-monitor", "orphan-wait"]) {
+          const terminal = harness
+            .eventsOf("turn_item.updated")
+            .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)!;
+          const { turnItem, toolNode } = terminal;
+          assert.isNotNull(turnItem.completedAt);
+          assert.deepEqual(turnItem.updatedAt, turnItem.completedAt);
+          assert.equal(toolNode?.id, turnItem.nodeId);
+          assert.equal(toolNode?.status, turnItem.status);
+          assert.deepEqual(toolNode?.completedAt, turnItem.completedAt);
+          assert.isFalse(
+            harness.eventsOf("node.updated").some((e) => e.node.id === turnItem.nodeId),
+          );
+        }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

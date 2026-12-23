@@ -211,6 +211,8 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    /** Commit this tool call's node immediately before its item in the same transaction. */
+    toolNode: Schema.optional(OrchestrationV2ExecutionNode),
     /** A transient 429 can still be a transport error without proof of exhausted quota. */
     rateLimited: Schema.optional(Schema.Boolean),
     /** Native children can retry against a different upstream than their parent. */

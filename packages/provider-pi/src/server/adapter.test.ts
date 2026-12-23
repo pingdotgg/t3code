@@ -278,14 +278,11 @@ const awaitToolEvents = Effect.fn("PiTest.awaitToolEvents")(function* (
   toolCallId: string,
   fresh?: EventPred,
 ) {
-  const { node } = yield* harness.awaitEventOf(
-    "node.updated",
-    (e) => (fresh === undefined || fresh(e)) && e.node.nativeItemRef?.nativeId === toolCallId,
-  );
-  const { turnItem: item } = yield* harness.awaitEventOf(
+  const { toolNode: node, turnItem: item } = yield* harness.awaitEventOf(
     "turn_item.updated",
     (e) => (fresh === undefined || fresh(e)) && e.turnItem.nativeItemRef?.nativeId === toolCallId,
   );
+  assert(node && node.id === item.nodeId && node.nativeItemRef?.nativeId === toolCallId);
   return { node, item };
 });
 
