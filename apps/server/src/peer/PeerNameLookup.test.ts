@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
+import type * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import type * as NodeNet from "node:net";
 
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -186,6 +188,34 @@ it("stops the worker process when idle and starts a new one on the next lookup",
     expect(secondPid).not.toBe(firstPid);
   } finally {
     resolver.close();
+  }
+});
+
+it("starts the Windows worker process off the server's thread, first and after an idle stop", async () => {
+  // CreateProcess holds the thread that calls it, for seconds on a busy Windows machine.
+  const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
+    "node:child_process",
+  );
+  const spawn = vi.spyOn(childProcess, "spawn");
+  NodeModule.syncBuiltinESMExports();
+  const exited = Promise.withResolvers<void>();
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    idleTimeoutMs: 50,
+    onWorkerExit: () => exited.resolve(),
+  });
+  try {
+    expect(await resolver.lookup("localhost", { all: true })).not.toEqual([]);
+    await exited.promise;
+    expect(await resolver.lookup("localhost", { all: true })).not.toEqual([]);
+    expect(spawn).toHaveBeenCalledTimes(0);
+  } finally {
+    resolver.close();
+    spawn.mockRestore();
+    NodeModule.syncBuiltinESMExports();
   }
 });
 
