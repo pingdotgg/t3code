@@ -118,7 +118,10 @@ import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
-import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  isFailingPullRequestCheck,
+  isRerunningCheck,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
@@ -549,9 +552,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
-  canReadCheckLogs = false,
-  canRerunChecks = false,
-  rerunningCheckKey = null,
+  openRerun = null,
   onViewCheckLogs,
   onRerunChecks,
   onRefresh,
@@ -576,11 +577,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
-  canReadCheckLogs?: boolean;
-  canRerunChecks?: boolean;
-  rerunningCheckKey?: string | null;
+  /** `pullRequestRerunAtom`'s value. */
+  openRerun?: string | null;
   onViewCheckLogs?: (check: PullRequestCheck) => void;
-  onRerunChecks?: (check: PullRequestCheck | null, key?: string) => void;
+  onRerunChecks?: (check: PullRequestCheck | null) => void;
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
@@ -1201,15 +1201,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         defaultOpen={hasAttentionOrRunningChecks}
         revealCount={checksReveals}
         actions={
-          canRerunChecks && onRerunChecks !== undefined && failingChecks.length > 0 ? (
+          onRerunChecks !== undefined && failingChecks.length > 0 ? (
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={rerunningCheckKey !== null}
-              onClick={() => onRerunChecks(null, "__all__")}
+              disabled={openRerun !== null}
+              onClick={() => onRerunChecks(null)}
             >
               <RotateCwIcon aria-hidden className="size-3" />
-              {rerunningCheckKey === "__all__" ? gt`Re-running…` : gt`Re-run failed`}
+              {isRerunningCheck(openRerun, null) ? gt`Re-running…` : gt`Re-run failed`}
             </Button>
           ) : undefined
         }
@@ -1231,13 +1231,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           detail.checks.map((check, index) => {
             const finding = { kind: "check", check } as const;
             const failing = isFailingPullRequestCheck(check);
-            const canInspect =
-              canReadCheckLogs && onViewCheckLogs !== undefined && check.placeholder !== true;
-            const rowKey = `${index}:${check.name}:${check.url ?? ""}`;
-            const isRerunningRow = rerunningCheckKey === rowKey || rerunningCheckKey === "__all__";
+            const canInspect = onViewCheckLogs !== undefined && check.placeholder !== true;
             return (
               <div
-                key={rowKey}
+                // oxlint-disable-next-line react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state.
+                key={`${index}:${check.name}:${check.url ?? ""}`}
                 className="group flex items-center gap-1 rounded-md pr-1 hover:bg-accent/60"
               >
                 <button
@@ -1274,16 +1272,16 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     </Button>
                   </span>
                 ) : null}
-                {canRerunChecks && onRerunChecks !== undefined && failing ? (
+                {onRerunChecks !== undefined && failing ? (
                   <Button
                     size="xs"
                     variant="ghost"
                     className="shrink-0"
-                    disabled={rerunningCheckKey !== null}
-                    onClick={() => onRerunChecks(check, rowKey)}
+                    disabled={openRerun !== null}
+                    onClick={() => onRerunChecks(check)}
                   >
                     <RotateCwIcon aria-hidden className="size-3" />
-                    {isRerunningRow
+                    {isRerunningCheck(openRerun, check)
                       ? gt`Re-running…`
                       : gt({ context: "verb, re-run CI check" })`Re-run`}
                   </Button>

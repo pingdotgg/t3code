@@ -1,9 +1,11 @@
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import {
   isFailingPullRequestCheck,
+  isRerunningCheck,
   pullRequestCheckCapabilities,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { usePullRequestConnected } from "./usePullRequestConnected";
+import { usePullRequestRerun } from "./usePullRequestRerun";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
@@ -11,19 +13,14 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
 import { PR_ROW_LAYOUT, PR_DISCLOSURE_ENTER, PR_ROW_EXIT } from "./pullRequestAnimations";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, select, plural, part } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCardRow } from "./PullRequestControls";
 import { PullRequestAgentRow } from "./PullRequestAgentRow";
@@ -156,47 +153,11 @@ export function PullRequestChecksRow(props: RowProps) {
     canRerunScope,
     connected,
   });
-  const rerunChecks = useAtomCommand(composerPullRequests.rerunChecks, { reportFailure: false });
-  const [rerunningFailed, setRerunningFailed] = useState(false);
-  const rerunningFailedRef = useRef(false);
+  const { openRerun, rerun } = usePullRequestRerun(props.params);
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
   const hasFailingChecks = props.pr.checks.some(isFailingPullRequestCheck);
-  const handleRerunFailed = async () => {
-    if (rerunningFailedRef.current) return;
-    rerunningFailedRef.current = true;
-    setRerunningFailed(true);
-    const result = await rerunChecks({ ...target, input: target.input }).finally(() => {
-      rerunningFailedRef.current = false;
-      setRerunningFailed(false);
-    });
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Couldn't re-run checks`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt`The provider refused the re-run request.`,
-      );
-      return;
-    }
-    const outcomes = result.value.checks;
-    if (outcomes.length === 0) {
-      Dialog.alert(gt`No failing checks to re-run`);
-      return;
-    }
-    const failures = outcomes.filter((entry) => !entry.rerun);
-    const rerunCount = outcomes.length - failures.length;
-    if (failures.length > 0) {
-      Dialog.alert(
-        rerunCount > 0 ? gt`Some checks could not be re-run` : gt`Couldn't re-run checks`,
-        failures
-          .map((entry) => (entry.detail ? `${entry.name}: ${entry.detail}` : entry.name))
-          .join("\n"),
-      );
-    }
-  };
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -221,9 +182,13 @@ export function PullRequestChecksRow(props: RowProps) {
           ) : null}
           {canRerunChecks && hasFailingChecks ? (
             <PullRequestCardRow
-              title={rerunningFailed ? gt`Re-running failed checks…` : gt`Re-run failed checks`}
+              title={
+                isRerunningCheck(openRerun, null)
+                  ? gt`Re-running failed checks…`
+                  : gt`Re-run failed checks`
+              }
               icon="arrow.clockwise"
-              onPress={rerunningFailed ? undefined : () => void handleRerunFailed()}
+              onPress={openRerun === null ? () => void rerun(null) : undefined}
             />
           ) : null}
           {action.available("approve-workflows") ? (

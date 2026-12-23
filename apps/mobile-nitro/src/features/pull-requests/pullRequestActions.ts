@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestRerunAtom,
+  rerunPullRequestChecks,
+  type PullRequestCheckIdentity,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -165,3 +171,36 @@ export function usePullRequestAction(
 }
 
 export type PullRequestActionState = ReturnType<typeof usePullRequestAction>;
+
+/** One re-run at a time per pull request, shared by the checks list and an open log. */
+export function usePullRequestRerun(params: PullRequestParams) {
+  const target = pullRequestTarget(params);
+  const openRerun = useAtomValue(pullRequestRerunAtom(target));
+  const rerun = async (check: PullRequestCheckIdentity | null) => {
+    const outcome = await rerunPullRequestChecks(
+      appAtomRegistry,
+      pullRequests.rerunChecks,
+      target,
+      check,
+    );
+    if (outcome === null) return;
+    if (outcome.kind === "failed") {
+      showAlert(mNow(msg("Couldn't re-run checks")), commandError(outcome.result) ?? "");
+    } else if (outcome.refused.length > 0) {
+      showAlert(
+        outcome.rerunCount > 0
+          ? mNow(msg("Some checks could not be re-run"))
+          : mNow(msg("Couldn't re-run checks")),
+        outcome.refusals,
+      );
+    } else if (outcome.rerunCount === 0) {
+      showAlert(mNow(msg("No failing checks to re-run")), "");
+    } else if (check !== null) {
+      showAlert(
+        mNow(msg("Re-running check")),
+        mNow(msg`${{ name: check.name }} was queued to re-run.`),
+      );
+    }
+  };
+  return { openRerun, rerun };
+}

@@ -49,8 +49,6 @@ const CAPABILITIES: PullRequestCapabilities = {
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
   withheldFileDiff: true,
-  checkLogs: true,
-  rerunChecks: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -92,7 +90,6 @@ function gitLabViewerPermissions(input: {
     requestReviewers: true,
     maintainerEdits: input.viewerCanEditMaintainerEdits === true,
     labels: input.viewerCanEditLabels === true,
-    // GitLab REST omits CI job-retry rights (`user.can_merge` is false for Developers on protected targets); let GitLab enforce.
     ...(input.viewerCanMerge ? { updateMethods: CAPABILITIES.updateMethods } : {}),
   };
 }

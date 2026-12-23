@@ -17,6 +17,8 @@ import {
   type ProjectId,
   type PullRequestActor,
   type PullRequestActionInput,
+  type PullRequestCheckLogsInput,
+  type PullRequestCheckStatus,
   type PullRequestListInput,
   type PullRequestListStatsInput,
   type PullRequestListStatsResult,
@@ -2017,12 +2019,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     preview,
     previewCard,
     checks,
-    // On-demand check log read only: never persisted to snapshots or auto-refreshed on background syncs.
-    checkLogs: createEnvironmentRpcQueryAtomFamily(runtime, {
+    // Read only on demand: never persisted or refreshed by background syncs. A status change is
+    // another query, so an open log is read again when its check starts over or finishes.
+    checkLogs: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:check-logs",
-      tag: WS_METHODS.pullRequestsCheckLogs,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsCheckLogs, input),
-      staleTimeMs: 15_000,
+      execute: ({
+        cacheStatus: _cacheStatus,
+        ...input
+      }: PullRequestCheckLogsInput & { readonly cacheStatus: PullRequestCheckStatus }) =>
+        routedRequest(WS_METHODS.pullRequestsCheckLogs, input),
+      staleTimeMs: 0,
       idleTtlMs: 60_000,
     }),
     rerunChecks: createEnvironmentRpcCommand(runtime, {

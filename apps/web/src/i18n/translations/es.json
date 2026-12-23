@@ -12654,7 +12654,7 @@
   "646b7c249c53cfd8": "No hay comprobaciones fallidas para volver a ejecutar",
   "6fa529504b4e4233": ["Volviendo a ejecutar ", ["name"]],
   "e1ff17909b279d9a": [["count", "plural", { "one": ["Volviendo a ejecutar ", ["count"], " comprobación"], "other": ["Volviendo a ejecutar ", ["count"], " comprobaciones"] }]],
-  "2e996469c3231fcb": [["count", "plural", { "one": ["Se volvió a ejecutar ", ["count"], " comprobación; algunas no se pudieron volver a ejecutar"], "other": ["Se volvieron a ejecutar ", ["count"], " comprobaciones; algunas no se pudieron volver a ejecutar"] }]],
+  "91fe2b5676473eb7": "Algunas comprobaciones no se pudieron volver a ejecutar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",

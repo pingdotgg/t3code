@@ -80,8 +80,6 @@ const CAPABILITIES: PullRequestCapabilities = {
   // after a push is CI that never started rather than a read that saw nothing.
   checksAlwaysReport: true,
   withheldFileDiff: true,
-  checkLogs: true,
-  rerunChecks: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {

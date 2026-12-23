@@ -1,10 +1,21 @@
-import type { PullRequestCheck, PullRequestCheckLog, PullRequestDetail } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type PullRequestCheck,
+  type PullRequestCheckLog,
+  type PullRequestDetail,
+  type PullRequestRerunChecksResult,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isFailingPullRequestCheck,
+  isRerunningCheck,
   pullRequestCheckCapabilities,
   pullRequestCheckLogText,
+  pullRequestRerunAtom,
+  rerunPullRequestChecks,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
   selectPullRequestCheckLogEntry,
@@ -12,16 +23,6 @@ import {
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
-
-describe("isFailingPullRequestCheck", () => {
-  it("matches non-placeholder failure and cancelled checks only", () => {
-    expect(isFailingPullRequestCheck({ status: "failure" })).toBe(true);
-    expect(isFailingPullRequestCheck({ status: "cancelled" })).toBe(true);
-    expect(isFailingPullRequestCheck({ status: "failure", placeholder: true })).toBe(false);
-    expect(isFailingPullRequestCheck({ status: "pending" })).toBe(false);
-    expect(isFailingPullRequestCheck({ status: "success" })).toBe(false);
-  });
-});
 
 describe("pullRequestCheckCapabilities", () => {
   const openDetail = {
@@ -216,6 +217,40 @@ describe("selectPullRequestCheckLogEntry", () => {
       selectPullRequestCheckLogEntry([lintLog, buildLog], { name: "Build", url: sharedUrl }),
     ).toBe(buildLog);
     expect(selectPullRequestCheckLogEntry([lintLog], { name: "Build", url: sharedUrl })).toBeNull();
+  });
+});
+
+describe("rerunPullRequestChecks", () => {
+  it("opens one re-run per pull request, whichever view asks, and closes it when it settles", async () => {
+    const registry = AtomRegistry.make();
+    const reply = Promise.withResolvers<PullRequestRerunChecksResult>();
+    const asked: unknown[] = [];
+    const command = {
+      label: "rerun",
+      run: (_registry: unknown, { input }: { readonly input: unknown }) => {
+        asked.push(input);
+        return Effect.promise(() => reply.promise);
+      },
+    };
+    const target = (number: number) => ({
+      environmentId: EnvironmentId.make("environment"),
+      input: { projectId: ProjectId.make("project"), repository: "acme/web", number },
+    });
+    const check = { name: "Test", url: "https://github.com/acme/web/runs/1" };
+    const run = (number: number, one: typeof check | null) =>
+      rerunPullRequestChecks(registry, command, target(number), one);
+
+    const first = run(1, check);
+    const open = registry.get(pullRequestRerunAtom(target(1)));
+    expect([isRerunningCheck(open, check), isRerunningCheck(open, null)]).toEqual([true, false]);
+    expect(await run(1, null)).toBeNull();
+    const other = run(2, null);
+    expect(asked).toEqual([{ ...target(1).input, check: "Test", url: check.url }, target(2).input]);
+
+    reply.resolve({ checks: [{ name: "Test", rerun: false, detail: "Too old" }] });
+    expect(await first).toMatchObject({ rerunCount: 0, refusals: "Test: Too old" });
+    await other;
+    expect(registry.get(pullRequestRerunAtom(target(1)))).toBeNull();
   });
 });
 

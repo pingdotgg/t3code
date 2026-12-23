@@ -11,19 +11,14 @@ import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import {
-  commandError,
-  forgeEnvironmentsAtom,
-  formatQueryError,
-  pullRequests,
-} from "../../state/forge.ts";
+import { forgeEnvironmentsAtom, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -33,8 +28,9 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, showAlert } from "../../ui/uikit.ts";
+import { copyText } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { usePullRequestRerun } from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { checkStatus, toneColor } from "./pullRequestPresentation.ts";
@@ -95,6 +91,7 @@ export function PullRequestCheckLogsScreen() {
       check: currentCheck.name,
       ...(currentCheck.url ? { url: currentCheck.url } : {}),
       tailLines: PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
+      cacheStatus: currentCheck.status,
     },
   };
   const result = useAtomValue(pullRequests.checkLogs(logsTarget));
@@ -112,8 +109,8 @@ export function PullRequestCheckLogsScreen() {
       : "";
   const copyableText = entry?.log ?? entry?.detail ?? "";
   const status = checkStatus(currentCheck, m);
-  const [rerunning, setRerunning] = useState(false);
-  const rerunningRef = useRef(false);
+  const { openRerun, rerun } = usePullRequestRerun(params);
+  const rerunning = openRerun !== null;
 
   const handleRefresh = () => {
     appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget));
@@ -127,68 +124,6 @@ export function PullRequestCheckLogsScreen() {
         { reportFailure: false },
       ).finally(() => appAtomRegistry.refresh(pullRequests.detail(target)));
     }
-  };
-
-  const handleRerun = async () => {
-    if (rerunningRef.current) return;
-    rerunningRef.current = true;
-    setRerunning(true);
-    const response = await runAtomCommand(
-      appAtomRegistry,
-      pullRequests.rerunChecks,
-      {
-        ...target,
-        input: {
-          ...target.input,
-          check: currentCheck.name,
-          ...(currentCheck.url ? { url: currentCheck.url } : {}),
-        },
-      },
-      { reportFailure: false },
-    ).finally(() => {
-      rerunningRef.current = false;
-      setRerunning(false);
-    });
-    const failure = commandError(response);
-    if (failure !== null) {
-      showAlert(mNow(msg("Couldn't re-run check")), failure);
-      return;
-    }
-    if (response._tag !== "Success") return;
-    const outcomes = response.value.checks;
-    if (outcomes.length === 0) {
-      showAlert(
-        mNow(msg("No failing checks to re-run")),
-        mNow(msg("No matching failing checks were found to re-run.")),
-      );
-      return;
-    }
-    const failures = outcomes.filter((item) => !item.rerun);
-    const rerunCount = outcomes.length - failures.length;
-    if (failures.length > 0) {
-      const single = outcomes.length === 1;
-      showAlert(
-        rerunCount > 0
-          ? mNow(msg("Some checks could not be re-run"))
-          : mNow(msg("Couldn't re-run check")),
-        failures
-          .map((item) =>
-            item.detail
-              ? single
-                ? item.detail
-                : `${item.name}: ${item.detail}`
-              : single
-                ? mNow(msg("This check cannot be re-run from here."))
-                : item.name,
-          )
-          .join("\n"),
-      );
-      return;
-    }
-    showAlert(
-      mNow(msg("Re-running check")),
-      mNow(msg`${{ name: currentCheck.name }} was queued to re-run.`),
-    );
   };
 
   return (
@@ -359,7 +294,7 @@ export function PullRequestCheckLogsScreen() {
               tone="primary"
               fullWidth
               disabled={rerunning}
-              onPress={() => void handleRerun()}
+              onPress={() => void rerun(currentCheck)}
             />
           ) : null}
           {externalUrl ? (

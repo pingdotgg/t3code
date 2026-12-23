@@ -1652,10 +1652,7 @@ export function PullRequestDetailPanel({
     environmentId,
     detail,
   );
-  const { rerunningKey: rerunningCheckKey, rerun: rerunChecks } = usePullRequestRerunChecks({
-    environmentId,
-    reference,
-  });
+  const { openRerun, rerun: rerunChecks } = usePullRequestRerunChecks(environmentId, reference);
   const openCheckLogs = (check: PullRequestCheck) => {
     if (detail === null) return;
     setSelectedCheckScope({
@@ -1792,8 +1789,8 @@ export function PullRequestDetailPanel({
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
   const openCheckLogsStable = useStableCallback(openCheckLogs);
-  const rerunChecksStable = useStableCallback((check: PullRequestCheck | null, key?: string) => {
-    void rerunChecks(check, key);
+  const rerunChecksStable = useStableCallback((check: PullRequestCheck | null) => {
+    void rerunChecks(check);
   });
 
   if (detailQuery.isPending && !detail) {
@@ -2484,9 +2481,7 @@ export function PullRequestDetailPanel({
                   fixCheckLabel={handoffLabels.fixCheck}
                   {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
-                  canReadCheckLogs={canReadCheckLogs}
-                  canRerunChecks={canRerunChecks}
-                  rerunningCheckKey={rerunningCheckKey}
+                  openRerun={openRerun}
                   {...(canReadCheckLogs ? { onViewCheckLogs: openCheckLogsStable } : {})}
                   {...(canRerunChecks ? { onRerunChecks: rerunChecksStable } : {})}
                   onRefresh={refreshDetail}
@@ -2638,7 +2633,7 @@ export function PullRequestDetailPanel({
           superseded={resolvedSelectedCheck?.kind === "superseded"}
           threadRef={threadRef}
           canRerun={canRerunChecks && resolvedSelectedCheck?.kind === "live"}
-          rerunning={rerunningCheckKey !== null}
+          rerunning={openRerun !== null}
           onRerun={(check) => void rerunChecks(check)}
           onRefreshChecks={() => void refreshFromHost()}
         />

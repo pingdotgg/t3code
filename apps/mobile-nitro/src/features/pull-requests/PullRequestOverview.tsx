@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isRerunningCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -39,6 +40,7 @@ import {
   pullRequestActionLabel,
   type PullRequestActionState,
   refreshPullRequest,
+  usePullRequestRerun,
 } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -295,50 +297,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
   const hasFailingChecks = shown.some(isFailingCheck);
-  const [rerunningFailed, setRerunningFailed] = useState(false);
-  const rerunningFailedRef = useRef(false);
-
-  const rerunFailed = async () => {
-    if (rerunningFailedRef.current) return;
-    rerunningFailedRef.current = true;
-    setRerunningFailed(true);
-    const target = pullRequestTarget(params);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      pullRequests.rerunChecks,
-      { ...target, input: target.input },
-      { reportFailure: false },
-    ).finally(() => {
-      rerunningFailedRef.current = false;
-      setRerunningFailed(false);
-    });
-    const failure = commandError(result);
-    if (failure !== null) {
-      showAlert(mNow(msg("Couldn't re-run checks")), failure);
-      return;
-    }
-    if (result._tag !== "Success") return;
-    const outcomes = result.value.checks;
-    if (outcomes.length === 0) {
-      showAlert(
-        mNow(msg("No failing checks to re-run")),
-        mNow(msg("No matching failing checks were found to re-run.")),
-      );
-      return;
-    }
-    const failures = outcomes.filter((entry) => !entry.rerun);
-    const rerunCount = outcomes.length - failures.length;
-    if (failures.length > 0) {
-      showAlert(
-        rerunCount > 0
-          ? mNow(msg("Some checks could not be re-run"))
-          : mNow(msg("Couldn't re-run checks")),
-        failures
-          .map((entry) => (entry.detail ? `${entry.name}: ${entry.detail}` : entry.name))
-          .join("\n"),
-      );
-    }
-  };
+  const { openRerun, rerun } = usePullRequestRerun(params);
   return (
     <View>
       <CardRow
@@ -355,12 +314,12 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
             <CardRow
               indent
               title={
-                rerunningFailed
+                isRerunningCheck(openRerun, null)
                   ? m(msg("Re-running failed checks…"))
                   : m(msg("Re-run failed checks"))
               }
               icon="arrow.clockwise"
-              {...(rerunningFailed ? {} : { onPress: () => void rerunFailed() })}
+              {...(openRerun === null ? { onPress: () => void rerun(null) } : {})}
             />
           ) : null}
           {action.available("approve-workflows") ? (

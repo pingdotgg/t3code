@@ -1,11 +1,19 @@
 import type {
+  EnvironmentId,
   ExecutionEnvironmentCapabilities,
   PullRequestCheck,
   PullRequestCheckLog,
+  PullRequestCheckRerun,
   PullRequestChecks,
   PullRequestDetail,
+  PullRequestRef,
+  PullRequestRerunChecksInput,
+  PullRequestRerunChecksResult,
 } from "@t3tools/contracts";
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
+import { Atom, type AtomRegistry } from "effect/reactivity";
+
+import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
 
 export function isFailingPullRequestCheck(
   check: Pick<PullRequestCheck, "status" | "placeholder">,
@@ -109,6 +117,86 @@ export function selectPullRequestCheckLogEntry(
       (item) => item.name === check.name && normalizePullRequestCheckUrl(item.url) === targetUrl,
     ) ?? null
   );
+}
+
+export interface PullRequestRerunTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestRef;
+}
+
+const ALL_FAILING_CHECKS = "";
+const checkKey = (check: PullRequestCheckIdentity | null) =>
+  check === null ? ALL_FAILING_CHECKS : JSON.stringify([check.name, check.url]);
+const rerunTargetKey = ({ environmentId, input }: PullRequestRerunTarget) =>
+  JSON.stringify([environmentId, input.host ?? null, input.repository, input.number]);
+
+/** The open re-run of each pull request. Kept alive so it outlasts the view that started it. */
+const openRerunsAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(Atom.keepAlive);
+
+const openRerun = Atom.family((targetKey: string) =>
+  Atom.make((get) => get(openRerunsAtom).get(targetKey) ?? null),
+);
+
+/** What a pull request is re-running, for `isRerunningCheck`. Null when nothing is. */
+export const pullRequestRerunAtom = (target: PullRequestRerunTarget) =>
+  openRerun(rerunTargetKey(target));
+
+/** Whether an open re-run covers this check, or with null every failing check. */
+export const isRerunningCheck = (open: string | null, check: PullRequestCheckIdentity | null) =>
+  open !== null && (open === ALL_FAILING_CHECKS || open === checkKey(check));
+
+export type PullRequestRerunOutcome<E> =
+  | {
+      readonly kind: "failed";
+      readonly result: Extract<AtomCommandResult<never, E>, { readonly _tag: "Failure" }>;
+    }
+  | {
+      readonly kind: "answered";
+      readonly rerunCount: number;
+      readonly refused: ReadonlyArray<PullRequestCheckRerun>;
+      /** One line per refused check. */
+      readonly refusals: string;
+    };
+
+/** Re-runs one check, or with null every failing one. Null while the pull request has one open. */
+export async function rerunPullRequestChecks<E>(
+  registry: AtomRegistry.AtomRegistry,
+  command: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: PullRequestRerunChecksInput },
+    PullRequestRerunChecksResult,
+    E
+  >,
+  target: PullRequestRerunTarget,
+  check: PullRequestCheckIdentity | null,
+): Promise<PullRequestRerunOutcome<E> | null> {
+  const key = rerunTargetKey(target);
+  if (registry.get(openRerunsAtom).has(key)) return null;
+  registry.update(openRerunsAtom, (open) => new Map(open).set(key, checkKey(check)));
+  const result = await runAtomCommand(
+    registry,
+    command,
+    {
+      environmentId: target.environmentId,
+      input: {
+        ...target.input,
+        ...(check === null ? {} : { check: check.name, ...(check.url ? { url: check.url } : {}) }),
+      },
+    },
+    { reportFailure: false },
+  ).finally(() =>
+    registry.update(
+      openRerunsAtom,
+      (open) => new Map([...open].filter(([openKey]) => openKey !== key)),
+    ),
+  );
+  if (result._tag !== "Success") return { kind: "failed", result: result as never };
+  const refused = result.value.checks.filter((entry) => !entry.rerun);
+  return {
+    kind: "answered",
+    rerunCount: result.value.checks.length - refused.length,
+    refused,
+    refusals: refused.map(({ name, detail }) => (detail ? `${name}: ${detail}` : name)).join("\n"),
+  };
 }
 
 // A recorded log keeps every line, so screen clears and cursor homes are not replayed.

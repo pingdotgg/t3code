@@ -1,23 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isFailingPullRequestCheck,
   pullRequestCheckCapabilities,
   pullRequestCheckLogText,
   resolveLivePullRequestCheck,
-  resolvePullRequestDetailChecks,
   selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
   type PullRequestCheckStatus,
 } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
-import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo, useRef, useState } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useMemo } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -25,7 +21,6 @@ import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -38,6 +33,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { checkStatus } from "./pullRequestStatus";
 import { usePullRequestConnected } from "./usePullRequestConnected";
+import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
+import { usePullRequestRerun } from "./usePullRequestRerun";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 
 export type PullRequestCheckLogsParams = PullRequestParams & {
@@ -58,12 +55,8 @@ export function PullRequestCheckLogsScreen({
   const connected = usePullRequestConnected(route.params.environmentId);
   const serverCapabilities = useEnvironmentServerConfig(target.environmentId)?.environment
     .capabilities;
-  const supportsChecks = serverCapabilities?.pullRequestChecks === true;
   const detailQuery = useEnvironmentQuery(composerPullRequests.detail(target));
-  const checksQuery = useEnvironmentQuery(
-    supportsChecks && detailQuery.data !== null ? composerPullRequests.checks(target) : null,
-  );
-  const pr = resolvePullRequestDetailChecks(detailQuery.data, checksQuery.data, true);
+  const pr = usePullRequestLiveChecks(route.params, detailQuery.data);
   const canRerunScope = useAtomValue(
     composerPullRequests.rerunChecks.permissionAtom(target.environmentId),
   );
@@ -97,13 +90,13 @@ export function PullRequestCheckLogsScreen({
         check: currentCheck.name,
         ...(currentCheck.url ? { url: currentCheck.url } : {}),
         tailLines: PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
+        cacheStatus: currentCheck.status,
       },
     }),
   );
-  const rerunChecks = useAtomCommand(composerPullRequests.rerunChecks, { reportFailure: false });
   const invalidate = useAtomCommand(composerPullRequests.invalidate, { reportFailure: false });
-  const [rerunning, setRerunning] = useState(false);
-  const rerunningRef = useRef(false);
+  const { openRerun, rerun } = usePullRequestRerun(route.params);
+  const rerunning = openRerun !== null;
 
   const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, currentCheck);
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
@@ -120,67 +113,10 @@ export function PullRequestCheckLogsScreen({
 
   const handleRefresh = () => {
     logsQuery.refresh();
-    if (supportsChecks && detailQuery.data !== null) checksQuery.refresh();
-    // Providers without a checks read answer null; their status comes from the detail.
-    if (checksQuery.data === null) {
-      void invalidate({
-        environmentId: target.environmentId,
-        input: { reference: target.input },
-      }).finally(() => detailQuery.refresh());
-    }
-  };
-
-  const handleRerun = async () => {
-    if (rerunningRef.current) return;
-    rerunningRef.current = true;
-    setRerunning(true);
-    const result = await rerunChecks({
-      ...target,
-      input: {
-        ...target.input,
-        check: currentCheck.name,
-        ...(currentCheck.url ? { url: currentCheck.url } : {}),
-      },
-    }).finally(() => {
-      rerunningRef.current = false;
-      setRerunning(false);
-    });
-    if (AsyncResult.isFailure(result)) {
-      const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Couldn't re-run check`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt`The provider refused the re-run request.`,
-      );
-      return;
-    }
-    const outcomes = result.value.checks;
-    if (outcomes.length === 0) {
-      Dialog.alert(gt`No failing checks to re-run`);
-      return;
-    }
-    const failures = outcomes.filter((item) => !item.rerun);
-    const rerunCount = outcomes.length - failures.length;
-    if (failures.length > 0) {
-      const single = outcomes.length === 1;
-      Dialog.alert(
-        rerunCount > 0 ? gt`Some checks could not be re-run` : gt`Couldn't re-run check`,
-        failures
-          .map((item) =>
-            item.detail
-              ? single
-                ? item.detail
-                : `${item.name}: ${item.detail}`
-              : single
-                ? gt`This check cannot be re-run from here.`
-                : item.name,
-          )
-          .join("\n"),
-      );
-      return;
-    }
-    Dialog.alert(gt`Re-running check`, gt`${{ name: currentCheck.name }} was queued to re-run.`);
+    void invalidate({
+      environmentId: target.environmentId,
+      input: { reference: target.input },
+    }).finally(() => detailQuery.refresh());
   };
 
   const headerActions: ReadonlyArray<AppBarAction> = [
@@ -225,7 +161,7 @@ export function PullRequestCheckLogsScreen({
                 tone="primary"
                 fullWidth
                 loading={rerunning}
-                onPress={() => void handleRerun()}
+                onPress={() => void rerun(currentCheck)}
               />
             ) : null}
             {externalUrl ? (
@@ -255,7 +191,7 @@ export function PullRequestCheckLogsScreen({
       {superseded ? (
         <View className="rounded-xl bg-grouped-card p-3">
           <Text className="text-xs leading-relaxed text-foreground-muted">
-            <T>This check is no longer in the latest run.</T>
+            {gt`This check is no longer in the latest run.`}
           </Text>
         </View>
       ) : null}
@@ -263,7 +199,7 @@ export function PullRequestCheckLogsScreen({
       {logsQuery.error && logsQuery.data !== null ? (
         <View className="rounded-xl bg-danger px-3 py-2.5">
           <Text className="text-xs font-t3-medium text-danger-foreground">
-            <T>Couldn't refresh check logs</T>
+            {gt`Couldn't refresh check logs`}
           </Text>
           <Text className="mt-0.5 text-xs text-danger-foreground">{logsQuery.error}</Text>
         </View>
@@ -272,9 +208,7 @@ export function PullRequestCheckLogsScreen({
       {logsQuery.isPending && logsQuery.data === null ? (
         <View className="items-center gap-2 py-8">
           <AppActivityIndicator />
-          <Text className="text-xs text-foreground-muted">
-            <T>Loading check logs…</T>
-          </Text>
+          <Text className="text-xs text-foreground-muted">{gt`Loading check logs…`}</Text>
         </View>
       ) : logsQuery.error && logsQuery.data === null ? (
         <View className="gap-3">
@@ -296,10 +230,7 @@ export function PullRequestCheckLogsScreen({
           {currentCheck.status === "pending" ? (
             <View className="rounded-xl bg-grouped-card p-3">
               <Text className="text-xs leading-relaxed text-foreground-muted">
-                <T>
-                  Logs are not available yet while this job is still running. Open the check on the
-                  provider to follow live output.
-                </T>
+                {gt`Logs are not available yet while this job is still running. Open the check on the provider to follow live output.`}
               </Text>
             </View>
           ) : null}
@@ -311,7 +242,7 @@ export function PullRequestCheckLogsScreen({
             </View>
           ) : currentCheck.status !== "pending" ? (
             <Text className="text-xs text-foreground-muted">
-              <T>No log output was returned for this check.</T>
+              {gt`No log output was returned for this check.`}
             </Text>
           ) : null}
         </View>
@@ -319,7 +250,7 @@ export function PullRequestCheckLogsScreen({
         <View className="gap-2">
           {entry.truncated || entry.detail ? (
             <Text className="text-xs text-foreground-muted">
-              {entry.detail ? entry.detail : <T>Showing the end of the output.</T>}
+              {entry.detail ?? gt`Showing the end of the output.`}
             </Text>
           ) : null}
           <View className="rounded-xl bg-grouped-card p-3">

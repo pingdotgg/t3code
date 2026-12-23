@@ -13391,18 +13391,7 @@
   "646b7c249c53cfd8": "Brak nieudanych kontroli do ponownego uruchomienia",
   "6fa529504b4e4233": ["Ponowne uruchamianie ", ["name"]],
   "e1ff17909b279d9a": [["count", "plural", { "one": ["Ponowne uruchamianie ", ["count"], " kontroli"], "few": ["Ponowne uruchamianie ", ["count"], " kontroli"], "many": ["Ponowne uruchamianie ", ["count"], " kontroli"], "other": ["Ponowne uruchamianie ", ["count"], " kontroli"] }]],
-  "2e996469c3231fcb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uruchomiono ponownie ", ["count"], " kontrolę; części nie udało się uruchomić ponownie"],
-        "few": ["Uruchomiono ponownie ", ["count"], " kontrole; części nie udało się uruchomić ponownie"],
-        "many": ["Uruchomiono ponownie ", ["count"], " kontroli; części nie udało się uruchomić ponownie"],
-        "other": ["Uruchomiono ponownie ", ["count"], " kontroli; części nie udało się uruchomić ponownie"]
-      }
-    ]
-  ],
+  "91fe2b5676473eb7": "Części kontroli nie udało się ponownie uruchomić",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",

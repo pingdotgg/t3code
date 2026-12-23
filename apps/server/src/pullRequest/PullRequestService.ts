@@ -95,8 +95,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
-  boundCheckLogsWireBytes,
-  CHECK_LOGS_MAX_WIRE_BYTES,
+  boundCheckLogs,
   type ProviderArtifacts,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
@@ -2457,12 +2456,8 @@ const make = Effect.gen(function* () {
             provider: project.api.kind,
             capabilities: {
               ...project.api.capabilities,
-              checkLogs:
-                project.api.capabilities.checkLogs !== false &&
-                project.api.getCheckLogs !== undefined,
-              rerunChecks:
-                project.api.capabilities.rerunChecks !== false &&
-                project.api.rerunChecks !== undefined,
+              checkLogs: project.api.getCheckLogs !== undefined,
+              rerunChecks: project.api.rerunChecks !== undefined,
             },
             projectId: project.project.id,
             projectTitle: project.project.title,
@@ -4989,24 +4984,18 @@ const make = Effect.gen(function* () {
         : project.api.getChangeRequestChecks(ref)
     ).pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
-    const targetUrl = input.url?.trim();
-    const byName =
-      named === undefined
-        ? targetUrl === undefined
-          ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
-          : checks
-        : checks.filter((check) => check.name.toLowerCase() === named);
-    const matches =
-      targetUrl === undefined ? byName : byName.filter((check) => check.url?.trim() === targetUrl);
-    if ((named !== undefined || targetUrl !== undefined) && matches.length === 0) {
+    const url = input.url?.trim();
+    const matches = checks.filter((check) =>
+      named === undefined && url === undefined
+        ? check.status === "failure" || check.status === "cancelled"
+        : (named === undefined || check.name.toLowerCase() === named) &&
+          (url === undefined || check.url?.trim() === url),
+    );
+    if ((named !== undefined || url !== undefined) && matches.length === 0) {
+      const wanted = [input.check, url].filter((part) => part !== undefined).join(" at ");
       return yield* new PullRequestOperationError({
         operation,
-        detail:
-          named !== undefined && byName.length > 0 && targetUrl !== undefined
-            ? `No check named ${input.check} matches ${targetUrl}.`
-            : named !== undefined
-              ? `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`
-              : `No check matches ${targetUrl}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
+        detail: `No check is named ${wanted}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
     return matches.map(({ name, url, nativeId }) => ({
@@ -5030,8 +5019,8 @@ const make = Effect.gen(function* () {
     }
     const checks = yield* selectChecks(project, input, "checkLogs");
     if (checks.length === 0) return [];
-    // Cap matched checks even when `check` is given without `url` (e.g. duplicate matrix names).
-    const [shown, rest] = [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)];
+    // Many checks would flood the agent's context; the rest stay one request away.
+    const shown = checks.slice(0, DEFAULT_CHECK_LOGS);
     const logs = yield* read({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -5039,22 +5028,16 @@ const make = Effect.gen(function* () {
       checks: shown,
       tailLines: input.tailLines,
     }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
-    const unreadDetail =
-      input.check === undefined
-        ? "Not read, to keep the reply short. Ask for this check by name."
-        : "Not read, to keep the reply short. Specify the check url.";
-    return boundCheckLogsWireBytes(
-      [
-        ...logs,
-        ...rest.map(({ name, url }) => ({
-          name,
-          url,
-          log: null,
-          truncated: false,
-          detail: unreadDetail,
-        })),
-      ],
-      CHECK_LOGS_MAX_WIRE_BYTES,
+    const ask = input.check === undefined ? "Ask for this check by name." : "Ask for it by url.";
+    return boundCheckLogs(
+      logs,
+      checks.slice(DEFAULT_CHECK_LOGS).map(({ name, url }) => ({
+        name,
+        url,
+        log: null,
+        truncated: false,
+        detail: `Not read, to keep the reply short. ${ask}`,
+      })),
     );
   });
 

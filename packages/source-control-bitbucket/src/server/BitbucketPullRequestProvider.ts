@@ -75,6 +75,7 @@ export function bitbucketViewerPermissions(input: {
     resolve: true,
     verdicts: CAPABILITIES.review.verdicts,
     requestReviewers: true,
+    rerunChecks: input.canWrite,
   };
 }
 

@@ -12124,7 +12124,7 @@
   "646b7c249c53cfd8": "No failing checks to re-run",
   "6fa529504b4e4233": ["Re-running ", ["name"]],
   "e1ff17909b279d9a": [["count", "plural", { "one": ["Re-running ", ["count"], " check"], "other": ["Re-running ", ["count"], " checks"] }]],
-  "2e996469c3231fcb": [["count", "plural", { "one": ["Re-ran ", ["count"], " check; some could not be re-run"], "other": ["Re-ran ", ["count"], " checks; some could not be re-run"] }]],
+  "91fe2b5676473eb7": "Some checks could not be re-run",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",

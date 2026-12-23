@@ -80,6 +80,7 @@ export function PullRequestCheckLogsSheet({
             check: check.name,
             ...(check.url ? { url: check.url } : {}),
             tailLines: PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
+            cacheStatus: check.status,
           },
         })
       : null,
