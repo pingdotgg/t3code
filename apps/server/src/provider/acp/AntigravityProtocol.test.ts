@@ -654,7 +654,7 @@ describe("Antigravity tool results", () => {
     pathOnly = normalizeAntigravityToolCall(mergeToolCallState(pathOnly, completed));
     expect(pathOnly.data.content).toEqual([{ type: "diff", patch: { format: "omitted" } }]);
     expect(acpToolCallDiffPatch(pathOnly.data.content)).toBeUndefined();
-    // A captured patch that a later update's shared text budget cut or dropped is omitted.
+    // Do not display a patch that already arrived truncated or incomplete.
     for (const patch of [{ text: "[Earlier output truncated]\n\n@@ -80,1 +80,1 @@" }, {}]) {
       const kept = normalizeAntigravityToolCall({
         toolCallId: "edit-cut",
@@ -734,6 +734,38 @@ describe("Antigravity tool results", () => {
     );
     expect(snippetCompleted.data.content).toMatchObject([{ patch: { format: "omitted" } }]);
     expect(acpToolCallDiffPatch(snippetCompleted.data.content)).toBeUndefined();
+    // Some runtimes send the arguments only on the first frame.
+    const announced = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-legacy-large",
+          kind: "edit",
+          title: "File app.ts",
+          status: "in_progress",
+          rawInput: snippets,
+        },
+      }).toolCall,
+    );
+    const completion = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "edit-legacy-large",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            path,
+            oldText: snippets.TargetContent,
+            newText: snippets.ReplacementContent,
+          },
+        ],
+      },
+    }).toolCall;
+    const merged = normalizeAntigravityToolCall(mergeToolCallState(announced, completion));
+    expect(acpToolCallDiffPatch(merged.data.content)).toBeUndefined();
   });
 
   it("shows diffs for agy 1.5+ edit_file while pending, running, and over 8 KB on completion", () => {
@@ -947,6 +979,49 @@ describe("Antigravity tool results", () => {
     const patch = acpToolCallDiffPatch(created.data.content);
     expect(patch?.length).toBeGreaterThan(32_000);
     expect(patch).toContain("@@ -0,0 +1,741 @@\n" + ("+" + "x".repeat(41) + "\n").repeat(741));
+  });
+
+  it("preserves a near-limit patch across large outputs before and after completion", () => {
+    const path = "/workspace/big.ts";
+    const newText = "z".repeat(32_000) + "\n";
+    const toolCallId = "write-with-output";
+    const output = { a: "a".repeat(8000), b: "b".repeat(8000) };
+    const completion = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "diff", path, newText }],
+      },
+    }).toolCall;
+    const expected = completedEditPatch([{ type: "diff", path, newText }]);
+    expect(expected?.length).toBeGreaterThan(32_000);
+    for (const rawOutput of [{}, output]) {
+      const initial = normalizeAntigravityToolCall(
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId,
+            title: "File big.ts",
+            kind: "edit",
+            status: "in_progress",
+            rawInput: { Path: path, Content: newText },
+            rawOutput,
+          },
+        }).toolCall,
+      );
+      const done = normalizeAntigravityToolCall(mergeToolCallState(initial, completion));
+      expect(acpToolCallDiffPatch(done.data.content)).toBe(expected);
+      const followUp = parseToolUpdate({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId, rawOutput: output },
+      }).toolCall;
+      const retained = normalizeAntigravityToolCall(mergeToolCallState(done, followUp));
+      expect(acpToolCallDiffPatch(retained.data.content)).toBe(expected);
+      expect(retained.data.rawOutput).toEqual(output);
+    }
   });
 
   it("shows diffs for completed write_file creations and overwrites over 8 KB", () => {

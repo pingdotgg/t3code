@@ -518,7 +518,10 @@ export { boundText as boundAntigravityToolText };
 /** True when bounding cut some of this text. */
 export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
 
+type PatchScope = "metadata" | "patch" | "text";
+
 interface ToolPayloadBudget {
+  patchBytes?: number;
   nodes: number;
   text: number;
   images: number;
@@ -538,15 +541,22 @@ function sanitizeToolValue(
   budget: ToolPayloadBudget,
   depth: number,
   field?: string,
-  textLimit = TOOL_TEXT_LIMIT,
+  patchScope?: PatchScope,
 ): unknown {
   if (depth > 12 || budget.nodes-- <= 0) {
     return undefined;
   }
   if (typeof value === "string") {
-    if (/^data:image\//i.test(value) || budget.text <= 0) {
-      return undefined;
+    if (/^data:image\//i.test(value)) return undefined;
+    // Both the initial metadata and later retained patches share one UTF-8 allowance.
+    // A cut patch is unusable, so signal omission instead of keeping its tail.
+    if (patchScope === "text" && budget.patchBytes !== undefined) {
+      const bytes = Buffer.byteLength(value, "utf8");
+      if (bytes > budget.patchBytes) return null;
+      budget.patchBytes -= bytes;
+      return value;
     }
+    if (budget.text <= 0) return undefined;
     const bound =
       field === undefined
         ? boundText
@@ -555,7 +565,7 @@ function sanitizeToolValue(
           : COMMAND_TEXT_FIELDS.has(field)
             ? boundCommandText
             : boundText;
-    const text = bound(value, Math.min(textLimit, budget.text));
+    const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
     budget.text -= text.length;
     return text;
   }
@@ -563,7 +573,12 @@ function sanitizeToolValue(
     const result: unknown[] = [];
     for (const entry of value) {
       if (budget.nodes <= 0) break;
-      const sanitized = sanitizeToolValue(entry, budget, depth + 1, undefined, textLimit);
+      const sanitized = sanitizeToolValue(
+        entry,
+        budget,
+        depth + 1,
+        field === "content" ? field : undefined,
+      );
       if (sanitized !== undefined) result.push(sanitized);
     }
     return result;
@@ -590,23 +605,37 @@ function sanitizeToolValue(
     ) {
       continue;
     }
-    const childTextLimit =
-      key === WHOLE_FILE_PATCH_META_KEY || (value.type === "diff" && key === "patch")
-        ? TOOL_PATCH_LIMIT_BYTES
-        : textLimit;
-    const sanitized = sanitizeToolValue(entry, budget, depth + 1, key, childTextLimit);
+    let scope: PatchScope | undefined;
+    if (budget.patchBytes !== undefined) {
+      if (field === "meta" && key === WHOLE_FILE_PATCH_META_KEY) scope = "metadata";
+      else if (field === "content" && value.type === "diff" && key === "patch") scope = "patch";
+      else if (patchScope === "metadata" || (patchScope === "patch" && key === "text"))
+        scope = "text";
+    }
+    const sanitized = sanitizeToolValue(entry, budget, depth + 1, key, scope);
     if (sanitized !== undefined) entries.push([key, sanitized]);
   }
   return Object.fromEntries(entries);
 }
 
+function toolPayloadBudget(): ToolPayloadBudget {
+  return { nodes: 512, text: 64_000, images: MAX_TOOL_OUTPUT_IMAGES };
+}
+
 export function sanitizeAntigravityToolPayload(payload: unknown): unknown {
+  return sanitizeToolValue(payload, toolPayloadBudget(), 0);
+}
+
+function sanitizeEditData(data: Record<string, unknown>) {
+  // Keep diff paths and saved patch metadata ahead of potentially large merged output.
+  const { content, meta, ...rest } = data;
   return sanitizeToolValue(
-    payload,
-    { nodes: 512, text: 64_000, images: MAX_TOOL_OUTPUT_IMAGES },
+    { content, meta, ...rest },
+    { ...toolPayloadBudget(), patchBytes: TOOL_PATCH_LIMIT_BYTES },
     0,
   );
 }
+
 const isJsonRecord = Schema.is(Schema.Record(Schema.String, Schema.Json));
 
 const ANTIGRAVITY_CLIENT_READ_TITLES = new Set([
@@ -1089,8 +1118,7 @@ function withAntigravityEditPatches(
       received.patch === undefined && typeof savedPatch === "string" ? savedPatch : undefined;
     const entry: Record<string, unknown> =
       wholeFilePatch === undefined ? received : { ...received, patch: { text: wholeFilePatch } };
-    // Keep the first patch: once the edit runs, the file no longer holds the old text. A later
-    // update's shared text budget can cut or drop it, and a cut patch would misplace the hunk.
+    // Keep the first patch, but never render a truncated or incomplete hunk.
     if (entry.patch !== undefined) {
       const patch: unknown = entry.patch;
       const cut =
@@ -1299,7 +1327,10 @@ export function normalizeAntigravityToolCall(
   const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
   const imagePath = localImagePath(output?.imagePath);
-  const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
+  const sanitizedData =
+    toolCall.kind === "edit"
+      ? sanitizeEditData(toolCall.data)
+      : sanitizeAntigravityToolPayload(toolCall.data);
   const data: Record<string, unknown> = Predicate.isObject(sanitizedData) ? sanitizedData : {};
   const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
   if (kind !== undefined) data.kind = kind;
@@ -1330,7 +1361,11 @@ export function normalizeAntigravityToolCall(
           content,
           data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
-          wholeFilePatches,
+          // Completion may omit rawInput. Its texts are snippets if the announcement
+          // supplied legacy arguments, even when this frame looked like a whole file.
+          wholeFilePatches !== undefined && isAntigravityLegacySnippetEdit(toolCall.data.rawInput)
+            ? undefined
+            : wholeFilePatches,
         )
       : failed
         ? content
