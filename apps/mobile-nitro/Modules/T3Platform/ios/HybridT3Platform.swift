@@ -151,6 +151,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
   }
 
+  func writeCompressedCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      try Self.writeCacheData(path, (Data(contents.utf8) as NSData).compressed(using: .lzfse) as Data)
+    }
+  }
+
   func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
     let data = contents.toData(copyIfNeeded: true)
     return .async { try Self.writeCacheData(path, data) }
