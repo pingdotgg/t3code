@@ -1,4 +1,6 @@
 import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -176,7 +178,15 @@ describe("MCP server form", () => {
       },
       hasServer: () => true,
     };
-    const draft = initialDraft(mode, ["files"]);
+    const projectId = ProjectId.make("project");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      eagerMcpServers: ["files"],
+      projectSettingsOverrides: {
+        [projectId]: { mcpServers: { files: { ...mode.config, eager: false } } },
+      },
+    };
+    const draft = initialDraft(mode, settings);
     expect(draft.eager).toBe(true);
     const mcpServers = { files: mode.config };
     const off = { ...draft, eager: false };
@@ -186,5 +196,22 @@ describe("MCP server form", () => {
       { mcpServers, setMcpServerEager: { name: "files", eager: false } },
       { mcpServers },
     ]);
+    // A project's own server has its own choice, saved with it.
+    patches.length = 0;
+    const own = { ...mode, projectId };
+    const ownDraft = initialDraft(own, settings);
+    expect(ownDraft.eager).toBe(false);
+    await saveServerDraft(own, { ...ownDraft, eager: true }, { ...commands, canSetStartup: true });
+    expect(patches).toEqual([
+      {
+        setProjectMcpServer: { projectId, name: "files", server: { ...mode.config, eager: true } },
+      },
+    ]);
+    // Unchanged or locked by policy, the choice is left out so the environment keeps its own.
+    patches.length = 0;
+    await saveServerDraft(own, ownDraft, { ...commands, canSetStartup: true });
+    await saveServerDraft(own, { ...ownDraft, eager: true }, { ...commands, canSetStartup: false });
+    const kept = { setProjectMcpServer: { projectId, name: "files", server: mode.config } };
+    expect(patches).toEqual([kept, kept]);
   });
 });
