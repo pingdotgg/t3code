@@ -1830,6 +1830,30 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finishes an earlier turn's terminal on the card that started it", () =>
+    Effect.gen(function* () {
+      const updates = [
+        [u.term("dev", { command: "pnpm dev" })],
+        [u.termChunk("dev", "built"), u.term("dev", { exitStatus: { exitCode: 1 } })],
+      ];
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) => emit(ctrl, ...updates.shift()!).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const first = yield* acp.thread.turn("turn 1");
+      const second = yield* acp.thread.turn("turn 2");
+      const isCommand = (i: OrchestrationV2TurnItem) => i.type === "command_execution";
+      const [command, ...others] = acp.harness.turnItems(first.turn).filter(isCommand);
+      assert.lengthOf(others, 0);
+      assert.deepInclude(command, { status: "failed", output: "built" });
+      assert.lengthOf(acp.harness.turnItems(second.turn).filter(isCommand), 0);
+      // The first run stopped reading events when it settled, so the session has to store this.
+      const stored = acp.eventsOf("turn_item.updated").findLast((e) => isCommand(e.turnItem));
+      assert.isTrue(stored?.sessionScoped);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       let ordinal = 0;
