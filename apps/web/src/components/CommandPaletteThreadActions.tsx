@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import {
@@ -25,6 +26,7 @@ import {
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
@@ -76,7 +78,17 @@ export function useCommandPaletteThreadActions(input: {
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
-  const menu = readMenu();
+  const threadKey = input.threadRef && scopedThreadKey(input.threadRef);
+  const [opened, setOpened] = useState<{
+    readonly threadKey: string;
+    readonly menu: NonNullable<ReturnType<typeof readMenu>>;
+  } | null>(null);
+  // Like the thread's right-click menu, rows stay as they were when the palette opened. The list
+  // highlights by position, so a run that starts or ends would put another action under it.
+  const held = opened?.threadKey === threadKey ? opened.menu : null;
+  const menu = held ?? readMenu();
+  if (!held && threadKey && menu?.isLoaded) setOpened({ threadKey, menu });
+  else if (!held && opened) setOpened(null);
   if (!menu) return [];
 
   const toPaletteItem = (
