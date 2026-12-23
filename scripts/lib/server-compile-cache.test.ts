@@ -57,7 +57,10 @@ it.each([
     NodeFS.mkdirSync(dist, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
-    NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "server-fixture.mjs"),
+      "export const layerApplication = 43;",
+    );
     NodeFS.writeFileSync(
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
@@ -192,6 +195,10 @@ it.each(["app"])(
       );
       NodeFS.writeFileSync(
         NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
+        "export { answer as layerApplication } from './server-shared.mjs';",
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/server-shared.mjs`),
         "export const answer = 43;",
       );
       run(
@@ -200,7 +207,7 @@ it.each(["app"])(
       NodeFS.cpSync(producer, consumer, { recursive: true });
       const consume = (home: string, appImage = false) =>
         run(
-          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
+          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).layerApplication!==43) throw Error('source fallback failed');`,
         );
       const prepared = NodePath.join(consumer, "server-compile-cache");
       NodeFS.chmodSync(prepared, 0o555);
@@ -243,21 +250,30 @@ it.each(["app"])(
       NodeFS.rmSync(prepared, { recursive: true });
       expect(consume("third-user")).toContain("was not initialized");
 
-      NodeFS.writeFileSync(
-        NodePath.join(producer, `${archive}.asar/apps/server/dist/binCli-stale.mjs`),
-        "export const answer = 41;",
-      );
-      const stale = spawnSync(
-        process.execPath,
+      for (const [file, source, error] of [
         [
-          "--input-type=module",
-          "-e",
-          `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+          "server-stale.mjs",
+          "export const layerApplication = 41;",
+          "Ambiguous bundled server entry",
         ],
-        { encoding: "utf8" },
-      );
-      expect(stale.status).not.toBe(0);
-      expect(stale.stderr).toContain("Ambiguous bundled CLI entry");
+        ["binCli-stale.mjs", "export const answer = 41;", "Ambiguous bundled CLI entry"],
+      ] as const) {
+        NodeFS.writeFileSync(
+          NodePath.join(producer, `${archive}.asar/apps/server/dist/${file}`),
+          source,
+        );
+        const stale = spawnSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+          ],
+          { encoding: "utf8" },
+        );
+        expect(stale.status).not.toBe(0);
+        expect(stale.stderr).toContain(error);
+      }
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

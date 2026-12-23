@@ -159,13 +159,17 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
   const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
-  const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
+  await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
+  // The CLI loads the server dynamically; importing its declarative layers does not launch them.
+  const servers: string[] = [];
+  for (const file of files.filter((name) => /^server-.*\.mjs$/.test(name))) {
+    const module = await import(NodeURL.pathToFileURL(NodePath.join(dist, file)).href);
+    // Shared chunks can be named server-* too; only the server itself exports its application layer.
+    if ("layerApplication" in module) servers.push(file);
+  }
   if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
   const server = servers[0];
   if (!server) throw new Error("Missing bundled server entry");
-  await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
-  // The CLI loads the server dynamically; importing its declarative layers does not launch them.
-  await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
   const entries = files
