@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
@@ -145,43 +146,54 @@ describe("ProviderContinuationService", () => {
         yield* createThread(threadId);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
-        const now = yield* DateTime.now;
-        const scheduledSession = ProviderThreadId.make("provider-thread:scheduled");
-        yield* sink.write({
-          events: [providerThreadId, scheduledSession].map((id, index) => ({
-            id: EventId.make(`evt:session-${index}`),
-            type: "provider-thread.updated" as const,
+        const sessionOfCompletedRun = Effect.fnUntraced(function* (
+          text: string,
+          schedule: { readonly freshContext?: true; readonly scheduledTaskId?: ScheduledTaskId },
+        ) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${text}`),
             threadId,
-            occurredAt: now,
-            payload: {
-              id,
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: null,
-              appThreadId: threadId,
-              ownerNodeId: null,
-              nativeThreadRef: null,
-              nativeConversationHeadRef: null,
-              status: "idle" as const,
-              firstRunOrdinal: index + 1,
-              lastRunOrdinal: index + 1,
-              handoffIds: [],
-              forkedFrom: null,
-              pendingBackgroundTasks: [],
-              createdAt: now,
-              updatedAt: now,
-            },
-          })),
+            messageId: MessageId.make(`message:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+            ...schedule,
+          });
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1);
+          assert.isDefined(run);
+          assert.isNotNull(run.providerThreadId);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`evt:completed:${text}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          return run.providerThreadId;
+        });
+        const conversation = yield* sessionOfCompletedRun("deploy in the background", {});
+        const scheduled = yield* sessionOfCompletedRun("daily check", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
         });
         assert.equal(
           (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
-          scheduledSession,
+          scheduled,
         );
         const wakeCreated = yield* awaitEvent((event) => event.type === "run.created");
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         yield* requests.offer({
           threadId,
-          providerThreadId,
+          providerThreadId: conversation,
           driver,
           detail: "Deploy finished.",
         });
@@ -190,7 +202,7 @@ describe("ProviderContinuationService", () => {
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           runs.map((run) => run.providerThreadId),
-          [providerThreadId],
+          [conversation, scheduled, conversation],
         );
       }).pipe(Effect.provide(harnessLayer("continuation-wake-session")), Effect.scoped),
   );

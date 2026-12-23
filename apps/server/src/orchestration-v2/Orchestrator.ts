@@ -1852,8 +1852,8 @@ function askingScheduledSession(
 }
 
 /**
- * A wake runs on the session that raised it, or on the active one once the thread left that
- * provider or context. Fresh starts act on the active session; a message continues the
+ * A wake runs on the session that raised it, when that is still the conversation's or a scheduled
+ * run's, and otherwise on the active one, as a fresh start does. A message continues the
  * conversation. A delegated task's completion goes back to the session its dispatching run ran on,
  * and a resumed run stays on its own.
  */
@@ -1875,17 +1875,16 @@ function dispatchProviderThread(
     const active = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
-    if (freshContext) return active;
-    return (
-      projection.providerThreads.find(
-        (candidate) =>
-          candidate.id === message.notifyingProviderThreadId &&
-          candidate.appThreadId === projection.thread.id &&
-          candidate.ownerNodeId === null &&
-          candidate.providerInstanceId === active?.providerInstanceId &&
-          !providerThreadPredatesBoundary(candidate, contextBoundaryOrdinal(projection)),
-      ) ?? active
-    );
+    const notifyingId = message.notifyingProviderThreadId;
+    if (freshContext || notifyingId === undefined || notifyingId === active?.id) return active;
+    // Any other session was left behind; a wake there would make it the thread's conversation.
+    const notifying = [
+      askingScheduledSession(projection, notifyingId),
+      conversationProviderThread(projection),
+    ].find((candidate) => candidate?.id === notifyingId);
+    return notifying?.providerInstanceId === active?.providerInstanceId
+      ? (notifying ?? active)
+      : active;
   }
   const asking = askingScheduledSession(projection, message.askingProviderThreadId);
   if (asking !== undefined) return asking;
