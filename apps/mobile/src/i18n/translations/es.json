@@ -2511,6 +2511,7 @@
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
   "50f167ba2a9765f4": "Traspaso de contexto",
+  "1ab7245a1a413ac2": "Contexto fusionado de vuelta. Tu próximo mensaje lo incluirá.",
   "5ba1a795e4ccbb92": "No se pudo mover el hilo.",
   "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "1c0a01f61338cfd9": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
