@@ -10,6 +10,8 @@ import {
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
 import { ChatTranslation } from "./ChatTranslation";
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
+import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**
@@ -65,7 +67,9 @@ export function ThreadTimeline({
   }, [activeThreadKey, detailLoading, entries]);
   return (
     <ChatTranslation thread={threadDetailRef}>
-      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+      <FileLinkOpenerContext value={openFileLinkFromChat}>
+        <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+      </FileLinkOpenerContext>
     </ChatTranslation>
   );
 }
