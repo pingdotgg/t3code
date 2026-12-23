@@ -4,12 +4,18 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { checkMigrationHistory } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+} from "../persistence/Migrations.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { bootServiceUnitPath } from "./bootService.ts";
 import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
@@ -18,16 +24,23 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
-  decodeServiceLauncherContext,
+  decodeServiceUnit,
   isExactServiceVersion,
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitProgramOf,
+  type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
+// Protocol-3 launchers from before this release roll back a trial that is not prepared
+// within 2 minutes; later ones allow 30.
+const FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE = "0.0.46-nightly.20261014.3105";
+// The first nightly whose rollback both snapshots the WAL and restores under a lock.
+const FIRST_LAUNCHER_WITH_SAFE_ROLLBACK = "0.1.17-nightly.20261217.6373";
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -43,98 +56,35 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
-// A remote update replaces the child and can repoint the unit while the old launcher
-// keeps running. Only the staged target can check it before an older server hands off.
-export const runningServiceLauncherVersion = Effect.gen(function* () {
-  const env = yield* HostProcess.Environment;
-  const raw = env[SERVICE_LAUNCHER_CONTEXT_ENV];
-  if (!raw) return undefined;
-  const context = decodeServiceLauncherContext(raw);
-  const reported = context?.launcherVersion;
-  if (reported && isExactServiceVersion(reported)) return reported;
+/** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
+    `t3 update` and under a launcher that says it waits for migrations. */
+export interface ServicePreflightTrial {
+  /** Updates the same T3 home from a shell on the host. */
+  readonly updateCommand: string;
+  readonly platform?: NodeJS.Platform | undefined;
+  /** The launcher process that would run the trial; null when it cannot be identified. */
+  readonly runningLauncherVersion?: string | null | undefined;
+  /** The runtime a protocol-3 launcher was installed from. */
+  readonly launcherVersion?: string | undefined;
+  /** The outcome of this launcher's last update, from its context. */
+  readonly lastUpdate?: ServiceUpdateRecord | undefined;
+  /** Pages in use times page size; undefined when the database cannot be measured. */
+  readonly liveBytes?: number | undefined;
+  /** How much of the database stays cached during the trial: the Linux prefetch's budget. The
+      macOS prefetch reads less up front, but the first scan caches the rest if it fits. */
+  readonly cacheBytes: number;
+}
 
-  const version = yield* Effect.gen(function* () {
-    const versionOf = (program: string | undefined) =>
-      program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i)?.[1];
-    const platform = yield* HostProcess.Platform;
-    const parentPid = process.ppid;
-    if (platform === "linux") {
-      const fs = yield* FileSystem.FileSystem;
-      // Linux servers can spawn preflight through their long-lived process launcher.
-      let pid = String(parentPid);
-      for (;;) {
-        const args = yield* fs.readFileString(`/proc/${pid}/cmdline`);
-        const [program, command] = args.split("\0");
-        if (command === "__service-launcher") return versionOf(program);
-        if (command !== "__process-launcher" && command !== "serve") return undefined;
-        const status = yield* fs.readFileString(`/proc/${pid}/status`);
-        const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
-        if (!parent) return undefined;
-        pid = parent;
-      }
-    }
-    const runner = yield* ProcessRunner.make();
-    if (platform === "win32") {
-      const result = yield* runner.run({
-        command: windowsPowerShellPath(env),
-        args: [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `(Get-Process -Id (Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}').ParentProcessId).Path`,
-        ],
-        timeout: Duration.seconds(5),
-      });
-      return versionOf(result.stdout.trim());
-    }
-    const parent = yield* runner.run({
-      command: "/bin/ps",
-      args: ["-o", "ppid=", "-p", String(parentPid)],
-      timeout: Duration.seconds(5),
-    });
-    const pid = parent.stdout.trim();
-    if (!/^\d+$/.test(pid)) return undefined;
-    const result = yield* runner.run({
-      command: "/bin/ps",
-      args: ["-ww", "-o", "command=", "-p", pid],
-      timeout: Duration.seconds(5),
-    });
-    const program = result.stdout.trim().match(/^(.*) __service-launcher(?: |$)/)?.[1];
-    if (!program?.endsWith("/runtime/launcher/t3")) return versionOf(program);
-
-    // The executable and marker are renamed separately. Ask the executable itself,
-    // and check that launchd still maps the same inode after the version probe.
-    const fs = yield* FileSystem.FileSystem;
-    return yield* Effect.gen(function* () {
-      const images = yield* runner.run({
-        command: "/usr/sbin/lsof",
-        args: ["-a", "-p", pid, "-d", "txt", "-Fi", "--", program],
-        timeout: Duration.seconds(5),
-      });
-      if (images.code !== 0) return null;
-      const probe = yield* runner.run({
-        command: program,
-        args: ["--version"],
-        env: { FORCE_COLOR: "0" },
-        timeout: Duration.seconds(5),
-      });
-      const version = probe.stdout.trim().replace(/^t3 v/, "");
-      if (probe.code !== 0 || !isExactServiceVersion(version)) return null;
-      const { ino } = yield* fs.stat(program);
-      if (Option.isNone(ino)) return null;
-      return images.stdout.split("\n").includes(`i${ino.value}`) ? version : null;
-    }).pipe(Effect.orElseSucceed(() => null));
-  }).pipe(Effect.orElseSucceed(() => undefined));
-  if (version === null || (version && isExactServiceVersion(version))) return version;
-  return context ? null : undefined;
-}).pipe(Effect.withSpan("cloud.service_preflight.launcher_version"));
+// The one measured trial outside memory ran over 36 s per GiB and was killed unfinished, so at
+// this size it nears the 30-minute deadline with steps left, and slower disks are common. A wrong
+// refusal costs one command on the host; a wrong acceptance, half an hour down and every session.
+const LARGE_DATABASE_BYTES = 32 * 1024 ** 3;
 
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
+  readonly trial?: ServicePreflightTrial | undefined;
   readonly version?: string;
-  readonly platform?: NodeJS.Platform;
-  readonly launcherVersion?: string | null | undefined;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
@@ -153,32 +103,32 @@ export function runServicePreflight(input: {
     };
   }
 
-  // First nightly with both the WAL snapshot and the locked restore.
-  const { launcherVersion } = input;
+  const { trial } = input;
+  const running = trial?.runningLauncherVersion;
   if (
-    launcherVersion !== undefined &&
-    (launcherVersion === null ||
-      (isExactServiceVersion(launcherVersion) &&
-        compareExactServiceVersions(launcherVersion, "0.1.17-nightly.20261217.6373") < 0))
+    trial !== undefined &&
+    running !== undefined &&
+    (running === null ||
+      compareExactServiceVersions(running, FIRST_LAUNCHER_WITH_SAFE_ROLLBACK) < 0)
   ) {
     return {
       status: "blocked",
       version,
       reason: [
-        launcherVersion === null
+        running === null
           ? "Could not verify that the running service launcher can safely roll back this update."
-          : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`,
+          : `The running t3@${running} service launcher can damage the database if an update rolls back.`,
+        "Nothing was stopped or changed.",
         "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
         "On the server, if you started `__service-launcher` in the foreground, press Ctrl-C in its terminal. Otherwise,",
-        input.platform === "darwin"
+        trial.platform === "darwin"
           ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
-          : input.platform === "win32"
+          : trial.platform === "win32"
             ? "disable your `t3code-<domain>-<user>` task in Task Scheduler, then end it. Keep the task."
             : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
-        "Wait for the launcher and server to exit, then back up the database.",
-        `In a fresh terminal outside T3 Code, run \`t3 update ${version} --yes\`.`,
-        "With the updated CLI, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
-        "For a custom T3 home, append `--base-dir <path>` to each `t3` command. Use the same path as for `t3 service install` or `T3CODE_HOME`.",
+        `Wait for the launcher and server to exit, then copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup).`,
+        `In a fresh terminal outside T3 Code, run \`${trial.updateCommand}\`.`,
+        "With the updated CLI and the same `--base-dir`, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
       ].join(" "),
     };
   }
@@ -192,11 +142,157 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason } = checkMigrationHistory(recorded);
+  const { reason, latest = 0 } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
+
+  if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
+    return { status: "ready", version, launcherProtocol };
+  }
+  const { launcherVersion, lastUpdate, liveBytes } = trial;
+  const runLocally = [
+    "Nothing was stopped or changed.",
+    `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup), then run \`${trial.updateCommand}\`.`,
+    "It has no time limit, and the server is down until the upgrade ends.",
+    "It also starts a current launcher, which waits while the database upgrades, so later updates can run from the app.",
+  ];
+  if (
+    launcherProtocol === 3 &&
+    launcherVersion !== undefined &&
+    isExactServiceVersion(launcherVersion) &&
+    compareExactServiceVersions(launcherVersion, FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE) < 0
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
+        `t3@${version} has database migrations to run, and they can take longer than that.`,
+        ...runLocally,
+      ].join(" "),
+    };
+  }
+  if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        "The last update from the app was rolled back because the server was not ready in time.",
+        `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
+        ...runLocally,
+      ].join(" "),
+    };
+  }
+  if (
+    latest < LATEST_DEADLINE_BREAKING_MIGRATION_ID &&
+    liveBytes !== undefined &&
+    liveBytes > LARGE_DATABASE_BYTES &&
+    liveBytes > trial.cacheBytes
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take more than 30 minutes.`,
+        "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
+        ...runLocally,
+      ].join(" "),
+    };
+  }
 
   return { status: "ready", version, launcherProtocol };
 }
+
+/** The version of the launcher process this command runs under, or null when it cannot be told.
+    A committed update repoints the unit while the old launcher keeps running. */
+export const runningLauncherVersion = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const fs = yield* FileSystem.FileSystem;
+  const versionOf = (program: string | undefined) =>
+    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i)?.[1];
+  const parentPid = process.ppid;
+  if (platform === "linux") {
+    // Linux servers can spawn preflight through their long-lived process launcher.
+    let pid = String(parentPid);
+    for (;;) {
+      const args = yield* fs.readFileString(`/proc/${pid}/cmdline`);
+      const [program, command] = args.split("\0");
+      if (command === "__service-launcher") return versionOf(program);
+      if (command !== "__process-launcher" && command !== "serve") return undefined;
+      const status = yield* fs.readFileString(`/proc/${pid}/status`);
+      const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
+      if (!parent) return undefined;
+      pid = parent;
+    }
+  }
+  const runner = yield* ProcessRunner.make();
+  if (platform === "win32") {
+    const result = yield* runner.run({
+      command: windowsPowerShellPath(env),
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `(Get-Process -Id (Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}').ParentProcessId).Path`,
+      ],
+      timeout: Duration.seconds(5),
+    });
+    return versionOf(result.stdout.trim());
+  }
+  const parent = yield* runner.run({
+    command: "/bin/ps",
+    args: ["-o", "ppid=", "-p", String(parentPid)],
+    timeout: Duration.seconds(5),
+  });
+  const pid = parent.stdout.trim();
+  if (!/^\d+$/.test(pid)) return undefined;
+  const result = yield* runner.run({
+    command: "/bin/ps",
+    args: ["-ww", "-o", "command=", "-p", pid],
+    timeout: Duration.seconds(5),
+  });
+  const program = result.stdout.trim().match(/^(.*) __service-launcher(?: |$)/)?.[1];
+  if (!program?.endsWith("/runtime/launcher/t3")) return versionOf(program);
+
+  // The executable and marker are renamed separately. Ask the executable itself,
+  // and check that launchd still maps the same inode after the version probe.
+  const images = yield* runner.run({
+    command: "/usr/sbin/lsof",
+    args: ["-a", "-p", pid, "-d", "txt", "-Fi", "--", program],
+    timeout: Duration.seconds(5),
+  });
+  const probe = yield* runner.run({
+    command: program,
+    args: ["--version"],
+    env: { FORCE_COLOR: "0" },
+    timeout: Duration.seconds(5),
+  });
+  const { ino } = yield* fs.stat(program);
+  if (images.code !== 0 || probe.code !== 0 || Option.isNone(ino)) return undefined;
+  return images.stdout.split("\n").includes(`i${ino.value}`)
+    ? probe.stdout.trim().replace(/^t3 v/, "")
+    : undefined;
+}).pipe(
+  Effect.orElseSucceed(() => undefined),
+  Effect.map((version) => (version && isExactServiceVersion(version) ? version : null)),
+  Effect.withSpan("cloud.service_preflight.running_launcher_version"),
+);
+
+/** The version of the launcher runtime the installed service definition starts. A remote update
+    never replaces it. */
+export const installedLauncherVersion = Effect.fn(
+  "cloud.service_preflight.installed_launcher_version",
+)(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unitPath = yield* bootServiceUnitPath();
+  if (unitPath === undefined) return undefined;
+  const program = yield* fs.readFile(unitPath).pipe(
+    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return program === undefined ? undefined : path.basename(path.dirname(program));
+});
 
 function decodeServicePreflightResult(
   value: unknown,
@@ -244,7 +340,11 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     const result = yield* input.runner
       .run({
         command: command.command,
-        env: input.launcherProtocol ? undefined : { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" },
+        // A shell inside the service inherits its launcher's context, but a local install is no
+        // trial under that launcher.
+        ...(input.launcherProtocol === undefined
+          ? { env: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" } }
+          : {}),
         args: [
           ...command.args,
           "__service-preflight",

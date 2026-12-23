@@ -268,6 +268,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               !shouldBalance && latestDraft.environmentSelection === "manual"
                 ? "manual"
                 : (originalDraft.environmentSelection ?? "auto"),
+            // A fresh draft lacks this key; any store update writes it as null.
+            loadBalancedEnvironmentId: originalDraft.loadBalancedEnvironmentId ?? null,
           }));
       return mountedRoutingScope.current === scope &&
         current.input.draftId === draftId &&

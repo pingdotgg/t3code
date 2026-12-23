@@ -2,16 +2,20 @@
 import type { XlsxAnchor } from "@betteroffice/xlsx";
 import {
   extendTo,
-  normalizeRange,
   selectionAt,
   type CellAddr,
   type CellRange,
   type Selection,
 } from "@betteroffice/xlsx/headless";
 
-/** Signed numeric display text can bypass TSV formula escaping for a known numeric cell. */
+/**
+ * Whether a numeric cell's signed text can skip TSV formula escaping: one number with an optional
+ * currency, exponent and unit. The file chooses the text, so "+1+1" or "-A1" stays escaped.
+ */
 export function isSignedNumberDisplay(text: string): boolean {
-  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
+  return /^[-+][\s\p{Sc}]*\.?\d[\d\s.,]*(?:e[-+]?\d+)?(?:[%\p{L}\p{Sc}][\s%\p{L}\p{Sc}]*)?$/iu.test(
+    text,
+  );
 }
 
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */
@@ -116,98 +120,9 @@ export function coverMerges(range: CellRange, merges: readonly CellRange[]): Cel
   return grown;
 }
 
-/**
- * Moves a selection around merged cells like Excel: a range steps past merged cells (see `stepRange`); a collapsed
- * move into one selects its first cell unless that cell is hidden, and a step that stays inside the merged cell it
- * started from steps past it. `extend` is false for Ctrl/Cmd moves, which jump: they keep the engine's range and
- * leave a range on the first cell of the merged cell they land in.
- */
-export function settleMerges(
-  previous: Selection,
-  next: Selection,
-  merges: readonly CellRange[],
-  hidden: HiddenSpans,
-  extend = true,
-): Selection {
-  if (!collapsed(next)) return extend ? stepRange(previous, next, merges) : next;
-
-  const merge = merges.find((candidate) => contains(candidate, next.focus));
-
-  if (!merge) return next;
-
-  if (
-    sameCell(previous.anchor, next.focus) ||
-    (!extend && !collapsed(previous)) ||
-    !contains(merge, previous.focus)
-  )
-    return selectionAt(mergeFocus(next.focus, merge, hidden));
-
-  const cell = {
-    row: Math.min(
-      lastCell.row,
-      Math.max(0, past(previous.focus.row, next.focus.row, merge.top, merge.bottom)),
-    ),
-    col: Math.min(
-      lastCell.col,
-      Math.max(0, past(previous.focus.col, next.focus.col, merge.left, merge.right)),
-    ),
-  };
-
-  const landed = merges.find((candidate) => contains(candidate, cell));
-
-  return selectionAt(mergeFocus(cell, landed, hidden));
-}
-
 /** Extends a selection to a cell, as a drag or Shift+click does; a cell in the anchor's merged cell selects just it. */
 export function extendSelection(from: Selection, cell: CellAddr, merges: readonly CellRange[]) {
   return sameMerge(from.anchor, cell, merges) ? selectionAt(from.anchor) : extendTo(from, cell);
-}
-
-/**
- * One Shift+Arrow step of a range along the axis it moved. A step the merged cells swallow (the covered range does not
- * change) goes past the covered edge when growing, or back to the farthest focus that drops a merged cell when
- * shrinking. A range left inside one merged cell collapses to its anchor.
- */
-function stepRange(previous: Selection, next: Selection, merges: readonly CellRange[]): Selection {
-  const { anchor, focus } = next;
-  const rowMoved = focus.row !== previous.focus.row;
-  if (rowMoved === (focus.col !== previous.focus.col)) return next;
-
-  const axis = rowMoved ? "row" : "col";
-  const at = (index: number): Selection => ({ anchor, focus: { ...focus, [axis]: index } });
-  const cover = (index: number) => coverMerges(normalizeRange(at(index)), merges);
-  const from = previous.focus[axis];
-  const to = focus[axis];
-  const covered = cover(from);
-
-  if (!same(covered, cover(to)))
-    return sameMerge(anchor, focus, merges) ? selectionAt(anchor) : next;
-
-  const growing = to > from ? to > anchor[axis] : to < anchor[axis];
-  if (!growing && sameMerge(anchor, focus, merges)) return selectionAt(anchor);
-  const low = rowMoved ? "top" : "left";
-  const high = rowMoved ? "bottom" : "right";
-  const stepPast = () => {
-    const edge = past(from, to, covered[low], covered[high]);
-    return edge < 0 || edge > lastCell[axis] ? previous : at(edge);
-  };
-  if (growing) return stepPast();
-
-  if (same(covered, cover(anchor[axis]))) {
-    // Only the anchor's own merged cell flips the range to its far side; another merge keeps the engine's step.
-    const own = merges.find((merge) => contains(merge, anchor));
-    return own?.[low] === covered[low] && own[high] === covered[high] ? stepPast() : next;
-  }
-
-  // The covered range only grows with the focus's distance from the anchor, so a binary search finds the step back.
-  let near = anchor[axis];
-  let far = to;
-  while (Math.abs(far - near) > 1) {
-    const mid = (near + far) >> 1;
-    if (same(covered, cover(mid))) far = mid;
-    else near = mid;
-  }
-  return sameMerge(anchor, at(near).focus, merges) ? selectionAt(anchor) : at(near);
 }
 
 /** A run of hidden rows or columns, zero-based and inclusive. */
@@ -225,35 +140,6 @@ export function parseSpans(spans: readonly string[], axis: "rows" | "columns"): 
       ? [{ start, end }]
       : [];
   });
-}
-
-/**
- * Moves a selection's focus off hidden rows and columns, on in the direction it moved, as Excel's arrow keys skip
- * them. A move that hits a hidden edge lands on the nearest visible cell back toward where it started, and a single
- * cell that lands in a merged cell selects its first cell unless that cell is hidden.
- */
-export function skipHidden(
-  from: CellAddr,
-  selection: Selection,
-  hidden: HiddenSpans,
-  merges: readonly CellRange[],
-  bounds: CellAddr = lastCell,
-): Selection {
-  const focus = {
-    row: clear(from.row, selection.focus.row, hidden.rows, bounds.row),
-    col: clear(from.col, selection.focus.col, hidden.columns, bounds.col),
-  };
-
-  if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;
-
-  if (collapsed(selection)) {
-    const merge = merges.find((candidate) => contains(candidate, focus));
-    if (merge && contains(merge, from)) return selectionAt(from);
-    return selectionAt(mergeFocus(focus, merge, hidden));
-  }
-
-  if (sameMerge(selection.anchor, focus, merges)) return selectionAt(selection.anchor);
-  return { anchor: selection.anchor, focus };
 }
 
 /**
@@ -341,59 +227,12 @@ function columnIndex(letters: string) {
   );
 }
 
-/** Where a move along one axis lands once past any hidden span it ended in. */
-function clear(from: number, to: number, spans: readonly Span[], last: number): number {
-  const span = hiddenSpan(to, spans);
-
-  if (!span || to === from) return to;
-
-  const forward = to > from;
-  const next = forward ? span.end + 1 : span.start - 1;
-
-  if (next < 0 || next > last) {
-    let back = forward ? span.start - 1 : span.end + 1;
-    while (forward ? back > from : back < from) {
-      const hidden = hiddenSpan(back, spans);
-      if (!hidden) return back;
-      back = forward ? hidden.start - 1 : hidden.end + 1;
-    }
-    return from;
-  }
-
-  return clear(from, next, spans, last);
-}
-
-function hiddenSpan(index: number, spans: readonly Span[]) {
+export function hiddenSpan(index: number, spans: readonly Span[]) {
   return spans.find((candidate) => index >= candidate.start && index <= candidate.end);
-}
-
-/** One step along an axis: past the merge's far edge in the direction of the move, or where it was. */
-function past(from: number, to: number, low: number, high: number) {
-  if (to > from) return high + 1;
-
-  if (to < from) return low - 1;
-
-  return from;
-}
-
-function mergeFocus(cell: CellAddr, merge: CellRange | undefined, hidden: HiddenSpans): CellAddr {
-  return merge &&
-    !hidden.rows.some((span) => merge.top >= span.start && merge.top <= span.end) &&
-    !hidden.columns.some((span) => merge.left >= span.start && merge.left <= span.end)
-    ? { row: merge.top, col: merge.left }
-    : cell;
 }
 
 function sameMerge(a: CellAddr, b: CellAddr, merges: readonly CellRange[]) {
   return merges.some((merge) => contains(merge, a) && contains(merge, b));
-}
-
-function sameCell(a: CellAddr, b: CellAddr) {
-  return a.row === b.row && a.col === b.col;
-}
-
-function collapsed(selection: Selection) {
-  return sameCell(selection.anchor, selection.focus);
 }
 
 function overlaps(a: CellRange, b: CellRange) {

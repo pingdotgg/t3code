@@ -128,9 +128,11 @@ export interface ServiceState {
 
 export interface ServiceLauncherContext {
   readonly protocol: SupportedLauncherProtocol;
-  readonly launcherVersion?: string;
   readonly childVersion: string;
   readonly update?: ServiceUpdateRecord;
+  /** The launcher restarts its trial deadline on `migrating`. Absent means unknown: the first
+      nightlies that do so, from 0.1.18-nightly.20261219.6465 on, do not say it. */
+  readonly waitsForMigrations?: boolean;
 }
 
 export type ServiceLauncherChildMessage =
@@ -358,11 +360,9 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
   }
   return {
     protocol: parsed.protocol,
-    ...(typeof parsed.launcherVersion === "string"
-      ? { launcherVersion: parsed.launcherVersion }
-      : {}),
     childVersion: parsed.childVersion,
     ...(update === undefined ? {} : { update }),
+    ...(parsed.waitsForMigrations === true ? { waitsForMigrations: true } : {}),
   };
 }
 
