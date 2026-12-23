@@ -1,4 +1,5 @@
 import {
+  isListedThreadLineage,
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
@@ -19,6 +20,7 @@ import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
 
 // Rows per page of older settled threads: one "Show more" step of the Settled shelf.
@@ -54,7 +56,7 @@ const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready"
 
 type OlderSettledRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
 >;
 
 export interface OlderSettledShelfEnvironment {
@@ -63,12 +65,35 @@ export interface OlderSettledShelfEnvironment {
 }
 
 /**
- * Changes whenever the older count can: any removal (by largest sequence, so a repeat counts), an
- * older row that arrives or changes, or an old row arriving outside the set (unsettled). Threads
- * created after the cut never enter it, as threads settle after creation. Archived-thread events
- * arrive as removals too, each costing one count read.
+ * Scopes in one order, so a shelf keyed on them keeps its pages when the caller's project order
+ * changes. Loading a page can reorder the sidebar's projects, which would otherwise drop the page.
  */
-export function olderSettledCountKey(
+export function sortOlderSettledScopes(
+  scopes: ReadonlyArray<OlderSettledScope>,
+): ReadonlyArray<OlderSettledScope> {
+  return scopes
+    .map((scope) => ({
+      environmentId: scope.environmentId,
+      projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
+    }))
+    .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+}
+
+/** A row's part of the count key, or null when it cannot affect the older count. */
+function olderSettledKeyRow(thread: OrchestrationV2ThreadShell, beforeMs: number): string | null {
+  if (!isListedThreadLineage(thread.lineage)) return null;
+  const older = isOlderSettledThreadShell(thread, beforeMs);
+  if (!older && DateTime.toEpochMillis(thread.createdAt) >= beforeMs) return null;
+  return `${thread.id}:${thread.projectId}:${older ? 1 : 0}`;
+}
+
+/**
+ * Changes whenever the older count can: any removal (by largest sequence, so a repeat counts), an
+ * older row that arrives, changes or moves project, or an old row arriving outside the set
+ * (unsettled). Threads created after the cut never enter it, as threads settle after creation.
+ * Archived-thread events arrive as removals too, each costing one count read.
+ */
+function olderSettledCountKey(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   beforeMs: number,
   removedAt: ReadonlyMap<ThreadId, number>,
@@ -77,13 +102,23 @@ export function olderSettledCountKey(
   for (const sequence of removedAt.values()) lastRemoval = Math.max(lastRemoval, sequence);
   const rows: string[] = [];
   for (const thread of threads) {
-    if (thread.lineage.relationshipToParent === "subagent") continue;
-    const older = isOlderSettledThreadShell(thread, beforeMs);
-    if (older || DateTime.toEpochMillis(thread.createdAt) < beforeMs) {
-      rows.push(`${thread.id}:${older ? 1 : 0}`);
-    }
+    const row = olderSettledKeyRow(thread, beforeMs);
+    if (row !== null) rows.push(row);
   }
   return `${lastRemoval}|${rows.sort().join(",")}`;
+}
+
+/** Whether `next` replaced one row of `previous` without changing that row's part of the key. */
+function sameOlderSettledKey(
+  previous: ReadonlyArray<OrchestrationV2ThreadShell>,
+  next: ReadonlyArray<OrchestrationV2ThreadShell>,
+  beforeMs: number,
+): boolean {
+  const index = getShellArrayReplacementIndex(previous, next);
+  return (
+    index !== undefined &&
+    olderSettledKeyRow(previous[index]!, beforeMs) === olderSettledKeyRow(next[index]!, beforeMs)
+  );
 }
 
 /** Whether a row sits at or above a page cursor in the server's order (settle time desc, id asc). */
@@ -248,6 +283,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
+        compactShell: true,
+        compactIds: true,
       });
     }),
   });
@@ -260,7 +297,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     let generation = -1;
     // The key of the first state seen this generation, when that state is the snapshot itself.
     let snapshotKey: string | null = null;
-    let keyInputs: { readonly threads: unknown; readonly removedAt: unknown } | null = null;
+    // What `key` was built from. A single-row patch that keeps the row's part advances `threads`.
+    let keyInputs: {
+      threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly removedAt: ReadonlyMap<ThreadId, number>;
+      readonly beforeMs: number;
+    } | null = null;
     let key = "";
     let fromSnapshot: OlderSettled | null = null;
     let lastRead: OlderSettled | null = null;
@@ -279,8 +321,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
       if (keyInputs?.threads !== snapshot.threads || keyInputs.removedAt !== state.removedAt) {
-        keyInputs = { threads: snapshot.threads, removedAt: state.removedAt };
-        key = olderSettledCountKey(snapshot.threads, fromSnapshot.beforeMs, state.removedAt);
+        const { beforeMs } = fromSnapshot;
+        if (
+          keyInputs?.removedAt === state.removedAt &&
+          keyInputs.beforeMs === beforeMs &&
+          sameOlderSettledKey(keyInputs.threads, snapshot.threads, beforeMs)
+        ) {
+          keyInputs.threads = snapshot.threads;
+        } else {
+          keyInputs = { threads: snapshot.threads, removedAt: state.removedAt, beforeMs };
+          key = olderSettledCountKey(snapshot.threads, beforeMs, state.removedAt);
+        }
       }
       if (state.generation !== generation) {
         generation = state.generation;
@@ -380,7 +431,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   );
   const searchReadAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:older-settled-search",
-    idleTtlMs: 60_000,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
     execute: Effect.fn("OlderSettledThreads.search")(function* (input: {
       readonly generation: number;
       readonly search: OrchestrationV2SearchThreadsInput;

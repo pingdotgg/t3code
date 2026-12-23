@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { ThemeAppearance } from "@t3tools/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -105,10 +106,36 @@ const decodeLogEntryAdded = Schema.decodeUnknownOption(
   }),
 );
 
+const clipConsoleText = (text: string) =>
+  text.length <= MAX_CONSOLE_TEXT_CHARS ? text : `${graphemePrefix(text, MAX_CONSOLE_TEXT_CHARS)}…`;
+
 const remoteObjectText = (value: typeof RemoteObject.Type) =>
   typeof value.value === "string"
     ? value.value
     : (value.description ?? (value.value === undefined ? value.type : String(value.value)));
+
+const formatTokens = (format: string) => format.split(/(%[%sdifoOc])/).reverse();
+
+// Chrome sends a format string and its values apart; `%c` only styles the text.
+const consoleArgsText = (args: ReadonlyArray<typeof RemoteObject.Type>) => {
+  const [first, ...rest] = args;
+  if (first?.type !== "string") return args.map(remoteObjectText).join(" ");
+  let text = "";
+  const tokens = formatTokens(remoteObjectText(first));
+  for (let token = tokens.pop(); token !== undefined; token = tokens.pop()) {
+    if (token === "%%") text += "%";
+    else if (!/^%[sdifoOc]$/.test(token)) text += token;
+    else {
+      const value = rest.shift();
+      if (!value) text += token;
+      // Text filled in by `%s` can hold placeholders of its own.
+      else if (token === "%s") {
+        for (const nested of formatTokens(remoteObjectText(value))) tokens.push(nested);
+      } else if (token !== "%c") text += remoteObjectText(value);
+    }
+  }
+  return [text, ...rest.map(remoteObjectText)].join(" ");
+};
 
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   log: "log",
@@ -117,6 +144,9 @@ const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   dirxml: "log",
   table: "log",
   trace: "log",
+  // Chrome sends the label already formatted with its count or elapsed time.
+  count: "log",
+  timeEnd: "log",
   info: "info",
   warning: "warning",
   error: "error",
@@ -127,13 +157,21 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   if (method === "Runtime.consoleAPICalled") {
     const event = Option.getOrUndefined(decodeConsoleApiCalled(params));
     const level = event === undefined ? undefined : CONSOLE_LEVELS[event.type];
-    return event && level ? { level, text: event.args.map(remoteObjectText).join(" ") } : undefined;
+    if (!event || !level) return undefined;
+    // `console.dir` shows a value as it is, never as a format string.
+    const text =
+      event.type === "dir"
+        ? event.args.map(remoteObjectText).join(" ")
+        : consoleArgsText(event.args);
+    return { level, text };
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
-    return details
-      ? { level: "error", text: details.exception?.description ?? details.text }
-      : undefined;
+    if (!details) return undefined;
+    const { exception, text } = details;
+    // A thrown string, boolean, null or undefined has no description.
+    const thrown = exception ? `${text} ${remoteObjectText(exception)}` : text;
+    return { level: "error", text: exception?.description ?? thrown };
   }
   if (method === "Log.entryAdded") {
     const entry = Option.getOrUndefined(decodeLogEntryAdded(params))?.entry;
@@ -173,7 +211,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const proxyPort = yield* publicProxy.pipe(
+  const proxy = yield* publicProxy.pipe(
     Effect.mapError(
       (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
     ),
@@ -192,7 +230,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           "--hide-scrollbars",
           "--mute-audio",
           "--block-new-web-contents",
-          `--proxy-server=socks5://127.0.0.1:${proxyPort}`,
+          `--proxy-server=socks5://127.0.0.1:${proxy.port}`,
           // Loopback would otherwise skip the proxy.
           "--proxy-bypass-list=<-loopback>",
           // WebRTC would otherwise send UDP, which no proxy carries.
@@ -247,7 +285,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   let disconnected: BrowserFailure | undefined;
   let nextId = 0;
 
-  const post = (method: string, params: Record<string, unknown>, sessionId: string) =>
+  const post = (method: string, params: Record<string, unknown>, sessionId?: string) =>
     Queue.offer(
       outgoing,
       new TextEncoder().encode(
@@ -315,11 +353,9 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       page.omittedConsoleMessages += 1;
       return yield* Effect.void;
     }
-    const text = consoleMessage.text.replaceAll(PAGE_URL, PAGE_NAME);
     page.consoleMessages.push({
       level: consoleMessage.level,
-      text:
-        text.length > MAX_CONSOLE_TEXT_CHARS ? `${text.slice(0, MAX_CONSOLE_TEXT_CHARS)}…` : text,
+      text: clipConsoleText(consoleMessage.text.replaceAll(PAGE_URL, PAGE_NAME)),
     });
     return yield* Effect.void;
   });
@@ -374,6 +410,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Effect.forkScoped,
   );
 
+  // Signals can miss a confined browser (AppArmor in LXC), so ask it to quit first.
+  // Runs before the spawn's release, which still signals a browser that stays up.
+  yield* Effect.addFinalizer(() =>
+    disconnected
+      ? Effect.void
+      : post("Browser.close", {}).pipe(
+          Effect.andThen(child.exitCode),
+          Effect.timeout("2 seconds"),
+          Effect.ignore,
+        ),
+  );
+
   const send = Effect.fn("headlessChrome.send")(function* <A>(
     method: string,
     params: Record<string, unknown>,
@@ -399,10 +447,17 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     );
   });
 
+  // Chrome's default context can stall Fetch interception during navigation.
+  const { browserContextId } = yield* send(
+    "Target.createBrowserContext",
+    {},
+    Schema.Struct({ browserContextId: Schema.String }),
+  );
+
   const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
     const { targetId } = yield* send(
       "Target.createTarget",
-      { url: "about:blank" },
+      { url: "about:blank", browserContextId },
       Schema.Struct({ targetId: Schema.String }),
     );
     const { sessionId } = yield* send(
@@ -518,7 +573,16 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     return { load, screenshot, consoleMessages, close };
   });
 
-  return { openPage };
+  // Each capture opens one page per browser, so this note belongs to that page alone.
+  const fakeIpNote = (): ReadonlyArray<ConsoleMessage> =>
+    [...proxy.fakeIpHosts].map(([host, address]) => ({
+      level: "warning",
+      text: clipConsoleText(
+        `DNS returned blocked 198.18.0.0/15 addresses, which may come from Clash or Mihomo fake-IP DNS. Inline the resource, add its host to fake-ip-filter, or switch DNS to redir-host. Affected host: ${host} (${address})`,
+      ),
+    }));
+
+  return { openPage, fakeIpNote };
 });
 
 const scratchDirectory = Effect.gen(function* () {
@@ -554,7 +618,12 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
     const png = yield* page.screenshot(capturedHeight);
-    return { png, contentHeight, capturedHeight, consoleMessages: page.consoleMessages() };
+    return {
+      png,
+      contentHeight,
+      capturedHeight,
+      consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
+    };
   },
   Effect.scoped,
   Effect.timeoutOrElse({

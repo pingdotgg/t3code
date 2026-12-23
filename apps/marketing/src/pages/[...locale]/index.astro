@@ -1,0 +1,60 @@
+---
+import "../../components/home/home.css";
+import BringYourOwn from "../../components/home/BringYourOwn.astro";
+import Cta from "../../components/home/Cta.astro";
+import Fork from "../../components/home/Fork.astro";
+import Hero from "../../components/home/Hero.astro";
+import Phones from "../../components/home/Phones.astro";
+import Praise from "../../components/home/Praise.astro";
+import Relay from "../../components/home/Relay.astro";
+import Wall from "../../components/home/Wall.astro";
+import { messagesFor } from "../../i18n";
+import { localeStaticPaths } from "../../i18n/locales";
+import Layout from "../../layouts/Layout.astro";
+import { softwareJsonLd } from "../../lib/seo";
+
+export const getStaticPaths = localeStaticPaths;
+
+const { locale } = Astro.props;
+const t = messagesFor(locale);
+---
+
+<Layout
+  title={t.home.title}
+  description={t.home.description}
+  pageClass="home"
+  jsonLd={[softwareJsonLd(t.layout.defaultDescription)]}
+  locale={locale}
+  localizedPath="/"
+>
+  <Hero locale={locale} />
+  <BringYourOwn locale={locale} />
+  <Relay locale={locale} />
+  <Phones locale={locale} />
+  <Praise locale={locale} />
+  <Wall locale={locale} />
+  <Fork locale={locale} />
+  <Cta locale={locale} />
+</Layout>
+
+<script>
+  const loaded = new Promise<void>((resolve) => {
+    if (document.readyState === "complete") resolve();
+    else addEventListener("load", () => resolve(), { once: true });
+  });
+
+  async function start() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Letters and windows are measured, so fonts, images and the entrance have to be done first.
+    const [{ startLogoPhysics }] = await Promise.all([
+      import("../../lib/logoPhysics"),
+      loaded,
+      document.fonts.ready,
+    ]);
+    const entrance = document.querySelector(".hero")?.getAnimations({ subtree: true }) ?? [];
+    await Promise.allSettled(entrance.map((animation) => animation.finished));
+    startLogoPhysics();
+  }
+
+  void start();
+</script>

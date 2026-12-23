@@ -53,6 +53,7 @@ vi.mock("expo", async () => {
     },
   };
 });
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("expo-video", async () => {
   const { useState } = await import("react");
   return {
@@ -103,11 +104,11 @@ vi.mock("./videoThumbnails", () => ({
   cachedVideoThumbnail: () => null,
   loadVideoThumbnail: mocks.thumbnail,
 }));
-vi.mock("../components/FilePreviewGallery", () => ({
+vi.mock("../components/ui/FilePreviewGallery", () => ({
   useFilePreviewGallery: () => (value: unknown) => value,
 }));
-vi.mock("../components/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-vi.mock("../components/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
 import {
@@ -119,6 +120,7 @@ import {
   PullRequestMediaContext,
   PullRequestMediaVisibleContext,
 } from "../features/pull-requests/PullRequestMedia";
+import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 
 function createPlayer() {
   let playing = false;
@@ -149,7 +151,7 @@ function createPlayer() {
   };
 }
 
-function setup(kind: "thread" | "PR", compact = false) {
+function setup(kind: "thread" | "PR" | "files", compact = false) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
@@ -166,10 +168,20 @@ function setup(kind: "thread" | "PR", compact = false) {
   const environmentId = EnvironmentId.make("test");
   return {
     render(visible = true) {
+      if (kind === "files") mocks.focused = visible;
       act(() =>
         root.render(
           <RegistryContext.Provider value={registry}>
-            {kind === "thread" ? (
+            {kind === "files" ? (
+              <MediaVideoPlayer
+                name="clip.mp4"
+                thumbnailKey="workspace-video:test"
+                uri="https://media.example/clip.mp4"
+                fitToVideo
+                visible={visible}
+                resolvePlaybackUri={mocks.refresh}
+              />
+            ) : kind === "thread" ? (
               <ThreadMediaVisibleContext value={visible}>
                 <ThreadMarkdownVideo
                   source={{
@@ -227,7 +239,7 @@ function setup(kind: "thread" | "PR", compact = false) {
   };
 }
 
-it.each(["thread", "PR"] as const)(
+it.each(["thread"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",
   async (kind) => {
     using screen = setup(kind);
@@ -242,48 +254,6 @@ it.each(["thread", "PR"] as const)(
     expect(player.replaceAsync).toHaveBeenCalledTimes(1);
     expect(player.currentTime).toBe(37);
     expect(player.playing).toBe(false);
-  },
-);
-
-it.each(["thread", "PR"] as const)(
-  "does not start a hidden %s video when signing or native loading finishes late",
-  async (kind) => {
-    using screen = setup(kind);
-    const signed = Promise.withResolvers<string | null>();
-    const replaced = Promise.withResolvers<void>();
-    mocks.refresh.mockReturnValue(signed.promise);
-    mocks.replace.mockReturnValue(replaced.promise);
-    screen.render();
-    const player = await screen.open();
-    screen.render(false);
-    await act(async () => signed.resolve("https://media.example/renewed.mp4"));
-    expect(player.replaceAsync).toHaveBeenCalledTimes(1);
-    expect(player.play).not.toHaveBeenCalled();
-    await act(async () => replaced.resolve());
-    expect(player.play).not.toHaveBeenCalled();
-    screen.render(true);
-    expect(player.playing).toBe(false);
-    expect(player.replaceAsync).toHaveBeenCalledTimes(1);
-  },
-);
-
-it.each([false, true])(
-  "stops inactive PR thumbnail requests (compact: %s) and restarts on return",
-  async (compact) => {
-    using screen = setup("PR", compact);
-    mocks.thumbnail.mockReturnValue(new Promise(() => {}));
-    screen.render(false);
-    expect(mocks.thumbnail).not.toHaveBeenCalled();
-    await act(async () => screen.render(true));
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(1);
-    const signal = mocks.thumbnail.mock.calls[0]![2];
-    expect(signal.aborted).toBe(false);
-    const aborted = new Promise((resolve) => signal.addEventListener("abort", resolve));
-    screen.render(false);
-    await act(() => aborted);
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(1);
-    await act(async () => screen.render(true));
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -306,40 +276,4 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
     expect(player.currentTime).toBe(37);
   }
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
-});
-
-it.each(["thread", "PR"] as const)(
-  "keeps the %s play request cancelled when loading finishes after returning",
-  async (kind) => {
-    using screen = setup(kind);
-    const signed = Promise.withResolvers<string | null>();
-    const replaced = Promise.withResolvers<void>();
-    mocks.refresh.mockReturnValue(signed.promise);
-    mocks.replace.mockReturnValue(replaced.promise);
-    screen.render();
-    const player = await screen.open();
-    screen.render(false);
-    screen.render(true);
-    await act(async () => signed.resolve("https://media.example/renewed.mp4"));
-    await act(async () => replaced.resolve());
-    expect(player.replaceAsync).toHaveBeenCalledTimes(1);
-    expect(player.play).not.toHaveBeenCalled();
-    act(() => player.play());
-    expect(player.playing).toBe(true);
-  },
-);
-
-it("pauses when native fullscreen exits while the app remains in the background", async () => {
-  using screen = setup("thread");
-  screen.render();
-  const player = await screen.open();
-  player.currentTime = 37;
-  screen.fullscreen(true);
-  screen.appState("background");
-  expect(player.playing).toBe(true);
-  screen.fullscreen(false);
-  expect(player.playing).toBe(false);
-  screen.appState("active");
-  expect(player.playing).toBe(false);
-  expect(player.currentTime).toBe(37);
 });

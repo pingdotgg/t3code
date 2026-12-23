@@ -1,3 +1,4 @@
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
@@ -21,11 +22,19 @@ export function makeRelayDeviceRegistrationRequest(
     readonly preferences: Preferences;
   } & (
     | { readonly platform?: "ios"; readonly iosMajorVersion: number }
-    | { readonly platform: "android"; readonly androidApiLevel: number }
+    | {
+        readonly platform: "android";
+        readonly androidApiLevel: number;
+        readonly notificationPermissionGranted: boolean;
+      }
   ),
 ): RelayDeviceRegistrationRequest {
   const pushAvailable = supportsAgentAwarenessPush();
-  const liveActivitiesEnabled = pushAvailable && input.preferences.liveActivitiesEnabled !== false;
+  const liveActivitiesEnabled =
+    pushAvailable &&
+    input.preferences.liveActivitiesEnabled !== false &&
+    (input.platform !== "android" ||
+      (input.notificationPermissionGranted && Boolean(input.pushToken)));
   return {
     deviceId: input.deviceId,
     label: input.label,
@@ -41,10 +50,7 @@ export function makeRelayDeviceRegistrationRequest(
     preferences: {
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
-      notifyOnApproval: true,
-      notifyOnInput: true,
-      notifyOnCompletion: true,
-      notifyOnFailure: true,
+      ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
     },
   };
 }

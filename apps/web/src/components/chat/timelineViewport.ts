@@ -1,3 +1,7 @@
+import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
+
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
+import { isInSideChatPane } from "../../lib/sideChatPane";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import {
   eventPathContainsSelector,
@@ -5,7 +9,11 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
+import {
+  createUpwardScrollDetector,
+  isHorizontalWheel,
+  isTimelineScrollTarget,
+} from "./timelineScrollTarget";
 
 /**
  * Which thread the mounted timeline list opened on. LegendList's
@@ -61,47 +69,121 @@ export interface TimelineViewport {
 
 const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
 const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
+// Controls where Space / Shift+Space activates the widget instead of scrolling the viewport.
+const SPACE_ACTIVATED_SELECTOR = [
+  "button",
+  "summary",
+  "audio[controls]",
+  "video[controls]",
+  '[role="application"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="tab"]',
+].join(",");
+// Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
+const SCROLLBAR_HIT_PX = 16;
+// Native scrolling can start several frames after a passive wheel listener runs.
+const WHEEL_SCROLL_WINDOW_MS = 150;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
  * mounted, and turns them into one navigation signal.
  */
-export function attachTimelineViewport(scrollNode: HTMLElement): TimelineViewport & {
+export function attachTimelineViewport(
+  scrollNode: HTMLElement,
+  onFrameResize?: (frame: HTMLIFrameElement) => void,
+): TimelineViewport & {
   readonly dispose: () => void;
 } {
+  // A thread pop-out's timeline is in another window, with its own selection, focus and events.
+  const doc = scrollNode.ownerDocument;
+  const view = doc.defaultView ?? window;
   const listeners = new Set<(navigation: TimelineNavigation) => void>();
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+  // Chromium can keep autoscrolling after middle-button release. A press alone
+  // must not unpin a streaming chat, so wait for the timeline itself to move up.
+  let middleScrollPending = false;
+  const cancelMiddleScroll = () => {
+    middleScrollPending = false;
+  };
+  let lastDiagonalWheel = -Infinity;
   const handleWheel = (event: WheelEvent) => {
-    if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY)) return;
+    cancelMiddleScroll();
+    lastDiagonalWheel = -Infinity;
+    if (event.ctrlKey || event.shiftKey) return;
+    // A sideways swipe can scroll a table or move the timeline up. Wait for the native scroll.
+    if (event.deltaY < 0 && isHorizontalWheel(event.deltaY, event)) {
+      lastDiagonalWheel = event.timeStamp;
+      return;
+    }
+    if (!isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)) return;
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });
-  // Scrollbar drags produce no wheel/touch events; they are the only
-  // pointerdowns whose target is the scroll node itself rather than a row.
-  const handlePointerDown = (event: PointerEvent) =>
-    emit({ source: "pointer", onScrollbar: event.target === scrollNode });
+  // A text selection dragged past the viewport's edge scrolls it with no wheel, key or touch
+  // event, so that scroll counts while the mouse button that started the selection is held.
+  let mouseHeld = false;
+  const releaseMouse = () => {
+    mouseHeld = false;
+  };
+  const selectingText = () => {
+    const selection = doc.getSelection();
+    return (
+      mouseHeld &&
+      selection !== null &&
+      !selection.isCollapsed &&
+      scrollNode.contains(selection.anchorNode)
+    );
+  };
+  // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
+  // also targets it, so only a press at its trailing edge counts.
+  const handlePointerDown = (event: PointerEvent) => {
+    middleScrollPending =
+      event.pointerType === "mouse" &&
+      event.button === 1 &&
+      isElementOfAnyWindow(event.target) &&
+      !event.target.closest("a[href]");
+    mouseHeld = event.button === 0 && event.pointerType === "mouse";
+    emit({
+      source: "pointer",
+      onScrollbar:
+        event.target === scrollNode &&
+        scrollNode.getBoundingClientRect().right - event.clientX <=
+          Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
+    });
+  };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
+  // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
-    const direction = UP_KEYS.has(event.key) ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
+    cancelMiddleScroll();
+    const shiftSpace = event.key === " " && event.shiftKey;
+    const direction =
+      UP_KEYS.has(event.key) || shiftSpace ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
     if (
       direction === null ||
       consumed ||
-      !(event.target instanceof Node) ||
+      !isElementOfAnyWindow(event.target) ||
       (!scrollNode.contains(event.target) &&
-        event.target !== document.body &&
-        event.target !== document.documentElement) ||
+        ((event.target !== doc.body && event.target !== doc.documentElement) ||
+          isInSideChatPane(scrollNode))) ||
       event.isComposing ||
       event.altKey ||
-      event.ctrlKey ||
+      // Browsers scroll to an end for Ctrl+Home and Ctrl+End, as for the bare keys.
+      (event.ctrlKey && event.key !== "Home" && event.key !== "End") ||
       event.metaKey ||
-      event.shiftKey ||
+      (event.shiftKey && !shiftSpace) ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
-      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+      (event.key === " " && eventPathContainsSelector(event, SPACE_ACTIVATED_SELECTOR)) ||
+      doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
       (scrollNode.contains(event.target) &&
         !isTimelineScrollTarget(event.target, scrollNode, direction === "up" ? -1 : 1))
     ) {
@@ -115,13 +197,20 @@ export function attachTimelineViewport(scrollNode: HTMLElement): TimelineViewpor
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
-  const handleScroll = () => {
+  const frameHasInput = () =>
+    scrollNode.querySelector("iframe:hover") !== null ||
+    (doc.activeElement?.localName === "iframe" && scrollNode.contains(doc.activeElement));
+  const handleScroll = (event: Event) => {
     if (
       scrolledUp({
         top: scrollNode.scrollTop,
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
+      (middleScrollPending ||
+        event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
+        selectingText() ||
+        frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
         contentLength: scrollNode.scrollHeight,
@@ -129,14 +218,37 @@ export function attachTimelineViewport(scrollNode: HTMLElement): TimelineViewpor
         scrollLength: scrollNode.clientHeight,
       }) === false
     ) {
+      cancelMiddleScroll();
       emit({ source: "scroll" });
     }
   };
+  const frameHeights = new WeakMap<HTMLIFrameElement, number>();
+  const handleFrameResize = (event: MessageEvent) => {
+    const height = readHtmlRenderContentHeight(event.data);
+    if (height === undefined) return;
+    const frame = [...scrollNode.querySelectorAll("iframe")].find(
+      (frame) => frame.contentWindow === event.source,
+    );
+    if (!frame) return;
+    const previous = frameHeights.get(frame);
+    frameHeights.set(frame, height);
+    if (previous !== undefined && previous !== height && doc.activeElement === frame) {
+      emit({ source: "command", releasesFollow: true });
+      onFrameResize?.(frame);
+    }
+  };
+  // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
+  view.addEventListener("message", handleFrameResize, true);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
-  const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
+  view.addEventListener("pointerup", releaseMouse, true);
+  view.addEventListener("pointerdown", cancelMiddleScroll, true);
+  view.addEventListener("pointercancel", cancelMiddleScroll, true);
+  view.addEventListener("blur", cancelMiddleScroll);
+  view.addEventListener("pointercancel", releaseMouse, true);
+  const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
     scrollNode,
     subscribe: (listener) => {
@@ -161,12 +273,18 @@ export function attachTimelineViewport(scrollNode: HTMLElement): TimelineViewpor
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
+      view.removeEventListener("message", handleFrameResize, true);
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);
       scrollNode.removeEventListener("wheel", handleWheel);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
+      view.removeEventListener("pointerup", releaseMouse, true);
+      view.removeEventListener("pointerdown", cancelMiddleScroll, true);
+      view.removeEventListener("pointercancel", cancelMiddleScroll, true);
+      view.removeEventListener("blur", cancelMiddleScroll);
+      view.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
     },
   };

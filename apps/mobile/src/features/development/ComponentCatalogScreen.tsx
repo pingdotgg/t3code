@@ -12,6 +12,7 @@ import { Chip } from "../../components/ui/Chip";
 import { Menu } from "../../components/ui/Menu";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -59,7 +60,7 @@ export function ComponentCatalogScreen() {
   };
   return (
     <View className="flex-1 bg-screen">
-      <AppBar title="UI components" onBack={() => navigation.goBack()} sidebar={false} />
+      <AppBar title="UI components" onBack={() => navigation.goBack()} />
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 20, paddingBottom: 40 }}
@@ -103,6 +104,10 @@ export function ComponentCatalogScreen() {
           <>
             <View className="gap-3">
               <AppText className="text-lg font-t3-semibold">Lists and selection</AppText>
+              <ListSection separated footer="Input rows of a form">
+                <ListInputRow label="Name" value={text} onChangeText={setText} />
+                <ListInputRow label="Token" value={text} onChangeText={setText} secret stored />
+              </ListSection>
               <ListSection>
                 <View className="p-4">
                   <SegmentedControl

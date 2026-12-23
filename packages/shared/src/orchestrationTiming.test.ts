@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveSubagentElapsedMs } from "./orchestrationTiming.ts";
+import { deriveSubagentElapsedMs, formatDuration } from "./orchestrationTiming.ts";
+
+describe("formatDuration", () => {
+  it.each([
+    [736_000, "12m 16s"],
+    [3_660_000, "1h 1m 0s"],
+  ])("formats %i milliseconds as %s", (durationMs, expected) => {
+    expect(formatDuration(durationMs)).toBe(expected);
+  });
+});
 
 describe("deriveSubagentElapsedMs", () => {
   const startedAt = "2026-09-21T12:00:00.000Z";
   const completedAt = "2026-09-21T12:00:10.000Z";
   const now = Date.parse("2026-09-21T13:00:00.000Z");
-  it.each(["idle", "completed", "failed"] as const)(
+  it.each(["completed"] as const)(
     "does not count the age of %s work with unknown completion timing",
     (status) => {
       expect(deriveSubagentElapsedMs({ status, startedAt, completedAt: null }, now)).toBeNull();

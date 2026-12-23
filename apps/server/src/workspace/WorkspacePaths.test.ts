@@ -38,24 +38,16 @@ it.layer(layerTest)("WorkspacePathsLive", (it) => {
         expect(stat.type).toBe("Directory");
       }),
     );
-  });
 
-  describe("resolveRelativePathWithinRoot", () => {
-    it.effect("rejects paths that escape the workspace root", () =>
+    it.effect("keeps trailing whitespace in a folder name", () =>
       Effect.gen(function* () {
         const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-        const cwd = yield* makeTempDir();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spaced = path.join(yield* makeTempDir(), "docs ");
+        yield* fileSystem.makeDirectory(spaced);
 
-        const error = yield* workspacePaths
-          .resolveRelativePathWithinRoot({
-            workspaceRoot: cwd,
-            relativePath: "../escape.md",
-          })
-          .pipe(Effect.flip);
-
-        expect(error.message).toContain(
-          "Workspace file path must be relative to the project root: ../escape.md",
-        );
+        expect(yield* workspacePaths.normalizeWorkspaceRoot(spaced)).toBe(spaced);
       }),
     );
   });

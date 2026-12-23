@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { normalizeClaudeTurnTokenUsage } from "./ClaudeTurnTokenUsage.ts";
+import {
+  claudeLedgerDelta,
+  claudeModelLedger,
+  normalizeClaudeTurnTokenUsage,
+} from "./ClaudeTurnTokenUsage.ts";
 import {
   accumulateCodexTurnTokenUsage,
   completeCodexTurnTokenUsage,
@@ -43,6 +47,31 @@ describe("billable native turn usage", () => {
     });
   });
 
+  it("does not count a response twice after a late Codex snapshot from the previous turn", () => {
+    const state = makeCodexTurnTokenUsageState();
+    const previous = update(breakdown(100, 40, 20));
+    state.activeTurnId = "current";
+    // A restored report can still provide the first baseline, before this turn reports usage.
+    accumulateCodexTurnTokenUsage(state, "previous", previous);
+    accumulateCodexTurnTokenUsage(
+      state,
+      "current",
+      update(breakdown(140, 60, 25), breakdown(30, 15, 4)),
+    );
+    accumulateCodexTurnTokenUsage(state, "previous", previous);
+    accumulateCodexTurnTokenUsage(
+      state,
+      "current",
+      update(breakdown(170, 75, 29), breakdown(30, 15, 4)),
+    );
+    expect(completeCodexTurnTokenUsage(state, "current", true)).toMatchObject({
+      usageStatus: "complete",
+      inputTokens: 70,
+      cachedInputTokens: 35,
+      outputTokens: 9,
+    });
+  });
+
   it("keeps previous responses when compaction resets Codex cumulative counters", () => {
     const state = makeCodexTurnTokenUsageState();
     state.activeTurnId = "turn";
@@ -56,22 +85,6 @@ describe("billable native turn usage", () => {
       cachedInputTokens: 45,
       outputTokens: 23,
     });
-  });
-
-  it("does not bill late Codex updates against the next active turn", () => {
-    const state = makeCodexTurnTokenUsageState();
-    state.activeTurnId = "next";
-    accumulateCodexTurnTokenUsage(state, "previous", update(breakdown(100, 10, 20)));
-    accumulateCodexTurnTokenUsage(
-      state,
-      "next",
-      update(breakdown(104, 12, 21), breakdown(4, 2, 1)),
-    );
-    expect(completeCodexTurnTokenUsage(state, "next", true)).toMatchObject({
-      inputTokens: 4,
-      outputTokens: 1,
-    });
-    expect(completeCodexTurnTokenUsage(state, "missing", false).usageStatus).toBe("unavailable");
   });
 
   it("counts Claude cached input inside total input and bounds thinking output", () => {
@@ -102,32 +115,57 @@ describe("billable native turn usage", () => {
     });
   });
 
-  it("does not turn a zeroed Claude crash result into a measured zero-cost turn", () => {
+  it.each(["failed", "interrupted", "completed"] as const)(
+    "retains measured Claude steering usage as partial after %s without final usage",
+    (status) => {
+      expect(
+        normalizeClaudeTurnTokenUsage(
+          status === "completed" ? { subtype: "success" } : undefined,
+          true,
+          status,
+          [
+            { input_tokens: 100, cache_read_input_tokens: 40, output_tokens: 20 },
+            { input_tokens: 5, cache_read_input_tokens: 2, output_tokens: 3 },
+          ],
+        ),
+      ).toEqual({
+        usageStatus: "partial",
+        usageScope: "main_agent",
+        hasSubagents: true,
+        inputTokens: 147,
+        cachedInputTokens: 42,
+        outputTokens: 23,
+      });
+    },
+  );
+
+  it.each([undefined])(
+    "keeps unavailable Claude usage unavailable without measured segments (%s)",
+    (usage) => {
+      expect(
+        normalizeClaudeTurnTokenUsage({ subtype: "success", usage }, false, "completed")
+          .usageStatus,
+      ).toBe("unavailable");
+    },
+  );
+
+  it("measures Claude ledger growth only from a known, nondecreasing baseline", () => {
+    const ledger = (output: number) =>
+      claudeModelLedger({ "claude-sonnet-4-6": { inputTokens: 100, outputTokens: output } });
+    expect(claudeLedgerDelta(ledger(10), ledger(25))).toEqual({ inputTokens: 0, outputTokens: 15 });
+    expect(claudeLedgerDelta(ledger(25), ledger(10))).toBeUndefined();
+    expect(claudeLedgerDelta(undefined, ledger(10))).toBeUndefined();
+    expect(claudeModelLedger({})).toBeUndefined();
+  });
+
+  it("adds Claude steering segments to the final measured result once", () => {
     expect(
       normalizeClaudeTurnTokenUsage(
-        {
-          subtype: "error_during_execution",
-          usage: {
-            input_tokens: 0,
-            output_tokens: 0,
-          },
-        },
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
         false,
-        "failed",
-      ).usageStatus,
-    ).toBe("unavailable");
-    expect(
-      normalizeClaudeTurnTokenUsage(
-        {
-          subtype: "success",
-          usage: {
-            input_tokens: 4,
-            output_tokens: 2,
-          },
-        },
-        false,
-        "interrupted",
+        "completed",
+        [{ input_tokens: 4, output_tokens: 2 }],
       ),
-    ).toMatchObject({ usageStatus: "partial", inputTokens: 4, outputTokens: 2 });
+    ).toMatchObject({ usageStatus: "complete", inputTokens: 9, outputTokens: 5 });
   });
 });

@@ -1,0 +1,417 @@
+diff --git a/android/src/main/java/com/horcrux/svg/FontData.java b/android/src/main/java/com/horcrux/svg/FontData.java
+index 9a5db7ad3b7d4478b98a7e4a2ea4ecad6a531525..d401f5627afc97fef1c69bdd8e3efae877646432 100644
+--- a/android/src/main/java/com/horcrux/svg/FontData.java
++++ b/android/src/main/java/com/horcrux/svg/FontData.java
+@@ -132,14 +132,33 @@ class FontData {
+     letterSpacing = DEFAULT_LETTER_SPACING;
+   }
+ 
++  /** an invalid length (e.g. font-size="none") inherits `inherited` instead of crashing */
+   private double toAbsolute(
+-      ReadableMap font, String prop, double scale, double fontSize, double relative) {
++      ReadableMap font,
++      String prop,
++      double scale,
++      double fontSize,
++      double relative,
++      double inherited) {
+     ReadableType propType = font.getType(prop);
+     if (propType == ReadableType.Number) {
+       return font.getDouble(prop) * scale;
+     } else {
+       String string = font.getString(prop);
+-      return PropHelper.fromRelative(string, relative, scale, fontSize);
++      try {
++        return PropHelper.parseRelative(string, relative, scale, fontSize);
++      } catch (NumberFormatException e) {
++        return inherited;
++      }
++    }
++  }
++
++  /** an unknown keyword (e.g. font-style="none") inherits `inherited` instead of crashing */
++  private static <T extends Enum<T>> T enumOrInherited(Class<T> type, String value, T inherited) {
++    try {
++      return Enum.valueOf(type, value);
++    } catch (IllegalArgumentException | NullPointerException e) {
++      return inherited;
+     }
+   }
+ 
+@@ -162,7 +181,7 @@ class FontData {
+     double parentFontSize = parent.fontSize;
+ 
+     if (font.hasKey(FONT_SIZE)) {
+-      fontSize = toAbsolute(font, FONT_SIZE, 1, parentFontSize, parentFontSize);
++      fontSize = toAbsolute(font, FONT_SIZE, 1, parentFontSize, parentFontSize, parentFontSize);
+     } else {
+       fontSize = parentFontSize;
+     }
+@@ -177,7 +196,12 @@ class FontData {
+           absoluteFontWeight = AbsoluteFontWeight.from(FontWeight.get(string), parent);
+           fontWeight = AbsoluteFontWeight.nearestFontWeight(absoluteFontWeight);
+         } else if (string != null) {
+-          handleNumericWeight(parent, Double.parseDouble(string));
++          try {
++            handleNumericWeight(parent, Double.parseDouble(string));
++          } catch (NumberFormatException e) {
++            // an unknown weight (e.g. font-weight="none") inherits instead of crashing
++            setInheritedWeight(parent);
++          }
+         } else {
+           setInheritedWeight(parent);
+         }
+@@ -190,7 +214,9 @@ class FontData {
+ 
+     fontFamily = font.hasKey(FONT_FAMILY) ? font.getString(FONT_FAMILY) : parent.fontFamily;
+     fontStyle =
+-        font.hasKey(FONT_STYLE) ? FontStyle.valueOf(font.getString(FONT_STYLE)) : parent.fontStyle;
++        font.hasKey(FONT_STYLE)
++            ? enumOrInherited(FontStyle.class, font.getString(FONT_STYLE), parent.fontStyle)
++            : parent.fontStyle;
+     fontFeatureSettings =
+         font.hasKey(FONT_FEATURE_SETTINGS)
+             ? font.getString(FONT_FEATURE_SETTINGS)
+@@ -201,17 +227,25 @@ class FontData {
+             : parent.fontVariationSettings;
+     fontVariantLigatures =
+         font.hasKey(FONT_VARIANT_LIGATURES)
+-            ? FontVariantLigatures.valueOf(font.getString(FONT_VARIANT_LIGATURES))
++            ? enumOrInherited(
++                FontVariantLigatures.class,
++                font.getString(FONT_VARIANT_LIGATURES),
++                parent.fontVariantLigatures)
+             : parent.fontVariantLigatures;
+ 
+     textAnchor =
+         font.hasKey(TEXT_ANCHOR)
+-            ? TextAnchor.valueOf(font.getString(TEXT_ANCHOR))
++            ? enumOrInherited(TextAnchor.class, font.getString(TEXT_ANCHOR), parent.textAnchor)
+             : parent.textAnchor;
+-    textDecoration =
+-        font.hasKey(TEXT_DECORATION)
+-            ? TextDecoration.getEnum(font.getString(TEXT_DECORATION))
+-            : parent.textDecoration;
++    TextDecoration decoration = parent.textDecoration;
++    if (font.hasKey(TEXT_DECORATION)) {
++      try {
++        decoration = TextDecoration.getEnum(font.getString(TEXT_DECORATION));
++      } catch (IllegalArgumentException e) {
++        // an unknown decoration inherits instead of crashing
++      }
++    }
++    textDecoration = decoration;
+ 
+     final boolean hasKerning = font.hasKey(KERNING);
+     manualKerning = hasKerning || parent.manualKerning;
+@@ -219,14 +253,15 @@ class FontData {
+     // https://www.w3.org/TR/SVG11/text.html#SpacingProperties
+     // https://drafts.csswg.org/css-text-3/#spacing
+     // calculated values for units in: kerning, word-spacing, and, letter-spacing.
+-    kerning = hasKerning ? toAbsolute(font, KERNING, scale, fontSize, 0) : parent.kerning;
++    kerning =
++        hasKerning ? toAbsolute(font, KERNING, scale, fontSize, 0, parent.kerning) : parent.kerning;
+     wordSpacing =
+         font.hasKey(WORD_SPACING)
+-            ? toAbsolute(font, WORD_SPACING, scale, fontSize, 0)
++            ? toAbsolute(font, WORD_SPACING, scale, fontSize, 0, parent.wordSpacing)
+             : parent.wordSpacing;
+     letterSpacing =
+         font.hasKey(LETTER_SPACING)
+-            ? toAbsolute(font, LETTER_SPACING, scale, fontSize, 0)
++            ? toAbsolute(font, LETTER_SPACING, scale, fontSize, 0, parent.letterSpacing)
+             : parent.letterSpacing;
+   }
+ }
+diff --git a/android/src/main/java/com/horcrux/svg/MarkerView.java b/android/src/main/java/com/horcrux/svg/MarkerView.java
+index 8c796236f9f4b58717ac3fbab65e33d11ba032f2..d886e13d2cd1390a396716ecf4a379205e6a8aeb 100644
+--- a/android/src/main/java/com/horcrux/svg/MarkerView.java
++++ b/android/src/main/java/com/horcrux/svg/MarkerView.java
+@@ -114,6 +114,17 @@ class MarkerView extends GroupView {
+     }
+   }
+ 
++  private static double parseOrientAngle(String orient) {
++    if (orient == null) {
++      return 0;
++    }
++    try {
++      return Double.parseDouble(orient);
++    } catch (NumberFormatException e) {
++      return 0;
++    }
++  }
++
+   void renderMarker(
+       Canvas canvas, Paint paint, float opacity, RNSVGMarkerPosition position, float strokeWidth) {
+     int count = saveAndSetupCanvas(canvas, mCTM);
+@@ -122,8 +133,15 @@ class MarkerView extends GroupView {
+     Point origin = position.origin;
+     markerTransform.setTranslate((float) origin.x, (float) origin.y);
+ 
+-    double markerAngle = "auto".equals(mOrient) ? -1 : Double.parseDouble(mOrient);
+-    float degrees = 180 + (float) (markerAngle == -1 ? position.angle : markerAngle);
++    double markerAngle = position.angle;
++    if ("auto-start-reverse".equals(mOrient)) {
++      if (position.type == RNSVGMarkerType.kStartMarker) {
++        markerAngle += 180;
++      }
++    } else if (!"auto".equals(mOrient)) {
++      markerAngle = parseOrientAngle(mOrient);
++    }
++    float degrees = 180 + (float) markerAngle;
+     markerTransform.preRotate(degrees);
+ 
+     boolean useStrokeWidth = "strokeWidth".equals(mMarkerUnits);
+diff --git a/android/src/main/java/com/horcrux/svg/PropHelper.java b/android/src/main/java/com/horcrux/svg/PropHelper.java
+index c56e98e97c71249ffec01b182302d2c2e66d5122..f94541c2dc6785e258d61261af685c43d7d5bc51 100644
+--- a/android/src/main/java/com/horcrux/svg/PropHelper.java
++++ b/android/src/main/java/com/horcrux/svg/PropHelper.java
+@@ -44,6 +44,18 @@ class PropHelper {
+     return inputMatrixDataSize;
+   }
+ 
++  /**
++   * Same as parseRelative, but an invalid length (e.g. "none" from a design tool export) resolves
++   * to 0 instead of crashing the app with a NumberFormatException, like a browser ignoring it
++   */
++  static double fromRelative(String length, double relative, double scale, double fontSize) {
++    try {
++      return parseRelative(length, relative, scale, fontSize);
++    } catch (NumberFormatException e) {
++      return 0d;
++    }
++  }
++
+   /**
+    * Converts length string into px / user units in the current user coordinate system
+    *
+@@ -52,8 +64,9 @@ class PropHelper {
+    * @param scale scaling parameter
+    * @param fontSize current font size
+    * @return value in the current user coordinate system
++   * @throws NumberFormatException for an invalid length
+    */
+-  static double fromRelative(String length, double relative, double scale, double fontSize) {
++  static double parseRelative(String length, double relative, double scale, double fontSize) {
+     /*
+         TODO list
+ 
+diff --git a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+index 06095e45f25703137cc9c6c7b75ab77264550a0b..73372eb15d1e47b17df62763bfad536fb84b5dae 100644
+--- a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+@@ -374,8 +374,14 @@ class VirtualViewManager<V extends VirtualView> extends ViewGroupManager<Virtual
+     if (pointerEventsStr == null) {
+       view.setPointerEvents(PointerEvents.AUTO);
+     } else {
+-      PointerEvents pointerEvents =
+-          PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_"));
++      PointerEvents pointerEvents;
++      try {
++        pointerEvents =
++            PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_"));
++      } catch (IllegalArgumentException e) {
++        // an SVG-only value (e.g. pointer-events="all") falls back instead of crashing
++        pointerEvents = PointerEvents.AUTO;
++      }
+       view.setPointerEvents(pointerEvents);
+     }
+   }
+diff --git a/android/src/main/java/com/horcrux/svg/SVGLength.java b/android/src/main/java/com/horcrux/svg/SVGLength.java
+index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e59b25cdb5 100644
+--- a/android/src/main/java/com/horcrux/svg/SVGLength.java
++++ b/android/src/main/java/com/horcrux/svg/SVGLength.java
+@@ -97,14 +97,26 @@ class SVGLength {
+       case Number:
+         return new SVGLength(dynamic.asDouble());
+       case String:
+-        return new SVGLength(dynamic.asString());
++        return parse(dynamic.asString());
+       default:
+         return new SVGLength();
+     }
+   }
+ 
+   static SVGLength from(String string) {
+-    return string != null ? new SVGLength(string) : new SVGLength();
++    return string != null ? parse(string) : new SVGLength();
++  }
++
++  /**
++   * An invalid length (e.g. "none"/"auto" from a design tool export) resolves to an unknown length
++   * of 0 instead of crashing the app with a NumberFormatException, like a browser ignoring it
++   */
++  private static SVGLength parse(String length) {
++    try {
++      return new SVGLength(length);
++    } catch (NumberFormatException e) {
++      return new SVGLength();
++    }
+   }
+ 
+   static SVGLength from(Double value) {
+@@ -148,7 +160,7 @@ class SVGLength {
+           String[] strings = stringValue.split(" ");
+           ArrayList<SVGLength> list = new ArrayList<>(strings.length);
+           for (String length : strings) {
+-            list.add(new SVGLength(length));
++            list.add(parse(length));
+           }
+           return list;
+         }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6feb6eee15 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+@@ -161,7 +161,10 @@ class SvgViewManager extends ReactViewManager
+         method.invoke(
+             view, PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_")));
+       }
+-    } catch (IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
++    } catch (IllegalAccessException
++        | IllegalArgumentException
++        | InvocationTargetException
++        | NoSuchMethodException e) {
+       e.printStackTrace();
+     }
+   }
+diff --git a/android/src/main/java/com/horcrux/svg/TSpanView.java b/android/src/main/java/com/horcrux/svg/TSpanView.java
+index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f9f93ed6a 100644
+--- a/android/src/main/java/com/horcrux/svg/TSpanView.java
++++ b/android/src/main/java/com/horcrux/svg/TSpanView.java
+@@ -21,6 +21,7 @@ import static com.horcrux.svg.TextProperties.TextPathMidLine;
+ import static com.horcrux.svg.TextProperties.TextPathSide;
+ 
+ import android.annotation.SuppressLint;
++import android.annotation.TargetApi;
+ import android.content.res.AssetManager;
+ import android.graphics.Canvas;
+ import android.graphics.Matrix;
+@@ -290,6 +291,33 @@ class TSpanView extends TextView {
+   static final String additionalLigatures = "'hlig', 'cala', ";
+   static final String fontWeightTag = "'wght' ";
+ 
++  static String fontVariationSettings(int weight, String extra) {
++    String weightAxis = fontWeightTag + weight;
++    return extra == null || extra.trim().isEmpty() ? weightAxis : weightAxis + ", " + extra;
++  }
++
++  // Android throws IllegalArgumentException on settings it cannot parse, which would crash the
++  // draw; fall back to the weight axis alone.
++  @TargetApi(Build.VERSION_CODES.O)
++  private static void setPaintFontVariationSettings(Paint paint, FontData font) {
++    try {
++      paint.setFontVariationSettings(
++          fontVariationSettings(font.absoluteFontWeight, font.fontVariationSettings));
++    } catch (IllegalArgumentException e) {
++      paint.setFontVariationSettings(fontWeightTag + font.absoluteFontWeight);
++    }
++  }
++
++  @TargetApi(Build.VERSION_CODES.O)
++  private static void setBuilderFontVariationSettings(
++      Typeface.Builder builder, int weight, String extra) {
++    try {
++      builder.setFontVariationSettings(fontVariationSettings(weight, extra));
++    } catch (IllegalArgumentException e) {
++      builder.setFontVariationSettings(fontWeightTag + weight);
++    }
++  }
++
+   private void applySpacingAndFeatures(Paint paint, FontData font) {
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+       double letterSpacing = font.letterSpacing;
+@@ -307,8 +335,7 @@ class TSpanView extends TextView {
+       }
+ 
+       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-        paint.setFontVariationSettings(
+-            fontWeightTag + font.absoluteFontWeight + font.fontVariationSettings);
++        setPaintFontVariationSettings(paint, font);
+       }
+     }
+   }
+@@ -487,8 +514,7 @@ class TSpanView extends TextView {
+       }
+ 
+       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-        paint.setFontVariationSettings(
+-            fontWeightTag + font.absoluteFontWeight + font.fontVariationSettings);
++        setPaintFontVariationSettings(paint, font);
+       }
+     }
+     // OpenType.js font data
+@@ -1147,13 +1173,13 @@ class TSpanView extends TextView {
+       String ttfpath = FONTS + fontFamily + TTF;
+       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+         Typeface.Builder builder = new Typeface.Builder(assets, otfpath);
+-        builder.setFontVariationSettings("'wght' " + weight + font.fontVariationSettings);
++        setBuilderFontVariationSettings(builder, weight, font.fontVariationSettings);
+         builder.setWeight(weight);
+         builder.setItalic(isItalic);
+         typeface = builder.build();
+         if (typeface == null) {
+           builder = new Typeface.Builder(assets, ttfpath);
+-          builder.setFontVariationSettings("'wght' " + weight + font.fontVariationSettings);
++          setBuilderFontVariationSettings(builder, weight, font.fontVariationSettings);
+           builder.setWeight(weight);
+           builder.setItalic(isItalic);
+           typeface = builder.build();
+diff --git a/android/src/main/java/com/horcrux/svg/TextView.java b/android/src/main/java/com/horcrux/svg/TextView.java
+index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb66c359d5d 100644
+--- a/android/src/main/java/com/horcrux/svg/TextView.java
++++ b/android/src/main/java/com/horcrux/svg/TextView.java
+@@ -71,7 +71,12 @@ class TextView extends GroupView {
+   }
+ 
+   public void setMethod(@Nullable String alignment) {
+-    mAlignmentBaseline = AlignmentBaseline.getEnum(alignment);
++    try {
++      mAlignmentBaseline = AlignmentBaseline.getEnum(alignment);
++    } catch (IllegalArgumentException e) {
++      // an unknown alignment (e.g. alignment-baseline="inherit") falls back instead of crashing
++      mAlignmentBaseline = AlignmentBaseline.baseline;
++    }
+     invalidate();
+   }
+ 
+@@ -86,7 +91,7 @@ class TextView extends GroupView {
+       verticalAlign = verticalAlign.trim();
+       int i = verticalAlign.lastIndexOf(' ');
+       try {
+-        mAlignmentBaseline = AlignmentBaseline.getEnum(verticalAlign.substring(i));
++        mAlignmentBaseline = AlignmentBaseline.getEnum(verticalAlign.substring(i + 1));
+       } catch (IllegalArgumentException e) {
+         mAlignmentBaseline = AlignmentBaseline.baseline;
+       }
+diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
+index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
+--- a/apple/Text/RNSVGGlyphContext.mm
++++ b/apple/Text/RNSVGGlyphContext.mm
+@@ -117,13 +117,24 @@
+   NSString *fontFamily = topFont_->fontFamily;
+   NSString *fontStyle = RNSVGFontStyleStrings[topFont_->fontStyle];
+   NSString *fontWeight = RNSVGFontWeightStrings[topFont_->fontWeight];
++  // Fabric text maps the CSS generic ui-monospace to SF Mono; the legacy RCTFont does not know it.
++  BOOL systemMonospaced = [fontFamily isEqualToString:@"ui-monospace"];
+   UIFont *font = [RCTFont updateFont:nil
+-                          withFamily:[fontFamily isEqualToString:@""] ? nil : fontFamily
++                          withFamily:systemMonospaced ? @"System" : ([fontFamily isEqualToString:@""] ? nil : fontFamily)
+                                 size:@(isnan(size) ? 0 : size)
+                               weight:fontWeight
+                                style:fontStyle
+                              variant:nil
+                      scaleMultiplier:1.0];
++#if !TARGET_OS_OSX
++  if (systemMonospaced) {
++    UIFontDescriptor *descriptor =
++        [font.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignMonospaced];
++    if (descriptor) {
++      font = [UIFont fontWithDescriptor:descriptor size:font.pointSize];
++    }
++  }
++#endif
+   CTFontRef ref = (__bridge CTFontRef)font;
+ 
+   double weight = topFont_->absoluteFontWeight;

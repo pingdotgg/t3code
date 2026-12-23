@@ -7,201 +7,47 @@ import {
   type UncontrolledCodeViewProps,
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
+import { useGT } from "gt-react";
 import type { Ref } from "react";
 
-import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
+import diffThemeCss from "~/lib/diffTheme.css?inline";
+import diffLineLabelsCss from "./diffLineLabels.css?inline";
+import styledDiffCodeViewCss from "./styledDiffCodeView.css?inline";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 
-export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
-/* A 1fr track's automatic minimum grows with the currently mounted lines. In split
-   wrap mode that shifts width between columns, rewraps rows and makes the virtualizer
-   repeatedly correct the scroll position. Keep both code columns at the same width. */
-[data-diff-type="split"][data-overflow="wrap"] {
-  --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr);
-}
+export const DIFF_VIEW_UNSAFE_CSS = diffThemeCss + "\n" + styledDiffCodeViewCss;
 
-:is(
-  [data-line],
-  [data-line-annotation],
-  [data-merge-conflict],
-  [data-merge-conflict-actions],
-  [data-no-newline]
-)[data-selected-line] {
-  --diffs-line-bg: light-dark(
-    color-mix(
-      in lab,
-      var(--code-background) 88%,
-      color-mix(in srgb, var(--code-background) 50%, var(--diffs-modified-base))
-    ),
-    color-mix(
-      in lab,
-      var(--code-background) 80%,
-      color-mix(in srgb, var(--code-background) 70%, var(--diffs-modified-base))
-    )
-  ) !important;
-}
+const codeViewCss = DIFF_VIEW_UNSAFE_CSS + "\n" + diffLineLabelsCss;
 
-:is([data-gutter-buffer], [data-column-number])[data-selected-line] {
-  --diffs-line-bg: light-dark(
-    color-mix(
-      in lab,
-      var(--code-background) 91%,
-      color-mix(in srgb, var(--code-background) 35%, var(--diffs-modified-base))
-    ),
-    color-mix(
-      in lab,
-      var(--code-background) 85%,
-      color-mix(in srgb, var(--code-background) 60%, var(--diffs-modified-base))
-    )
-  ) !important;
-}
+const SCREEN_READER_MAX_LINE_CHARS = 100_000;
 
-[data-indicators="bars"]
-  :is([data-column-number], [data-gutter-buffer="annotation"])[data-selected-line] {
-  position: relative;
+/**
+ * With an assistive app running, Chromium describes every row of a wrapped line before it paints:
+ * a one-line file of 3 MB froze the window for 50 s. Such a line leaves a note on its number instead.
+ */
+export function useLongLineNotes(lineKinds: Readonly<Record<string, string>> = {}) {
+  const gt = useGT();
+  const note = gt`This line is too long for screen readers. Disable line wrapping to read it.`;
+  return (container: HTMLElement) => {
+    const pre = container.shadowRoot?.querySelector("pre");
+    const wraps = pre?.dataset.overflow === "wrap";
+    for (const line of pre?.querySelectorAll<HTMLElement>("[data-line]") ?? []) {
+      const tooLong = wraps && (line.textContent?.length ?? 0) > SCREEN_READER_MAX_LINE_CHARS;
+      // Rows are reused, so a line that is short again, or no longer wrapped, is given back.
+      if (!tooLong && line.ariaHidden === null) continue;
+      const hidden = tooLong ? "true" : null;
+      if (line.ariaHidden !== hidden) line.ariaHidden = hidden;
+      const kind = lineKinds[line.dataset.lineType ?? ""];
+      const label = tooLong ? (kind ? `${kind}. ${note}` : note) : null;
+      const number = line.parentElement?.previousElementSibling?.querySelector(
+        `[data-line-index="${line.dataset.lineIndex}"]`,
+      );
+      if (!number || number.ariaLabel === label) continue;
+      number.role = tooLong ? "note" : null;
+      number.ariaLabel = label;
+    }
+  };
 }
-
-[data-indicators="bars"]
-  :is([data-column-number], [data-gutter-buffer="annotation"])[data-selected-line]::before {
-  position: absolute !important;
-  inset-block: 0 !important;
-  inset-inline-start: 0 !important;
-  display: block !important;
-  width: 4px !important;
-  min-width: 4px !important;
-  max-width: 4px !important;
-  height: auto !important;
-  padding: 0 !important;
-  content: "" !important;
-  background-color: var(--diffs-modified-base) !important;
-  background-image: none !important;
-}
-
-[data-file-info] {
-  background-color: var(--code-background) !important;
-  border-block-color: transparent !important;
-  color: var(--code-foreground) !important;
-}
-
-[data-diffs-header] {
-  position: sticky !important;
-  top: 0;
-  z-index: 4;
-  background-color: var(--code-background) !important;
-  border-bottom-color: transparent !important;
-  align-items: center !important;
-  font-family: var(--font-sans) !important;
-  font-size: 12px !important;
-  line-height: 1 !important;
-  /* Collapsed items are never remeasured: the painted header must match diffHeaderHeight.
-     Center controls in that height instead of adding padding to their intrinsic height. */
-  height: 32px !important;
-  min-height: 32px !important;
-  padding-block: 0 !important;
-  padding-inline: 8px 12px !important;
-}
-
-[data-diffs-header]:hover {
-  /* A native scrollbar gutter cannot be painted by descendants. Use an inset edge cue instead
-     of a full-width band that would look accidentally clipped at the gutter. */
-  background-color: var(--code-background) !important;
-  box-shadow: inset 3px 0 color-mix(in srgb, var(--code-foreground) 24%, transparent);
-}
-
-/* Hunk separators are the way to the unchanged lines between hunks. They keep the library's
-   layout, with the expand button in its own cell, but sit one step off the code surface so they
-   read as quiet controls; hover brings them forward. */
-:is([data-separator="line-info"], [data-separator="line-info-basic"]) {
-  /* Exact and margin-free: the virtualizer places rows from hunkSeparatorHeight below. */
-  height: 24px !important;
-  margin-block: 0 !important;
-  --diffs-bg-separator: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
-}
-
-:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
-  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 11px !important;
-  text-decoration: none !important;
-}
-
-:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-expand-button] {
-  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
-}
-
-:is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index]
-  :is([data-separator-content], [data-expand-button]):hover {
-  color: var(--code-foreground) !important;
-  background-color: color-mix(
-    in srgb,
-    var(--code-background) 92%,
-    var(--code-foreground)
-  ) !important;
-}
-
-[data-diffs-header] [data-header-content] {
-  align-items: center !important;
-  line-height: 1 !important;
-}
-
-/* Pierre clips file names with overflow: hidden for its start ellipsis. A 1em line box cuts off
-   descenders; give the clipped names room inside the fixed-height header. */
-[data-diffs-header] :is([data-title], [data-prev-name]) {
-  line-height: 16px !important;
-}
-
-[data-diffs-header] [data-metadata] {
-  align-items: center !important;
-  line-height: 1 !important;
-  font-variant-numeric: tabular-nums;
-}
-
-[data-diffs-header] [data-additions-count],
-[data-diffs-header] [data-deletions-count] {
-  font-family: var(--font-mono) !important;
-  font-size: 11px !important;
-  font-variant-numeric: tabular-nums;
-  line-height: 1 !important;
-}
-
-[data-diffs-header] [data-change-icon],
-[data-diffs-header] [data-rename-icon] {
-  display: block;
-  flex-shrink: 0;
-}
-
-[data-title] {
-  cursor: pointer;
-  transition: color 120ms ease;
-  font-family: var(--font-sans) !important;
-}
-
-[data-title]:hover {
-  color: color-mix(in srgb, var(--code-foreground) 84%, var(--primary)) !important;
-}
-
-/* Expanding a file mounts its body all at once; easing it in matches the 200ms the app's
-   collapsibles take. Appearance only: the viewer owns geometry, so height cannot animate.
-   Departing content cuts, the same one-way rule the pull request chrome fold follows. */
-[data-diff],
-[data-file] {
-  transition: opacity 200ms ease-out;
-}
-
-@starting-style {
-  [data-diff],
-  [data-file] {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-diff],
-  [data-file] {
-    transition: none;
-  }
-}
-`;
 
 export type StyledDiffCodeViewOptions<LAnnotation> = Omit<
   NonNullable<CodeViewProps<LAnnotation, undefined>["options"]>,
@@ -224,10 +70,21 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   unsafeCSSExtra,
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
+  const gt = useGT();
+  const removed = gt({ context: "diff line, read by screen readers" })`Removed`;
+  const added = gt({ context: "diff line, read by screen readers" })`Added`;
+  const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
+  // Typed once for files and once for diffs, and a wrapper is called with either.
+  const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
   return (
     <DiffWorkerPoolProvider>
       <CodeView<LAnnotation>
         {...props}
+        style={{
+          ...props.style,
+          ["--diff-removed-label" as string]: JSON.stringify(removed),
+          ["--diff-added-label" as string]: JSON.stringify(added),
+        }}
         {...(viewerRef ? { ref: viewerRef } : {})}
         className={
           className
@@ -236,9 +93,11 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
         }
         options={{
           ...options,
-          unsafeCSS: unsafeCSSExtra
-            ? `${DIFF_VIEW_UNSAFE_CSS}\n${unsafeCSSExtra}`
-            : DIFF_VIEW_UNSAFE_CSS,
+          onPostRender: (container, ...rest) => {
+            noteLongLines(container);
+            return onPostRender?.(container, ...rest);
+          },
+          unsafeCSS: unsafeCSSExtra ? codeViewCss + "\n" + unsafeCSSExtra : codeViewCss,
           itemMetrics: {
             diffHeaderHeight: 32,
             hunkSeparatorHeight: 24,

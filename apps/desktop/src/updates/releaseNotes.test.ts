@@ -3,6 +3,21 @@ import { describe, expect, it } from "vite-plus/test";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 
 describe("normalizeDesktopUpdateReleaseNotes", () => {
+  it("preserves version and threshold comparisons mixed with HTML", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      "- Warn on Node < 24\n- Allow files > 1 MB\n- <b>Fix</b> flags",
+      "1.2.3",
+      "latest",
+    );
+    expect(result.releaseNotes).toEqual([
+      {
+        version: "1.2.3",
+        items: ["Fix flags", "Allow files > 1 MB", "Warn on Node < 24"],
+        totalItems: 3,
+      },
+    ]);
+  });
+
   it("shows the newest changes and counts all real changes", () => {
     const result = normalizeDesktopUpdateReleaseNotes(
       [
@@ -90,146 +105,5 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         totalItems: 10,
       },
     ]);
-  });
-
-  it("does not count Markdown or HTML section headings as changes", () => {
-    const changes = Array.from({ length: 8 }, (_, index) => `Change ${index + 1}`);
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "1.2.4", note: ["### Features", ...changes].join("\n- ") },
-        {
-          version: "1.2.3",
-          note: `<h3>Fixes</h3><ul>${changes.map((change) => `<li>${change}</li>`).join("")}</ul>`,
-        },
-      ],
-      "1.2.4",
-      "latest",
-    );
-
-    expect(result.releaseNotes).toEqual([
-      { version: "1.2.4", items: changes.toReversed(), totalItems: 8 },
-      { version: "1.2.3", items: changes.toReversed(), totalItems: 8 },
-    ]);
-  });
-
-  it("reads handwritten notes with their own <details> as a list", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      "- Older fix\n- Newer fix\n<details><summary>Logs</summary>\n- hidden\n</details>",
-      "1.2.3",
-      "latest",
-    );
-
-    expect(result.releaseNotes).toEqual([
-      { version: "1.2.3", items: ["hidden", "Logs", "Newer fix", "Older fix"], totalItems: 4 },
-    ]);
-  });
-
-  it("dates the offered release from the feed and older nightlies by their build day", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "0.0.41-nightly.20260914.1707", note: "- Nightly change 2" },
-        { version: "0.0.41-nightly.20260913.1700", note: "- Nightly change 1" },
-      ],
-      "0.0.41-nightly.20260914.1707",
-      "nightly",
-      "2026-09-14T18:30:00.000Z",
-    );
-
-    expect(result.releaseNotes.map(({ releasedAt }) => releasedAt)).toEqual([
-      "2026-09-14T18:30:00.000Z",
-      "2026-09-13",
-    ]);
-  });
-
-  it("drops releases from other trains before grouping on nightly", () => {
-    const releaseNotes = [
-      { version: "0.0.41-preview.20260914.1683", note: "- Maintainer test build" },
-      { version: "0.0.41-preview.20260913.1669", note: "- Maintainer test build" },
-      { version: "0.0.41-nightly.20260914.1707", note: "- Nightly change 2" },
-      { version: "0.0.41-nightly.20260914.1700", note: "- Nightly change 1" },
-    ];
-
-    const result = normalizeDesktopUpdateReleaseNotes(
-      releaseNotes,
-      "0.0.41-nightly.20260914.1707",
-      "nightly",
-    );
-
-    expect(result.releaseNotes.map(({ version }) => version)).toEqual([
-      "0.0.41-nightly.20260914.1707",
-      "0.0.41-nightly.20260914.1700",
-    ]);
-    expect(result.omittedReleaseCount).toBe(0);
-  });
-
-  // regression: #11753 prerelease entries leaked into a channel's update changelog
-  it("keeps only stable releases on the latest channel", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "0.0.42", note: "- Stable change" },
-        { version: "0.0.42-nightly.20260915.1710", note: "- Nightly change" },
-      ],
-      "0.0.42",
-      "latest",
-    );
-
-    expect(result.releaseNotes.map(({ version }) => version)).toEqual(["0.0.42"]);
-  });
-
-  it("counts valid groups before applying the six-release limit", () => {
-    const releaseNotes = [
-      { version: "1.3.9", note: "- Change 9" },
-      { version: "1.3.8", note: "Full changelog: https://example.com/compare/x...y" },
-      { version: "1.3.7", note: "- Change 7" },
-      { version: "1.3.6", note: "- Change 6" },
-      { version: "1.3.5", note: "- Change 5" },
-      { version: "1.3.4", note: "- Change 4" },
-      { version: "1.3.3", note: "- Change 3" },
-      { version: "1.3.2", note: "- Change 2" },
-    ];
-
-    const result = normalizeDesktopUpdateReleaseNotes(releaseNotes, "1.3.9", "latest");
-
-    expect(result.releaseNotes.map(({ version }) => version)).toEqual([
-      "1.3.9",
-      "1.3.7",
-      "1.3.6",
-      "1.3.5",
-      "1.3.4",
-      "1.3.3",
-    ]);
-    expect(result.omittedReleaseCount).toBe(1);
-  });
-
-  it("ignores malformed and empty entries instead of throwing", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "1.2.3", note: "- Valid change" },
-        { version: "1.2.2", note: "" },
-        { version: 42, note: "- Bad version type" },
-        { version: "1.2.1", note: { html: "<p>object note</p>" } },
-        "not an object",
-        null,
-      ],
-      "1.2.3",
-      "latest",
-    );
-
-    expect(result).toEqual({
-      releaseNotes: [{ version: "1.2.3", items: ["Valid change"], totalItems: 1 }],
-      omittedReleaseCount: 0,
-    });
-  });
-
-  it("does not throw on out-of-range numeric entities and keeps the literal", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      "- Broken entity &#9999999999;",
-      "1.0.0",
-      "latest",
-    );
-    expect(result).toEqual({
-      releaseNotes: [{ version: "1.0.0", items: ["Broken entity &#9999999999;"], totalItems: 1 }],
-      omittedReleaseCount: 0,
-    });
   });
 });

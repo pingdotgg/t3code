@@ -1,6 +1,8 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { isNetworkPath } from "@t3tools/shared/path";
 import {
   clampHtmlRenderHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -22,24 +24,60 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
+import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
 const MAX_PAGE_BYTES = 25 * MIB;
-const formatMib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
+const HTML_FILE_EXTENSION = /\.html?$/i;
+// Like the image check, judge the bytes: a renamed .env or key does not start like a page.
+const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
+// Round up, so a size just over a limit never reads as the limit itself.
+const formatMib = (bytes: number) => `${(Math.ceil((bytes * 10) / MIB) / 10).toFixed(1)} MiB`;
+
+export class HtmlRenderFileError extends Schema.TaggedError<HtmlRenderFileError>()(
+  "HtmlRenderFileError",
+  { path: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return `${this.path} is not a readable HTML document. Pass an absolute path to a regular .html file that starts with <!doctype html> or <html>, or pass html instead.`;
+  }
+}
+
+export class HtmlRenderFileNotFoundError extends Schema.TaggedError<HtmlRenderFileNotFoundError>()(
+  "HtmlRenderFileNotFoundError",
+  { path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.path} does not exist. Write the file first or fix the path, or pass html instead.`;
+  }
+}
+
+export class HtmlRenderFileTooLargeError extends Schema.TaggedError<HtmlRenderFileTooLargeError>()(
+  "HtmlRenderFileTooLargeError",
+  { path: Schema.String, sizeBytes: Schema.Number },
+) {
+  override get message(): string {
+    return `${this.path} is ${formatMib(this.sizeBytes)}; a page must be at most ${formatMib(MAX_PAGE_BYTES)}.`;
+  }
+}
 
 export class HtmlRenderImagesNotFoundError extends Schema.TaggedError<HtmlRenderImagesNotFoundError>()(
   "HtmlRenderImagesNotFoundError",
@@ -47,6 +85,15 @@ export class HtmlRenderImagesNotFoundError extends Schema.TaggedError<HtmlRender
 ) {
   override get message(): string {
     return `These local images could not be read: ${this.paths.join(", ")}. Use absolute paths to existing image files, or remove them.`;
+  }
+}
+
+export class HtmlRenderLocalImagesDeniedError extends Schema.TaggedError<HtmlRenderLocalImagesDeniedError>()(
+  "HtmlRenderLocalImagesDeniedError",
+  { paths: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `Embed these images as data: URIs instead of local paths: ${this.paths.join(", ")}. Only full-access threads may pass a local image path.`;
   }
 }
 
@@ -77,17 +124,71 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
   }
 }
 
-// Check only stylesheets and style attributes, even inside scripts; skip comments whole.
-// Consume unclosed comments, tags, or quotes through EOF to keep both patterns linear.
-const CSS_SOURCE =
-  /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
-// The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh".
-const VIEWPORT_HEIGHT_UNIT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i;
+// Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
+// Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
+// A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
+const HTML_CSS_SOURCE = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
+  "gi",
+);
+// Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
+// A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
+const TAG_STYLE =
+  /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
+// A script is not markup, so take any style block or attribute it spells out.
+const SCRIPT_STYLE =
+  /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
+// vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
+const VIEWPORT_HEIGHT_LENGTH = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[sld]?v(?:h|b|max)(?![\w-])`;
+// The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh",
+// and identifiers such as `.h-100vmax` or `.h\+100vh`, while signed and scientific-notation lengths still count.
+const VIEWPORT_HEIGHT_UNIT = new RegExp(String.raw`(?<![\w.+/\\-])${VIEWPORT_HEIGHT_LENGTH}`, "i");
+// In CSS, skip comments, strings (ended by a newline, as CSS does) and unquoted url() bodies whole,
+// so a length may follow `/`, as in `*/100vh` or `14px/3vh`. Escapes go first, running on
+// through their identifier (`.h\/100vh`): after one, a quote or `/*` is plain text.
+const CSS_VIEWPORT_HEIGHT_UNIT = new RegExp(
+  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])[^)]*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
+  "gi",
+);
+
+const findInCss = (css: string) => {
+  for (const [, found] of css.matchAll(CSS_VIEWPORT_HEIGHT_UNIT)) {
+    if (found !== undefined) return found;
+  }
+  return undefined;
+};
+
+// A style attribute is CSS once its character references are decoded.
+const findInStyleAttributes = (tag: string) => {
+  for (const [, ...values] of tag.matchAll(TAG_STYLE)) {
+    for (const css of values) {
+      const found = css === undefined ? undefined : findInCss(decodeHtmlAttribute(css, true));
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+};
+
+// Scripts hold their own quotes, so what they write is not parsed as CSS strings.
+const findInScript = (script: string) => {
+  for (const [, ...captures] of script.matchAll(SCRIPT_STYLE)) {
+    for (const css of captures) {
+      const found = css === undefined ? undefined : VIEWPORT_HEIGHT_UNIT.exec(css)?.[0];
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+};
 
 const rejectViewportHeight = (html: string) => {
-  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
-    const css = sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "";
-    const found = VIEWPORT_HEIGHT_UNIT.exec(css)?.[0];
+  for (const [, scriptTag, script, sheet, tag] of html.matchAll(HTML_CSS_SOURCE)) {
+    const found =
+      script !== undefined
+        ? (findInStyleAttributes(scriptTag ?? "") ?? findInScript(script))
+        : tag !== undefined
+          ? findInStyleAttributes(tag)
+          : findInCss(sheet ?? "");
     if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
   }
   return Effect.void;
@@ -104,9 +205,12 @@ export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreErro
 
 export type HtmlRenderPrepareError =
   | HtmlRenderImagesNotFoundError
+  | HtmlRenderLocalImagesDeniedError
   | HtmlRenderImageTooLargeError
   | HtmlRenderPageTooLargeError
   | HtmlRenderViewportHeightError;
+
+export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
 
 export interface HtmlPreview {
   readonly png: string;
@@ -120,19 +224,38 @@ export interface HtmlPreview {
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
-    readonly prepare: (html: string) => Effect.Effect<string, HtmlRenderPrepareError>;
-    readonly publish: (input: {
-      readonly threadId: ThreadId;
-      readonly html: string;
-      readonly title: string;
-      readonly height: number;
-    }) => Effect.Effect<HtmlRenderReference, HtmlRenderPrepareError | HtmlRenderStoreError>;
-    readonly preview: (input: {
-      readonly html: string;
-      readonly width?: number | undefined;
-      readonly appearance?: ThemeAppearance | undefined;
-    }) => Effect.Effect<
+    /** `localImages`: whether the caller may have local image files read for it. */
+    readonly prepare: (
+      html: string,
+      localImages: boolean,
+    ) => Effect.Effect<string, HtmlRenderPrepareError>;
+    readonly publish: (
+      input: HtmlRenderSource & {
+        readonly threadId: ThreadId;
+        readonly title: string;
+        readonly height: number;
+        readonly localImages: boolean;
+      },
+    ) => Effect.Effect<
+      HtmlRenderReference,
+      | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
+      | HtmlRenderFileTooLargeError
+      | HtmlRenderPrepareError
+      | HtmlRenderStoreError
+    >;
+    readonly preview: (
+      input: HtmlRenderSource & {
+        readonly threadId?: ThreadId | undefined;
+        readonly width?: number | undefined;
+        readonly appearance?: ThemeAppearance | undefined;
+        readonly localImages: boolean;
+      },
+    ) => Effect.Effect<
       HtmlPreview,
+      | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
+      | HtmlRenderFileTooLargeError
       | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
       | PreviewBrowser.PreviewBrowserInstallError
       | PreviewBrowser.PreviewBrowserInstallingError
@@ -155,22 +278,110 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
+const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
-  String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))\s*\)`,
+  String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
+    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
+const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+// The lookahead-and-backreference makes the tag name atomic, so an unterminated tag cannot backtrack quadratically.
+const HTML_TOKEN = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)(?=([a-z][^\s"'<>/=]*))\2${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
+  "gi",
+);
+const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
+const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
+const CODE_ELEMENT = /^(?:script|style)$/;
+const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
+const FOREIGN_ELEMENT = /^(?:svg|math)$/;
+// Elements inside SVG/MathML whose children browsers parse as HTML again.
+const HTML_INTEGRATION_POINT = /^(?:svg (?:foreignobject|desc)|math (?:mi|mo|mn|ms|mtext))$/;
+const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
+const blankPlainTextAttrs = (tag: string) =>
+  tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
+    value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
+  );
 
-const findLocalImages = (html: string) =>
-  Array.from(html.matchAll(LOCAL_IMAGE_PATTERN)).flatMap((match) => {
-    const span = match.indices?.[2] ?? match.indices?.[3];
-    return span ? [{ start: span[0], end: span[1], path: html.slice(span[0], span[1]) }] : [];
-  });
+// Text content, comments and text attributes like `title` are visible text, never image references.
+const findLocalImages = (html: string) => {
+  const images: Array<{ readonly start: number; readonly end: number; readonly path: string }> = [];
+  const scan = (offset: number, source: string, inTag: boolean) => {
+    for (const match of source.matchAll(LOCAL_IMAGE_PATTERN)) {
+      const span = match.indices?.[2] ?? match.indices?.[3];
+      if (!span) continue;
+      const start = offset + span[0];
+      const end = offset + span[1];
+      const rawPath = html.slice(start, end);
+      const path = inTag ? decodeHtmlAttribute(rawPath, true) : rawPath;
+      if (path === rawPath || !isNetworkPath(path)) images.push({ start, end, path });
+    }
+  };
+  // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
+  // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
+  // One entry per open `<svg>`/`<math>`, with the HTML integration point open in it, if any.
+  const foreignRoots: Array<{ readonly root: string; htmlIn?: string | undefined }> = [];
+  const tokens = new RegExp(HTML_TOKEN);
+  for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
+    const [source, closing, rawName] = token;
+    const name = rawName?.toLowerCase();
+    if (!name) continue;
+    const current = foreignRoots.at(-1);
+    if (closing) {
+      if (FOREIGN_ELEMENT.test(name)) foreignRoots.pop();
+      else if (current?.htmlIn === name) current.htmlIn = undefined;
+      continue;
+    }
+    scan(token.index, blankPlainTextAttrs(source), true);
+    // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
+    const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
+    const foreign = current !== undefined && current.htmlIn === undefined;
+    if (FOREIGN_ELEMENT.test(name)) {
+      // An `<svg>` directly inside `<math>` stays MathML, and the reverse.
+      if (!selfClosing) foreignRoots.push({ root: foreign ? current.root : name });
+      continue;
+    }
+    if (foreign && !selfClosing && HTML_INTEGRATION_POINT.test(`${current.root} ${name}`)) {
+      current.htmlIn = name;
+      continue;
+    }
+    if (!foreign && name === "plaintext") break;
+    const code = CODE_ELEMENT.test(name);
+    if ((!code && !TEXT_ELEMENT.test(name)) || (foreign && selfClosing)) continue;
+    const bodyStart = token.index + source.length;
+    const close = new RegExp(
+      String.raw`</(${name}${foreign && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      "gi",
+    );
+    close.lastIndex = bodyStart;
+    const end = close.exec(html);
+    const bodyEnd = end?.index ?? html.length;
+    if (code) scan(bodyStart, html.slice(bodyStart, bodyEnd), false);
+    tokens.lastIndex = end?.[1]!.toLowerCase() === name ? bodyEnd + end[0].length : bodyEnd;
+  }
+  return images;
+};
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
-const filePathFor = (reference: string) =>
-  /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
+const filePathFor = (reference: string) => {
+  const local = /^file:\/\/\/[a-z]:[\\/]/i.test(reference)
+    ? reference.slice("file:///".length)
+    : /^file:\/\/\/(?![\\/])/i.test(reference)
+      ? reference.slice("file://".length)
+      : reference;
+  return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
+};
+
+// A file: URL means its decoded path; a raw path tries itself before its decoded form.
+const filePathCandidatesFor = (reference: string) => {
+  const literal = filePathFor(reference);
+  if (/^file:/i.test(literal)) return [];
+  const decoded = safeDecodeURIComponent(literal);
+  const candidates = /^file:/i.test(reference) ? [decoded, literal] : [literal, decoded];
+  return [...new Set(candidates)].filter(
+    (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
+  );
+};
 
 const dataUriPrefix = (path: string) =>
   `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
@@ -231,19 +442,30 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
-const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (html: string) {
+const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
+  html: string,
+  localImages: boolean,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
+  // Decided on the exact references read below, before any file is touched.
+  if (!localImages && references.length > 0) {
+    return yield* new HtmlRenderLocalImagesDeniedError({
+      paths: [...new Set(references.map((reference) => reference.path))],
+    });
+  }
   const files = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
-      fileSystem.stat(filePathFor(path)).pipe(
-        Effect.map((info) => ({
-          path,
-          size: info.type === "File" ? Number(info.size) : undefined,
-        })),
-        Effect.orElseSucceed(() => ({ path, size: undefined })),
-      ),
+      Effect.gen(function* () {
+        for (const candidate of filePathCandidatesFor(path)) {
+          const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+          if (Option.isSome(info) && info.value.type === "File") {
+            return { path, filePath: candidate, size: Number(info.value.size) };
+          }
+        }
+        return { path, filePath: undefined, size: undefined };
+      }),
     { concurrency: 8 },
   );
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
@@ -261,7 +483,7 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
       : total +
           dataUriPrefix(reference.path).length +
           Math.ceil(size / 3) * 4 -
-          Buffer.byteLength(reference.path);
+          Buffer.byteLength(html.slice(reference.start, reference.end));
   }, Buffer.byteLength(html));
   if (pageBytes > MAX_PAGE_BYTES) {
     return yield* new HtmlRenderPageTooLargeError({ sizeBytes: pageBytes });
@@ -272,8 +494,9 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
     files.filter((file) => file.size !== undefined),
     (file) =>
       Effect.gen(function* () {
+        if (file.filePath === undefined) return [];
         const read = yield* fileSystem
-          .stream(filePathFor(file.path), { bytesToRead: MAX_IMAGE_BYTES + 1 })
+          .stream(file.filePath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
@@ -331,8 +554,11 @@ const MEASURE_FRAGMENT = htmlRenderThemeFragment(
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
+  const isServerInternalPath = yield* makeIsServerInternalPath;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
@@ -340,7 +566,11 @@ const make = Effect.gen(function* () {
   const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
   // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
   const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
-  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND);
+  // sudo resets the environment, so the command has to name this server's home.
+  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
+    "--base-dir",
+    config.baseDir,
+  ]);
 
   const launching = <A>(
     executable: string,
@@ -396,26 +626,94 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The bootstrap goes in first so its head scan never runs over inlined image data.
-  const inline = (html: string) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html)).pipe(Effect.provideContext(services));
+  const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
+    const unreadable = new HtmlRenderFileError({ path: filePath });
+    const [primary, fallback] = filePathCandidatesFor(filePath).filter((candidate) =>
+      path.isAbsolute(candidate),
+    );
+    if (primary === undefined) return yield* unreadable;
+    // Check the resolved file, so a symlink named .html cannot reach another file.
+    const realPath = yield* fileSystem.realPath(primary).pipe(
+      Effect.catchIf(
+        (cause) =>
+          fallback !== undefined &&
+          (cause.reason._tag === "NotFound" ||
+            (cause.reason._tag === "Unknown" &&
+              Predicate.hasProperty(cause.reason.cause, "code") &&
+              cause.reason.cause.code === "ENAMETOOLONG")),
+        () => fileSystem.realPath(fallback!),
+      ),
+      Effect.mapError((cause) =>
+        cause.reason._tag === "NotFound"
+          ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+          : new HtmlRenderFileError({ path: filePath, cause }),
+      ),
+    );
+    if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
+      return yield* unreadable;
+    }
+    // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
+    const html = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* openMediaFile(realPath).pipe(
+          Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })),
+        );
+        // Unlike client reads, the caller may be sandboxed: a second hard link could give any
+        // file an .html name.
+        if (file === null || file.info.nlink !== 1n) return yield* unreadable;
+        if (file.info.size > BigInt(MAX_PAGE_BYTES)) {
+          return yield* new HtmlRenderFileTooLargeError({
+            path: filePath,
+            sizeBytes: Number(file.info.size),
+          });
+        }
+        // One read may return fewer bytes, so fill up to the checked size; growth past it is ignored.
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const buffer = Buffer.alloc(Number(file.info.size));
+            let filled = 0;
+            while (filled < buffer.length) {
+              const { bytesRead } = await file.handle.read(buffer, filled, buffer.length - filled);
+              if (bytesRead === 0) break;
+              filled += bytesRead;
+            }
+            return buffer.toString("utf8", 0, filled);
+          },
+          catch: (cause) => new HtmlRenderFileError({ path: filePath, cause }),
+        });
+      }),
+    );
+    return HTML_DOCUMENT_START.test(html) ? html : yield* unreadable;
+  });
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string) {
+  const readSource = (input: HtmlRenderSource) =>
+    "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
+
+  // The bootstrap goes in first so its head scan never runs over inlined image data.
+  const inline = (html: string, localImages: boolean) =>
+    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
+      Effect.provideContext(services),
+    );
+
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
     yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html);
+    const inlined = yield* inline(html, localImages);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
     return inlined.html;
   });
 
-  const publish = Effect.fn("HtmlRender.publish")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly html: string;
-    readonly title: string;
-    readonly height: number;
-  }) {
-    const html = yield* prepare(input.html);
+  const publish = Effect.fn("HtmlRender.publish")(function* (
+    input: HtmlRenderSource & {
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly height: number;
+      readonly localImages: boolean;
+    },
+  ) {
+    const source = yield* readSource(input);
+    const html = yield* prepare(source, input.localImages);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -443,7 +741,16 @@ const make = Effect.gen(function* () {
           ...(heights === undefined ? {} : { heights }),
         };
         return mcpSessions
-          .recordHtmlRender(input.threadId, input, reference)
+          .recordHtmlRender(
+            input.threadId,
+            {
+              html: source,
+              path: "path" in input ? input.path : undefined,
+              title: input.title,
+              height: input.height,
+            },
+            reference,
+          )
           .pipe(Effect.as(reference));
       }),
       // An interrupted publish must leave neither an attachment nor a recoverable reference.
@@ -459,24 +766,44 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const preview = Effect.fn("HtmlRender.preview")(function* (input: {
-    readonly html: string;
-    readonly width?: number | undefined;
-    readonly appearance?: ThemeAppearance | undefined;
-  }) {
+  const preview = Effect.fn("HtmlRender.preview")(function* (
+    input: HtmlRenderSource & {
+      readonly threadId?: ThreadId | undefined;
+      readonly width?: number | undefined;
+      readonly appearance?: ThemeAppearance | undefined;
+      readonly localImages: boolean;
+    },
+  ) {
     const width = Math.min(
       MAX_PREVIEW_WIDTH,
       Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
     );
-    const appearance = input.appearance ?? "dark";
-    yield* rejectViewportHeight(input.html);
-    const inlined = yield* inline(input.html);
+    const viewerTheme =
+      input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
+    const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
+    const source = yield* readSource(input);
+    yield* rejectViewportHeight(source);
+    const inlined = yield* inline(source, input.localImages);
     const executable = yield* previewBrowser.executable;
-    const theme = htmlRenderTheme(
+    const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );
+    const theme =
+      viewerTheme?.appearance === appearance
+        ? {
+            appearance,
+            variables: Object.fromEntries(
+              Object.entries(baseTheme.variables).map(([key, value]) => [
+                key,
+                key === "--radius" || key.startsWith("--font-")
+                  ? value
+                  : (viewerTheme.colors[key] ?? value),
+              ]),
+            ),
+          }
+        : baseTheme;
     const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,

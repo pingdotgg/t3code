@@ -43,6 +43,11 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
@@ -63,6 +68,44 @@ export interface CostQuality {
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: "complete" | "partial" | "unavailable";
+}
+
+export class CacheSavings {
+  #hasRecords = false;
+  #hasPriced = false;
+  #hasUnknown = false;
+  amount = 0;
+
+  add(bucket: UsageBucket): void {
+    this.#hasRecords ||= bucket.records > 0;
+    const cached = bucket.totals.cachedInputTokens;
+    if (cached === 0) return;
+    this.amount += bucket.cacheSavingsUsd;
+    const priced = bucket.pricedCachedInputTokens;
+    if (priced !== undefined) {
+      this.#hasPriced ||= priced > 0;
+      this.#hasUnknown ||= priced < cached;
+      return;
+    }
+    // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+    const category = bucket.categoryCostUsd;
+    const known =
+      bucket.unpricedRecords === 0 &&
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : bucket.costUsd -
+            (category.input + category.cacheRead + category.cacheWrite + category.output) <
+          1e-5);
+    this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
+    this.#hasUnknown ||= !known;
+  }
+
+  get status(): CostQuality["cacheSavingsStatus"] {
+    if (!this.#hasRecords) return "unavailable";
+    if (!this.#hasUnknown) return "complete";
+    return this.#hasPriced ? "partial" : "unavailable";
+  }
 }
 
 export interface CategoryCost {
@@ -118,6 +161,29 @@ function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
   ].join(" ");
 }
 
+// Sources are one directory when either their legacy key or their physicalSourceId matches.
+// physicalSourceId joins a directory read natively by Windows and through a WSL mount (path
+// and dev:ino both differ); the legacy key still joins installs whose host scopes differ.
+export function sourceIdentity(
+  fingerprints: Iterable<UsageSourceFingerprint>,
+): (fingerprint: UsageSourceFingerprint) => string {
+  const parent = new Map<string, string>();
+  const find = (key: string): string => {
+    const next = parent.get(key);
+    if (next === undefined || next === key) return key;
+    const root = find(next);
+    parent.set(key, root);
+    return root;
+  };
+  for (const fingerprint of fingerprints) {
+    if (fingerprint.physicalSourceId === undefined) continue;
+    const legacy = find(fingerprintKey(fingerprint));
+    const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
+    if (legacy !== physical) parent.set(legacy, physical);
+  }
+  return (fingerprint) => find(fingerprintKey(fingerprint));
+}
+
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
   const providerSources = summary.sources.filter(
     (entry) => entry.fingerprint.provider === source.fingerprint.provider,
@@ -134,13 +200,15 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
-function claimSources(environments: readonly EnvironmentUsage[]): {
-  readonly ownerByFingerprint: ReadonlyMap<string, EnvironmentId>;
+function claimSources(
+  environments: readonly EnvironmentUsage[],
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+): {
+  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerByFingerprint = new Map<string, EnvironmentId>();
   const ownerScanByFingerprint = new Map<
     string,
     { environment: EnvironmentUsage; source: UsageSource }
@@ -160,12 +228,11 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
     for (const environment of ordered) {
       for (const source of environment.summary.sources) {
         if (source.status !== status) continue;
-        const key = fingerprintKey(source.fingerprint);
-        if (ownerByFingerprint.has(key)) {
+        const key = sourceKey(source.fingerprint);
+        if (ownerScanByFingerprint.has(key)) {
           duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
           continue;
         }
-        ownerByFingerprint.set(key, environment.environmentId);
         ownerScanByFingerprint.set(key, { environment, source });
         sessionsByFingerprint.set(key, source.distinctSessions);
       }
@@ -176,11 +243,14 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   for (const environment of ordered) {
     for (const source of environment.summary.sources) {
       if (source.status !== "partial") continue;
-      const key = fingerprintKey(source.fingerprint);
+      const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
+      // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt)
+        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
+        JSON.stringify(environment.summary.modelFilter) !==
+          JSON.stringify(owner.environment.summary.modelFilter)
       ) {
         continue;
       }
@@ -209,7 +279,7 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   }
 
   return {
-    ownerByFingerprint,
+    ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
     sessionsByFingerprint,
     duplicates,
@@ -218,9 +288,10 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
 
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerByFingerprint: ReadonlyMap<string, EnvironmentId>,
+  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
   supplementalBuckets: ReadonlySet<UsageBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
   readonly buckets: readonly UsageBucket[];
   readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
@@ -230,8 +301,10 @@ function ownedContribution(
   const sessionsByProvider = new Map<UsageProviderKind, number>();
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
-    const key = fingerprintKey(source.fingerprint);
-    if (ownerByFingerprint.get(key) === environment.environmentId) {
+    const key = sourceKey(source.fingerprint);
+    // By source, not environment: one server can reach a directory through two
+    // mounts, and only the winning reading may count.
+    if (ownerScanByFingerprint.get(key)?.source === source) {
       const provider = source.fingerprint.provider;
       ownedProviders.add(provider);
       ownedSources.add(`${provider}\u0000${source.fingerprint.resolvedHomePath}`);
@@ -288,6 +361,7 @@ const EMPTY_MERGED: MergedUsage = {
     modelPricedShare: 0,
     unpricedShare: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsStatus: "unavailable",
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
@@ -321,12 +395,17 @@ export function mergeUsage(
     }
   }
 
+  const sourceKey = sourceIdentity(
+    current.flatMap((environment) =>
+      environment.summary.sources.map((source) => source.fingerprint),
+    ),
+  );
   const {
-    ownerByFingerprint,
+    ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
     sessionsByFingerprint,
     duplicates,
-  } = claimSources(current);
+  } = claimSources(current, sourceKey);
 
   let costUsd = 0;
   let uncachedInputTokens = 0;
@@ -336,7 +415,7 @@ export function mergeUsage(
   let reasoningTokens = 0;
   let records = 0;
   let sessions = 0;
-  let cacheSavingsUsd = 0;
+  const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -381,9 +460,10 @@ export function mergeUsage(
   for (const environment of current) {
     const { buckets, sessionsByProvider } = ownedContribution(
       environment,
-      ownerByFingerprint,
+      ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
+      sourceKey,
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
@@ -404,7 +484,7 @@ export function mergeUsage(
       const tokens = bucketTokens(bucket);
 
       costUsd += bucket.costUsd;
-      cacheSavingsUsd += bucket.cacheSavingsUsd;
+      savings.add(bucket);
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -461,7 +541,9 @@ export function mergeUsage(
       };
       model.records += bucket.records;
       model.unpricedRecords += bucket.unpricedRecords;
-      if (bucket.records > 0) {
+      if (bucket.unpricedTokens !== undefined) {
+        model.unpricedTokens += bucket.unpricedTokens;
+      } else if (bucket.records > 0) {
         model.unpricedTokens += (tokens * bucket.unpricedRecords) / bucket.records;
       }
       modelAccumulator.set(modelKey, model);
@@ -562,7 +644,8 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
     },
     categoryCost: {
       ...categoryCost,

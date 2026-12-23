@@ -20,6 +20,28 @@ Done.`),
   "subject": "Update README",
   "body": ""
 }`);
+    expect(
+      extractJsonObject('Here is the JSON for {subject}:\n{"subject":"fix(web): ok","body":""}'),
+    ).toBe('{"subject":"fix(web): ok","body":""}');
+    expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x","body":"}"}')).toBe(
+      '{"subject":"x","body":"}"}',
+    );
+    expect(extractJsonObject('Wrap with "{" then {"subject":"x","body":"a \\"b\\" c"}')).toBe(
+      '{"subject":"x","body":"a \\"b\\" c"}',
+    );
+    expect(extractJsonObject('The 5" screen: {"subject":"x","body":"{}"}')).toBe(
+      '{"subject":"x","body":"{}"}',
+    );
+    expect(
+      extractJsonObject('The options object stays {}.\n{"subject":"fix(web): ok","body":""}'),
+    ).toBe('{"subject":"fix(web): ok","body":""}');
+    expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 
   it("ignores braces inside strings while finding the object boundary", () => {
@@ -28,13 +50,15 @@ Done.`),
     ).toBe('{"message":"literal } brace","nested":{"ok":true}}');
   });
 
-  it("decodes JSON with comments and trailing commas", () => {
+  it.each(["\n", "\r\n"])("decodes comments and trailing commas with %j line endings", (eol) => {
     expect(
-      decodeLenientJson(`{
+      decodeLenientJson(
+        `{
         // Comments are valid in settings files.
         "enabled": /* See "https://example.com/config" // still in the block */ true,
         "values": [1, 2,],
-      }`),
+      }`.replaceAll("\n", eol),
+      ),
     ).toEqual({
       enabled: true,
       values: [1, 2],

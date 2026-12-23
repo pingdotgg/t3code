@@ -1,7 +1,9 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
+import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+import { rawAsset } from "./rawAsset.ts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,
@@ -20,14 +22,108 @@ export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   return server;
 }
 
+// cloudflared and Tailscale serve keep an idle connection to this server for 90
+// seconds. Node's 5 second default closes it first, so they can send a request
+// into a closed connection, and a slow client reconnects in the middle of a connect.
+const HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
+
+export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
+  server.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  // `close` drops only the connections idle at that moment. One that finishes
+  // its responses later would hold shutdown for the whole keep-alive time.
+  // `closeIdleConnections` cannot do this: it destroys a socket whose next
+  // pipelined response is ended but still has output to send.
+  const responsesInFlight = new WeakMap<object, number>();
+  server.on("request", (request, response) => {
+    const socket = request.socket;
+    responsesInFlight.set(socket, (responsesInFlight.get(socket) ?? 0) + 1);
+    response.once("close", () => {
+      const left = (responsesInFlight.get(socket) ?? 1) - 1;
+      responsesInFlight.set(socket, left);
+      // Pipelined requests share the socket, so the last response ends it.
+      if (left === 0 && !server.listening) socket.end();
+    });
+  });
+  return server;
+}
+
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+const longUploadSockets = new WeakSet<object>();
+
+/**
+ * Node ends a request whose body is not complete within `requestTimeout`, which a large upload
+ * on a slow link exceeds. Node reports that as a `clientError` and closes the socket only when
+ * nothing takes the event, so taking it for a socket `allowLongUpload` marked keeps that upload
+ * open and leaves the limit on every other request.
+ */
+export function exemptLongUploadsFromRequestTimeout<T extends NodeHttp.Server>(server: T): T {
+  const emit = server.emit.bind(server);
+  server.emit = (event: string, ...args: unknown[]) => {
+    const [error, socket] = args;
+    return event === "clientError" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_HTTP_REQUEST_TIMEOUT" &&
+      typeof socket === "object" &&
+      socket !== null &&
+      longUploadSockets.has(socket)
+      ? true
+      : emit(event, ...args);
+  };
+  return server;
+}
+
+/** Call once an upload is accepted. A socket that goes quiet is closed instead. */
+export function allowLongUpload(request: {
+  readonly socket: NodeStream.Duplex;
+  setTimeout(msecs: number): unknown;
+  once(event: "close", listener: () => void): unknown;
+}): void {
+  const { socket } = request;
+  longUploadSockets.add(socket);
+  request.setTimeout(UPLOAD_STALL_TIMEOUT_MS);
+  // A kept-alive socket carries other requests next, which keep the usual limit.
+  request.once("close", () => longUploadSockets.delete(socket));
+}
+
+const startupTemplate = rawAsset("startup.raw.html");
+
+const LONG_MIGRATION_HINT =
+  "This step can take a while with a lot of chat history. T3 Code opens when it's done.";
+
+// The hint always takes its space, so a long step does not shift the centered page.
+function startupPage(migration: DatabaseMigrationProgress | null): string {
+  const content = migration
+    ? `<h1>Finishing update</h1><div class="track"><div style="width:${((migration.current - 1) / migration.total) * 100}%"></div></div><p>Step ${migration.current} of ${migration.total}</p><p class="hint${migration.long ? "" : " off"}">${LONG_MIGRATION_HINT}</p>`
+    : "<h1>Starting T3 Code…</h1><p>The app opens when startup finishes.</p>";
+  return startupTemplate.replace("__content__", () => content);
+}
+
 /**
  * NodeHttpServer listens before serve() attaches its handlers, so requests in
- * between would hang. Install this after the write-error guards so only the
- * serving handlers trigger the handoff.
+ * between would hang. Its own pre-listen fallback stays silent while any other
+ * request listener exists, so only a listener added after listening takes over.
  */
-export function rejectRequestsUntilServing<T extends NodeHttp.Server>(server: T): T {
-  const rejectRequest = (_request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
-    response.writeHead(503, { "retry-after": "1", connection: "close" }).end();
+export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
+  server: T,
+  migrationProgress: () => DatabaseMigrationProgress | null = () => null,
+): T {
+  const rejectRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
+    const migration = migrationProgress();
+    const html = request.headers.accept?.includes("text/html") === true;
+    const status: ServerStartupStatus = { status: "starting", migration };
+    const body = html ? startupPage(migration) : JSON.stringify(status);
+    response
+      .writeHead(503, {
+        "retry-after": "1",
+        connection: "close",
+        "cache-control": "no-store",
+        "content-type": html ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        "x-content-type-options": "nosniff",
+      })
+      .end(body);
   };
   const rejectUpgrade = (_request: NodeHttp.IncomingMessage, socket: NodeStream.Duplex) => {
     socket.end(
@@ -38,6 +134,7 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(server: T)
   server.on("upgrade", rejectUpgrade);
   // Node emits newListener before adding the handler, making the handoff synchronous.
   server.on("newListener", function onNewListener(event) {
+    if (!server.listening) return;
     if (event === "request") server.off("request", rejectRequest);
     if (event === "upgrade") server.off("upgrade", rejectUpgrade);
     if (

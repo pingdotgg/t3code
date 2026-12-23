@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
@@ -58,7 +59,28 @@ export function piRecordNumber(input: unknown, key: string): number | undefined 
   return Predicate.isNumber(value) && Number.isFinite(value) ? value : undefined;
 }
 
-export function parsePiModelSlug(slug: string): { provider: string; modelId: string } | null {
+// Pi provider names and model ids may both contain "/", so a slug only splits
+// reliably through the `{provider, id}` pairs `get_available_models` reported.
+export function findReportedPiModel(
+  slug: string,
+  reportedModels: unknown,
+): { provider: string; modelId: string } | undefined {
+  if (!Array.isArray(reportedModels)) return undefined;
+  for (const model of reportedModels) {
+    const provider = piRecordString(model, "provider");
+    const modelId = piRecordString(model, "id");
+    if (provider !== undefined && modelId !== undefined && `${provider}/${modelId}` === slug)
+      return { provider, modelId };
+  }
+  return undefined;
+}
+
+export function resolvePiModelSlug(
+  slug: string,
+  reportedModels: unknown,
+): { provider: string; modelId: string } | null {
+  const reported = findReportedPiModel(slug, reportedModels);
+  if (reported !== undefined) return reported;
   const separator = slug.indexOf("/");
   if (separator <= 0 || separator === slug.length - 1) return null;
   return { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
@@ -69,6 +91,8 @@ export interface PiRpcSpawnOptions {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string | undefined;
   readonly env: NodeJS.ProcessEnv;
+  /** Puts the running Pi in its agent scope, where the platform can only do that after spawn. */
+  readonly hold?: ((pid: number) => Effect.Effect<void>) | undefined;
 }
 
 export interface PiRpcConnection {
@@ -84,8 +108,10 @@ export interface PiRpcConnection {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const TERMINATION_GRACE = Duration.seconds(1);
+const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {
+  readonly operation: string;
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
 }
 
@@ -93,17 +119,29 @@ interface PendingPiRequest {
 const MAX_PI_RECORD_CHARS =
   2 * MAX_TOOL_OUTPUT_IMAGES * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 8 * 1024 * 1024;
 
+const DROPPED_RECORD_HEAD_CHARS = 256;
+
+interface DroppedPiRecord {
+  readonly length: number;
+  readonly head: string;
+}
+
 function makeJsonlFramer() {
   let buffer = "";
   let dropping = false;
-  return (chunk: string): ReadonlyArray<string> => {
+  return (chunk: string) => {
     const lines: string[] = [];
+    const dropped: DroppedPiRecord[] = [];
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf("\n", start);
       const end = newline < 0 ? chunk.length : newline;
       if (!dropping) {
         if (buffer.length + end - start > MAX_PI_RECORD_CHARS) {
+          const head =
+            buffer.slice(0, DROPPED_RECORD_HEAD_CHARS) +
+            chunk.slice(start, start + Math.max(0, DROPPED_RECORD_HEAD_CHARS - buffer.length));
+          dropped.push({ length: buffer.length + end - start, head });
           buffer = "";
           dropping = true;
         } else {
@@ -118,8 +156,15 @@ function makeJsonlFramer() {
       dropping = false;
       start = newline + 1;
     }
-    return lines;
+    return { lines, dropped };
   };
+}
+
+// Pi serializes responses as `{ id, type: "response", ... }`, so the id survives in a dropped record's head.
+const DROPPED_RESPONSE_ID = /^\{"id":"([^"\\]*)","type":"response"/;
+
+function droppedResponseId(record: DroppedPiRecord): string | undefined {
+  return DROPPED_RESPONSE_ID.exec(record.head)?.[1];
 }
 
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
@@ -161,10 +206,14 @@ function parsePiRecord(line: string): PiRpcRecord | undefined {
 const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
   kill: (signal: NodeJS.Signals) => boolean,
   hasExited: () => boolean,
+  groupGone: () => boolean,
 ) {
   if (hasExited()) return;
   if (!kill("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_GRACE);
+  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
+    Effect.repeat({ until: groupGone }),
+    Effect.timeoutOption(TERMINATION_GRACE),
+  );
   if (hasExited()) return;
   kill("SIGKILL");
 });
@@ -185,6 +234,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         extendEnv: false,
         shell: spawnCommand.shell,
         detached: platform !== "win32",
+        // On stdin EOF Pi quits without its SIGTERM handler, so the later SIGTERM kills it mid-cleanup.
+        stdin: { stream: "pipe", endOnDone: false },
       }),
     )
     .pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
@@ -216,20 +267,38 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     }
   };
 
+  // EPERM means a group member is still alive, so only ESRCH ends the SIGTERM grace early.
+  const processGroupGone = (): boolean => {
+    try {
+      signalProcessGroup(Number(child.pid), 0);
+      return false;
+    } catch (cause) {
+      return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
+    }
+  };
+
   // Windows process.kill leaves extension children and pipes alive; taskkill /T reaps the tree.
   const terminateWindowsTree = Effect.gen(function* () {
     if (hasExited()) return;
     const taskkill = yield* spawner.spawn(
-      ChildProcess.make("taskkill", ["/PID", String(child.pid), "/T", "/F"]),
+      ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
+        "/PID",
+        String(child.pid),
+        "/T",
+        "/F",
+      ]),
     );
     yield* taskkill.exitCode;
   }).pipe(Effect.scoped, Effect.ignore);
 
   const terminateProcess =
-    platform === "win32" ? terminateWindowsTree : terminatePiProcess(killProcessGroup, hasExited);
+    platform === "win32"
+      ? terminateWindowsTree
+      : terminatePiProcess(killProcessGroup, hasExited, processGroupGone);
 
   // Register teardown immediately after spawn so interrupted setup cannot leak a detached process.
   yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));
+  if (options.hold !== undefined) yield* options.hold(Number(child.pid));
 
   const pendingRequests = new Map<string, PendingPiRequest>();
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
@@ -247,6 +316,29 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     }
     yield* Queue.fail(outgoing, error);
     yield* Queue.fail(events, error);
+  });
+
+  // Reported before LF arrives so the request fails now instead of waiting out its timeout.
+  const routeDroppedRecords = Effect.fnUntraced(function* (
+    dropped: ReadonlyArray<DroppedPiRecord>,
+  ) {
+    for (const record of dropped) {
+      yield* Effect.logWarning("Dropping oversized pi stdout record.", {
+        recordLength: record.length,
+        maxRecordLength: MAX_PI_RECORD_CHARS,
+      });
+      const id = droppedResponseId(record);
+      const pending = id === undefined ? undefined : pendingRequests.get(id);
+      if (id === undefined || pending === undefined) continue;
+      pendingRequests.delete(id);
+      yield* Deferred.fail(
+        pending.deferred,
+        new PiRpcError({
+          operation: pending.operation,
+          detail: `response is larger than the ${MAX_PI_RECORD_CHARS}-character limit`,
+        }),
+      );
+    }
   });
 
   const routeRecord =
@@ -294,7 +386,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       Stream.decodeText(),
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
-          const lines = frame(chunk);
+          const { lines, dropped } = frame(chunk);
+          yield* routeDroppedRecords(dropped);
           for (const line of lines) {
             const record = parsePiRecord(line);
             if (record === undefined) {
@@ -308,7 +401,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         }),
       ),
     );
-    for (const line of frame("\n")) {
+    const flushed = frame("\n");
+    yield* routeDroppedRecords(flushed.dropped);
+    for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
       if (trailing !== undefined) yield* routeRecord(trailing);
     }
@@ -385,7 +480,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    pendingRequests.set(id, { deferred });
+    const operation = String(record["type"] ?? "request");
+    pendingRequests.set(id, { operation, deferred });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
     );
@@ -395,7 +491,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         orElse: () =>
           Effect.fail(
             new PiRpcTimeoutError({
-              operation: String(record["type"] ?? "request"),
+              operation,
               timeoutMs,
             }),
           ),

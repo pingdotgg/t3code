@@ -1,9 +1,22 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  editHeldPullRequestListEntries,
+  pullRequestHostAnswer,
+  pullRequestPendingEditsAtom,
+  pullRequestPendingEditsFor,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  isAwaitingAnswer,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { type M, getMessages, msg, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import {
@@ -18,8 +31,8 @@ import {
   nextPullRequestListInput,
   patchPullRequestListEntry,
   pullRequestListHead,
+  readPullRequestStat,
   shownPullRequestListPages,
-  pullRequestStatKey as statKey,
   scopedPullRequestListKey,
   withShownPullRequestStats,
   type EnvironmentPullRequestListEntry,
@@ -31,7 +44,10 @@ type Read = <A>(atom: Atom.Atom<A>) => A;
 
 /** The head the list query holds now, cached or answered. */
 function currentHead(read: Read, target: ListTarget) {
-  return AsyncResult.getOrElse(read(composerPullRequests.list(target)), () => null);
+  return AsyncResult.getOrElse(
+    read(pullRequestHostAnswer(composerPullRequests.list(target))),
+    () => null,
+  );
 }
 
 function currentPages(read: Read, target: ListTarget): PullRequestListPages | null {
@@ -44,12 +60,26 @@ function currentPages(read: Read, target: ListTarget): PullRequestListPages | nu
 const sourcesFamily = Atom.family((key: string) => {
   const targets: readonly ListTarget[] = JSON.parse(key);
   return Atom.make((get) =>
-    targets.map((target) => ({
-      target,
-      result: get(composerPullRequests.list(target)),
-      pages: currentPages(get, target),
-      stats: get(pullRequestListStatsFamily(target.environmentId)),
-    })),
+    targets.map((target) => {
+      const pages = currentPages(get, target);
+      // Per-row edit atoms cost a key and a subscription each, so rows skip them while the
+      // environment has no write in flight; this read still re-derives the list when one starts.
+      const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
+      return {
+        target,
+        result: get(composerPullRequests.list(target)),
+        pages:
+          pages === null
+            ? null
+            : {
+                ...pages,
+                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
+                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                ),
+              },
+        stats: get(pullRequestListStatsFamily(target.environmentId)),
+      };
+    }),
   );
 });
 
@@ -67,11 +97,12 @@ async function loadNextPages(
   retry: boolean,
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     continuations(registry, targets).map(async ({ target, pages, input }) => {
       const response = await executeAtomQuery(
         registry,
-        composerPullRequests.list({ ...target, input }),
+        pullRequestHostAnswer(composerPullRequests.list({ ...target, input })),
         {
           signal,
           refresh: retry,
@@ -80,25 +111,26 @@ async function loadNextPages(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
-      if (response.value.errors.length)
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
       const next = appendPullRequestListPage(
         currentPages((atom) => registry.get(atom), target) ?? pages,
         response.value,
         input,
       );
+      const sameAsSent =
+        JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
+        JSON.stringify(Object.entries(next.nextCursors).sort());
+      if (response.value.errors.length) {
+        if (response.value.entries.length || !sameAsSent || next.truncated !== pages.truncated)
+          registry.set(pagesAtom, next);
+        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+      }
       registry.set(pagesAtom, next);
-      if (
-        input.cursors &&
-        Object.keys(next.nextCursors).length &&
-        JSON.stringify(Object.entries(input.cursors).sort()) ===
-          JSON.stringify(Object.entries(next.nextCursors).sort())
-      )
-        throw new Error("Couldn't advance the list. Try again.");
+      if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
+        throw new Error((await getMessages())(msg("Couldn't advance the list. Try again.")));
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 async function refreshHeads(
@@ -106,18 +138,25 @@ async function refreshHeads(
   targets: readonly ListTarget[],
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     targets.map(async (target) => {
-      await composerPullRequests.invalidate.run(registry, {
-        environmentId: target.environmentId,
-        input: {},
-      });
+      await runAtomCommand(
+        registry,
+        composerPullRequests.invalidate,
+        { environmentId: target.environmentId, input: {} },
+        { reportFailure: false },
+      );
       if (signal.aborted) return;
-      const response = await executeAtomQuery(registry, composerPullRequests.list(target), {
-        refresh: true,
-        signal,
-        reportFailure: false,
-      });
+      const response = await executeAtomQuery(
+        registry,
+        pullRequestHostAnswer(composerPullRequests.list(target)),
+        {
+          refresh: true,
+          signal,
+          reportFailure: false,
+        },
+      );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       registry.set(
@@ -126,21 +165,23 @@ async function refreshHeads(
       );
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 // One load of each kind per list scope. The atoms are not kept alive, so leaving a scope (a
 // filter change, unmount) interrupts its load and aborts the requests.
-const pageLoadFamily = Atom.family((scopeKey: string) =>
-  Atom.fn((retry: boolean, get) =>
-    Effect.promise((signal) => loadNextPages(get.registry, JSON.parse(scopeKey), retry, signal)),
-  ),
-);
-const refreshLoadFamily = Atom.family((scopeKey: string) =>
-  Atom.fn((_: void, get) =>
-    Effect.promise((signal) => refreshHeads(get.registry, JSON.parse(scopeKey), signal)),
-  ),
-);
+const pageLoadFamily = Atom.family((scopeKey: string) => {
+  const targets: readonly ListTarget[] = JSON.parse(scopeKey);
+  return Atom.fn((retry: boolean, get) =>
+    Effect.promise((signal) => loadNextPages(get.registry, targets, retry, signal)),
+  );
+});
+const refreshLoadFamily = Atom.family((scopeKey: string) => {
+  const targets: readonly ListTarget[] = JSON.parse(scopeKey);
+  return Atom.fn((_: void, get) =>
+    Effect.promise((signal) => refreshHeads(get.registry, targets, signal)),
+  );
+});
 
 // Changes when any of the scope's environments brings up a new session.
 const sessionsFamily = Atom.family((scopeKey: string) =>
@@ -155,6 +196,7 @@ const settledError = (result: AsyncResult.AsyncResult<string | null, never>) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
 
 export function usePullRequestList(targets: readonly ListTarget[]) {
+  const messages = useMessages();
   const registry = use(RegistryContext);
   const scopeKey = JSON.stringify(targets);
   const sources = useAtomValue(sourcesFamily(scopeKey));
@@ -162,8 +204,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   const refreshAtom = refreshLoadFamily(scopeKey);
   const page = useAtomValue(pageAtom);
   const refresh = useAtomValue(refreshAtom);
-  // Starting one kind of load clears the other, so at most one holds an error.
-  const loadError = settledError(refresh) ?? settledError(page);
+  const loadError = settledError(page);
 
   // A page or refresh asked for while an environment was unreachable fails at once, and its
   // error stops loading on scroll. Once it is back, ask for the page again; a refresh's error is
@@ -184,7 +225,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     const pageResult = registry.get(pageAtom);
     const refreshResult = registry.get(refreshAtom);
     if (pageResult.waiting || refreshResult.waiting) return;
-    if (!retry && (settledError(refreshResult) ?? settledError(pageResult))) return;
+    if (!retry && settledError(pageResult)) return;
     if (!continuations(registry, targets).length) return;
     registry.set(refreshAtom, Atom.Reset);
     registry.set(pageAtom, retry);
@@ -207,7 +248,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
                   pages: {
                     ...pages,
                     entries: pages.entries.map((entry) => {
-                      const stat = stats.stats.get(statKey(entry));
+                      const stat = readPullRequestStat(stats.stats, entry);
                       return stat
                         ? { ...entry, additions: stat.additions, deletions: stat.deletions }
                         : entry;
@@ -309,10 +350,29 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
           {
             environmentId: target.environmentId,
             projectTitle: "",
-            message: cause instanceof Error ? cause.message : "Couldn't load pull requests.",
+            message:
+              cause instanceof Error
+                ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                : messages(msg("Couldn't load pull requests.")),
           },
         ];
       }),
+    [sources, messages],
+  );
+  const answeredHeads = useMemo(
+    () =>
+      sources.flatMap(({ target, result, pages }) =>
+        pages === null || result._tag === "Failure"
+          ? []
+          : [
+              {
+                environmentId: target.environmentId,
+                projectId: target.input.projectId,
+                projectIds: target.input.projectIds,
+                head: pages.head,
+              },
+            ],
+      ),
     [sources],
   );
   const listing = useMemo(
@@ -322,8 +382,9 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   return {
     data: listing,
     entries,
+    answeredHeads,
     error: errors.map((error) => error.message).join("\n") || null,
-    isPending: sources.some(({ result }) => result.waiting) && !data.entries.length,
+    isPending: sources.some(({ result }) => isAwaitingAnswer(result)) && !data.entries.length,
     continued: data.continued,
     loadMore,
     onRefresh,
@@ -338,15 +399,15 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   };
 }
 
-function requestErrors(results: readonly PromiseSettledResult<unknown>[]) {
+function requestErrors(results: readonly PromiseSettledResult<unknown>[], m: M) {
   return (
     results
       .flatMap((result) =>
         result.status === "rejected"
           ? [
               result.reason instanceof Error
-                ? result.reason.message
-                : "Couldn't load pull requests.",
+                ? (errorDisplayMessage(result.reason, m) ?? result.reason.message)
+                : m(msg("Couldn't load pull requests.")),
             ]
           : [],
       )

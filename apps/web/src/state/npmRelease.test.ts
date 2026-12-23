@@ -1,60 +1,106 @@
-import { AtomRegistry } from "effect/reactivity";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { afterAll, afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as NodeAssert from "node:assert/strict";
 
-import { npmReleasePublishedAtom } from "./npmRelease";
+import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { vi } from "vite-plus/test";
+
+import { npmReleaseAtom } from "./npmRelease";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { serverEnvironment } from "./server";
+
+vi.mock("./server", () => ({
+  serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
+}));
+vi.mock("./presentation", () => ({
+  environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
+}));
+vi.mock("./primaryEnvironment", () => ({
+  primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
+}));
 
 const version = "0.0.46-nightly.20261012.3021";
+const first = EnvironmentId.make("first");
+const second = EnvironmentId.make("second");
+const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 
-// FetchHttpClient reads globalThis.fetch once and keeps it, so every test shares this mock.
-const fetchMock = vi.fn<typeof fetch>();
-vi.stubGlobal("fetch", fetchMock);
+const configFor = (environmentId: EnvironmentId | null, supported = true) =>
+  decodeServerConfig({
+    environment: {
+      environmentId,
+      label: environmentId,
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: version,
+      capabilities: {
+        repositoryIdentity: true,
+        ...(supported ? { npmReleaseLookup: true } : {}),
+      },
+    },
+    auth: {
+      policy: "loopback-browser",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test",
+    },
+    cwd: "/test",
+    keybindingsConfigPath: "/test/keybindings.json",
+    keybindings: [],
+    issues: [],
+    providers: [],
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/test/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    },
+    settings: {},
+  });
 
-async function settledCheck() {
-  const atom = npmReleasePublishedAtom(version);
-  const registry = AtomRegistry.make();
-  const unmount = registry.mount(atom);
-  try {
-    await vi.waitFor(() => {
-      const result = registry.get(atom);
-      expect(AsyncResult.isInitial(result) || result.waiting).toBe(false);
-    });
-    return registry.get(atom);
-  } finally {
-    unmount();
-    registry.dispose();
-  }
+function setup(supported = true) {
+  vi.mocked(serverEnvironment.configValueAtom)
+    .mockReset()
+    .mockImplementation((environmentId) => Atom.make(configFor(environmentId, supported)));
+  return vi.mocked(serverEnvironment.npmRelease).mockReset();
 }
 
-describe("npmReleasePublishedAtom", () => {
-  afterEach(() => {
-    fetchMock.mockReset();
-  });
-
-  afterAll(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("checks npm without tracing headers, so the browser skips the preflight npm rejects", async () => {
-    fetchMock.mockImplementation(async () => Response.json({ version }));
-
-    const result = await settledCheck();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const request = new Request(fetchMock.mock.calls[0]?.[0] ?? "", fetchMock.mock.calls[0]?.[1]);
-    expect(request.url).toBe(`https://registry.npmjs.org/t3/${version}`);
-    expect(request.headers.get("traceparent")).toBeNull();
-    expect(request.headers.get("b3")).toBeNull();
-    expect(AsyncResult.getOrElse(result, () => false)).toBe(true);
-  });
-
-  // regression: #18709 update-everything skipped npm-installed servers
-  it("leaves a failed first check unknown, which callers read as unpublished", async () => {
-    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
-
-    const result = await settledCheck();
-
-    expect(AsyncResult.isFailure(result)).toBe(true);
-    expect(AsyncResult.getOrElse(result, () => false)).toBe(false);
-  });
-});
+it.effect(
+  "resolves track metadata through the primary environment and follows primary changes",
+  () =>
+    Effect.gen(function* () {
+      const query = setup();
+      query.mockImplementation(({ environmentId }) =>
+        Atom.make(
+          AsyncResult.success({ version, databaseMigration: environmentId === first ? 42 : 43 }),
+        ),
+      );
+      const registry = AtomRegistry.make();
+      const release = npmReleaseAtom("nightly");
+      NodeAssert.ok(
+        Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom),
+        "Expected the mocked primary environment atom to be writable.",
+      );
+      registry.set(primaryEnvironmentIdAtom, first);
+      const unmount = registry.mount(release);
+      try {
+        expect(
+          yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),
+        ).toEqual({
+          version,
+          databaseMigration: 42,
+        });
+        registry.set(primaryEnvironmentIdAtom, second);
+        expect(
+          yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),
+        ).toEqual({
+          version,
+          databaseMigration: 43,
+        });
+      } finally {
+        unmount();
+        registry.dispose();
+      }
+    }),
+);

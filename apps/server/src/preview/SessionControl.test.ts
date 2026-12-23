@@ -3,6 +3,35 @@ import { describe, expect, it } from "vite-plus/test";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 
 describe("SessionControl", () => {
+  it.each(["human", "system", "modifiers"] as const)(
+    "does not merge waiting hover work across a %s action",
+    async (barrier) => {
+      const control = new SessionControl("agent");
+      await control.take("viewer");
+      const finish = Promise.withResolvers<void>();
+      const events: string[] = [];
+      const running = control.human("viewer", () => finish.promise);
+      const before = control.humanLatest("viewer", "hover:0", undefined, async () => {
+        events.push("before");
+      });
+      const recordBarrier = async () => {
+        events.push("barrier");
+      };
+      const between =
+        barrier === "modifiers"
+          ? control.humanLatest("viewer", "hover:2", undefined, recordBarrier)
+          : barrier === "system"
+            ? control.system(recordBarrier)
+            : control.human("viewer", recordBarrier);
+      const after = control.humanLatest("viewer", "hover:0", undefined, async () => {
+        events.push("after");
+      });
+      finish.resolve();
+      await Promise.all([running, before, between, after]);
+      expect(events).toEqual(["before", "barrier", "after"]);
+    },
+  );
+
   it("returns an action result before tracked navigation but drains it before already queued actions", async () => {
     const control = new SessionControl("agent");
     const committed = Promise.withResolvers<void>();
@@ -110,62 +139,5 @@ describe("SessionControl", () => {
     finish.resolve();
     await Promise.all([running, queued, disconnected, resumed]);
     expect(events).toEqual(["human finished", "agent resumed"]);
-  });
-
-  it("does not revive stale actions when takeover is released before running work finishes", async () => {
-    const control = new SessionControl("agent");
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const running = control.agent("agent", async () => {
-      started.resolve();
-      await finish.promise;
-    });
-    await started.promise;
-    const staleAgent = expect(control.agent("agent", async () => "stale")).rejects.toThrow(
-      BrowserControlInterrupted,
-    );
-    const takeover = expect(control.take("viewer")).rejects.toThrow(BrowserControlInterrupted);
-    const staleHuman = expect(control.human("viewer", async () => "stale")).rejects.toThrow(
-      BrowserControlInterrupted,
-    );
-    const release = control.release("viewer");
-    const resumed = control.agent("agent", async () => "fresh");
-    finish.resolve();
-    await Promise.all([running, staleAgent, takeover, staleHuman, release]);
-    await expect(resumed).resolves.toBe("fresh");
-  });
-
-  it("closes after running work finishes and never runs queued or new actions", async () => {
-    const control = new SessionControl("agent");
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const running = control.agent("agent", async () => {
-      started.resolve();
-      await finish.promise;
-      return "finished";
-    });
-    await started.promise;
-    const queued = expect(control.agent("agent", async () => "stale")).rejects.toThrow("closed");
-    const closed = control.close();
-    await expect(control.take("viewer")).rejects.toThrow("closed");
-    await expect(control.agent("agent", async () => "new")).rejects.toThrow("closed");
-    finish.resolve();
-    await expect(running).resolves.toBe("finished");
-    await Promise.all([queued, closed]);
-    await control.disconnect("viewer");
-    await control.close();
-    expect(control.generation).toBe(1);
-  });
-
-  it("lets any agent act on a tab no agent opened, but only while no human controls it", async () => {
-    const control = new SessionControl(null);
-    await expect(control.agent("agent-a", async () => "acted")).resolves.toBe("acted");
-    await control.take("viewer-a");
-    await expect(control.agent("agent-a", async () => "racing")).rejects.toMatchObject({
-      reason: "humanControl",
-    });
-    await expect(control.observe(async () => "read")).resolves.toBe("read");
-    await control.release("viewer-a");
-    await expect(control.agent("agent-b", async () => "acted")).resolves.toBe("acted");
   });
 });

@@ -1,7 +1,15 @@
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+} from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { type M, msg } from "gt-react-native";
 
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
@@ -10,8 +18,22 @@ export interface EnvironmentReleaseCheck {
   readonly targetVersion: string | null;
 }
 
+export class EnvironmentUpdateCheckError extends Schema.TaggedError<EnvironmentUpdateCheckError>()(
+  "EnvironmentUpdateCheckError",
+  {
+    message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 const asError = (cause: unknown) =>
-  cause instanceof Error ? cause : new Error("Could not check for updates.");
+  new EnvironmentUpdateCheckError({
+    ...(cause instanceof Error
+      ? messageFromError(cause)
+      : translatableMessage(msg("Could not check for updates."))),
+    cause,
+  });
 
 /**
  * Looks up the newest T3 Code release for one environment. The atom is not
@@ -29,7 +51,12 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
       }).pipe(
         Effect.timeoutOrElse({
           duration: "20 seconds",
-          orElse: () => Effect.fail(new Error("Checking for updates timed out. Try again.")),
+          orElse: () =>
+            Effect.fail(
+              new EnvironmentUpdateCheckError({
+                ...translatableMessage(msg("Checking for updates timed out. Try again.")),
+              }),
+            ),
         }),
       );
       return { fromVersion, targetVersion } satisfies EnvironmentReleaseCheck;
@@ -45,7 +72,8 @@ export function releaseCheckValue(
 
 export function releaseCheckError(
   result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
+  m: M,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
-  return Option.getOrNull(AsyncResult.error(result))?.message ?? null;
+  return errorDisplayMessage(Option.getOrNull(AsyncResult.error(result)), m);
 }

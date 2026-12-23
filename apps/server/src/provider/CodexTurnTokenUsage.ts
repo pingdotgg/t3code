@@ -26,7 +26,7 @@ export interface CodexTurnTokenUsageState {
 }
 
 function codexTokenUsageBreakdown(
-  usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification__TokenUsageBreakdown,
+  usage: EffectCodexSchema.V2TokenUsageBreakdown,
 ): CodexCumulativeTokenUsage {
   return {
     inputTokens: usage.inputTokens,
@@ -66,19 +66,25 @@ export function getCodexTurnAccumulator(
   return created;
 }
 
+function codexCountersRegressed(
+  previous: CodexCumulativeTokenUsage,
+  current: CodexCumulativeTokenUsage,
+): boolean {
+  return (
+    current.inputTokens < previous.inputTokens ||
+    current.cachedInputTokens < previous.cachedInputTokens ||
+    current.outputTokens < previous.outputTokens ||
+    current.reasoningTokens < previous.reasoningTokens
+  );
+}
+
 /** total is thread-wide; last covers the newest model response. */
 function codexTurnTokenUsageDelta(
   previous: CodexCumulativeTokenUsage | undefined,
   current: CodexCumulativeTokenUsage,
   last: CodexCumulativeTokenUsage,
 ): CodexCumulativeTokenUsage {
-  if (
-    previous === undefined ||
-    current.inputTokens < previous.inputTokens ||
-    current.cachedInputTokens < previous.cachedInputTokens ||
-    current.outputTokens < previous.outputTokens ||
-    current.reasoningTokens < previous.reasoningTokens
-  ) {
+  if (previous === undefined || codexCountersRegressed(previous, current)) {
     return last;
   }
   return {
@@ -101,7 +107,16 @@ export function accumulateCodexTurnTokenUsage(
 ): void {
   const current = codexTokenUsageBreakdown(usage.total);
   if (state.activeTurnId !== turnId) {
-    // Every thread-wide total updates the baseline; late finished-turn updates do not count toward the live turn.
+    // A resumed thread can seed its baseline from a finished turn. Once the current turn has
+    // recorded usage, a lower total from another turn is stale, not a reset of the current turn.
+    if (
+      state.activeTurnId !== undefined &&
+      state.byTurnId.get(state.activeTurnId)?.observed &&
+      state.baseline !== undefined &&
+      codexCountersRegressed(state.baseline, current)
+    ) {
+      return;
+    }
     state.baseline = current;
     return;
   }
@@ -133,27 +148,23 @@ export function accumulateCodexTurnTokenUsage(
   }
 }
 
+/** `model` is the thread model Codex last reported, which a reroute replaces. */
 export function completeCodexTurnTokenUsage(
   state: CodexTurnTokenUsageState,
   turnId: string,
   completed: boolean,
+  model?: string,
 ): TurnTokenUsage {
   const usage = state.byTurnId.get(turnId);
   state.byTurnId.delete(turnId);
   if (state.activeTurnId === turnId) state.activeTurnId = undefined;
-  if (!usage) {
+  const models = model === undefined ? {} : { models: [model] };
+  if (!usage?.observed) {
     return {
       usageStatus: "unavailable",
       usageScope: "main_agent",
-      hasSubagents: false,
-    };
-  }
-
-  if (!usage.observed) {
-    return {
-      usageStatus: "unavailable",
-      usageScope: "main_agent",
-      hasSubagents: usage.hasSubagents,
+      hasSubagents: usage?.hasSubagents ?? false,
+      ...models,
     };
   }
 
@@ -169,5 +180,6 @@ export function completeCodexTurnTokenUsage(
     outputTokens: usage.outputTokens,
     reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
     hasSubagents: usage.hasSubagents,
+    ...models,
   };
 }

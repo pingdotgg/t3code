@@ -3,12 +3,17 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { toastManager } from "../components/ui/toast";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  type ComposerImageAttachment,
+  DraftId,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
-import { discardComposerDraft } from "./discardComposerDraft";
+import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
+vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
@@ -21,31 +26,53 @@ function undoNotice() {
   return notice;
 }
 
+function imagePreview(name = "image.png") {
+  const file = new File(["image bytes"], name, { type: "image/png" });
+  const previewUrl = URL.createObjectURL(file);
+  return {
+    image: {
+      type: "image",
+      id: name,
+      name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+      previewUrl,
+    } satisfies ComposerImageAttachment,
+    [Symbol.dispose]() {
+      URL.revokeObjectURL(previewUrl);
+    },
+  };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.clearAllMocks();
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
     logicalProjectDraftThreadKeyByLogicalProjectKey: {},
   });
 });
+
 afterEach(() => {
   vi.runAllTimers();
   vi.useRealTimers();
-  vi.clearAllMocks();
   vi.restoreAllMocks();
 });
 
 describe("discardComposerDraft", () => {
-  it("restores a discarded new-thread draft with its project mapping", async () => {
+  it("restores a discarded new-thread draft with its project mapping and a usable preview", async () => {
+    using preview = imagePreview();
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId);
     store.setPrompt(draftId, "half-written prompt");
+    store.addImage(draftId, preview.image);
     const before = useComposerDraftStore.getState();
 
     discardComposerDraft(draftId);
     expect(useComposerDraftStore.getState().getDraftSession(draftId)).toBeNull();
-    expect(undoNotice()).toMatchObject({ action: "Discarded", count: 1 });
+    await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
 
     await undoNotice().undo();
     const after = useComposerDraftStore.getState();
@@ -54,21 +81,55 @@ describe("discardComposerDraft", () => {
     expect(after.logicalProjectDraftThreadKeyByLogicalProjectKey).toEqual(
       before.logicalProjectDraftThreadKeyByLogicalProjectKey,
     );
-    vi.runAllTimers();
-    expect(releaseDraftAttachments).not.toHaveBeenCalled();
+    const restoredUrl = after.getComposerDraft(draftId)!.images[0]!.previewUrl;
+    try {
+      expect(await (await fetch(restoredUrl)).text()).toBe("image bytes");
+    } finally {
+      URL.revokeObjectURL(restoredUrl);
+    }
   });
 
-  it("keeps text typed after the discard and releases the old uploads", async () => {
-    useComposerDraftStore.getState().setPrompt(threadRef, "old reply");
+  it("keeps newer draft content and preserves the discarded backup when Undo is refused", async () => {
+    const addToast = vi.spyOn(toastManager, "add").mockReturnValue("error-toast");
+    using oldPreview = imagePreview("old.png");
+    using newPreview = imagePreview("new.png");
+    useComposerDraftStore.getState().addImage(threadRef, oldPreview.image);
     discardComposerDraft(threadRef);
     useComposerDraftStore.getState().setPrompt(threadRef, "new reply");
-    const addToast = vi.spyOn(toastManager, "add").mockReturnValue("error-toast");
+    useComposerDraftStore.getState().addImage(threadRef, newPreview.image);
 
     await undoNotice().undo();
+    expect(addToast).toHaveBeenCalledOnce();
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Discarded", count: 1 });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
-    expect(releaseDraftAttachments).toHaveBeenCalledOnce();
-    expect(addToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to restore draft" }),
-    );
+    expect(releaseDraftAttachments).not.toHaveBeenCalled();
+    expect(await (await fetch(oldPreview.image.previewUrl)).text()).toBe("image bytes");
+    expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
+
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    await undoNotice().undo();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.images).toEqual([
+      oldPreview.image,
+    ]);
+  });
+});
+
+describe("discardComposerDraftContent", () => {
+  it("drops an image-only draft and releases its upload while keeping the draft thread", async () => {
+    using preview = imagePreview();
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId);
+    store.addImage(draftId, preview.image);
+    const session = store.getDraftSession(draftId);
+
+    discardComposerDraftContent(draftId);
+
+    const after = useComposerDraftStore.getState();
+    expect(after.getComposerDraft(draftId)?.images ?? []).toEqual([]);
+    expect(after.getDraftSession(draftId)).toEqual(session);
+    expect(releaseDraftAttachments).toHaveBeenCalledWith([preview.image]);
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
+    await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
   });
 });

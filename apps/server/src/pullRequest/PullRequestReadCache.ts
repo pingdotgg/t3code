@@ -3,7 +3,8 @@ import * as Clock from "effect/Clock";
 import * as Equal from "effect/Equal";
 import * as Hash from "effect/Hash";
 import { PullRequestOperationError, PullRequestUnavailableError } from "@t3tools/contracts";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -25,9 +26,11 @@ import { detachStackFrame } from "../git/detachStackFrame.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const CONCURRENT_READS = 512;
-// Entry filenames have the store-id prefix; the scope revisions file does not.
+const ENTRY_TTL_MILLIS = 60_000;
+// Entry filenames are the URI-encoded `<storeId>:<key>`; the scope revisions file has
+// no store id. Effect before 4.1 wrote `<storeId><key>`, still pruned here.
 const STORE_ID = "pr-v2";
-const ENTRY_FILE_NAME = new RegExp(`^${STORE_ID}[0-9a-f]{64}$`);
+const ENTRY_FILE_NAME = new RegExp(`^${STORE_ID}(?:%3A)?[0-9a-f]{64}$`);
 /**
  * A file untouched for a day is long expired; the day only leaves slack for
  * clock changes.
@@ -41,7 +44,12 @@ const revisionCodec = Schema.fromJsonString(
   ),
 );
 class Read extends Persistable.Class<{
-  payload: { key: string; revision: string; lookup: Effect.Effect<string, ReadError> };
+  payload: {
+    key: string;
+    revision: string;
+    observedAt: number;
+    lookup: Effect.Effect<string, ReadError>;
+  };
 }>()("PullRequestRead", {
   primaryKey: ({ key }) => key,
   success: Schema.Struct({
@@ -80,17 +88,27 @@ export class PullRequestReadCache extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const backing = yield* KeyValueStore.KeyValueStore;
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
+  const digester = yield* Digest.Digest;
   const clock = yield* Clock.Clock;
   let enabled = true;
   const lock = yield* Semaphore.make(CONCURRENT_READS);
+  const revisionWrites = yield* Semaphore.make(1);
   const digest = (key: string) =>
-    crypto.digest("SHA-256", new TextEncoder().encode(key)).pipe(Effect.map(Hex.encode));
+    digester.digest(Digest.sha256, new TextEncoder().encode(key)).pipe(Effect.map(Hex.encode));
   const revisions = yield* Cache.makeWith(
     () =>
-      backing
-        .get("revisions")
-        .pipe(Effect.flatMap((raw) => Schema.decodeEffect(revisionCodec)(raw ?? "{}"))),
+      backing.get("revisions").pipe(
+        Effect.flatMap((raw) => Schema.decodeEffect(revisionCodec)(raw ?? "{}")),
+        Effect.catchTags({
+          SchemaError: Effect.fn("PullRequestReadCache.recoverRevisions")(function* () {
+            // Without scope revisions, persisted PR entries cannot be trusted.
+            yield* backing.clear;
+            yield* Effect.logWarning("PR cache reset after invalid scope revisions");
+            return yield* Schema.decodeEffect(revisionCodec)("{}");
+          }),
+        }),
+      ),
     {
       capacity: 1,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
@@ -105,7 +123,10 @@ export const make = Effect.gen(function* () {
       request.lookup.pipe(
         Effect.map((payload) => ({
           payload,
-          expiresAt: clock.currentTimeMillisUnsafe() + 60_000,
+          // Invalidation does not wait for in-flight reads. Counting from when the read saw the
+          // revisions makes its entry expire before any scope revision it predates, so once that
+          // revision expires (and stops rejecting the entry) the entry is gone too.
+          expiresAt: request.observedAt + ENTRY_TTL_MILLIS,
           revision: request.revision,
         })),
       ),
@@ -121,7 +142,10 @@ export const make = Effect.gen(function* () {
       const stored = yield* cache.get(request);
       if (request.matchesRevision(stored.revision)) return stored;
       yield* cache.invalidate(request);
-      return yield* cache.get(request);
+      const reloaded = yield* cache.get(request);
+      if (request.matchesRevision(reloaded.revision)) return reloaded;
+      // An older read of the same key persisted its answer between the removal and the reload.
+      return { ...reloaded, payload: yield* request.lookup };
     }),
     { capacity: CONCURRENT_READS, timeToLive: () => Duration.zero },
   );
@@ -132,22 +156,35 @@ export const make = Effect.gen(function* () {
       if (!enabled) return yield* lookup;
       const read = yield* Effect.cached(lookup);
       return yield* Effect.gen(function* () {
-        const current = yield* Cache.get(revisions, undefined);
-        const now = clock.currentTimeMillisUnsafe();
+        // Snapshot between invalidations, so an entry never outlives a revision published after
+        // its read began.
+        const { now, current } = yield* revisionWrites.withPermits(1)(
+          Effect.map(Cache.get(revisions, undefined), (current) => ({
+            now: clock.currentTimeMillisUnsafe(),
+            current,
+          })),
+        );
         const revision = scopes
           .map((scope) => {
             const value = current[scope];
             return value !== undefined && value.expiresAt > now ? value.revision : "";
           })
           .join(":");
-        const request = new Read({ key: yield* digest(key), revision, lookup: read });
+        const request = new Read({
+          key: yield* digest(key),
+          revision,
+          observedAt: now,
+          lookup: read,
+        });
         const stored = yield* cache.get(request);
-        return (
-          request.matchesRevision(stored.revision) ? stored : yield* Cache.get(refreshes, request)
-        ).payload;
+        const result = request.matchesRevision(stored.revision)
+          ? stored
+          : yield* Cache.get(refreshes, request);
+        // A lookup that began a full TTL before this snapshot may predate an invalidation whose
+        // revision has since expired, so a read that joined it uses its own lookup instead.
+        return result.expiresAt > now ? result.payload : yield* read;
       }).pipe(
         Effect.catchTags({
-          PlatformError: () => read,
           KeyValueStoreError: () => read,
           PersistenceError: () => read,
           SchemaError: () => read,
@@ -162,7 +199,7 @@ export const make = Effect.gen(function* () {
         const next = Object.fromEntries(
           Object.entries(current).filter(([, value]) => value.expiresAt > now),
         );
-        next[scope] = { revision: yield* crypto.randomUUIDv4(), expiresAt: now + 60_000 };
+        next[scope] = { revision: yield* random.uuidV4(), expiresAt: now + ENTRY_TTL_MILLIS };
         const encoded = yield* Schema.encodeEffect(revisionCodec)(next);
         yield* backing.set("revisions", encoded);
         yield* Cache.set(revisions, undefined, next);
@@ -172,7 +209,7 @@ export const make = Effect.gen(function* () {
         return Effect.logWarning("PR cache disabled after clearing failed");
       }),
       Effect.uninterruptible,
-      lock.withPermits(CONCURRENT_READS),
+      revisionWrites.withPermits(1),
       detachStackFrame,
     ),
   });

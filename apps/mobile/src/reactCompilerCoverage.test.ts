@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - compiles real source files on disk.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -76,6 +75,7 @@ function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<
     babelrc: false,
     configFile: false,
     cwd: mobileRoot,
+    plugins: babelConfig.plugins,
     presets,
     caller: metroCaller,
     code: false,
@@ -180,6 +180,14 @@ describe("React Compiler coverage", () => {
     expect(
       compilerCachedCalls("src/features/threads/ThreadFeed.tsx", "deriveThreadFeedPresentation"),
     ).toEqual([true]);
+  });
+
+  // The compiler once silently dropped these caches, so the new-task context
+  // value changed on every provider render and re-rendered every consumer.
+  it("caches the new-task model options and host environments", () => {
+    const file = "src/features/threads/new-task-flow-provider.tsx";
+    expect(compilerCachedCalls(file, "buildModelOptions")).toEqual([true]);
+    expect(compilerCachedCalls(file, "repositoryGroupingKeyOf")).toEqual([true, true]);
   });
 
   // An uncached registration would re-register the workspace inspector on every render.

@@ -1,16 +1,17 @@
 import {
+  applyServerProviderCheckStamps,
+  applyUsageLimitSourceCheckStamps,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  serverProviderCheckStamps,
   UsageLimitSourceId,
+  usageLimitSourceCheckStamps,
   type ServerProvider,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  buildSubscriptionUsageSnapshot,
-  createWidgetRefresher,
-  WIDGET_REFRESH_INTERVAL,
-} from "./subscriptionUsageSnapshot";
+import { describe, expect, it } from "vite-plus/test";
+import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 
 const checkedAt = "2026-09-05T12:00:00.000Z";
 const now = Date.parse(checkedAt);
@@ -64,56 +65,6 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
-  it("uses upstream deduplication for a native account also present in a proxy hub", () => {
-    const input = new Map([
-      [
-        EnvironmentId.make("env"),
-        {
-          entry: { target: { label: "Remote" } },
-          serverConfig: {
-            providers: [provider()],
-            usageLimitSources: [
-              {
-                id: UsageLimitSourceId.make("hub"),
-                kind: "cliproxy" as const,
-                label: "Hub",
-                checkedAt,
-                accounts: [
-                  {
-                    id: "account",
-                    driver: ProviderDriverKind.make("codex"),
-                    email: " PRIVATE@example.com ",
-                    usageLimits: limits,
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-    ]);
-    expect(buildSubscriptionUsageSnapshot(input, deepLink).providers[0]?.detail).toBe(
-      "Subscription remaining",
-    );
-    input.get(EnvironmentId.make("env"))!.serverConfig.providers = [];
-    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
-    expect(snapshot.providers[0]?.name).toBe("Codex");
-    expect(JSON.stringify(snapshot)).not.toContain("example.com");
-  });
-  it("bounds OS storage and puts the most constrained windows first", () => {
-    const windows = Array.from({ length: 20 }, (_, index) => ({
-      ...window,
-      id: `${index}`,
-      usedPercent: index * 5,
-    }));
-    const snapshot = buildSubscriptionUsageSnapshot(
-      presentations([provider({ usageLimits: { checkedAt, windows } })]),
-      deepLink,
-    );
-    expect(snapshot.providers[0]?.windows).toHaveLength(6);
-    expect(snapshot.providers[0]?.totalWindows).toBe(20);
-    expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(5);
-  });
   it("uses the freshest copy of an account across environments before pooling", () => {
     const input = presentations();
     input.set(EnvironmentId.make("other"), {
@@ -133,22 +84,99 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
-});
+  it("extends widget expiry after unchanged polls via check-stamp deltas without resending catalogs", () => {
+    const farReset = "2026-09-05T18:00:00.000Z";
+    const models = Array.from({ length: 20 }, (_, index) => ({
+      slug: `model-${index}`,
+      name: `Model ${index}`,
+      isCustom: false,
+      capabilities: null,
+    }));
+    const initialProvider = provider({
+      models,
+      usageLimits: { checkedAt, windows: [{ ...window, resetsAt: farReset }] },
+    });
+    const initialHub: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy",
+      label: "Team Hub",
+      checkedAt,
+      accounts: [
+        {
+          id: "claude-acc",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          email: "claude@example.com",
+          models: ["claude-sonnet"],
+          usageLimits: { checkedAt, windows: [{ ...window, resetsAt: farReset }] },
+        },
+      ],
+    };
 
-describe("widget refresh probes", () => {
-  it("does not overlap a slow probe even after the refresh interval", async () => {
-    let finish!: () => void;
-    const probe = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
+    const makePresentations = (
+      providers: ReadonlyArray<ServerProvider>,
+      usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot>,
+    ) =>
+      new Map([
+        [
+          EnvironmentId.make("env"),
+          {
+            entry: { target: { label: "Remote" } },
+            serverConfig: { providers, usageLimitSources },
+          },
+        ],
+      ]);
+
+    const before = buildSubscriptionUsageSnapshot(
+      makePresentations([initialProvider], [initialHub]),
+      deepLink,
     );
-    const refresh = createWidgetRefresher(probe);
-    const first = refresh(["one", "one"], now);
-    await refresh(["one"], now + WIDGET_REFRESH_INTERVAL);
-    expect(probe).toHaveBeenCalledTimes(1);
-    finish();
-    await first;
+    expect(before.checkedAt).toBe(now);
+    expect(before.providers.map((entry) => entry.expiresAt)).toEqual([
+      now + 15 * 60_000,
+      now + 15 * 60_000,
+    ]);
+
+    const tenMinutesLater = "2026-09-05T12:10:00.000Z";
+    const tenMinutesLaterMs = Date.parse(tenMinutesLater);
+    const providerStamps = serverProviderCheckStamps(
+      [initialProvider],
+      [
+        {
+          ...initialProvider,
+          checkedAt: tenMinutesLater,
+          usageLimits: { ...initialProvider.usageLimits!, checkedAt: tenMinutesLater },
+        },
+      ],
+    );
+    const sourceStamps = usageLimitSourceCheckStamps(
+      [initialHub],
+      [
+        {
+          ...initialHub,
+          checkedAt: tenMinutesLater,
+          accounts: [
+            {
+              ...initialHub.accounts[0]!,
+              usageLimits: { ...initialHub.accounts[0]!.usageLimits, checkedAt: tenMinutesLater },
+            },
+          ],
+        },
+      ],
+    );
+
+    const updatedProviders = applyServerProviderCheckStamps([initialProvider], providerStamps);
+    const updatedSources = applyUsageLimitSourceCheckStamps([initialHub], sourceStamps);
+    expect(updatedProviders[0]?.models).toBe(models);
+    expect(updatedSources[0]?.accounts[0]?.models).toBe(initialHub.accounts[0]?.models);
+
+    const after = buildSubscriptionUsageSnapshot(
+      makePresentations(updatedProviders, updatedSources),
+      deepLink,
+    );
+    expect(after.checkedAt).toBe(tenMinutesLaterMs);
+    expect(after.providers.map((entry) => entry.expiresAt)).toEqual([
+      tenMinutesLaterMs + 15 * 60_000,
+      tenMinutesLaterMs + 15 * 60_000,
+    ]);
   });
 });

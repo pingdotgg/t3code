@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   type EnvironmentId,
   ProjectId,
@@ -5,7 +7,7 @@ import {
   type ScopedProjectRef,
   WS_METHODS,
 } from "@t3tools/contracts";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -29,7 +31,7 @@ import {
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
-import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
 export type {
   CreateProjectInput,
@@ -37,10 +39,25 @@ export type {
   UpdateProjectInput,
 } from "../operations/commands.ts";
 
-export interface OptimisticProjectFile {
+export type OptimisticProjectFile = {
   readonly data: ProjectReadFileResult;
-  readonly confirmedAgainst: object | null | undefined;
-}
+} & (
+  | {
+      readonly saved: false;
+      /**
+       * Revisions of the texts a save may replace: what the person saw before the edit, and what a
+       * save that got no answer may have left. Null is the person's decision to replace anything.
+       */
+      readonly replaces: ReadonlyArray<string> | null;
+      /** The file has another text on disk, so only a save that the person decided on goes out. */
+      readonly changedOnDisk: boolean;
+    }
+  | {
+      readonly saved: true;
+      /** Only this query's next successful answer can replace the saved contents. */
+      readonly confirmingQuery: Atom.Atom<unknown>;
+    }
+);
 
 export interface OptimisticProjectFileTarget {
   readonly environmentId: EnvironmentId;
@@ -68,12 +85,26 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
   { projectId: ProjectId },
 ) {
   override get message(): string {
-    return "The folder for threads without a project has not reached this device yet. Try again.";
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg("The folder for threads without a project has not reached this device yet. Try again."),
+    ];
   }
 }
 
+const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
+
+// Kept alive so a swept node does not reset the count and fake a refresh. Only directories a
+// diff preview has read are ever created.
+const fileWriteRevisions = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+export const projectFileWriteRevision = (environmentId: EnvironmentId, cwd: string) =>
+  fileWriteRevisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(cwd)]));
+
 export function createProjectEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | Crypto.Crypto | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
     readonly projectAtom: (ref: ScopedProjectRef) => Atom.Atom<EnvironmentProject | null>;
   },
@@ -83,9 +114,34 @@ export function createProjectEnvironmentAtoms<R, E>(
   const fileScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
     Atom.make<OptimisticProjectFile | null>(null).pipe(
+      // A saved overlay outlives a closed preview as long as the stale read it covers.
+      Atom.setIdleTTL(FILE_CACHE_IDLE_TTL_MS),
       Atom.withLabel(`environment-data:projects:optimistic-file:${key}`),
     ),
   );
+  const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:read-file",
+    tag: WS_METHODS.projectsReadFile,
+    // A file can change outside this client, so reopening it reads it again. The idle TTL only
+    // keeps the last contents on screen while that read runs.
+    staleTimeMs: 0,
+    idleTtlMs: FILE_CACHE_IDLE_TTL_MS,
+    onAnswer: (target, _value, registry): Effect.Effect<void> =>
+      Effect.sync(() => {
+        const atom = optimisticFileFamily(
+          optimisticProjectFileKey({ environmentId: target.environmentId, ...target.input }),
+        );
+        const overlay = registry.get(atom);
+        if (overlay?.saved && overlay.confirmingQuery === readFile(target))
+          registry.set(atom, null);
+      }),
+    execute: (input) =>
+      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
+        result.exists === false
+          ? Effect.void
+          : fileMetadata.rememberFile(input.cwd, result, isCurrent),
+      ),
+  });
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
@@ -133,20 +189,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.projectsListIgnoredFiles,
       staleTimeMs: 15_000,
     }),
-    readFile: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:projects:read-file",
-      tag: WS_METHODS.projectsReadFile,
-      staleTimeMs: 30_000,
-      idleTtlMs: 5 * 60_000,
-      execute: (input) =>
-        fileMetadata.seedAfterRead(
-          request(WS_METHODS.projectsReadFile, input),
-          (result, isCurrent) =>
-            result.exists === false
-              ? Effect.void
-              : fileMetadata.rememberFile(input.cwd, result, isCurrent),
-        ),
-    }),
+    readFile,
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
     create: createEnvironmentCommand(runtime, {
@@ -201,6 +244,15 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:move-workspace",
+      tag: WS_METHODS.threadsMoveWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",
       tag: WS_METHODS.projectsCreateFromThread,
@@ -224,6 +276,13 @@ export function createProjectEnvironmentAtoms<R, E>(
         ),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
+          // A diff can be rooted at a nested repository inside the editor's workspace.
+          let directory = input.cwd;
+          for (const segment of result.relativePath.split("/")) {
+            const revision = projectFileWriteRevision(environmentId, directory);
+            if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
+            directory = resolveWorkspaceFilePath(segment, directory);
+          }
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
         }),

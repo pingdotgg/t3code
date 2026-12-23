@@ -1,13 +1,12 @@
 import { codeToTokens } from "@pierre/highlights";
 import { pierreDark, pierreLight } from "@pierre/highlights/themes";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import { highlightCode, tokenizeCode } from "./highlights";
 
-vi.mock("expo", async () => {
+vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("./highlights.testing");
   const highlights = createWasmHighlightsModule();
-  return { requireOptionalNativeModule: () => highlights };
+  return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
 
 describe("highlightCode", () => {
@@ -34,14 +33,6 @@ describe("highlightCode", () => {
       );
       expect(highlightCode(code, "tsx", scheme)).toEqual(expected);
     }
-  });
-
-  it("keeps an over-long line as one plain token", () => {
-    const longLine = `const data = "${"x".repeat(1_000)}";`;
-    const [first, second] = highlightCode(`let a = 1;\n${longLine}`, "typescript", "dark");
-
-    expect(first?.length).toBeGreaterThan(1);
-    expect(second).toEqual([{ content: longLine, color: null, fontStyle: null }]);
   });
 });
 

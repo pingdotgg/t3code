@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerSettings from "../serverSettings.ts";
+import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import * as DeviceService from "./DeviceService.ts";
@@ -16,19 +17,23 @@ it.effect("keeps hosts independent when serials collide and another host fails",
       Effect.succeed(
         HttpClientResponse.fromWeb(
           request,
-          Response.json({
-            simulators: [],
-            emulators: [
-              {
-                id: "emulator-5554",
-                name: "Pixel",
-                version: "36",
-                platform: "android",
-                booted: true,
-                physical: false,
-              },
-            ],
-          }),
+          Response.json(
+            request.url.endsWith("/rpc")
+              ? { result: { ok: true } }
+              : {
+                  simulators: [],
+                  emulators: [
+                    {
+                      id: "emulator-5554",
+                      name: "Pixel",
+                      version: "36",
+                      platform: "android",
+                      booted: true,
+                      physical: false,
+                    },
+                  ],
+                },
+          ),
         ),
       ),
     );
@@ -47,9 +52,13 @@ it.effect("keeps hosts independent when serials collide and another host fails",
           origin: `http://${id}`,
           http,
           run,
-          androidAvailable: Effect.succeed(true),
+          platformAvailable: () => Effect.succeed(true),
         }),
         agentDevice: { baseUrl: `http://${id}`, token: "test", entryPath: "/agent-device" },
+        releaseAgentSession: releaseAgentDeviceSession(http, {
+          baseUrl: `http://${id}`,
+          token: "test",
+        }),
         run,
         helpers: { serveSimAxSettings: null, serveSimCli: null },
       };
@@ -94,9 +103,12 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         return "/host-config.json";
       }),
     ).pipe(Effect.provide(NodeCrypto.layer));
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ enableDeviceSupport: true });
     expect(yield* service.agentReadinessIfSupported("b")).not.toBeNull();
     const listed = yield* service.list;
     expect(listed.devices.map((device) => device.hostId).sort()).toEqual(["a", "b"]);
+    expect(listed.hostStatus).toBe("idle");
     expect(listed.hostStatuses.offline?.status).toBe("failed");
     const threadId = ThreadId.make("thread");
     for (const hostId of ["a", "b"])
@@ -141,7 +153,7 @@ it.effect("keeps hosts independent when serials collide and another host fails",
   }).pipe(
     Effect.provide(
       ServerSettings.layerTest({
-        enableDeviceSupport: true,
+        enableDeviceSupport: false,
         enableAgentDeviceAccess: true,
       }),
     ),

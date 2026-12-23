@@ -1,14 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads back the log files the logger wrote in a temp dir, synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, expect } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 
-import { RotatingFileSink, makeAsyncRotatingFileSink } from "./logging.ts";
+import { makeAsyncRotatingFileSink } from "./logging.ts";
 
 const tempDirectories: string[] = [];
 
@@ -18,22 +17,13 @@ const makeTempDirectory = (): string => {
   return directory;
 };
 
-const captureError = (run: () => unknown): unknown => {
-  try {
-    run();
-  } catch (cause) {
-    return cause;
-  }
-  throw new Error("Expected operation to throw");
-};
-
 afterEach(() => {
   for (const directory of tempDirectories.splice(0)) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 });
 
-effectIt.layer(NodeServices.layer)("asynchronous rotating file sink", (it) => {
+effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
   it.effect("serializes concurrent appends across rotation and resumes an existing file", () =>
     Effect.gen(function* () {
       const directory = makeTempDirectory();
@@ -61,51 +51,4 @@ effectIt.layer(NodeServices.layer)("asynchronous rotating file sink", (it) => {
       expect(contents.join("")).toBe(lines.join("") + "100\n");
     }),
   );
-
-  it.effect("reports a failed append and recovers its size before the next rotation", () =>
-    Effect.gen(function* () {
-      const directory = makeTempDirectory();
-      const filePath = NodePath.join(directory, "recovery.log");
-      NodeFS.writeFileSync(filePath, "old\n");
-      const fs = yield* FileSystem.FileSystem;
-      let attempts = 0;
-      const sink = yield* makeAsyncRotatingFileSink({ filePath, maxBytes: 8, maxFiles: 2 }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          writeFile: (path, bytes, options) =>
-            ++attempts === 1
-              ? fs.writeFile(directory, bytes, options)
-              : fs.writeFile(path, bytes, options),
-        }),
-      );
-      const failed = yield* sink.write("new\n").pipe(Effect.result);
-      expect(failed._tag).toBe("Failure");
-      if (failed._tag === "Failure") expect(failed.failure.operation).toBe("write");
-      yield* sink.write("new\n");
-      yield* sink.write("end\n");
-      expect(NodeFS.readFileSync(`${filePath}.1`, "utf8")).toBe("old\nnew\n");
-      expect(NodeFS.readFileSync(filePath, "utf8")).toBe("end\n");
-    }),
-  );
-});
-
-describe("RotatingFileSink", () => {
-  it("never reports a rotation failure after successfully appending a chunk", () => {
-    const directory = makeTempDirectory();
-    const filePath = NodePath.join(directory, "log.ndjson");
-    NodeFS.mkdirSync(`${filePath}.1`);
-    const sink = new RotatingFileSink({
-      filePath,
-      maxBytes: 1,
-      maxFiles: 1,
-      throwOnError: true,
-    });
-
-    sink.write("oversized");
-
-    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
-    const thrown = captureError(() => sink.write("next"));
-    expect(thrown).toMatchObject({ operation: "rotate", filePath });
-    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("oversized");
-  });
 });

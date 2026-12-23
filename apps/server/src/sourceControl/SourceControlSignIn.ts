@@ -5,6 +5,7 @@ import {
   type SourceControlSignInInput,
   type SourceControlSignInPrompt,
   type SourceControlSignInResult,
+  type SourceControlStarredInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,7 @@ import * as Layer from "effect/Layer";
 
 import * as SourceControlBuiltInDrivers from "./builtInDrivers.ts";
 
-/** Signs the server in to a forge through the forge's own app, for hosts whose driver offers it. */
+/** Signs the server in to a forge through the forge's own app, and reads what its account did. */
 export class SourceControlSignIn extends Context.Service<
   SourceControlSignIn,
   {
@@ -26,15 +27,19 @@ export class SourceControlSignIn extends Context.Service<
       input: SourceControlSignInInput,
     ) => Effect.Effect<void, SourceControlSignInError>;
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
+    readonly starred: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
+    readonly star: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
   }
 >()("t3/sourceControl/SourceControlSignIn") {}
 
 const make = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
 
-  const signInFor = (input: SourceControlSignInInput) => {
-    const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;
-    return signIn === undefined
+  const signInFor = Effect.fn("SourceControlSignIn.signInFor")(function* (
+    input: SourceControlSignInInput,
+  ) {
+    const signIn = (yield* drivers.get(input.provider))?.signIn;
+    return yield* signIn === undefined
       ? Effect.fail(
           new SourceControlSignInError({
             provider: input.provider,
@@ -44,7 +49,7 @@ const make = Effect.gen(function* () {
           }),
         )
       : Effect.succeed(signIn);
-  };
+  });
 
   return SourceControlSignIn.of({
     start: Effect.fn("SourceControlSignIn.start")(function* (input) {
@@ -57,11 +62,19 @@ const make = Effect.gen(function* () {
       return yield* (yield* signInFor(input)).cancel(input.host);
     }),
     access: Effect.fn("SourceControlSignIn.access")(function* (input) {
-      const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;
+      const signIn = (yield* drivers.get(input.provider))?.signIn;
       return {
         status:
           signIn === undefined ? "signed-out" : yield* signIn.access(input.host, input.repository),
       } satisfies SourceControlAppAccess;
+    }),
+    starred: Effect.fn("SourceControlSignIn.starred")(function* (input) {
+      const isStarred = (yield* drivers.get(input.provider))?.isRepositoryStarred;
+      return isStarred === undefined ? false : yield* isStarred(input.host, input.repository);
+    }),
+    star: Effect.fn("SourceControlSignIn.star")(function* (input) {
+      const star = (yield* drivers.get(input.provider))?.starRepository;
+      return star === undefined ? false : yield* star(input.host, input.repository);
     }),
   });
 });

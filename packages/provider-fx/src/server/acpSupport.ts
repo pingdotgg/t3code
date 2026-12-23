@@ -1,15 +1,11 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import {
-  type ModelSelection,
-  type ProviderOptionDescriptor,
-  ProviderDriverKind,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import type * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -22,64 +18,119 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
-/** T3's slug for "Default": the model `fx status` reports, never an fx model id. */
-export const FX_DEFAULT_MODEL_SLUG = "default";
-const FX_MODEL_CONFIG_ID = "model";
-const FX_MODE_CONFIG_ID = "mode";
-const FX_EFFORT_CONFIG_ID = "effort";
-const FX_DEFAULT_EFFORT = "medium";
+import {
+  FX_DEFAULT_EFFORT,
+  FX_DEFAULT_MODEL_SLUG,
+  FX_DRIVER_KIND,
+  FX_EFFORT_CONFIG_ID,
+  FX_FULL_ACCESS_MODE_ID,
+  FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
+  type FxModelChoice,
+} from "./constants.ts";
 
-const FX_EFFORT_LABELS = {
-  auto: "Auto",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-} as const;
-
-export const FX_EFFORT_OPTION_DESCRIPTOR: ProviderOptionDescriptor = {
-  id: FX_EFFORT_CONFIG_ID,
-  label: "Effort",
-  type: "select",
-  options: Object.entries(FX_EFFORT_LABELS).map(([id, label]) => ({
-    id,
-    label,
-    ...(id === FX_DEFAULT_EFFORT ? { isDefault: true } : {}),
-  })),
+export {
+  FX_DRIVER_KIND,
+  FX_FULL_ACCESS_MODE_ID,
+  FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
+  type FxModelChoice,
 };
 
-export const FX_SUPPORTED_RUNTIME_MODES = [
-  "approval-required",
-  "auto",
-] as const satisfies ReadonlyArray<RuntimeMode>;
+const FX_PROVIDER_CONFIG_ID = "provider";
+const FX_MODEL_CONFIG_ID = "model";
 /** fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`. */
 export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
+/** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
+export const FX_SESSION_META = { fx: { profileMcpServers: true } };
 
-/**
- * Supervised runs fx's `ask` mode and Auto its automatic review. An explicit
- * approval or sandbox policy must not launch automatic review, which would
- * perform writes the policy meant to confine.
- */
-export function fxSessionModeForPolicy(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-): "ask" | "auto" {
-  return policy.runtimeMode === "auto" &&
-    policy.approvalPolicy === undefined &&
-    policy.sandboxPolicy === undefined
-    ? "auto"
-    : "ask";
+const isCancelledFxCommand = Schema.is(
+  Schema.Struct({
+    update: Schema.Struct({
+      command_result: Schema.Struct({
+        exit_code: Schema.Null,
+        signal: Schema.Null,
+        timed_out: Schema.Literal(false),
+        termination_indeterminate: Schema.Literal(true),
+      }),
+    }),
+  }),
+);
+const decodeFxToolUpdate = Schema.decodeUnknownOption(
+  Schema.Struct({
+    update: Schema.Struct({ content: Schema.Array(Schema.Unknown) }),
+  }),
+);
+const decodeFxContentText = Schema.decodeUnknownOption(
+  Schema.Struct({ content: Schema.Struct({ text: Schema.String }) }),
+);
+const decodeFxCancelledError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Union([
+        Schema.Struct({ details: Schema.Struct({ error: Schema.Literal("Cancelled") }) }),
+        Schema.Struct({ code: Schema.Literal("Cancelled") }),
+      ]),
+    }),
+  ),
+);
+
+export function fxToolCallWasCancelled(payload: unknown): boolean {
+  const update = decodeFxToolUpdate(payload);
+  const texts = Option.isSome(update)
+    ? update.value.update.content.map(
+        (item) => Option.getOrUndefined(decodeFxContentText(item))?.content.text,
+      )
+    : [];
+  const firstText = texts[0];
+  if (
+    firstText !== undefined &&
+    (/^Cancelled\.?$/.test(firstText) || Option.isSome(decodeFxCancelledError(firstText)))
+  ) {
+    return true;
+  }
+  // fx also uses indeterminate status for real failures, whose error JSON can be clipped.
+  return (
+    isCancelledFxCommand(payload) &&
+    texts.every((text) => text === undefined || !/^\s*\{\s*"error"\s*:/.test(text))
+  );
 }
 
-/** In automatic review fx asks only about what it refused itself, so every prompt reaches the user. */
+/**
+ * Supervised runs fx's `ask` mode, Auto its automatic review and Full access
+ * its `full-access`. An explicit approval or sandbox policy runs `ask`, so it
+ * never launches a mode that performs writes the policy meant to confine.
+ */
+export function fxSessionModeForPolicy(
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+): "ask" | "auto" | typeof FX_FULL_ACCESS_MODE_ID {
+  if (policy.approvalPolicy !== undefined || policy.sandboxPolicy !== undefined) return "ask";
+  switch (policy.runtimeMode) {
+    case "auto":
+      return "auto";
+    case "full-access":
+      return FX_FULL_ACCESS_MODE_ID;
+    default:
+      return "ask";
+  }
+}
+
+/**
+ * In automatic review fx asks only about what it refused itself, so every
+ * prompt reaches the user. Full access answers by the shared ACP policy.
+ */
 export function fxPermissionDisposition(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
-  return fxSessionModeForPolicy(policy) === "auto"
-    ? "ask"
-    : acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
+  switch (fxSessionModeForPolicy(policy)) {
+    case "auto":
+      return "ask";
+    case FX_FULL_ACCESS_MODE_ID:
+      return acpPermissionDisposition(policy, request);
+    case "ask":
+      return acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
+  }
 }
 
 /**
@@ -90,8 +141,8 @@ export function fxPermissionDisposition(
  */
 function fxModeId(requested: string, advertised: ReadonlyArray<string>): string | undefined {
   const candidates =
-    requested === "ask"
-      ? ["ask"]
+    requested === "ask" || requested === FX_FULL_ACCESS_MODE_ID
+      ? [requested]
       : requested === "auto" || requested === "code"
         ? ["auto", "code"]
         : [];
@@ -121,6 +172,7 @@ export function withFxSessionMode(
   return {
     ...runtime,
     start: () => activated(runtime.start()),
+    newSession: (options) => activated(runtime.newSession(options)),
     loadSession: (sessionId, options) => activated(runtime.loadSession(sessionId, options)),
     resumeSession: (sessionId, options) => activated(runtime.resumeSession(sessionId, options)),
     forkSession: (sessionId, options) => activated(runtime.forkSession(sessionId, options)),
@@ -157,52 +209,112 @@ export function withFxSessionMode(
   };
 }
 
-/**
- * Writes config id `model` (fx's `provider` option shares its category).
- * "Default" picks the model `fx status` reports when the session lists it.
- * An unlisted model the thread picked is still sent: fx's backends accept or
- * refuse it themselves, so a thread never runs on a model it did not pick.
- */
+/** A slug without a known backend is a model id for the session's current backend. */
+function parseFxModelSlug(slug: string, backends: ReadonlyArray<string>): FxModelChoice {
+  const separator = slug.indexOf(":");
+  const backend = separator > 0 ? slug.slice(0, separator) : undefined;
+  return backend !== undefined && backends.includes(backend)
+    ? { backend, model: slug.slice(separator + 1) }
+    : { backend: undefined, model: slug };
+}
+
+const selectOption = (
+  options: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  id: string,
+): Extract<EffectAcpSchema.SessionConfigOption, { type: "select" }> | undefined => {
+  const option = options.find((entry) => entry.id === id);
+  return option?.type === "select" ? option : undefined;
+};
+
+/** fx's model catalog changes with its backend, so it must be read after the provider write. */
 export const applyFxModelSelection = Effect.fn("applyFxModelSelection")(function* (
-  runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  runtime: Pick<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    "getConfigOptions" | "setConfigOption"
+  >,
   modelSelection: ModelSelection,
-  defaultModel: Effect.Effect<string | undefined> | undefined,
+  defaultChoice: Effect.Effect<FxModelChoice | undefined> | undefined,
 ): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
-  const option = (yield* runtime.getConfigOptions).find(
-    (entry) => entry.id === FX_MODEL_CONFIG_ID && entry.type === "select",
-  );
-  const current = option?.type === "select" ? option.currentValue : undefined;
+  const originalOptions = yield* runtime.getConfigOptions;
+  const backendOption = selectOption(originalOptions, FX_PROVIDER_CONFIG_ID);
+  const originalBackend = backendOption?.currentValue;
+  const originalModel = selectOption(originalOptions, FX_MODEL_CONFIG_ID)?.currentValue;
   const requested = modelSelection.model.trim();
   const isDefault = requested.length === 0 || requested === FX_DEFAULT_MODEL_SLUG;
-  const target = isDefault ? defaultModel && (yield* defaultModel) : requested;
-  if (target === undefined || target === current) return current;
-  // The status default can belong to another fx backend than the session's
-  // (after `fx provider`, or a loaded older session); then the session's
-  // own model stands.
-  if (
-    isDefault &&
-    (option === undefined || !collectSessionConfigOptionValues(option).includes(target))
-  ) {
-    return current;
-  }
-  yield* runtime.setConfigOption(FX_MODEL_CONFIG_ID, target, { allowUnlistedValue: true });
-  return target;
+  const target = isDefault
+    ? defaultChoice && (yield* defaultChoice)
+    : parseFxModelSlug(
+        requested,
+        backendOption ? collectSessionConfigOptionValues(backendOption) : [],
+      );
+  const canSelectBackend =
+    target?.backend === undefined ||
+    (backendOption !== undefined &&
+      (target.backend === backendOption.currentValue ||
+        collectSessionConfigOptionValues(backendOption).includes(target.backend)));
+  const changingBackend =
+    target?.backend !== undefined &&
+    backendOption !== undefined &&
+    canSelectBackend &&
+    target.backend !== backendOption.currentValue;
+  return yield* Effect.gen(function* () {
+    if (changingBackend && target?.backend !== undefined) {
+      yield* runtime.setConfigOption(FX_PROVIDER_CONFIG_ID, target.backend);
+    }
+    const modelOption = selectOption(yield* runtime.getConfigOptions, FX_MODEL_CONFIG_ID);
+    const current = modelOption?.currentValue;
+    if (target === undefined || target.model === current) return current;
+    if (isDefault && !canSelectBackend) return current;
+    if (
+      isDefault &&
+      (modelOption === undefined ||
+        !collectSessionConfigOptionValues(modelOption).includes(target.model))
+    ) {
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32602,
+        errorMessage: "The default fx model is unavailable on its configured backend.",
+        data: { configId: FX_MODEL_CONFIG_ID },
+      });
+    }
+    yield* runtime.setConfigOption(FX_MODEL_CONFIG_ID, target.model, { allowUnlistedValue: true });
+    return target.model;
+  }).pipe(
+    Effect.onError(() => {
+      if (!changingBackend || originalBackend === undefined) return Effect.void;
+      return Effect.gen(function* () {
+        yield* runtime.setConfigOption(FX_PROVIDER_CONFIG_ID, originalBackend);
+        const restoredModel = selectOption(yield* runtime.getConfigOptions, FX_MODEL_CONFIG_ID);
+        if (originalModel !== undefined && restoredModel?.currentValue !== originalModel) {
+          yield* runtime.setConfigOption(FX_MODEL_CONFIG_ID, originalModel, {
+            allowUnlistedValue: true,
+          });
+        }
+      }).pipe(Effect.ignoreCause({ log: true }));
+    }),
+  );
 });
 
-/** The shared option loop writes a stored effort; a thread without one starts at medium. */
+/** The shared option loop writes a stored effort; a thread without one starts at medium, or auto if medium is not advertised. */
 export const applyFxEffortDefault = Effect.fn("applyFxEffortDefault")(function* (
-  runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  runtime: Pick<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    "getConfigOptions" | "setConfigOption"
+  >,
   modelSelection: ModelSelection,
 ): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
   if (getModelSelectionStringOptionValue(modelSelection, FX_EFFORT_CONFIG_ID)) return;
   const option = (yield* runtime.getConfigOptions).find(
     (entry) => entry.id === FX_EFFORT_CONFIG_ID && entry.type === "select",
   );
-  if (
-    option !== undefined &&
-    collectSessionConfigOptionValues(option).includes(FX_DEFAULT_EFFORT)
-  ) {
-    yield* runtime.setConfigOption(FX_EFFORT_CONFIG_ID, FX_DEFAULT_EFFORT);
+  if (option === undefined) return;
+  const values = collectSessionConfigOptionValues(option);
+  const target = values.includes(FX_DEFAULT_EFFORT)
+    ? FX_DEFAULT_EFFORT
+    : values.includes("auto")
+      ? "auto"
+      : undefined;
+  if (target !== undefined) {
+    yield* runtime.setConfigOption(FX_EFFORT_CONFIG_ID, target);
   }
 });
 
@@ -219,7 +331,7 @@ export const makeFxAcpRuntime = Effect.fn("makeFxAcpRuntime")(function* (
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | Crypto.Crypto | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { fxSettings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

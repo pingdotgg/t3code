@@ -1,5 +1,6 @@
-import { SourceControlProviderKind, VcsProcessSpawnError } from "@t3tools/contracts";
+import { SourceControlProviderKind, type VcsError, VcsProcessSpawnError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +11,7 @@ import {
   fakeDiscovery,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as ServerConfig from "../config.ts";
@@ -27,7 +29,7 @@ const run = (
     SourceControlHost.SourceControlProcessInput,
     "operation" | "command" | "args" | "cwd"
   >,
-): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsProcessSpawnError> => {
+): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
   if (input.args[0] === "--version") {
     return input.command === "missing-cli"
       ? Effect.fail(
@@ -45,28 +47,32 @@ const run = (
   );
 };
 
-const cliDiscovery = (name: string) => ({
+const cliDiscovery = (name: string, executable = `${name}-cli`) => ({
   type: "cli" as const,
   kind: kind(name),
   label: name,
   installHint: `Install ${name}.`,
-  executable: name === "beta" ? "missing-cli" : `${name}-cli`,
+  executable,
   versionArgs: ["--version"],
   authArgs: ["auth", "status"],
   parseAuth: ({ stdout }: { readonly stdout: string }) =>
     providerAuth({ status: "authenticated", account: /as (\S+)/.exec(stdout)?.[1] }),
 });
 
+const defaultDiscoveries = [
+  cliDiscovery("alpha"),
+  cliDiscovery("beta", "missing-cli"),
+  fakeDiscovery("gamma", {
+    probeAuth: Effect.succeed(providerAuth({ status: "authenticated", account: "api-user" })),
+  }),
+];
+
+const onPath = (command: string) => `/usr/local/bin/${command}`;
+
 const layerDiscovery = Layer.effect(
   SourceControlProviderRegistry.SourceControlProviderRegistry,
   SourceControlProviderRegistry.makeWithProviders(
-    [
-      cliDiscovery("alpha"),
-      cliDiscovery("beta"),
-      fakeDiscovery("gamma", {
-        probeAuth: Effect.succeed(providerAuth({ status: "authenticated", account: "api-user" })),
-      }),
-    ].map((discovery) => ({
+    defaultDiscoveries.map((discovery) => ({
       kind: discovery.kind,
       provider: fakeSourceControlProvider(discovery.kind),
       discovery,
@@ -75,12 +81,12 @@ const layerDiscovery = Layer.effect(
 ).pipe(
   Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
   Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-  Layer.provideMerge(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
-  Layer.provideMerge(Layer.mock(VcsProcess.VcsProcess)({ run })),
+  Layer.provideMerge(VcsDriverRegistry.layer),
+  Layer.provideMerge(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
   Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
   ),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
@@ -127,5 +133,8 @@ it.effect("reports every hosting integration in registry order with its sign-in"
         ["jj", "available"],
       ],
     );
-  }).pipe(Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery)))),
+  }).pipe(
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+  ),
 );

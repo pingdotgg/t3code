@@ -1,0 +1,30 @@
+effect/Supervisor#AbstractSupervisor:
+  replacement: "Supervisor.Supervisor"
+  note: "Implement the `Supervisor.Supervisor` interface with an object literal or a class; there is no abstract base class."
+effect/Supervisor#addSupervisor:
+  replacement: "Supervisor.layer"
+  note: "`Supervisor.layer` adds a Supervisor to the one in place, as `addSupervisor` did. Under a built `ManagedRuntime` it observes the root fibers; under `Layer.launch` or a platform `runMain` only forks, so use `Effect.withSupervisor` around `main`."
+effect/Supervisor#fibersIn:
+  replacement: "FiberSet"
+  note: "Use a scoped FiberSet and explicitly run or add fibers. To observe every descendant instead, install a `Supervisor.Supervisor` and keep a set in `onStart`/`onEnd`."
+effect/Supervisor#fromEffect:
+  replacement: "none"
+  note: "A Supervisor no longer has a `value`; use the Effect directly where you read `value`."
+effect/Supervisor#none:
+  replacement: "undefined"
+  note: "There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out."
+effect/Supervisor#Supervisor:
+  replacement: "Supervisor.Supervisor"
+  note: "Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value`. Use `Supervisor.combine` instead of `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. The hooks run synchronously and must not run Effects. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one."
+effect/Supervisor#Supervisor.Variance:
+  replacement: "none"
+  note: "`Supervisor.Supervisor` has no type parameter, so there is no variance marker."
+effect/Supervisor#SupervisorTypeId:
+  replacement: "none"
+  note: "There is no type identifier: any object with the four hooks is a `Supervisor.Supervisor`."
+effect/Supervisor#track:
+  replacement: "none"
+  note: "There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor` (holding them weakly if they may block forever), or use `FiberSet` for fibers you fork yourself."
+effect/Supervisor#unsafeTrack:
+  replacement: "none"
+  note: "There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor`, or use `FiberSet` for fibers you fork yourself."

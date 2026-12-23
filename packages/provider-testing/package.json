@@ -3,29 +3,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./fakeCli": {
-      "types": "./src/fakeCli.ts",
-      "import": "./src/fakeCli.ts"
-    },
-    "./replayGate": {
-      "types": "./src/replayGate.ts",
-      "import": "./src/replayGate.ts"
-    },
-    "./replayTranscript": {
-      "types": "./src/replayTranscript.ts",
-      "import": "./src/replayTranscript.ts"
-    },
-    "./replayWorkspace": {
-      "types": "./src/replayWorkspace.ts",
-      "import": "./src/replayWorkspace.ts"
-    },
-    "./TestProviderHost": {
-      "types": "./src/TestProviderHost.ts",
-      "import": "./src/TestProviderHost.ts"
-    }
+    "./adapterContract": "./src/adapterContract.ts",
+    "./adapterHarness": "./src/adapterHarness.ts",
+    "./fakeCli": "./src/fakeCli.ts",
+    "./replayGate": "./src/replayGate.ts",
+    "./replayTranscript": "./src/replayTranscript.ts",
+    "./replayWorkspace": "./src/replayWorkspace.ts",
+    "./TestProviderHost": "./src/TestProviderHost.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
@@ -35,6 +22,8 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "catalog:"
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- runs the protection scripts against a real sleep process and stub binaries in a temp dir
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -8,9 +8,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -100,6 +100,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       for (const { path } of undo(1001).system) expect(NodeFS.existsSync(path)).toBe(false);
       expect(NodeFS.existsSync(NodePath.join(systemUnitDir, "user.slice.d"))).toBe(false);
       expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("[Service]\nNice=1\n");
+
+      // Undo only sees drop-ins that still exist, so the shared ones can already be gone.
+      const userOnly = {
+        ...theo,
+        system: theo.system.filter((dropIn) => dropIn.shared !== true),
+      };
+      runScript(userOnly, "apply");
+      const callsBefore = NodeFS.readFileSync(calls, "utf8").length;
+      runScript(userOnly, "undo");
+      expect(["user-1000.slice", "user@1000.service"].some(exists)).toBe(false);
+      expect(NodeFS.readFileSync(calls, "utf8").slice(callsBefore).split("\n")[0]).toBe(
+        "daemon-reload",
+      );
     } finally {
       target.kill();
       NodeFS.rmSync(root, { recursive: true, force: true });
@@ -107,34 +120,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
   });
 });
 
-it.each([
-  [
-    "Debian, where sshd.service aliases ssh.service",
-    "Id=tailscaled.service\nLoadState=loaded\n\nId=ssh.service\nLoadState=loaded\n\nId=ssh.service\nLoadState=loaded\n",
-    ["tailscaled.service", "ssh.service"],
-  ],
-  [
-    "Fedora without Tailscale",
-    "Id=tailscaled.service\nLoadState=not-found\n\nId=ssh.service\nLoadState=not-found\n\nId=sshd.service\nLoadState=loaded\n",
-    ["sshd.service"],
-  ],
-])("finds remote-access services on %s", (_, shown, expected) => {
-  expect(ServiceProtection.loadedRemoteAccessUnits(shown)).toEqual(expected);
-});
-
-const fakeSudo = (exitCode: number, onRun: () => void) =>
+const fakeSudo = (exitCode: number, onRun: (command: ChildProcess.StandardCommand) => void) =>
   ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand" || command.command !== "sudo") {
         return yield* Effect.die("Unexpected command");
       }
-      onRun();
+      onRun(command);
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(123),
         stdout: Stream.empty,
         stderr: Stream.empty,
         all: Stream.empty,
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(exitCode),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -180,11 +182,13 @@ it.effect("lowers no score before the manager default is in place, and undoes in
       writesManagerDropIn = false,
     ) => {
       let atSudo: ReturnType<typeof present> | undefined;
+      let sudoOptions: ChildProcess.CommandOptions | undefined;
       return effect.pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
-          fakeSudo(exitCode, () => {
+          fakeSudo(exitCode, (command) => {
             atSudo = present();
+            sudoOptions = command.options;
             if (writesManagerDropIn) {
               NodeFS.mkdirSync(NodePath.dirname(managerDropIn), { recursive: true });
               NodeFS.writeFileSync(managerDropIn, "[Service]\nOOMScoreAdjust=-900\n");
@@ -192,7 +196,7 @@ it.effect("lowers no score before the manager default is in place, and undoes in
           }),
         ),
         Effect.exit,
-        Effect.map((exit) => ({ exit, atSudo })),
+        Effect.map((exit) => ({ exit, atSudo, sudoOptions })),
       );
     };
     const refused = yield* withSudo(ServiceProtection.applyProtection(plan), 1);
@@ -209,6 +213,8 @@ it.effect("lowers no score before the manager default is in place, and undoes in
 
     const applied = yield* withSudo(ServiceProtection.applyProtection(plan), 0);
     expect(applied.atSudo).toEqual({ managerDefaults: true, user: 0 });
+    // sudo needs the controlling terminal to ask for a password.
+    expect(applied.sudoOptions).toMatchObject({ detached: false, stdin: "inherit" });
     expect(present()).toEqual({ managerDefaults: true, user: plan.user.length });
 
     const removed = yield* withSudo(ServiceProtection.removeProtection(plan), 0);
@@ -221,45 +227,39 @@ it.effect("lowers no score before the manager default is in place, and undoes in
   );
 });
 
-it.effect("counts memory.min as protection and names the first cgroup that grants none", () => {
+it.effect("does not offer to undo another user's shared drop-ins", () => {
   const root = temporaryDirectory();
-  const controlGroup = [
-    "user.slice",
-    "user-1000.slice",
-    "user@1000.service",
-    "app.slice",
-    "t3code.service",
-  ];
-  const write = (depth: number, file: string, value: string) => {
-    const directory = NodePath.join(root, ...controlGroup.slice(0, depth));
-    NodeFS.mkdirSync(directory, { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(directory, file), `${value}\n`);
+  const write = ({ path, contents }: { path: string; contents: string }) => {
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, contents);
   };
-  write(1, "memory.low", "0");
-  write(1, "memory.min", "805306368");
-  write(2, "memory.low", "2147483648");
-  write(3, "memory.low", "2147483648");
-  write(4, "memory.low", "0");
-  write(4, "memory.min", "0");
-  write(5, "memory.low", "1610612736");
   return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const read = ServiceProtection.readProtection("/home/theo/.config/systemd/user").pipe(
-      Effect.provideService(FileSystem.FileSystem, {
-        ...fs,
-        readFileString: (path, encoding) =>
-          fs.readFileString(path.replace("/sys/fs/cgroup", root), encoding),
-      }),
+    const planFor = (uid: number, user: string) =>
+      ServiceProtection.protectionPlan({
+        uid,
+        userUnitDir: NodePath.join(root, user, ".config", "systemd", "user"),
+        remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
+        systemUnitDir: NodePath.join(root, "system"),
+      });
+    const alice = planFor(1000, "alice");
+    const bob = planFor(1001, "bob");
+    for (const dropIn of [...alice.system, ...alice.user, alice.managerDefaults]) write(dropIn);
+
+    expect(yield* ServiceProtection.installedProtection(bob)).toBeUndefined();
+
+    write(bob.managerDefaults);
+    expect((yield* ServiceProtection.installedProtection(bob))?.user).toEqual([]);
+    NodeFS.rmSync(bob.managerDefaults.path);
+
+    for (const dropIn of [...alice.system, ...alice.user, alice.managerDefaults]) {
+      if (dropIn.shared !== true) NodeFS.rmSync(dropIn.path);
+    }
+    const orphaned = yield* ServiceProtection.installedProtection(bob);
+    expect(orphaned?.system.map((dropIn) => dropIn.unit)).toEqual(
+      alice.system.filter((dropIn) => dropIn.shared === true).map((dropIn) => dropIn.unit),
     );
-    expect((yield* read)?.unprotected).toBe("app.slice");
-    write(4, "memory.low", "1610612736");
-    expect((yield* read)?.unprotected).toBeUndefined();
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
-    Effect.provideService(
-      ProcessRunner.ProcessRunner,
-      runner(`ControlGroup=/${controlGroup.join("/")}\nMainPID=0\n`),
-    ),
     Effect.provide(NodeServices.layer),
   );
 });

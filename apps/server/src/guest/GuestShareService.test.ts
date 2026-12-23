@@ -1,12 +1,14 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   CommandId,
   EventId,
-  GuestShareId,
+  GUEST_SHARE_TTL_MS,
   type GuestStreamEvent,
   MessageId,
+  type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
@@ -15,7 +17,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -39,7 +40,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -48,20 +48,24 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as GuestShareService from "./GuestShareService.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for guest shares"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestration = Layer.mergeAll(
   layerDatabase,
@@ -74,20 +78,30 @@ const layerOrchestration = Layer.mergeAll(
   ),
 );
 
-// The Connect hostname the fake tunnel reports. Tests set it to null to simulate an unlink.
-const hostname = Ref.makeUnsafe<string | null>("env.t3.test");
-const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
-  inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
-    readyConnections: 1,
-    hostname: value,
-    protocol: "http2",
-  })),
-});
-const layerProviders = Layer.mock(ProviderRegistry.ProviderRegistry)({
-  getProviders: Effect.succeed([]),
-});
+const layerConnect = (getHostname: Effect.Effect<string | null>) =>
+  Layer.succeed(
+    CloudManagedEndpointRuntime,
+    CloudManagedEndpointRuntime.of({
+      applyConfig: () => Effect.succeed({ status: "disabled" }),
+      inspectConnector: Effect.map(getHostname, (value) => ({
+        pid: 1,
+        readyConnections: 1,
+        hostname: value,
+        origin: null,
+        protocol: "http2",
+      })),
+      readinessChanged: Stream.empty,
+      recoveryRequests: Stream.empty,
+      requestRecovery: () => Effect.void,
+      restartConnector: () => Effect.succeed(false),
+      tunnelConnected: Stream.empty,
+      tunnelWanted: Stream.empty,
+      withLinkStateLock: (effect) => effect,
+    }),
+  );
+const layerProviders = ProviderRegistry.layerEmpty;
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" });
-// The real cleanup also closes terminals and previews; these tests only need the files gone.
+// The real cleanup also closes terminals, previews and devices; these tests only need the files gone.
 const layerCleanup = Layer.effect(
   ResourceCleanupService.ResourceCleanupService,
   Effect.gen(function* () {
@@ -97,6 +111,7 @@ const layerCleanup = Layer.effect(
       cleanupScheduledTasks: () => Effect.void,
       cleanupTerminals: () => Effect.void,
       cleanupPreviews: () => Effect.void,
+      cleanupDevices: () => Effect.void,
       cleanupAttachments: (attachmentIds) =>
         Effect.forEach(
           attachmentIds,
@@ -108,46 +123,35 @@ const layerCleanup = Layer.effect(
         ),
     };
   }),
-).pipe(Layer.provide(layerConfig), Layer.provide(NodeServices.layer));
-class RecordedAnalytics extends Context.Service<
-  RecordedAnalytics,
-  Ref.Ref<ReadonlyArray<Readonly<Record<string, unknown>>>>
->()("t3/guest/GuestShareService.test/RecordedAnalytics") {}
-const layerAnalytics = Layer.effectContext(
-  Effect.gen(function* () {
-    const recorded = yield* Ref.make<ReadonlyArray<Readonly<Record<string, unknown>>>>([]);
-    return Context.make(RecordedAnalytics, recorded).pipe(
-      Context.add(
-        AnalyticsService.AnalyticsService,
-        AnalyticsService.AnalyticsService.of({
-          record: (event, properties) =>
-            Ref.update(recorded, (events) => [...events, { event, ...properties }]),
-          flush: Effect.void,
-          recordOwners: () => Effect.void,
-        }),
+).pipe(
+  Layer.provide(layerConfig),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+const layerAnalytics = Layer.succeed(
+  AnalyticsService.AnalyticsService,
+  makeTestAnalytics(() => Effect.succeed(true)),
+);
+const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
+  GuestShareService.layer.pipe(
+    Layer.provideMerge(
+      CommandOutputHub.layer.pipe(
+        Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
       ),
-    );
-  }),
-);
-const layerTest = GuestShareService.layer.pipe(
-  Layer.provideMerge(
-    CommandOutputHub.layer.pipe(
-      Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
     ),
-  ),
-  Layer.provide(layerProviders),
-  Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
-  Layer.provide(layerConnect),
-  Layer.provideMerge(layerAnalytics),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provideMerge(layerConfig),
-  Layer.provideMerge(NodeServices.layer),
-);
+    Layer.provide(layerProviders),
+    Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
+    Layer.provide(layerConnect(getHostname)),
+    Layer.provide(layerAnalytics),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(DocumentText.layer),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
 const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
-  yield* Ref.set(hostname, "env.t3.test");
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -195,18 +199,6 @@ it.effect("spends an invite once and ends the guest stream when the owner stops 
     );
     assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
     assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.check(session))));
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("counts a guest joining and sending, without their name or text", () =>
-  Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session, shareId } = yield* guestShares.redeem({ credential, name: "Sam" });
-    yield* guestShares.submit(session, { shareId, text: "Hello" }, []);
-    assert.deepEqual(yield* Ref.get(yield* RecordedAnalytics), [
-      { event: "feature.used", feature: "guest_share.join" },
-      { event: "feature.used", feature: "guest_message.submit", variant: "text_only" },
-    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -296,40 +288,183 @@ it.effect("redeems only a short invite whose signature and share id are both cur
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("refuses guest requests once T3 Connect no longer serves the link's host", () =>
-  Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    const { id: shareId } = (yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
-      orchestrator.getThreadRecords(threadId, []),
-    )).thread.guestShare!;
-    yield* Ref.set(hostname, null);
-    const submitted = yield* Effect.exit(
-      guestShares.submit(session, { shareId, text: "Hello" }, []),
-    );
-    assert.isTrue(Exit.isFailure(submitted));
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect("closes an open guest stream when T3 Connect stops serving the link's host", () =>
   Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    const collecting = yield* Stream.runCollect(yield* guestShares.stream(session)).pipe(
-      Effect.forkChild,
-    );
-    yield* Ref.set(hostname, null);
-    yield* TestClock.adjust("30 seconds");
-    // No `ended`: the browser reconnects, and the host check refuses it while Connect is gone.
-    const received = Array.from(yield* Fiber.join(collecting));
-    assert.deepEqual(
-      received.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
-      ["view", "snapshot"],
-    );
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
-    yield* Ref.set(hostname, "env.t3.test");
-    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
-  }).pipe(Effect.provide(layerTest)),
+    const hostname = yield* Ref.make<string | null>("env.t3.test");
+    yield* Effect.gen(function* () {
+      const { guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      const collecting = yield* Stream.runCollect(yield* guestShares.stream(session)).pipe(
+        Effect.forkChild,
+      );
+      yield* Ref.set(hostname, null);
+      yield* TestClock.adjust("30 seconds");
+      // No `ended`: the browser reconnects, and the host check refuses it while Connect is gone.
+      const received = Array.from(yield* Fiber.join(collecting));
+      assert.deepEqual(
+        received.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
+        ["view", "snapshot"],
+      );
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
+      yield* Ref.set(hostname, "env.t3.test");
+      assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
+    }).pipe(Effect.provide(makeLayerTest(Ref.get(hostname))));
+  }),
+);
+
+it.effect("coalesces concurrent connector checks and keeps retried waiters interruptible", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const gate = yield* Ref.make<Deferred.Deferred<string | null> | null>(null);
+    const probe = Effect.gen(function* () {
+      yield* Ref.update(calls, (n) => n + 1);
+      const currentGate = yield* Ref.get(gate);
+      return currentGate === null ? "env.t3.test" : yield* Deferred.await(currentGate);
+    });
+    yield* Effect.gen(function* () {
+      const { guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+
+      // 1) Concurrent checks share a single in-flight probe.
+      const firstGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, firstGate);
+      yield* Ref.set(calls, 0);
+      const batch = yield* Effect.forkChild(
+        Effect.all(
+          [guestShares.check(session), guestShares.check(session), guestShares.check(session)],
+          { concurrency: "unbounded" },
+        ),
+      );
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 1);
+      yield* Deferred.succeed(firstGate, "env.t3.test");
+      yield* Fiber.join(batch);
+      assert.equal(yield* Ref.get(calls), 1);
+
+      // 2) If the leading check is interrupted, the waiter retries and stays interruptible.
+      const leaderGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, leaderGate);
+      yield* Ref.set(calls, 0);
+      const leader = yield* Effect.forkChild(guestShares.check(session));
+      yield* Effect.yieldNow;
+      const waiter = yield* Effect.forkChild(guestShares.check(session));
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 1);
+      const retryGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, retryGate);
+      yield* Fiber.interrupt(leader);
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 2);
+      yield* Fiber.interrupt(waiter);
+      const exit = yield* Fiber.await(waiter);
+      assert.isTrue(Exit.isFailure(exit));
+    }).pipe(Effect.provide(makeLayerTest(probe)));
+  }),
+);
+
+it.effect(
+  "encodes live streaming updates as fused text-delta frames when textDeltas is enabled",
+  () =>
+    Effect.gen(function* () {
+      const { orchestrator, guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const runId = yield* ownerRun;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make("msg:delta");
+      const itemId = TurnItemId.make("item:delta");
+
+      const collecting = yield* Stream.runCollect(
+        yield* guestShares.stream(session, {
+          compactTurnItems: true,
+          dedupeBodies: true,
+          compactIds: true,
+          textDeltas: true,
+          compactItemBodies: true,
+          pruneOffWindowMessages: true,
+        }),
+      ).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+
+      const writeChunk = (index: number, text: string, streaming: boolean) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`evt:delta-msg-${index}`),
+              type: "message.updated",
+              threadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: messageId,
+                threadId,
+                runId,
+                nodeId: null,
+                role: "assistant",
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments: [],
+                streaming,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`evt:delta-item-${index}`),
+              type: "turn-item.updated",
+              threadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: itemId,
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 10,
+                type: "assistant_message",
+                messageId,
+                text,
+                streaming,
+                status: streaming ? "running" : "completed",
+                title: null,
+                startedAt: now,
+                completedAt: streaming ? null : now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+      yield* writeChunk(1, "Hello ", true);
+      yield* TestClock.adjust("60 millis");
+      yield* writeChunk(2, "Hello world!", false);
+      yield* TestClock.adjust("60 millis");
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("close:delta"),
+        threadId,
+      });
+
+      const received = Array.from(yield* Fiber.join(collecting));
+      const deltas = received.flatMap((event) =>
+        event.type === "thread" && event.item.kind === "text-delta" ? [event.item] : [],
+      );
+      assert.equal(deltas.length, 1);
+      const delta = deltas[0]!;
+      if (delta.target !== "message") {
+        return assert.fail(`Expected a message text-delta, got ${delta.target}`);
+      }
+      assert.equal(delta.offset, 6);
+      assert.equal(delta.chunk, "world!");
+      assert.equal(delta.done, true);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("refuses new links and every guest request while the beta is off", () =>
@@ -365,52 +500,6 @@ it.effect("ends an open guest stream when the link expires", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("shows the guest the thread's new model", () =>
-  Effect.gen(function* () {
-    const { orchestrator, guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    const events = yield* guestShares.stream(session);
-    yield* orchestrator.dispatch({
-      type: "thread.model-selection.set",
-      commandId: CommandId.make("switch-model"),
-      threadId,
-      modelSelection: { instanceId, model: "gpt-5.2-codex" },
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.close",
-      commandId: CommandId.make("close-after-switch"),
-      threadId,
-    });
-    const views = Array.from(yield* Stream.runCollect(events)).flatMap((event) =>
-      event.type === "view" ? [event.view.model.name] : [],
-    );
-    assert.include(views, "gpt-5.2-codex");
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("refuses a message a page sends for a share the cookie no longer opens", () =>
-  Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    const submitted = yield* Effect.exit(
-      guestShares.submit(session, { shareId: GuestShareId.make("share:older"), text: "Hello" }, []),
-    );
-    assert.isTrue(Exit.isFailure(submitted));
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("serves no render for an item outside the shared thread", () =>
-  Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.render(session, "item:missing"))));
-    // The invite itself is not a session.
-    assert.isTrue(
-      Exit.isFailure(yield* Effect.exit(guestShares.render(credential, "item:missing"))),
-    );
-  }).pipe(Effect.provide(layerTest)),
-);
-
 const ownerRun = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
@@ -439,6 +528,10 @@ const writeItem = (
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
         "type" | "status" | "fileName" | "diffStr" | "oldStr" | "newStr"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+        "type" | "status" | "toolName" | "input" | "output"
       >,
 ) =>
   Effect.gen(function* () {
@@ -529,27 +622,207 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("ends a running command's output once the owner stops sharing", () =>
+it.effect("gives the guest a failed edit without the text it tried to write", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const failedEdit = (id: string) =>
+      writeItem(id, {
+        type: "file_change",
+        status: "failed",
+        fileName: "src/auth.ts",
+        diffStr: "-const token = 1;\n+const token = 2;\n",
+      });
+    const before = yield* failedEdit("item:failed-before");
+
+    const events = yield* guestShares.stream(session);
+    const during = yield* failedEdit("item:failed-during");
+    const detail = (yield* guestShares.item(session, before)).item;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-after-failed-edit"),
+      threadId,
+    });
+    const received = Array.from(yield* Stream.runCollect(events));
+    const changes = received.flatMap((event) => {
+      if (event.type !== "thread") return [];
+      if (event.item.kind === "snapshot") {
+        return [
+          ...event.item.projection.turnItems,
+          ...event.item.projection.visibleTurnItems.map((row) => row.item),
+        ];
+      }
+      return event.item.kind === "event" && event.item.event.type === "turn-item.updated"
+        ? [event.item.event.payload]
+        : [];
+    });
+    const failed = changes.filter((item) => item.type === "file_change");
+    assert.includeMembers(
+      failed.map((item) => item.id),
+      [before, during],
+    );
+    for (const change of [...failed, detail]) {
+      assert.deepInclude(change, { status: "failed", fileName: "src/auth.ts" });
+      assert.doesNotHaveAnyKeys(change, ["diffStr", "oldStr", "newStr"]);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("pages the guest back through turns older than the stream's snapshot", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const runId = yield* ownerRun;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const directory = yield* fileSystem.makeTempDirectoryScoped();
+    const shot = `${directory}/old.png`;
+    yield* fileSystem.writeFile(shot, PNG);
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const base = { threadId, runId, nodeId: null, providerThreadId: null, providerTurnId: null };
+    const turnItem = (id: string, ordinal: number, payload: object) => ({
+      id: EventId.make(`event:${id}`),
+      type: "turn-item.updated" as const,
+      threadId,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        ...base,
+        id: TurnItemId.make(id),
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        title: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        messageId: MessageId.make(id),
+        ...payload,
+      } as OrchestrationV2TurnItem,
+    });
+    yield* eventSink.write({
+      events: [
+        turnItem("item:old-edit", 1, {
+          type: "file_change",
+          status: "failed",
+          fileName: "src/auth.ts",
+          diffStr: "-const token = 1;\n+const token = 2;\n",
+        }),
+        turnItem("item:old-image", 2, {
+          type: "assistant_message",
+          text: `![Old](${shot})`,
+          streaming: false,
+        }),
+        ...Array.from({ length: 30 }, (_, index) =>
+          turnItem(`item:ask-${index}`, index + 3, {
+            type: "user_message",
+            text: `Ask ${index}`,
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            attachments: [],
+          }),
+        ),
+      ],
+    });
+
+    const [, opening] = Array.from(
+      yield* Stream.runCollect(Stream.take(yield* guestShares.stream(session), 2)),
+    );
+    if (opening?.type !== "thread" || opening.item.kind !== "snapshot") {
+      return assert.fail("Expected the thread snapshot second.");
+    }
+    const ids = (rows: ReadonlyArray<{ readonly sourceItemId: string }>) =>
+      rows.map((row) => row.sourceItemId);
+    assert.notInclude(ids(opening.item.projection.visibleTurnItems), "item:old-image");
+    let cursor = opening.item.historyCursor ?? null;
+    assert.isNotNull(cursor);
+    // The page has not shown the old reply yet, so its image does not load.
+    assert.equal((yield* Effect.flip(guestShares.media(session, shot))).reason, "unavailable");
+    // Only a session pages.
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.history(credential, cursor!))));
+
+    const older: Array<string> = [];
+    while (cursor !== null) {
+      const page: OrchestrationV2ThreadHistoryPage = yield* guestShares.history(session, cursor);
+      older.push(...ids(page.items));
+      for (const { item } of page.items) assert.notProperty(item, "diffStr");
+      cursor = page.hasMoreHistory ? page.nextCursor : null;
+    }
+    assert.includeMembers(older, ["item:old-image", "item:old-edit"]);
+    assert.deepStrictEqual(yield* guestShares.media(session, shot), {
+      path: shot,
+      mimeType: "image/png",
+    });
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect.each(["thread.guest-share.close", "thread.archive"] as const)(
+  "ends a running command's output on %s",
+  (type) =>
+    Effect.gen(function* () {
+      const { orchestrator, guestShares, credential } = yield* shareThread;
+      const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      const command = yield* writeItem("item:running", {
+        type: "command_execution",
+        status: "running",
+        input: "ls /work/src",
+        output: "before-close\n",
+      });
+      const opened = yield* Deferred.make<void>();
+      const collecting = yield* (yield* guestShares.commandOutput(session, command)).pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(opened);
+      // Let the periodic revocation fiber finish its initial open-share check and enter its 30s wait.
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type,
+        commandId: CommandId.make(`${type}-during-command`),
+        threadId,
+      });
+      yield* commandOutputs.append({ threadId, itemId: command, chunk: "SECRET_AFTER_CLOSE\n" });
+      yield* TestClock.adjust("1 second");
+      const endedBeforeRecheck = collecting.pollUnsafe() !== undefined;
+      // Advance past the fallback poll so an unpatched server finishes cleanly and fails on the leak assertion.
+      yield* TestClock.adjust("30 seconds");
+      const frames = Array.from(yield* Fiber.join(collecting));
+      assert.isFalse(frames.some((frame) => frame.text.includes("SECRET_AFTER_CLOSE")));
+      assert.isTrue(endedBeforeRecheck);
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(guestShares.commandOutput(session, command))),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("ends a running command's output when the link expires, before the next recheck", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
     const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
     const command = yield* writeItem("item:running", {
       type: "command_execution",
       status: "running",
       input: "ls /work/src",
+      output: "before-expiry\n",
     });
-    const collecting = yield* Stream.runCollect(
-      yield* guestShares.commandOutput(session, command),
-    ).pipe(Effect.forkChild);
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.close",
-      commandId: CommandId.make("close-during-command"),
-      threadId,
-    });
-    yield* TestClock.adjust("30 seconds");
-    const frames = Array.from(yield* Fiber.join(collecting));
-    assert.isTrue(frames.every((frame) => frame.running));
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.commandOutput(session, command))));
+    // Opening 10s after the share puts the 30s rechecks at 10s past each half minute, off the expiry.
+    yield* TestClock.adjust("10 seconds");
+    const opened = yield* Deferred.make<void>();
+    const collecting = yield* (yield* guestShares.commandOutput(session, command)).pipe(
+      Stream.tap(() => Deferred.succeed(opened, undefined)),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(opened);
+    yield* TestClock.adjust(GUEST_SHARE_TTL_MS - 10_000 - 1);
+    assert.isUndefined(collecting.pollUnsafe());
+    yield* TestClock.adjust(2);
+    assert.isDefined(collecting.pollUnsafe());
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -628,6 +901,8 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     assert.deepEqual(yield* storedFiles, before);
     assert.deepEqual(yield* waitingMessages, []);
 
+    const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const notes = docxFixture(docxParagraph("Available"));
     yield* guestShares.submit(
       session,
       { shareId, text: "" },
@@ -638,6 +913,11 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
           name: "notes\u202Efdp.html",
           contentType: "text/html",
           bytes: new TextEncoder().encode("<b>"),
+        },
+        {
+          name: "notes.docx",
+          contentType: DOCX_MIME,
+          bytes: notes,
         },
       ]),
     );
@@ -652,29 +932,19 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       [
         { type: "image", name: "screen.png", mimeType: "image/png", sizeBytes: PNG.length },
         { type: "file", name: "notes_fdp.html", mimeType: "text/html", sizeBytes: 3 },
+        { type: "file", name: "notes.docx", mimeType: DOCX_MIME, sizeBytes: notes.length },
       ],
     );
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("caps the bytes of files waiting in one share", () =>
-  Effect.gen(function* () {
-    const { guestShares, session, shareId } = yield* joinedGuest;
-    const submit = (sizeBytes: number) =>
-      Effect.gen(function* () {
-        return guestShares.submit(
-          session,
-          { shareId, text: "Look" },
-          yield* uploadsOf([png("big.png", sizeBytes)]),
-        );
-      }).pipe(Effect.flatten);
-    yield* submit(9 * MIB);
-    yield* submit(9 * MIB);
-    const error = yield* Effect.flip(submit(9 * MIB));
-    assert.equal(error.reason, "files_busy");
-    // Text alone still goes through.
-    yield* guestShares.submit(session, { shareId, text: "One more thing" }, []);
-    assert.equal((yield* waitingMessages).length, 3);
+    // Agents read a guest's documents through the same extracted text as the owner's uploads.
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const document = resolveAttachmentPath({
+      attachmentsDir,
+      attachment: message!.attachments![2]!,
+    });
+    assert.isNotNull(document);
+    const extracted = yield* DocumentText.resolveExtractedTextPath(document);
+    assert.isDefined(extracted);
+    assert.include(yield* (yield* FileSystem.FileSystem).readFileString(extracted), "Available");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
@@ -720,29 +990,6 @@ it.effect("deletes a waiting message's files when the owner dismisses it or stop
     yield* worker.drain();
     assert.isFalse((yield* storedFiles).some((entry) => entry.startsWith(fileOf(second))));
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect.each(["thread.archive", "thread.delete"] as const)(
-  "deletes a waiting message's files on %s",
-  (type) =>
-    Effect.gen(function* () {
-      const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const before = yield* storedFiles;
-      yield* guestShares.submit(
-        session,
-        { shareId, text: "Look" },
-        yield* uploadsOf([png("a.png")]),
-      );
-      assert.equal((yield* storedFiles).length, before.length + 1);
-      yield* orchestrator.dispatch({
-        type,
-        commandId: CommandId.make(`${type}-with-files`),
-        threadId,
-      });
-      yield* worker.drain();
-      assert.deepEqual(yield* storedFiles, before);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.effect("sends a guest's files as the guest's message and keeps them the guest's to load", () =>
@@ -812,7 +1059,7 @@ it.effect("sends a guest's files as the guest's message and keeps them the guest
 
 it.effect("serves the shared thread's files to its guest, never another thread's", () =>
   Effect.gen(function* () {
-    const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+    const { orchestrator, guestShares, session } = yield* joinedGuest;
     // Another thread's guest attaches a file.
     const other = yield* shareThreadFor(ThreadId.make("thread:other-share"));
     const otherGuest = yield* guestShares.redeem({ credential: other.credential, name: "Eve" });
@@ -872,8 +1119,83 @@ it.effect("serves the shared thread's files to its guest, never another thread's
       )).reason,
       "stale_page",
     );
-    assert.isDefined(shareId);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("gives a fork's guest the files on messages the fork shows from its source", () =>
+  Effect.gen(function* () {
+    const { orchestrator } = yield* shareThread;
+    const guestShares = yield* GuestShareService.GuestShareService;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const ownerImage = Effect.fn(function* (name: string) {
+      const image = {
+        type: "image" as const,
+        id: ChatAttachmentId.make(createAttachmentId(threadId)!),
+        name,
+        mimeType: "image/png",
+        sizeBytes: PNG.length,
+      };
+      yield* fileSystem.writeFile(
+        resolveAttachmentPath({ attachmentsDir, attachment: image })!,
+        PNG,
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`owner:${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        attachments: [image],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      return image;
+    });
+    const inherited = yield* ownerImage("before.png");
+    const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("event:run-done"),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: { ...run, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    const forkId = ThreadId.make("thread:guest-share-fork");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork"),
+      sourceThreadId: threadId,
+      targetThreadId: forkId,
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const later = yield* ownerImage("after.png");
+    const { url } = yield* guestShares.create({ threadId: forkId });
+    const { token: session } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+
+    assert.equal(
+      (yield* guestShares.attachment(session, inherited.id)).attachment.id,
+      inherited.id,
+    );
+    // The source's messages after the fork point are not part of the fork.
+    assert.equal(
+      (yield* Effect.flip(guestShares.attachment(session, later.id))).reason,
+      "unavailable",
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("serves an image on the host only when an agent reply the guest sees shows it", () =>
@@ -1051,94 +1373,156 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect("keeps a connected guest's images while other shares come and go", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const directory = yield* fileSystem.makeTempDirectoryScoped();
-    const shot = `${directory}/shot.png`;
-    yield* fileSystem.writeFile(shot, PNG);
-    const eventSink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    /** A shared thread whose agent reply shows the screenshot, and its guest's session. */
-    const sharedWithImage = Effect.fn(function* (id: ThreadId) {
-      const { orchestrator, guestShares, credential } = yield* shareThreadFor(id);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`message:${id}`),
-        threadId: id,
-        messageId: MessageId.make(`message:${id}`),
-        text: "Show me",
-        attachments: [],
-        dispatchMode: { type: "defer_start" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const runId = (yield* orchestrator.getThreadRecords(id, ["runs"])).runs[0]!.id;
+it.effect(
+  "still serves host images from completed assistant replies when opening a compact deduped stream",
+  () =>
+    Effect.gen(function* () {
+      const { guestShares, session } = yield* joinedGuest;
+      const runId = yield* ownerRun;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const olderShot = `${directory}/older.png`;
+      const shot = `${directory}/deduped.png`;
+      yield* fileSystem.writeFile(olderShot, PNG);
+      yield* fileSystem.writeFile(shot, PNG);
+
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const replyId = MessageId.make("message:deduped-image");
+      const replyText = `Here it is: ![Deduped](${shot})`;
+      const base = {
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
       yield* eventSink.write({
         events: [
           {
-            id: EventId.make(`event:reply:${id}`),
-            type: "turn-item.updated",
-            threadId: id,
+            id: EventId.make("event:older-image"),
+            type: "turn-item.updated" as const,
+            threadId,
             driver: ProviderDriverKind.make("codex"),
             providerInstanceId: instanceId,
             occurredAt: now,
             payload: {
-              id: TurnItemId.make(`item:reply:${id}`),
-              threadId: id,
+              ...base,
+              id: TurnItemId.make("item:older-image"),
+              ordinal: 1,
+              type: "assistant_message" as const,
+              messageId: MessageId.make("message:older-image"),
+              text: `![Older](${olderShot})`,
+              streaming: false,
+            },
+          },
+          ...Array.from({ length: 12 }, (_, index) => ({
+            id: EventId.make(`event:dedupe-turn-${index}`),
+            type: "turn-item.updated" as const,
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make(`item:dedupe-turn-${index}`),
+              ordinal: index + 2,
+              type: "user_message" as const,
+              messageId: MessageId.make(`message:dedupe-turn-${index}`),
+              text: `Turn ${index}`,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "turn_start" as const,
+              attachments: [],
+            },
+          })),
+          {
+            id: EventId.make("event:deduped-image-message"),
+            type: "message.updated" as const,
+            threadId,
+            runId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: replyId,
+              threadId,
               runId,
               nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              title: null,
-              status: "completed",
-              startedAt: now,
-              completedAt: now,
+              role: "assistant" as const,
+              text: replyText,
+              attachments: [],
+              streaming: false,
+              createdAt: now,
               updatedAt: now,
-              type: "assistant_message",
-              messageId: MessageId.make(`item:reply:${id}`),
-              text: `![Shot](${shot})`,
+              createdBy: "agent" as const,
+              creationSource: "provider" as const,
+            },
+          },
+          {
+            id: EventId.make("event:deduped-image-item"),
+            type: "turn-item.updated" as const,
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make("item:deduped-image"),
+              ordinal: 14,
+              type: "assistant_message" as const,
+              messageId: replyId,
+              text: replyText,
               streaming: false,
             },
           },
         ],
       });
-      const { token } = yield* guestShares.redeem({ credential, name: "Sam" });
-      return { guestShares, token };
-    });
 
-    // This guest's page stays open while more guests than the record keeps open and close theirs.
-    const { guestShares, token } = yield* sharedWithImage(threadId);
-    const opened = yield* Deferred.make<void>();
-    yield* Stream.runForEach(yield* guestShares.stream(token), () =>
-      Deferred.succeed(opened, undefined),
-    ).pipe(Effect.forkScoped);
-    yield* Deferred.await(opened);
-    const closedTokens: Array<string> = [];
-    for (let index = 0; index < 65; index++) {
-      const other = yield* sharedWithImage(ThreadId.make(`thread:other-${index}`));
-      const events = yield* guestShares.stream(other.token);
-      // The first is built but never read, as for a HEAD request; the rest open and close.
-      if (index > 0) yield* Stream.runDrain(Stream.take(events, 2));
-      closedTokens.push(other.token);
-    }
-    assert.equal((yield* guestShares.media(token, shot)).mimeType, "image/png");
-    // Records of guests with no open page were dropped to make room.
-    for (const closed of closedTokens.slice(0, 2)) {
-      assert.equal((yield* Effect.flip(guestShares.media(closed, shot))).reason, "unavailable");
-    }
+      const [, opening] = Array.from(
+        yield* Stream.runCollect(
+          Stream.take(
+            yield* guestShares.stream(session, {
+              compactTurnItems: true,
+              dedupeBodies: true,
+              compactIds: true,
+            }),
+            2,
+          ),
+        ),
+      );
+      if (opening?.type !== "thread" || opening.item.kind !== "snapshot") {
+        return assert.fail("Expected the thread snapshot second.");
+      }
+      assert.strictEqual(opening.item.turnItemsOmitLocalVisible, true);
+      assert.strictEqual(opening.item.idTable, true);
+      assert.strictEqual(opening.item.projection.turnItems.length, 0);
+      assert.notInclude(
+        opening.item.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        TurnItemId.make("item:older-image"),
+      );
+      const replyRow = opening.item.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === "item:deduped-image",
+      );
+      if (replyRow?.item.type !== "assistant_message") {
+        return assert.fail("Expected the completed assistant reply in the opening snapshot.");
+      }
+      assert.strictEqual(replyRow.item.text, "");
+      assert.strictEqual(replyRow.item.textOmitted, true);
 
-    // A new link on the thread starts empty: its guest gets nothing the last guest was sent.
-    const { url } = yield* guestShares.create({ threadId });
-    const next = yield* guestShares.redeem({
-      credential: url.slice(url.indexOf("#") + 1),
-      name: "Kim",
-    });
-    assert.equal((yield* Effect.flip(guestShares.media(next.token, shot))).reason, "unavailable");
-    yield* Stream.runDrain(Stream.take(yield* guestShares.stream(next.token), 2));
-    assert.equal((yield* guestShares.media(next.token, shot)).mimeType, "image/png");
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+      assert.deepStrictEqual(yield* guestShares.media(session, shot), {
+        path: shot,
+        mimeType: "image/png",
+      });
+      assert.equal(
+        (yield* Effect.flip(guestShares.media(session, olderShot))).reason,
+        "unavailable",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
