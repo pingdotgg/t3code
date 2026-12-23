@@ -15,9 +15,10 @@ import {
   IDLE_THREAD_SELECTION,
   type ThreadSelectionState,
 } from "@t3tools/client-runtime/state/thread-selection";
-import { useThreadSearchHistory } from "./useThreadSearchHistory";
+import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
@@ -67,8 +68,11 @@ export function HomeRouteScreen() {
   const visible = useHomeRouteVisible();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [androidSearchActive, setAndroidSearchActive] = useState(false);
   const searchQuery =
     Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
+  const searchActive =
+    Platform.OS === "android" ? androidSearchActive : threadsTab?.searchMode === "active";
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
@@ -92,7 +96,7 @@ export function HomeRouteScreen() {
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
     else setLocalSearchQuery(query);
   };
-  const { remember: rememberQuery } = useThreadSearchHistory(setSearchQuery);
+  const rememberQuery = useRememberThreadSearch();
   // Split layouts keep the query; only the stacked layout opens the thread over the list.
   // Android's search field keeps its own open state, which a cleared query would leave open.
   const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
@@ -208,6 +212,7 @@ export function HomeRouteScreen() {
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
+          onActiveChange: setAndroidSearchActive,
           placeholder: gt({ context: "search field placeholder" })`Search`,
           accessibilityLabel: gt`Search threads`,
         }}
@@ -256,7 +261,8 @@ export function HomeRouteScreen() {
         onSelectPendingTask={openPendingTask}
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
-        onNewThreadInProject={(project) => {
+        onNewThreadInProject={(folderProject) => {
+          const project = readNewThreadProject(folderProject);
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),
@@ -273,6 +279,7 @@ export function HomeRouteScreen() {
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
         projectSortOrder={listOptions.projectSortOrder}
+        searchActive={searchActive}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
         selectedProjectKey={selectedProjectKey}

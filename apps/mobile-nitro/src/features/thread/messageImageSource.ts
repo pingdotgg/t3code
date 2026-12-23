@@ -1,6 +1,8 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -122,7 +124,13 @@ export function resolveMessageMedia(
 
   if (classified._tag === "Direct") {
     const uri = normalizeDirectUri(classified.uri);
-    const title = alt || media?.name || fileBasename(uri.split(/[?#]/)[0]!) || "Image";
+    const reference = mediaUrlReference(uri);
+    const title =
+      alt ||
+      media?.name ||
+      (reference && mediaReferenceFileName(reference)) ||
+      fileBasename(uri.split(/[?#]/)[0]!) ||
+      "Image";
     // Only audio resolves to null here; like a local audio embed, it opens as a link.
     if (media === null) return { kind: "file-link", href: uri, label: title };
     if (media.kind === "video") {
