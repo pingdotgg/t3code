@@ -183,8 +183,8 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
       )
 `;
 
-// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
-// request watch with checks running (or unanswered after a push). One waiting on a person must not
+// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, a watched CI
+// run, or a pull request watch with checks running (or unanswered after a push). One waiting on a person must not
 // hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
 // a payload that is not JSON, which would stop run detection too.
 export const hasActiveWork = Effect.gen(function* () {
@@ -215,6 +215,14 @@ export const hasActiveWork = Effect.gen(function* () {
               AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
               AND IFNULL(json_extract(link.value, '$.watch.checksPending'), 1) = 1
           )
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads AS thread
+          INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+        WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
+          AND (CASE WHEN json_valid(thread.payload_json)
+               THEN json_type(thread.payload_json, '$.ciRuns[0]')
+               END) IS NOT NULL
       )
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);

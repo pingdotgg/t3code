@@ -683,6 +683,40 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("watches a running CI run by URL and only reports a finished one", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          pullRequests: {
+            ciRun: ({ runId }) =>
+              Effect.succeed(
+                runId === 51
+                  ? { title: "Deploy", status: "in_progress", conclusion: null }
+                  : { title: "Deploy", status: "completed", conclusion: "success" },
+              ),
+          },
+        });
+        const runs = "https://GHE.example.com/acme/app/actions/runs";
+        expect(yield* harness.call("watch_ci_run", { url: `${runs}/52` })).toMatchObject({
+          watching: false,
+          conclusion: "success",
+        });
+        yield* harness
+          .call("watch_ci_run", { url: "https://github.com/acme/app/pull/51" })
+          .pipe(Effect.flip);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+
+        expect(yield* harness.call("watch_ci_run", { url: `${runs}/51/job/7?pr=1` })).toMatchObject(
+          { watching: true, status: "in_progress" },
+        );
+        yield* harness.call("unwatch_ci_run", { url: `${runs}/51` });
+        const key = { host: "ghe.example.com", repository: "acme/app", runId: 51 };
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.ci-run-watch.start", title: "Deploy", ...key },
+          { type: "thread.ci-run-watch.end", ...key },
+        ]);
+      }),
+    );
+
     it.effect("lists visible links with host state and derived chain order", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({

@@ -1603,11 +1603,14 @@ it.effect(
             "link_pull_request",
             "watch_pull_request",
             "unwatch_pull_request",
+            "watch_ci_run",
+            "unwatch_ci_run",
           ]),
         );
         expect(childTools).toContain("link_pull_request");
         expect(childTools).not.toContain("watch_pull_request");
         expect(childTools).not.toContain("unwatch_pull_request");
+        expect(childTools).not.toContain("watch_ci_run");
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "pull_request_read",

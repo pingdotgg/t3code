@@ -772,6 +772,39 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  it.effect("reads an Actions run's state and names it by workflow and title", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            encodeJson(
+              call.kind === "rest" && call.path === "repos/octo/repo/actions/runs/51"
+                ? {
+                    name: "Deploy",
+                    display_title: "v1.2",
+                    status: "completed",
+                    conclusion: "failure",
+                  }
+                : { name: "Deploy", display_title: "Deploy", status: "queued", conclusion: null },
+            ),
+          ),
+        ),
+      );
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const run = { cwd: "/repo", host: "github.com", repository: "octo/repo" };
+      expect(yield* api.readWorkflowRun({ ...run, runId: 51 })).toEqual({
+        title: "Deploy: v1.2",
+        status: "completed",
+        conclusion: "failure",
+      });
+      expect(yield* api.readWorkflowRun({ ...run, runId: 52 })).toEqual({
+        title: "Deploy",
+        status: "queued",
+        conclusion: null,
+      });
+    }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

@@ -50,7 +50,7 @@ const INTERACTIVE_PAUSE_TOOL_RE =
   /(?:^|[\s._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
-  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
+  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|watch_ci_run|unwatch_ci_run|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;

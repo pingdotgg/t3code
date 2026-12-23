@@ -184,6 +184,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Watch\nWatching\nWatching\na CI run",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Watching a CI run",
+            completed: "Watching a CI run",
+            failed: "Failed to watch a CI run",
+            declined: "Declined to watch a CI run",
+            stopped: "Stopped watching a CI run",
+            other: "Watching a CI run",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Stop watching\nUnwatching\nStopped watching\na CI run",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Unwatching a CI run",
+            completed: "Stopped watching a CI run",
+            failed: "Failed to stop watching a CI run",
+            declined: "Declined to stop watching a CI run",
+            stopped: "Stopped unwatching a CI run",
+            other: "Unwatching a CI run",
+          },
+        )}`,
+    },
+  ],
+  [
     "Watch\nWatching\nWatching\na pull request",
     {
       detail: ({ status }: { status: string }) =>

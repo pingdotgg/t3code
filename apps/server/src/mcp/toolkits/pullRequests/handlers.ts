@@ -85,6 +85,7 @@ import {
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
+  CI_RUN_ALREADY_FINISHED_NEXT,
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
@@ -449,6 +450,20 @@ const pushHooksQuestion = (
     .map((part) => part.slice(0, 8))
     .join(" ");
   return `Push ${branch} and run this repository's ${named} (contents ${key})?`;
+};
+
+const parseCiRunUrl = (url: string) => {
+  const [, host, repository, id] =
+    /^https:\/\/([^/?#@]+)\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(url) ?? [];
+  const runId = Number(id);
+  return host !== undefined && repository !== undefined && Number.isSafeInteger(runId) && runId > 0
+    ? Effect.succeed({ host: host.toLowerCase(), repository, runId })
+    : Effect.fail(
+        new PullRequestForgeError({
+          detail:
+            "Pass a GitHub Actions run URL, such as https://github.com/acme/app/actions/runs/123. `gh run list` with `--json url` prints it.",
+        }),
+      );
 };
 
 const make = Effect.gen(function* () {
@@ -1224,6 +1239,58 @@ const make = Effect.gen(function* () {
     ),
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
+    watch_ci_run: writesThread((input) =>
+      Effect.gen(function* () {
+        const key = yield* parseCiRunUrl(input.url);
+        const thread = yield* requireThread(PullRequestForgeError, input.threadId);
+        if (thread.lineage.relationshipToParent === "subagent") {
+          return yield* new PullRequestForgeError({
+            detail:
+              "This thread is a subagent, so it cannot watch CI runs. Finish your task and report the run URL to your parent instead.",
+          });
+        }
+        const run = yield* pullRequests
+          .ciRun({ projectId: thread.projectId, ...key })
+          .pipe(Effect.mapError(forgeFailure));
+        const { title, status, conclusion } = run;
+        if (status === "completed") {
+          return {
+            url: input.url,
+            watching: false,
+            title,
+            status,
+            conclusion,
+            next: CI_RUN_ALREADY_FINISHED_NEXT,
+          };
+        }
+        yield* engine
+          .dispatch({
+            type: "thread.ci-run-watch.start",
+            commandId: yield* commandId("mcp-ci-run-watch", thread.id),
+            threadId: thread.id,
+            ...key,
+            url: input.url,
+            title,
+          })
+          .pipe(Effect.mapError(forgeFailure));
+        return { url: input.url, watching: true, title, status };
+      }),
+    ),
+    unwatch_ci_run: writesThread((input) =>
+      Effect.gen(function* () {
+        const key = yield* parseCiRunUrl(input.url);
+        const thread = yield* requireThread(PullRequestForgeError, input.threadId);
+        yield* engine
+          .dispatch({
+            type: "thread.ci-run-watch.end",
+            commandId: yield* commandId("mcp-ci-run-unwatch", thread.id),
+            threadId: thread.id,
+            ...key,
+          })
+          .pipe(Effect.mapError(forgeFailure));
+        return { url: input.url, watching: false };
+      }),
+    ),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const located = yield* locateAll(input.pullRequests);

@@ -8533,6 +8533,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Watching a CI run",
+        "declined": "Declined to watch a CI run",
+        "failed": "Failed to watch a CI run",
+        "inProgress": "Watching a CI run",
+        "other": "Watching a CI run",
+        "stopped": "Stopped watching a CI run"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stopped watching a CI run",
+        "declined": "Declined to stop watching a CI run",
+        "failed": "Failed to stop watching a CI run",
+        "inProgress": "Unwatching a CI run",
+        "other": "Unwatching a CI run",
+        "stopped": "Stopped unwatching a CI run"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

@@ -3744,6 +3744,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CI 실행 지켜보는 중",
+        "declined": "CI 실행 지켜보기 거부됨",
+        "failed": "CI 실행 지켜보기 실패",
+        "inProgress": "CI 실행 지켜보는 중",
+        "other": "CI 실행 지켜보는 중",
+        "stopped": "CI 실행 지켜보기 중지됨"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CI 실행 지켜보기 중지 완료",
+        "declined": "CI 실행 지켜보기 중지 거부됨",
+        "failed": "CI 실행 지켜보기 중지 실패",
+        "inProgress": "CI 실행 지켜보기 중지 중",
+        "other": "CI 실행 지켜보기 중지 중",
+        "stopped": "CI 실행 지켜보기 중지 중지됨"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

@@ -4128,6 +4128,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Bevakar en CI-körning",
+        "declined": "Avböjde att bevaka en CI-körning",
+        "failed": "Kunde inte bevaka en CI-körning",
+        "inProgress": "Bevakar en CI-körning",
+        "other": "Bevakar en CI-körning",
+        "stopped": "Slutade bevaka en CI-körning"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Slutade bevaka en CI-körning",
+        "declined": "Avböjde att sluta bevaka en CI-körning",
+        "failed": "Kunde inte sluta bevaka en CI-körning",
+        "inProgress": "Slutar bevaka en CI-körning",
+        "other": "Slutar bevaka en CI-körning",
+        "stopped": "Avbröt slutande av bevakning av en CI-körning"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

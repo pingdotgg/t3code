@@ -158,6 +158,7 @@ import {
   type ProviderArtifactsInput,
   type ProviderCheckReference,
   type ProviderCheckRerun,
+  type ProviderCiRun,
   type ProviderListCursor,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
@@ -911,6 +912,12 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
     }) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitHubPullRequestApiError>;
+    readonly readWorkflowRun: (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly repository: string;
+      readonly runId: number;
+    }) => Effect.Effect<ProviderCiRun, GitHubPullRequestApiError>;
     readonly runPullRequestAction: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -998,6 +1005,14 @@ const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
 const NOT_A_JOB = "This check is not a GitHub Actions job, so GitHub cannot re-run it.";
 const decodeActionsJob = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ run_id: Schema.Number })),
+);
+const decodeWorkflowRun = decodeJsonResult(
+  Schema.Struct({
+    name: Schema.optional(Schema.NullOr(Schema.String)),
+    display_title: Schema.optional(Schema.NullOr(Schema.String)),
+    status: Schema.NullOr(Schema.String),
+    conclusion: Schema.NullOr(Schema.String),
+  }),
 );
 const decodeRunJobs = Schema.decodeEffect(
   Schema.fromJsonString(
@@ -3629,6 +3644,26 @@ export const make = Effect.gen(function* () {
         const outcome = runId === null ? detail : (outcomes.get(jobId) ?? null);
         return { name: check.name, rerun: runId !== null && outcome === null, detail: outcome };
       });
+    }),
+
+    readWorkflowRun: Effect.fn("GitHubPullRequestApi.readWorkflowRun")(function* (input) {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const run = yield* restRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "readWorkflowRun",
+        path: `repos/${owner}/${name}/actions/runs/${input.runId}`,
+        decode: decodeWorkflowRun,
+      });
+      return {
+        title:
+          [run.name, run.display_title]
+            .map((part) => part?.trim())
+            .filter((part, index, parts) => part && parts.indexOf(part) === index)
+            .join(": ") || `#${input.runId}`,
+        status: run.status ?? "unknown",
+        conclusion: run.conclusion,
+      };
     }),
 
     submitReview: Effect.fn("GitHubPullRequestApi.submitReview")(function (input) {

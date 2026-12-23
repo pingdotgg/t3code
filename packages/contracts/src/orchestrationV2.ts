@@ -68,6 +68,7 @@ import {
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
+import { ThreadCiRun, ThreadCiRunKey } from "./threadCiRun.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -613,6 +614,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  /** CI runs whose end wakes this thread. */
+  ciRuns: Schema.optional(Schema.Array(ThreadCiRun)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
@@ -4186,6 +4189,29 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.ci-run-watch.start"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadCiRunKey.fields,
+    url: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.ci-run-watch.end"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadCiRunKey.fields,
+    /** Ends only the watch started then, so a read cannot end one that replaced it. */
+    startedAt: Schema.optional(IsoDateTime),
+    wake: Schema.optional(
+      Schema.Struct({
+        messageId: MessageId,
+        text: Schema.String,
+        notification: OrchestrationV2Notification,
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

@@ -3618,6 +3618,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "正在关注 CI 运行",
+        "declined": "已拒绝关注 CI 运行",
+        "failed": "关注 CI 运行失败",
+        "inProgress": "正在关注 CI 运行",
+        "other": "正在关注 CI 运行",
+        "stopped": "已停止关注 CI 运行"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已停止关注 CI 运行",
+        "declined": "已拒绝停止关注 CI 运行",
+        "failed": "停止关注 CI 运行失败",
+        "inProgress": "正在取消关注 CI 运行",
+        "other": "正在取消关注 CI 运行",
+        "stopped": "已停止取消关注 CI 运行"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

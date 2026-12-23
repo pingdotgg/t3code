@@ -89,6 +89,7 @@ Without a supported hosting integration, the link is saved but its status cannot
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server checks watched PRs every 2 minutes. On hosts like Forgejo that offer separate check results but no live updates, it also polls running checks every 30 seconds. It wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
+- **Wait for a deploy or build**: Ask an agent to tell you when a GitHub Actions run finishes, on github.com or your GitHub Enterprise host. The thread stays in **Working** and the agent continues when the run ends, even if T3 Code restarted meanwhile. Stop, settle, or archive ends the wait. Runs on other CI hosts are not supported.
 
 ## GitHub stacks
 

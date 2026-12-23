@@ -4186,6 +4186,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Suivi d’une exécution CI",
+        "declined": "Refus de suivre une exécution CI",
+        "failed": "Impossible de suivre une exécution CI",
+        "inProgress": "Suivi d’une exécution CI",
+        "other": "Suivi d’une exécution CI",
+        "stopped": "Arrêt du suivi d’une exécution CI"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Suivi d’une exécution CI arrêté",
+        "declined": "Refus d’arrêter le suivi d’une exécution CI",
+        "failed": "Impossible d’arrêter le suivi d’une exécution CI",
+        "inProgress": "Arrêt du suivi d’une exécution CI",
+        "other": "Arrêt du suivi d’une exécution CI",
+        "stopped": "Interruption de l’arrêt du suivi d’une exécution CI"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

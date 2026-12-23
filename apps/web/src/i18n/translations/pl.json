@@ -4863,6 +4863,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Obserwowanie uruchomienia CI",
+        "declined": "Odrzucono obserwowanie uruchomienia CI",
+        "failed": "Nie udało się obserwować uruchomienia CI",
+        "inProgress": "Obserwowanie uruchomienia CI",
+        "other": "Obserwowanie uruchomienia CI",
+        "stopped": "Zatrzymano obserwowanie uruchomienia CI"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zatrzymano obserwację uruchomienia CI",
+        "declined": "Odrzucono żądanie zatrzymania obserwacji uruchomienia CI",
+        "failed": "Nie udało się zatrzymać obserwacji uruchomienia CI",
+        "inProgress": "Anulowanie obserwacji uruchomienia CI",
+        "other": "Anulowanie obserwacji uruchomienia CI",
+        "stopped": "Zatrzymano anulowanie obserwacji uruchomienia CI"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

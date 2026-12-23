@@ -235,6 +235,14 @@ export interface ProviderCheckRerun {
   readonly detail: string | null;
 }
 
+export interface ProviderCiRun {
+  readonly title: string;
+  /** The host's own word for where the run is; `completed` is the only final one. */
+  readonly status: string;
+  /** Null until the run is completed. */
+  readonly conclusion: string | null;
+}
+
 /** The job id of a GitHub Actions check run, from its run link or its job link. */
 export function gitHubActionsJobId(url: string | null): string | null {
   if (url === null) return null;
@@ -651,6 +659,11 @@ export interface PullRequestProviderApi {
   readonly rerunChecks?: (
     input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
   ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestProviderError>;
+
+  /** One CI run by its id, such as a deploy that belongs to no change request. */
+  readonly getCiRun?: (
+    input: ProviderRepositoryRef & { readonly runId: number },
+  ) => Effect.Effect<ProviderCiRun, PullRequestProviderError>;
 
   /** Requires edit capability and at least one field. */
   readonly updateChangeRequest?: (

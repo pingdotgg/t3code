@@ -8702,6 +8702,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Acompanhando uma execução de CI",
+        "declined": "Recusou-se a acompanhar uma execução de CI",
+        "failed": "Falha ao acompanhar uma execução de CI",
+        "inProgress": "Acompanhando uma execução de CI",
+        "other": "Acompanhando uma execução de CI",
+        "stopped": "Parou de acompanhar uma execução de CI"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Parou de acompanhar uma execução de CI",
+        "declined": "Recusou-se a parar de acompanhar uma execução de CI",
+        "failed": "Falha ao parar de acompanhar uma execução de CI",
+        "inProgress": "Deixando de acompanhar uma execução de CI",
+        "other": "Deixando de acompanhar uma execução de CI",
+        "stopped": "Desistiu de parar de acompanhar uma execução de CI"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

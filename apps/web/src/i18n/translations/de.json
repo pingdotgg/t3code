@@ -4200,6 +4200,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CI-Lauf wird beobachtet",
+        "declined": "Beobachten eines CI-Laufs abgelehnt",
+        "failed": "CI-Lauf konnte nicht beobachtet werden",
+        "inProgress": "CI-Lauf wird beobachtet",
+        "other": "CI-Lauf wird beobachtet",
+        "stopped": "Beobachten eines CI-Laufs abgebrochen"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Beobachtung eines CI-Laufs beendet",
+        "declined": "Beenden der Beobachtung eines CI-Laufs abgelehnt",
+        "failed": "Beobachtung eines CI-Laufs konnte nicht beendet werden",
+        "inProgress": "Beobachtung eines CI-Laufs wird beendet",
+        "other": "Beobachtung eines CI-Laufs wird beendet",
+        "stopped": "Beenden der Beobachtung eines CI-Laufs abgebrochen"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

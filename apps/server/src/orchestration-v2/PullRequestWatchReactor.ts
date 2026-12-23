@@ -95,7 +95,7 @@ const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
 const isProviderError = Schema.is(PullRequestProviderError);
 
-const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequestError>) =>
+export const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequestError>) =>
   Option.match(Cause.findErrorOption(cause), {
     onNone: () => null,
     onSome: (error) =>

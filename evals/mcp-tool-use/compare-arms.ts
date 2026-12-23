@@ -57,7 +57,7 @@ type Row = {
 };
 
 const FORGE_TOOL =
-  /^(pull_request_\w+|ci_logs|ci_rerun|(un)?watch_pull_request|(un)?link_pull_requests?|list_thread_pull_requests)$/;
+  /^(pull_request_\w+|ci_logs|ci_rerun|(un)?watch_pull_request|(un)?watch_ci_run|(un)?link_pull_requests?|list_thread_pull_requests)$/;
 const FORGE_COMMAND = /(^|[\s;&|(`$])(gh|cafe|glab|tea|src)\s|api\.github\.com|git\.cafe\/api/;
 const command = (call: Call) =>
   call.tool === "Bash" && typeof call.input === "object" && call.input !== null

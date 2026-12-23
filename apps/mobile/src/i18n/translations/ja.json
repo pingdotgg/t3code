@@ -8242,6 +8242,34 @@
       }
     ]
   ],
+  "11af8b346e821544": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CI 実行をウォッチしています",
+        "declined": "CI 実行のウォッチは拒否されました",
+        "failed": "CI 実行をウォッチできませんでした",
+        "inProgress": "CI 実行をウォッチしています",
+        "other": "CI 実行をウォッチしています",
+        "stopped": "CI 実行のウォッチを中止しました"
+      }
+    ]
+  ],
+  "9b3c3b40cbbd1ca7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CI 実行のウォッチを解除しました",
+        "declined": "CI 実行のウォッチ解除は拒否されました",
+        "failed": "CI 実行のウォッチを解除できませんでした",
+        "inProgress": "CI 実行のウォッチを解除しています",
+        "other": "CI 実行のウォッチを解除しています",
+        "stopped": "CI 実行のウォッチ解除を中止しました"
+      }
+    ]
+  ],
   "496bff2884345755": [
     [
       "status",

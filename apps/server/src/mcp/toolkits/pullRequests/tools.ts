@@ -521,6 +521,54 @@ const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
+const CiRunInput = Schema.Struct({
+  threadId: PullRequestTargetInput.fields.threadId,
+  url: TrimmedNonEmptyString.annotate({
+    description: "GitHub Actions run URL: https://<host>/<owner>/<repo>/actions/runs/<id>.",
+  }),
+});
+
+export const WatchCiRunResult = Schema.Struct({
+  url: Schema.String,
+  watching: Schema.Boolean,
+  title: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+  next: Schema.optional(Schema.String),
+});
+
+export const CI_RUN_ALREADY_FINISHED_NEXT =
+  "This run already finished, so nothing is watched and no wake will come. Act on its conclusion now.";
+
+const WatchCiRunTool = Tool.make("watch_ci_run", {
+  description:
+    "Wait for a GitHub Actions run that is not a PR's checks, such as a deploy, release or build after a merge. T3 wakes you once, when the run ends, with its conclusion. After this call, end your turn. Survives restarts; Stop ends it. For a PR's checks use watch_pull_request.",
+  parameters: CiRunInput,
+  success: WatchCiRunResult,
+  failure: PullRequestToolError,
+  dependencies: forgeDependencies,
+})
+  .annotate(Tool.Title, "Watch CI run")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
+
+const UnwatchCiRunTool = Tool.make("unwatch_ci_run", {
+  description: "Stop waiting for a CI run. The run itself continues.",
+  parameters: CiRunInput,
+  success: WatchCiRunResult,
+  failure: PullRequestToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Stop watching CI run")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
+
 const GuideTarget = Schema.Struct({
   url: PullRequestTargetInput.fields.url,
   repository: PullRequestTargetInput.fields.repository,
@@ -1021,6 +1069,8 @@ export const PullRequestsToolkit = Toolkit.make(
   ListThreadPullRequestsTool,
   WatchPullRequestTool,
   UnwatchPullRequestTool,
+  WatchCiRunTool,
+  UnwatchCiRunTool,
   WritePullRequestGuidesTool,
   ReadPullRequestGuideTool,
   ReadPullRequestTool,

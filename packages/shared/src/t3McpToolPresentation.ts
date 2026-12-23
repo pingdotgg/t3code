@@ -172,6 +172,16 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "unwatch-pr",
     "pull-request",
   ),
+  watch_ci_run: tool(
+    ["Watch", "Watching", "Watching", "a CI run"],
+    "background-wait",
+    "pull-request",
+  ),
+  unwatch_ci_run: tool(
+    ["Stop watching", "Unwatching", "Stopped watching", "a CI run"],
+    "background-wait",
+    "pull-request",
+  ),
   write_pull_request_guides: tool(
     ["Write", "Writing", "Started writing", "review guides"],
     "write-pr-guides",

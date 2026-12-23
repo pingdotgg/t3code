@@ -101,6 +101,7 @@ import {
   type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
+  type ProviderCiRun,
   type ProviderDiffFilePaths,
   type ProviderFilterOptionPage,
   type ProviderListCursor,
@@ -187,6 +188,8 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
+
+type RepositoryRef = Pick<PullRequestRef, "projectId" | "host" | "repository">;
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
@@ -323,6 +326,10 @@ export class PullRequestService extends Context.Service<
     readonly rerunChecks: (
       input: PullRequestRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
+    /** One CI run, read fresh. It need not belong to a pull request. */
+    readonly ciRun: (
+      input: RepositoryRef & { readonly runId: number },
+    ) => Effect.Effect<ProviderCiRun, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
     readonly updateComment: (
@@ -768,6 +775,7 @@ function withRateLimitBackoff(
     ...(api.rerunChecks === undefined
       ? {}
       : { rerunChecks: interactive("rerunChecks", api.rerunChecks) }),
+    ...(api.getCiRun === undefined ? {} : { getCiRun: wrap("getCiRun", api.getCiRun) }),
     ...(api.updateChangeRequest === undefined
       ? {}
       : {
@@ -1383,7 +1391,7 @@ const make = Effect.gen(function* () {
   });
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const requireProject = (ref: RepositoryRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -4978,6 +4986,22 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const ciRun: PullRequestService["Service"]["ciRun"] = Effect.fn("PullRequestService.ciRun")(
+    function* (input) {
+      const project = yield* requireProject(input);
+      const read = project.api.getCiRun;
+      if (read === undefined) {
+        return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
+      }
+      return yield* read({
+        cwd: project.project.workspaceRoot,
+        repository: project.repository,
+        host: project.host,
+        runId: input.runId,
+      }).pipe(Effect.mapError(toPullRequestError("ciRun")));
+    },
+  );
+
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",
   )(function* (input) {
@@ -5232,6 +5256,7 @@ const make = Effect.gen(function* () {
     runAction: runActionAndInvalidate,
     checkLogs,
     rerunChecks,
+    ciRun,
     update: invalidatedByMutation(update),
     comment: invalidatedByMutation(comment),
     updateComment: invalidatedByMutation(updateComment),
