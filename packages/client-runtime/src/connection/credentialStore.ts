@@ -8,6 +8,7 @@ import type { ConnectionAttemptError } from "./model.ts";
 export class ConnectionCredentialStore extends Context.Service<
   ConnectionCredentialStore,
   {
+    readonly invalidateCache?: Effect.Effect<void>;
     readonly get: (
       connectionId: string,
     ) => Effect.Effect<Option.Option<ConnectionCredential>, ConnectionAttemptError>;

@@ -625,6 +625,7 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
 
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  readonly invalidateCache: Effect.Effect<void>;
   /** Reads the stored document again, past this tab's cached copy. */
   readonly readStored: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
   readonly update: (
@@ -683,6 +684,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
 
   const read = lock.withPermits(1)(loadUnlocked());
   const readStored = lock.withPermits(1)(loadUnlocked(true));
+  const invalidateCache = lock.withPermits(1)(Ref.set(state, Option.none()));
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
@@ -695,7 +697,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
     },
   );
 
-  return { read, readStored, update } satisfies CatalogStore;
+  return { read, readStored, invalidateCache, update } satisfies CatalogStore;
 });
 
 // The stored names predate the rename and stay, so a tab still on an older version and an
@@ -938,6 +940,7 @@ export const layer = Layer.effectContext(
         })),
     });
     const credentialStore = CredentialStore.make({
+      invalidateCache: catalog.invalidateCache,
       get: (connectionId) =>
         catalog.read.pipe(
           Effect.map((document) =>

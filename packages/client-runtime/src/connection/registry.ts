@@ -1002,6 +1002,15 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed(true)
         : removePlatformEnvironment(environmentId),
     );
+    // Another window can remove a credential. Reload the catalog once per changed batch.
+    if (
+      credentials.invalidateCache !== undefined &&
+      platformRegistrations.some(
+        (registration) => registration._tag === "BearerConnectionRegistration",
+      )
+    ) {
+      yield* credentials.invalidateCache;
+    }
     const installed = yield* Effect.forEach(platformRegistrations, installPlatformRegistration);
     return [...removed, ...installed].every(Boolean);
   });
