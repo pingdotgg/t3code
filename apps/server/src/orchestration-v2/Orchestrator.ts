@@ -195,6 +195,7 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  delegatedTaskTaggedRuns,
   isAwaitedWork,
   isRestartContinuationSource,
   isRestartNoteSource,
@@ -17995,19 +17996,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return { ...read, messages: [...read.messages, ...messages] };
       });
-      const controls: DelegatedChildControls = yield* withHeldMessages(
-        yield* projectionStore.getDelegatedChildControls(childThreadId, {
+      // A follow-up promoted to Steer follows its message to the run it joined.
+      const withPromotedMessages = Effect.fn("Orchestrator.readPromotedRunMessages")(function* <
+        A extends Omit<DelegatedChildControls, "runsFloor">,
+      >(read: A) {
+        const messageIds = read.runs.flatMap((run) =>
+          run.delegatedTaskId !== undefined &&
+          taskIds.includes(run.delegatedTaskId) &&
+          cancelledBeforeStart(run)
+            ? [run.userMessageId]
+            : [],
+        );
+        if (messageIds.length === 0) return read;
+        const { messages } = yield* projectionStore.getThreadRecords(childThreadId, ["messages"], {
+          messageIds,
+        });
+        const readRunIds = new Set(read.runs.map((run) => run.id));
+        const joinedRunIds = messages.flatMap(({ runId }) =>
+          runId === null || readRunIds.has(runId) ? [] : [runId],
+        );
+        const joined =
+          joinedRunIds.length === 0
+            ? []
+            : (yield* projectionStore.getThreadRecords(childThreadId, ["runs"], {
+                runIds: joinedRunIds,
+              })).runs;
+        return {
+          ...read,
+          messages: [...read.messages, ...messages],
+          runs: [...read.runs, ...joined].toSorted((a, b) => a.ordinal - b.ordinal),
+        };
+      });
+      const controls: DelegatedChildControls = yield* projectionStore
+        .getDelegatedChildControls(childThreadId, {
           taskIds,
           windowSize: DELEGATED_CHILD_RUN_WINDOW,
-        }),
-      );
+        })
+        .pipe(Effect.flatMap(withHeldMessages), Effect.flatMap(withPromotedMessages));
       const progress = delegatedTaskProgress(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
       if (
         controls.runsFloor !== undefined &&
         (progress.resultRun === undefined || !ranSince(progress.resultRun, controls.runsFloor))
       ) {
-        const all = yield* withHeldMessages(yield* readAllDelegatedChildControls(childThreadId));
+        const all = yield* readAllDelegatedChildControls(childThreadId).pipe(
+          Effect.flatMap(withHeldMessages),
+          Effect.flatMap(withPromotedMessages),
+        );
         return { controls: all, progress: delegatedTaskProgress(all, options) };
       }
       return { controls, progress };
@@ -18048,8 +18083,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
       if (terminalStatus === null) {
-        if (childRun.delegatedTaskId === undefined || childRun.id !== options.syncRunId) return;
         const task = options.task;
+        // A promotion cancels the task's own run while the run it joined keeps executing.
+        const synced =
+          childRun.id === options.syncRunId ||
+          childControls.runs.some(
+            (run) =>
+              run.id === options.syncRunId &&
+              run.delegatedTaskId === task.id &&
+              cancelledBeforeStart(run),
+          );
+        if (childRun.delegatedTaskId === undefined || !synced) return;
         const status: OrchestrationV2Subagent["status"] =
           childRun.status === "queued"
             ? childRun.queueHeld === true
@@ -20826,9 +20870,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             { messageRoles: ["user"] },
           )
           .pipe(mapDispatchError(command));
-        const followUpRun = child.runs
-          .filter((run) => run.delegatedTaskId === input.taskId)
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        const followUpRun = delegatedTaskTaggedRuns(child, input.taskId).toSorted(
+          (a, b) => b.ordinal - a.ordinal,
+        )[0];
         const unsettled =
           followUpRun === undefined
             ? child.thread.forkedFrom?.type === "node" &&
@@ -20852,9 +20896,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 { messageRoles: ["user"] },
               )
               .pipe(mapDispatchError(command));
-            const followUpRun = child.runs
-              .filter((run) => run.delegatedTaskId === input.taskId)
-              .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+            const followUpRun = delegatedTaskTaggedRuns(child, input.taskId).toSorted(
+              (a, b) => b.ordinal - a.ordinal,
+            )[0];
             const activeRun = child.runs
               .filter(isLiveRun)
               .toSorted((a, b) => b.ordinal - a.ordinal)[0];

@@ -122,10 +122,13 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  cancelledBeforeStart,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  delegatedTaskTaggedRuns,
   runOutcome,
+  steeredIntoRun,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -717,16 +720,17 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
 const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 
 function pendingTaskApproval(
-  child: Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "runtimeRequests">,
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "nodes" | "runtimeRequests">,
   taskId: NodeId,
   originalRun: OrchestrationV2Run | undefined,
 ) {
+  const taggedRuns = new Set(delegatedTaskTaggedRuns(child, taskId));
   const taskRunIds = new Set(
     child.runs
       .filter(
         (run) =>
           !ThreadManagementService.isTerminalRunStatus(run.status) &&
-          (run.delegatedTaskId === taskId ||
+          (taggedRuns.has(run) ||
             // Legacy tasks own only their original run, not later turns in the child thread.
             (run.delegatedTaskId === undefined && run.id === originalRun?.id)),
       )
@@ -755,13 +759,16 @@ function pendingTaskApproval(
 
 /** Every task `directAppOwnedChildTasks` can return, so callers load only those. */
 function directChildTaskIds(
-  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
   if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
   for (const run of target.runs) {
-    if (returnedRunIds.has(run.id) && run.delegatedTaskId !== undefined) {
+    if (
+      run.delegatedTaskId !== undefined &&
+      returnedRunIds.has((steeredIntoRun(target, run) ?? run).id)
+    ) {
       ids.add(run.delegatedTaskId);
     }
   }
@@ -770,7 +777,7 @@ function directChildTaskIds(
 
 function directAppOwnedChildTasks(
   parent: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
-  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<OrchestrationV2Subagent> {
   if (
@@ -789,7 +796,7 @@ function directAppOwnedChildTasks(
   );
   const taskIds = new Set(
     target.runs
-      .filter((run) => returnedRunIds.has(run.id))
+      .filter((run) => returnedRunIds.has((steeredIntoRun(target, run) ?? run).id))
       .map((run) => run.delegatedTaskId ?? original?.id),
   );
   return parent.subagents.filter(
@@ -803,15 +810,16 @@ function directAppOwnedChildTasks(
 // The child's transfers include the results it sent, so the parent's transfers are never read.
 function taskResultTransfer(
   parentThreadId: ThreadId,
-  child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "contextTransfers">,
   task: OrchestrationV2Subagent,
 ) {
   const originalRun = delegatedTaskRun(child, task);
+  const taggedRuns = new Set(delegatedTaskTaggedRuns(child, task.id));
   const resultRunIds = new Set(
     child.runs
       .filter(
         (run) =>
-          run.delegatedTaskId === task.id ||
+          taggedRuns.has(run) ||
           (originalRun?.delegatedTaskId === undefined && run.delegatedTaskId === undefined),
       )
       .map((run) => run.id),
@@ -1851,7 +1859,22 @@ const make = Effect.gen(function* () {
           "contextTransfers",
         ])
         .pipe(Effect.mapError(threadManagementFailure));
-      return { parent, target, shell, runCount: target.runs.length } as const;
+      // Only a follow-up's message tells which run it joined when it was promoted to Steer.
+      const messageIds = target.runs.flatMap((run) =>
+        run.delegatedTaskId !== undefined && cancelledBeforeStart(run) ? [run.userMessageId] : [],
+      );
+      const { messages } =
+        messageIds.length === 0
+          ? { messages: [] }
+          : yield* threadManagement
+              .getProjectThreadRecords(input, ["messages"], { messageIds })
+              .pipe(Effect.mapError(threadManagementFailure));
+      return {
+        parent,
+        target: { ...target, messages },
+        shell,
+        runCount: target.runs.length,
+      } as const;
     }
     // Long threads hold thousands of runs; the read shows only the recent and active ones.
     const [records, runCount] = yield* Effect.all([
@@ -1870,7 +1893,7 @@ const make = Effect.gen(function* () {
               providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
             })
             .pipe(Effect.mapError(threadManagementFailure));
-    const target = { ...records, providerTurns, contextTransfers: [] };
+    const target = { ...records, providerTurns, contextTransfers: [], messages: [] };
     return { parent, target, shell, runCount } as const;
   });
 
@@ -2212,12 +2235,18 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
-    const childRun = delegatedTaskRun(childControls, task);
+    const requestedRun = delegatedTaskRun(childControls, task);
+    const childRun =
+      requestedRun === undefined
+        ? undefined
+        : (steeredIntoRun(childControls, requestedRun) ?? requestedRun);
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
     });
     const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+      requestedRun?.delegatedTaskId === task.id
+        ? delegatedTaskRuns(childControls, task.id)
+        : undefined;
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
     const taskWorkState =
@@ -2232,7 +2261,7 @@ const make = Effect.gen(function* () {
       task.result === null &&
       taskWorkState === "result_available" &&
       (yield* threadManagement
-        .delegatedTaskResultPending(task.childThreadId, childRun?.delegatedTaskId)
+        .delegatedTaskResultPending(task.childThreadId, requestedRun?.delegatedTaskId)
         .pipe(Effect.mapError(threadManagementFailure)));
     const terminalRun = latestTerminalResultRun(
       childControls,
@@ -4244,7 +4273,11 @@ const make = Effect.gen(function* () {
               parentThreadId: parent.thread.id,
               items,
               task,
-              target: { ...target, ...resultRecords },
+              target: {
+                ...target,
+                ...resultRecords,
+                messages: [...target.messages, ...resultRecords.messages],
+              },
             })
           ) {
             yield* readTask(

@@ -430,19 +430,60 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+interface RunsWithUserMessages {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>;
+}
+
+/** The run a queued run's message joined when it was promoted to Steer, which cancels the queued run. */
+export function steeredIntoRun(
+  projection: RunsWithUserMessages,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run | undefined {
+  if (!cancelledBeforeStart(run)) return undefined;
+  const runId = projection.messages.find((message) => message.id === run.userMessageId)?.runId;
+  return runId == null || runId === run.id
+    ? undefined
+    : projection.runs.find((candidate) => candidate.id === runId);
+}
+
+/**
+ * The runs tagged with a follow-up task. A run promoted to Steer gives way to the run it joined and
+ * that run's task, whose tag a restart continuation or a requeued steer carries on.
+ */
+export function delegatedTaskTaggedRuns(
+  projection: RunsWithUserMessages,
+  taskId: NodeId,
+): ReadonlyArray<OrchestrationV2Run> {
+  const runIds = new Set<RunId>();
+  const taskIds = new Set<NodeId>();
+  for (const run of projection.runs) {
+    if (run.delegatedTaskId !== taskId) continue;
+    const joined = steeredIntoRun(projection, run);
+    runIds.add((joined ?? run).id);
+    if (joined?.delegatedTaskId !== undefined && joined.delegatedTaskId !== taskId)
+      taskIds.add(joined.delegatedTaskId);
+  }
+  return projection.runs.filter(
+    (run) =>
+      runIds.has(run.id) || (run.delegatedTaskId !== undefined && taskIds.has(run.delegatedTaskId)),
+  );
+}
+
+/**
+ * A follow-up task's runs: its tagged runs, the untagged wakes for subagents they started, and the
+ * restart continuations of those wakes.
+ */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
     readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">
+      Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "delegatedCompletion">
     >;
   },
   taskId: NodeId,
 ): ReadonlyArray<OrchestrationV2Run> {
-  const owned = new Set(
-    projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
-  );
+  const owned = new Set(delegatedTaskTaggedRuns(projection, taskId).map((run) => run.id));
   const untagged = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
   );
@@ -458,6 +499,13 @@ export function delegatedTaskRuns(
       )
         continue;
       owned.add(runId);
+      grew = true;
+    }
+    // A restart continuation copies its source's tag, and a wake has none to copy.
+    for (const { id, restartContinuationOfRunId: sourceId } of projection.runs) {
+      if (sourceId === undefined || !untagged.has(id) || owned.has(id)) continue;
+      if (!untagged.has(sourceId) || !owned.has(sourceId)) continue;
+      owned.add(id);
       grew = true;
     }
   }
