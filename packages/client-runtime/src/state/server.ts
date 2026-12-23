@@ -16,21 +16,13 @@ import {
   type ServerLifecycleStreamReadyEvent,
   ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
-  compareWrappedModelUsage,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
-  UsageDay,
   UsageSummary,
-  WRAPPED_CONTRACT_VERSION,
   type UsageSummaryInput,
-  type WrappedDailyUsage,
-  type WrappedModelUsage,
-  type WrappedProviderUsage,
-  WrappedSummary,
-  type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
@@ -39,9 +31,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
-import { createWrappedMonthlyModels } from "@t3tools/shared/wrappedMerge";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -258,7 +248,7 @@ export function mergeIncrementalDiagnosticsBuckets<
 }
 
 /** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
-function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
   return cause.reasons.some((reason) => {
     if (!Cause.isDieReason(reason)) return false;
     const defect = reason.defect;
@@ -268,196 +258,6 @@ function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
         : defect;
     return typeof message === "string" && message.startsWith("Unknown request tag");
   });
-}
-
-function wrappedSummaryFromUsageFallback(
-  summary: UsageSummary,
-  input: WrappedSummaryInput,
-): WrappedSummary {
-  const totals = {
-    uncachedInputTokens: 0,
-    cachedInputTokens: 0,
-    cacheCreationTokens: 0,
-    outputTokens: 0,
-    reasoningTokens: 0,
-  };
-  let costUsd = 0;
-  let cacheSavingsUsd = 0;
-  let speedPremiumUsd = 0;
-  let records = 0;
-  let unpricedRecords = 0;
-  const providerMap = new Map<
-    WrappedProviderUsage["provider"],
-    {
-      tokens: number;
-      reasoningTokens: number;
-      costUsd: number;
-      cacheSavingsUsd: number;
-      sessions: number;
-      records: number;
-    }
-  >();
-  const monthlyModels = createWrappedMonthlyModels();
-  const modelMap = new Map<
-    string,
-    {
-      provider: WrappedModelUsage["provider"];
-      model: string;
-      tokens: number;
-      costUsd: number;
-      records: number;
-    }
-  >();
-  const dailyMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
-
-  for (const bucket of summary.buckets) {
-    const tokens =
-      bucket.totals.uncachedInputTokens +
-      bucket.totals.cachedInputTokens +
-      bucket.totals.cacheCreationTokens +
-      bucket.totals.outputTokens;
-    totals.uncachedInputTokens += bucket.totals.uncachedInputTokens;
-    totals.cachedInputTokens += bucket.totals.cachedInputTokens;
-    totals.cacheCreationTokens += bucket.totals.cacheCreationTokens;
-    totals.outputTokens += bucket.totals.outputTokens;
-    totals.reasoningTokens += bucket.totals.reasoningTokens;
-    costUsd += bucket.costUsd;
-    cacheSavingsUsd += bucket.cacheSavingsUsd;
-    speedPremiumUsd += bucket.speedPremiumUsd ?? 0;
-    records += bucket.records;
-    unpricedRecords += bucket.unpricedRecords;
-
-    const p = providerMap.get(bucket.provider) ?? {
-      tokens: 0,
-      reasoningTokens: 0,
-      costUsd: 0,
-      cacheSavingsUsd: 0,
-      sessions: 0,
-      records: 0,
-    };
-    p.tokens += tokens;
-    p.reasoningTokens += bucket.totals.reasoningTokens;
-    p.costUsd += bucket.costUsd;
-    p.cacheSavingsUsd += bucket.cacheSavingsUsd;
-    p.records += bucket.records;
-    providerMap.set(bucket.provider, p);
-
-    const mk = `${bucket.provider}\0${bucket.model}`;
-    const m = modelMap.get(mk) ?? {
-      provider: bucket.provider,
-      model: bucket.model,
-      tokens: 0,
-      costUsd: 0,
-      records: 0,
-    };
-    m.tokens += tokens;
-    m.costUsd += bucket.costUsd;
-    m.records += bucket.records;
-    modelMap.set(mk, m);
-    monthlyModels.addBucket(bucket, tokens);
-
-    const dEntry = dailyMap.get(bucket.day) ?? { tokens: 0, costUsd: 0, records: 0 };
-    dEntry.tokens += tokens;
-    dEntry.costUsd += bucket.costUsd;
-    dEntry.records += bucket.records;
-    dailyMap.set(bucket.day, dEntry);
-  }
-
-  let distinctSessions = 0;
-  for (const source of summary.sources) {
-    distinctSessions += source.distinctSessions;
-    const p = providerMap.get(source.fingerprint.provider);
-    if (p) p.sessions += source.distinctSessions;
-  }
-
-  const providers: WrappedProviderUsage[] = Array.from(providerMap.entries())
-    .map(([provider, s]) => ({ provider, ...s }))
-    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd);
-  const models: WrappedModelUsage[] = Array.from(modelMap.values())
-    .sort(compareWrappedModelUsage)
-    .slice(0, 12);
-  const dailyUsage: WrappedDailyUsage[] = Array.from(dailyMap.entries())
-    .map(([day, s]) => ({ day, ...s }))
-    .sort((a, b) => a.day.localeCompare(b.day));
-
-  return {
-    contractVersion: WRAPPED_CONTRACT_VERSION,
-    year: input.year,
-    timeZone: input.timeZone,
-    generatedAt: summary.readAt,
-    orchestration: {
-      userThreads: 0,
-      subagentThreads: 0,
-      forkThreads: 0,
-      worktreeThreads: 0,
-      sharedThreads: 0,
-      totalRuns: 0,
-      completedRuns: 0,
-      interruptedRuns: 0,
-      userMessages: 0,
-      activeAgentSeconds: 0,
-      longestTurnSeconds: 0,
-      peakConcurrentAgents: 0,
-      peakConcurrentThreads: 0,
-      peakConcurrentSubagents: 0,
-      peakConcurrentAt: null,
-      medianPromptMinute: null,
-      firstThreadAt: null,
-      lastActivityAt: null,
-      deepestThread: null,
-      tools: {
-        commandExecutions: 0,
-        dynamicTools: 0,
-        fileChanges: 0,
-        webSearches: 0,
-        fileSearches: 0,
-        subagentsSpawned: 0,
-        compactions: 0,
-        providerHandoffs: 0,
-        plans: 0,
-        approvalsResolved: 0,
-        questionsAnswered: 0,
-        checkpoints: 0,
-        secretRequests: 0,
-      },
-      shipping: {
-        linkedPullRequests: 0,
-        threadsWithPullRequests: 0,
-        workflowRuns: 0,
-        scheduledTaskRuns: 0,
-      },
-      modes: {
-        fullAccessThreads: 0,
-        approvalRequiredThreads: 0,
-        autoThreads: 0,
-        planModeThreads: 0,
-      },
-      topProjects: [],
-      dailyActivity: [],
-      hourlyRuns: Array.from({ length: 24 }, () => 0),
-    },
-    usage: {
-      status:
-        summary.buckets.length === 0 && (summary.accessRequests?.length ?? 0) > 0
-          ? "needs_access"
-          : "ok",
-      totals,
-      costUsd,
-      cacheSavingsUsd,
-      speedPremiumUsd,
-      distinctSessions,
-      records,
-      unpricedRecords,
-      providers,
-      models,
-      monthlyModels: monthlyModels.values(),
-      dailyUsage,
-      sources: summary.sources,
-      accessRequests: summary.accessRequests ?? [],
-      pricingStatus: summary.pricing.status,
-    },
-    timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 },
-  };
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -2017,78 +1817,10 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
-    wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:wrapped-summary",
-      tag: WS_METHODS.serverGetWrappedSummary,
-      staleTimeMs: 5 * 60_000,
-      idleTtlMs: 30 * 60_000,
-      persistence: persistQuery(WrappedSummary),
-      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
-        usageScanSettingsAtom(environmentId),
-      execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
-        input: WrappedSummaryInput,
-        emit: (value: WrappedSummary) => Effect.Effect<void>,
-        _previous: Option.Option<WrappedSummary>,
-      ) {
-        const startedAtMs = yield* Clock.currentTimeMillis;
-        const forced = input.maxStaleMs === 0;
-        const maxStaleMs = forced ? 0 : (input.maxStaleMs ?? 10 * 60_000);
-        const readOpts = forced
-          ? { provisional: false, awaitRefresh: true, maxStaleMs: 0 }
-          : { provisional: false, awaitRefresh: false, maxStaleMs };
-        const isSettled = (summary: WrappedSummary) =>
-          summary.usage.status !== "provisional" &&
-          !summary.usage.sources.some((source) => source.refreshing === true);
-
-        const result = yield* Effect.exit(
-          request(WS_METHODS.serverGetWrappedSummary, { ...input, ...readOpts }),
-        );
-        let summary: WrappedSummary;
-        if (Exit.isSuccess(result)) {
-          summary = result.value;
-          if (!forced && !isSettled(summary)) {
-            yield* emit(summary);
-            summary = yield* request(WS_METHODS.serverGetWrappedSummary, {
-              ...input,
-              provisional: false,
-              awaitRefresh: true,
-              maxStaleMs,
-            }).pipe(Effect.orElseSucceed(() => summary));
-          }
-        } else {
-          if (input.includeUsage === false || !isUnknownRequestTag(result.cause)) {
-            return yield* Effect.failCause(result.cause);
-          }
-          // Servers predating Wrapped can still report provider usage for the year.
-          let usage = yield* request(WS_METHODS.serverGetUsageSummary, {
-            sinceDay: UsageDay.make(`${input.year}-01-01`),
-            untilDay: UsageDay.make(`${input.year}-12-31`),
-            timeZone: input.timeZone,
-            resolution: "day",
-            ...readOpts,
-          }).pipe(Effect.catchTags({ UsageReadError: () => Effect.failCause(result.cause) }));
-          if (!forced && usage.sources.some((source) => source.refreshing === true)) {
-            yield* emit(wrappedSummaryFromUsageFallback(usage, input));
-            usage = yield* request(WS_METHODS.serverGetUsageSummary, {
-              sinceDay: UsageDay.make(`${input.year}-01-01`),
-              untilDay: UsageDay.make(`${input.year}-12-31`),
-              timeZone: input.timeZone,
-              resolution: "day",
-              provisional: false,
-              awaitRefresh: true,
-              maxStaleMs,
-            }).pipe(Effect.orElseSucceed(() => usage));
-          }
-          summary = wrappedSummaryFromUsageFallback(usage, input);
-        }
-        return {
-          ...summary,
-          timingsMs: {
-            ...summary.timingsMs,
-            totalMs: Math.max(1, (yield* Clock.currentTimeMillis) - startedAtMs),
-          },
-        };
-      }),
+    /** A finished year, so one read lasts until the page is gone. */
+    wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped-history",
+      tag: WS_METHODS.serverGetWrappedHistory,
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

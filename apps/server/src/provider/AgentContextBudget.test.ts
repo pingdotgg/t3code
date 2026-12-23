@@ -99,7 +99,6 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import * as WrappedService from "../wrapped/WrappedService.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -310,11 +309,6 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
-  Layer.provide(
-    Layer.succeed(WrappedService.WrappedService, {
-      readSummary: () => Effect.die("unused Wrapped summary"),
-    }),
-  ),
 );
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");

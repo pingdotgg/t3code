@@ -511,7 +511,6 @@ const migrationEntries = [
     () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
   ],
   [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
-  [179, "WrappedSummaryIndexes", () => import("./Migrations/179_WrappedSummaryIndexes.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

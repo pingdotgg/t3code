@@ -222,24 +222,16 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
-  onIntent,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
-  onIntent?: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton
-            aria-label={label}
-            onClick={onClick}
-            onMouseEnter={onIntent}
-            onFocus={onIntent}
-            size="icon"
-          >
+          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
             {icon}
           </SidebarMenuButton>
         }
@@ -289,12 +281,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const router = useRouter();
-  const handleWrappedIntent = () => {
-    void router.preloadRoute({ to: "/wrapped" }).catch(() => {});
-  };
   const handleWrappedClick = () => {
-    handleWrappedIntent();
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
   };
@@ -358,7 +345,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<GiftIcon />}
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
-            onIntent={handleWrappedIntent}
           />
         </>
       )}

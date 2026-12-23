@@ -1,19 +1,12 @@
 import {
   AuthOrchestrationReadScope,
-  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  resolveUsageAccess,
-  saveUsageAccess,
-  unansweredUsageAccessRequests,
-  usagePromptKey,
-} from "./usageAccess.ts";
+import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(
@@ -81,8 +74,8 @@ describe("unansweredUsageAccessRequests", () => {
     providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
   ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
   const live = [
-    { instanceId: codex, driver: ProviderDriverKind.make("codex"), enabled: true },
-    { instanceId: custom, driver: ProviderDriverKind.make("codex"), enabled: true },
+    { instanceId: codex, enabled: true },
+    { instanceId: custom, enabled: true },
   ];
 
   it("asks about live agents that have no saved answer", () => {
@@ -91,38 +84,6 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([codex, custom]);
-  });
-
-  it("preserves a late denial and saves choices independently for the same agent on different hosts", async () => {
-    const laptop = EnvironmentId.make("laptop");
-    const desktop = EnvironmentId.make("desktop");
-    const prompts = [laptop, desktop].flatMap((environmentId) =>
-      summary.accessRequests.map((agent) => ({
-        ...agent,
-        environmentId,
-        environmentLabel: environmentId,
-      })),
-    );
-    const writes: string[] = [];
-    const { grants } = await saveUsageAccess({
-      prompts,
-      allowSelected: true,
-      onlyUnanswered: true,
-      declined: new Set([usagePromptKey(prompts[1]!)]),
-      configFor: (id) =>
-        config(id === laptop ? { codex: { driver: "codex", usageAccess: "denied" } } : {}, live),
-      mutate: async ({ environmentId, input: { providerInstanceMutation: mutation } }) => {
-        if (mutation.operation === "upsert")
-          writes.push(`${environmentId}/${mutation.instanceId}/${mutation.instance.usageAccess}`);
-        return AsyncResult.success(undefined);
-      },
-    });
-    expect(writes).toEqual([
-      "laptop/codex_work/denied",
-      "desktop/codex/allowed",
-      "desktop/codex_work/allowed",
-    ]);
-    expect([...grants]).toEqual([desktop]);
   });
 
   it("drops an agent answered since the summary was scanned", () => {

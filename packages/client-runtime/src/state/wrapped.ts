@@ -1,63 +1,77 @@
 import {
   AuthDiagnosticsReadScope,
-  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
   sessionGrantsScope,
   type EnvironmentId,
-  type WrappedSummary,
-  type WrappedSummaryInput,
+  type WrappedHistory,
 } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import {
-  mergeWrappedSummaries,
-  type EnvironmentWrapped,
-  type WrappedMergedSummary,
-} from "@t3tools/shared/wrappedMerge";
-import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
-import { msg } from "gt-i18n";
+import { buildWrappedReport, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { executeAtomQuery } from "./runtime.ts";
-import { unansweredUsageAccessRequests, type UsageAccessPrompt } from "./usageAccess.ts";
-import type { createServerEnvironmentAtoms } from "./server.ts";
+import { isUnknownRequestTag, type createServerEnvironmentAtoms } from "./server.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
+
+/**
+ * What a machine can add to Wrapped. `outdated` runs a T3 Code from before Wrapped, and `denied`
+ * is connected without permission to read its history.
+ */
+export type WrappedMachineStatus =
+  | "ready"
+  | "loading"
+  | "offline"
+  | "outdated"
+  | "denied"
+  | "failed";
 
 export interface EnvironmentWrappedStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly isPending: boolean;
-  readonly isConnected: boolean;
-  readonly canReadDiagnostics: boolean;
-  readonly hasError: boolean;
-  readonly summary: WrappedSummary | null;
+  readonly status: WrappedMachineStatus;
 }
+
+/** The phones' start page. It is a slide, so it has one look in light and dark mode. */
+export const WRAPPED_START = {
+  bg: "#D5C4FF",
+  water: "#C6B1FA",
+  ink: "#1C1036",
+  dim: "rgba(28,16,54,0.68)",
+  accent: "#3B1A9E",
+} as const;
+
+export const T3_WORDMARK_PATH =
+  "M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z";
+
+const STATUS_ORDER = ["ready", "loading", "outdated", "denied", "failed", "offline"] as const;
 
 const byShortLabel = (a: { readonly label: string }, b: { readonly label: string }) =>
   a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label);
 
-/** Deduplicate environments by normalized label, preferring ready > connected > offline. */
+/** One row per machine name. A machine saved twice shows its better connection. */
 export function deduplicateWrappedEnvironments<
-  T extends Pick<EnvironmentWrappedStatus, "label" | "isConnected" | "summary">,
+  T extends Pick<EnvironmentWrappedStatus, "label" | "status">,
 >(environments: readonly T[]): readonly T[] {
-  const rank = (env: T) => (env.summary !== null ? 3 : env.isConnected ? 2 : 1);
   const byLabel = new Map<string, T>();
   for (const env of environments) {
     const key = env.label.trim().toLowerCase();
     const existing = byLabel.get(key);
-    if (!existing || rank(env) > rank(existing)) {
+    if (!existing || STATUS_ORDER.indexOf(env.status) < STATUS_ORDER.indexOf(existing.status)) {
       byLabel.set(key, env);
     }
   }
   return Array.from(byLabel.values()).sort(byShortLabel);
 }
 
-/** The account's T3 Connect machines this device can still add: one per name, none already listed. */
+/** The account's T3 Connect machines this device can still add: one per name, none already reachable. */
 export function connectableWrappedEnvironments(
-  saved: readonly Pick<EnvironmentWrappedStatus, "environmentId" | "label">[],
+  saved: readonly EnvironmentWrappedStatus[],
   discovered: Iterable<{ readonly environment: RelayClientEnvironmentRecord }>,
 ): readonly RelayClientEnvironmentRecord[] {
   const savedIds = new Set(saved.map((env) => env.environmentId));
-  const labels = new Set(saved.map((env) => env.label.trim().toLowerCase()));
+  const labels = new Set(
+    saved.flatMap((env) => (env.status === "offline" ? [] : [env.label.trim().toLowerCase()])),
+  );
   const connectable: RelayClientEnvironmentRecord[] = [];
   for (const { environment } of discovered) {
     const label = environment.label.trim().toLowerCase();
@@ -67,10 +81,6 @@ export function connectableWrappedEnvironments(
   }
   return connectable.sort(byShortLabel);
 }
-
-export const wrappedUsageIntro = msg(
-  "Allow usage access to see your top models, token counts and estimated costs in Wrapped. Skip to see only the stats already available.",
-);
 
 function escapeInlineScript(value: string): string {
   return value.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--");
@@ -83,20 +93,20 @@ export function wrappedWebDocument(input: {
     readonly css: string;
     readonly translations: Readonly<Record<string, string>>;
   };
-  readonly model: WrappedStoryModel;
-  /** The whole story, or the share card alone. */
-  readonly view: "story" | "card";
+  readonly report: WrappedReport;
   readonly appearance: "light" | "dark";
   readonly locale: string;
   readonly background: string;
   readonly insets?: { readonly top: number; readonly bottom: number };
+  /** The app can put the card in the photo library, where its web view cannot copy an image. */
+  readonly savesImages?: boolean;
 }): string {
   const globals = {
-    __WRAPPED_VIEW__: input.view,
-    __WRAPPED_MODEL__: input.model,
+    __WRAPPED_REPORT__: input.report,
     __WRAPPED_INSETS__: input.insets ?? { top: 0, bottom: 0 },
     __WRAPPED_APPEARANCE__: input.appearance,
     __WRAPPED_LOCALE__: input.locale,
+    __WRAPPED_SAVES__: input.savesImages === true,
   };
   const translations = input.bundle.translations[input.locale] ?? "{}";
   // oxlint-disable-next-line t3code/no-untranslated-copy -- page markup, not copy
@@ -113,7 +123,6 @@ export function wrappedWebDocument(input: {
 <body>
   <div id="root"></div>
   <script>
-    window.onerror=function(m,s,l,c,e){document.body.style.cssText='color:#fff;padding:48px 16px;font:12px monospace;white-space:pre-wrap';document.body.textContent='ERR: '+m+'\\n'+(e&&e.stack||'');};
     Object.assign(window,${escapeInlineScript(JSON.stringify(globals))},{__WRAPPED_TRANSLATIONS__:${escapeInlineScript(translations)}});
   </script>
   <script>${escapeInlineScript(input.bundle.js)}</script>
@@ -121,124 +130,62 @@ export function wrappedWebDocument(input: {
 </html>`;
 }
 
-export interface WrappedPlayback {
-  readonly summary: WrappedMergedSummary;
-  readonly prompts: readonly UsageAccessPrompt[];
-  readonly continueWith: (grants: ReadonlySet<EnvironmentId>) => Promise<WrappedPlayback>;
-}
-
-function settled(summary: WrappedSummary) {
-  return (
-    summary.usage.status !== "provisional" &&
-    !summary.usage.sources.some((source) => source.refreshing === true)
-  );
-}
-
 export interface WrappedView {
-  readonly playback: WrappedPlayback | null;
   readonly environments: readonly EnvironmentWrappedStatus[];
   readonly isPending: boolean;
+  /** Everything the ready machines know, as one year. Null until none of them is loading. */
+  readonly report: WrappedReport | null;
 }
 
 export function createWrappedViewAtom(options: {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
-  readonly server: Pick<
-    ReturnType<typeof createServerEnvironmentAtoms>,
-    "wrappedSummary" | "configValueAtom"
-  >;
+  readonly server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "wrappedHistory">;
 }) {
-  const byKey = Atom.family((key: string) => {
-    const input = JSON.parse(key) as WrappedSummaryInput;
-    return Atom.make((get): WrappedView => {
-      const registry = get.registry;
-      const prompts: UsageAccessPrompt[] = [];
-      const environments: EnvironmentWrappedStatus[] = [];
-      const ready: EnvironmentWrapped[] = [];
-      for (const [environmentId, presentation] of get(options.presentationsAtom)) {
-        const label = presentation.entry.target.label;
-        const isConnected = presentation.connection.phase === "connected";
-        const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;
-        const canReadDiagnostics =
-          session?._tag === "Success" &&
-          sessionGrantsScope(session.value, AuthDiagnosticsReadScope);
-        const result = canReadDiagnostics
-          ? get(options.server.wrappedSummary({ environmentId, input }))
-          : null;
+  return Atom.family((timeZone: string) =>
+    Atom.make((get): WrappedView => {
+      const histories: WrappedHistory[] = [];
+      const read = (
+        environmentId: EnvironmentId,
+        { connection, serverConfig }: EnvironmentPresentation,
+      ): WrappedMachineStatus => {
         // A manual retry starts at "connecting". Background backoff can last indefinitely.
-        const isPending =
-          (presentation.connection.phase === "connecting" &&
-            presentation.serverConfig?.environment.alwaysOn !== false) ||
-          session?._tag === "Initial" ||
-          session?.waiting === true ||
-          result?._tag === "Initial" ||
-          result?.waiting === true;
-        const summary =
-          !isPending && result?._tag === "Success" && settled(result.value) ? result.value : null;
-        if (summary !== null) {
-          ready.push({ environmentId, label, summary });
-          if (summary.usage.accessRequests.length > 0) {
-            const requests = unansweredUsageAccessRequests({
-              canAnswer:
-                session?._tag === "Success" &&
-                sessionGrantsScope(session.value, AuthProvidersManageScope),
-              summary: summary.usage,
-              config: get(options.server.configValueAtom(environmentId)),
-            });
-            for (const { instanceId, driver } of requests) {
-              prompts.push({ environmentId, environmentLabel: label, instanceId, driver });
-            }
-          }
+        if (connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false) {
+          return "loading";
         }
-        environments.push({
-          environmentId,
-          label,
-          isPending,
-          isConnected,
-          canReadDiagnostics,
-          hasError: isConnected && !isPending && summary === null,
-          summary,
-        });
-      }
-
-      const isPending = environments.some((env) => env.isPending);
-      if (isPending || ready.length === 0) return { environments, isPending, playback: null };
-      const summary = mergeWrappedSummaries(ready, input.year, input.timeZone);
-      const playback: WrappedPlayback = {
-        summary,
-        prompts,
-        async continueWith(grants) {
-          if (grants.size === 0) return { ...playback, prompts: [] };
-          const refreshed = await Promise.all(
-            ready.map(async (entry) => {
-              if (!grants.has(entry.environmentId)) return entry;
-              const query = options.server.wrappedSummary({
-                environmentId: entry.environmentId,
-                input,
-              });
-              const result = await executeAtomQuery(registry, query, {
-                refresh: true,
-                reportFailure: false,
-              });
-              if (
-                result._tag !== "Success" ||
-                !settled(result.value) ||
-                result.value.usage.status === "unavailable"
-              )
-                return entry;
-              return { ...entry, summary: result.value };
-            }),
-          );
-          return {
-            ...playback,
-            prompts: [],
-            summary: mergeWrappedSummaries(refreshed, input.year, input.timeZone),
-          };
-        },
+        if (connection.phase !== "connected") return "offline";
+        const session = get(options.sessionStateAtom(environmentId));
+        if (session._tag === "Initial") return "loading";
+        if (session._tag !== "Success") return "failed";
+        if (
+          !sessionGrantsScope(session.value, AuthDiagnosticsReadScope) ||
+          !sessionGrantsScope(session.value, AuthOrchestrationReadScope)
+        ) {
+          return "denied";
+        }
+        const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
+        if (result._tag === "Success") {
+          histories.push(result.value);
+          return "ready";
+        }
+        if (result._tag === "Initial" || result.waiting) return "loading";
+        return isUnknownRequestTag(result.cause) ? "outdated" : "failed";
       };
-      return { environments, isPending, playback };
-    }).pipe(Atom.withLabel(`wrapped:${key}`));
-  });
-  return (year: number, timeZone: string) =>
-    byKey(JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput));
+      const environments = Array.from(
+        get(options.presentationsAtom),
+        ([environmentId, presentation]): EnvironmentWrappedStatus => ({
+          environmentId,
+          label: presentation.entry.target.label,
+          status: read(environmentId, presentation),
+        }),
+      );
+      const isPending = environments.some(({ status }) => status === "loading");
+      return {
+        environments,
+        isPending,
+        report:
+          isPending || histories.length === 0 ? null : buildWrappedReport(histories, timeZone),
+      };
+    }).pipe(Atom.withLabel(`wrapped:${timeZone}`)),
+  );
 }

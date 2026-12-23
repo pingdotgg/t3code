@@ -138,10 +138,6 @@ const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
             "apps/web/src/components/wrapped/mobileWrappedUtilsShim.ts",
           ),
           "~": path.join(rootDir, "apps/web/src"),
-          "@t3tools/shared/wrappedStoryModel": path.join(
-            rootDir,
-            "apps/web/src/components/wrapped/mobileWrappedStoryShim.ts",
-          ),
         },
         nodePaths: [
           path.join(rootDir, "apps/web/node_modules"),

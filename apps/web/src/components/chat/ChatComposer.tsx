@@ -3103,20 +3103,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
-    // Intercept literal `/wrapped` so pressing Enter launches Wrapped directly.
-    if (
-      !activePendingProgress &&
-      !isEditingQueuedMessage &&
-      promptRef.current.trim().toLowerCase() === "/wrapped"
-    ) {
-      event?.preventDefault();
-      applyPromptReplacement(0, promptRef.current.length, "", {
-        focusEditorAfterReplace: false,
-      });
-      setComposerHighlightedItemId(null);
-      void navigate({ to: "/wrapped" });
-      return true;
-    }
     const submission = submitComposerDraft({
       resolve: m,
       prompt: promptRef.current,

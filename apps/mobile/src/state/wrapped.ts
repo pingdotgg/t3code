@@ -11,6 +11,8 @@ const wrappedViewAtom = createWrappedViewAtom({
   server: serverEnvironment,
 });
 
-export function useWrapped(year: number, timeZone: string) {
-  return useAtomValue(wrappedViewAtom(year, timeZone));
+const TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+export function useWrapped() {
+  return useAtomValue(wrappedViewAtom(TIME_ZONE));
 }

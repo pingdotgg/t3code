@@ -1,21 +1,19 @@
-import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { GTProvider, initializeGT, setLocale } from "gt-react";
-import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { HorizonGabrielWrapped, type WrappedAppearance } from "./HorizonGabrielWrapped";
-import { MobileWrappedCard } from "./mobileWrappedCard";
-import type { ShareCardImage } from "./wrappedShared";
+import type { CardFrame } from "./scene";
+import type { ShareCardImage } from "./stage";
+import { WrappedStory } from "./WrappedStory";
 
 declare global {
   interface Window {
-    __WRAPPED_MODEL__?: WrappedStoryModel;
+    __WRAPPED_REPORT__?: WrappedReport;
     __WRAPPED_INSETS__?: { readonly top: number; readonly bottom: number };
-    __WRAPPED_APPEARANCE__?: WrappedAppearance;
+    __WRAPPED_APPEARANCE__?: CardFrame;
     __WRAPPED_LOCALE__?: string;
+    __WRAPPED_SAVES__?: boolean;
     __WRAPPED_TRANSLATIONS__?: Record<string, unknown>;
-    /** Which page this is: the whole story, or the share card alone. */
-    __WRAPPED_VIEW__?: "story" | "card";
     ReactNativeWebView?: { postMessage: (msg: string) => void };
   }
 }
@@ -36,54 +34,34 @@ function toDataUrl(png: Blob): Promise<string> {
   });
 }
 
-const shareWithNative: ShareCardImage = async (png, filename) => {
-  sendToNative({ type: "share-png", filename, dataUrl: await toDataUrl(png) });
-};
-
-function sendExportedCard(png: Blob | null) {
-  const post = (dataUrl: string | null) => sendToNative({ type: "card-png", dataUrl });
-  if (png === null) post(null);
-  else void toDataUrl(png).then(post, () => post(null));
-}
-
-function MobileWrappedApp({
-  model,
-  appearance,
-}: {
-  readonly model: WrappedStoryModel;
-  readonly appearance: WrappedAppearance;
-}) {
-  const [hideMoney, setHideMoney] = useState(false);
-  return (
-    <HorizonGabrielWrapped
-      model={model}
-      appearance={appearance}
-      initialBeatIndex={1}
-      hideMoney={hideMoney}
-      setHideMoney={setHideMoney}
-      shareImage={window.ReactNativeWebView ? shareWithNative : undefined}
-      onToneChange={(dark) => sendToNative({ type: "tone", dark })}
-      onClose={() => sendToNative({ type: "close" })}
-    />
-  );
-}
+const hand =
+  (type: "share-png" | "save-png"): ShareCardImage =>
+  async (png, filename) =>
+    sendToNative({ type, filename, dataUrl: await toDataUrl(png) });
+const shareWithNative = hand("share-png");
+const saveWithNative = hand("save-png");
 
 async function mount() {
   const rootEl = document.getElementById("root");
-  const model = window.__WRAPPED_MODEL__;
-  if (!rootEl || !model) return;
+  const report = window.__WRAPPED_REPORT__;
+  if (!rootEl || !report) return;
 
   const insets = window.__WRAPPED_INSETS__ ?? { top: 0, bottom: 0 };
-  const appearance: WrappedAppearance =
-    window.__WRAPPED_APPEARANCE__ === "light" ? "light" : "dark";
+  const appearance: CardFrame = window.__WRAPPED_APPEARANCE__ === "light" ? "light" : "dark";
   const style = document.createElement("style");
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
-    .hz-head { top: calc(${insets.top}px + 10px) !important; }
-    :root { --hz-copy-top: calc(${insets.top}px + 54px); }
     .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; }
   `;
   document.head.appendChild(style);
+  // Nitro's Android web view lays the page out zero pixels high, so `vh` and percentages are 0 there.
+  const measured = document.createElement("style");
+  const measure = () => {
+    measured.textContent = `.hz-root, .hz-root .hz-canvas { width: ${window.innerWidth}px; height: ${window.innerHeight}px; }`;
+  };
+  measure();
+  window.addEventListener("resize", measure);
+  document.head.appendChild(measured);
 
   const locale = window.__WRAPPED_LOCALE__ ?? "en";
   await initializeGT({
@@ -96,11 +74,14 @@ async function mount() {
 
   createRoot(rootEl).render(
     <GTProvider>
-      {window.__WRAPPED_VIEW__ === "card" ? (
-        <MobileWrappedCard model={model} initialFrame={appearance} onExport={sendExportedCard} />
-      ) : (
-        <MobileWrappedApp model={model} appearance={appearance} />
-      )}
+      <WrappedStory
+        report={report}
+        appearance={appearance}
+        shareImage={window.ReactNativeWebView ? shareWithNative : undefined}
+        saveImage={window.__WRAPPED_SAVES__ ? saveWithNative : undefined}
+        onToneChange={(dark) => sendToNative({ type: "tone", dark })}
+        onClose={() => sendToNative({ type: "close" })}
+      />
     </GTProvider>,
   );
 }

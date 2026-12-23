@@ -1,16 +1,12 @@
 import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
-  withProviderUsageAccess,
-  type EnvironmentId,
-  type ProviderInstanceMutation,
   type ServerConfig,
   type SessionGrantInput,
   type UsageAccessRequest,
   type UsageSummary,
 } from "@t3tools/contracts";
 
-import type { AtomCommandResult } from "./runtime.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -90,64 +86,4 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
     default:
       return resolve(msg("Session history"));
   }
-}
-
-export interface UsageAccessPrompt extends Pick<UsageAccessRequest, "instanceId" | "driver"> {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-}
-
-export type ContinueWithUsage = (grants: ReadonlySet<EnvironmentId>) => Promise<void>;
-
-export const usagePromptKey = (prompt: UsageAccessPrompt) =>
-  `${prompt.environmentId}\0${prompt.instanceId}`;
-
-export async function saveUsageAccess(options: {
-  readonly prompts: readonly UsageAccessPrompt[];
-  readonly declined: ReadonlySet<string>;
-  readonly allowSelected: boolean;
-  readonly onlyUnanswered: boolean;
-  readonly configFor: (environmentId: EnvironmentId) => ServerConfig | null;
-  readonly mutate: (target: {
-    environmentId: EnvironmentId;
-    input: { patch: {}; providerInstanceMutation: ProviderInstanceMutation };
-  }) => Promise<AtomCommandResult<unknown, unknown>>;
-}) {
-  const grants = new Set<EnvironmentId>();
-  const configs = options.prompts.map(({ environmentId }) => options.configFor(environmentId));
-  if (configs.some((config) => config === null)) return { grants, failure: null };
-  const results = await Promise.all(
-    options.prompts.map(async (prompt, index) => {
-      const { environmentId, instanceId, driver } = prompt;
-      const config = configs[index]!;
-      const instance = config.settings.providerInstances[instanceId];
-      // Wrapped freezes the question before playback. Another client can answer in the meantime.
-      if (options.onlyUnanswered && instance?.usageAccess === "allowed") grants.add(environmentId);
-      if (
-        options.onlyUnanswered &&
-        (instance?.usageAccess !== undefined ||
-          !config.providers.some(
-            (provider) =>
-              provider.instanceId === instanceId && provider.driver === driver && provider.enabled,
-          ))
-      ) {
-        return;
-      }
-      const allowed = options.allowSelected && !options.declined.has(usagePromptKey(prompt));
-      const result = await options.mutate({
-        environmentId,
-        input: {
-          patch: {},
-          providerInstanceMutation: {
-            operation: "upsert",
-            instanceId,
-            instance: withProviderUsageAccess(instance, driver, allowed ? "allowed" : "denied"),
-          },
-        },
-      });
-      if (allowed && result._tag === "Success") grants.add(environmentId);
-      return result;
-    }),
-  );
-  return { grants, failure: results.find((result) => result?._tag === "Failure") };
 }
