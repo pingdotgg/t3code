@@ -58,6 +58,7 @@ import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import { taskNeedsMac } from "@t3tools/shared/loadBalancing";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
@@ -779,6 +780,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const placing = yield* Effect.serviceOption(RemoteDelegation.RemoteDelegation);
+      let autoPlaced = linkOrigin !== undefined && input.autoPlaced === true;
       if (
         Option.isSome(placing) &&
         !replaying &&
@@ -809,6 +811,11 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
           Effect.orElseSucceed(() => null),
         );
+        // Auto's moves end the run whose end or output its caller waits for, and do not keep to Macs.
+        const mayMoveOn =
+          input.notifyOnCompletion !== true &&
+          input.outputSchema === undefined &&
+          !taskNeedsMac(input.message);
         const placed =
           base === null
             ? null
@@ -826,9 +833,13 @@ const launchesThread = McpToolAccess.startsThreads(
                   placementProfile: placementProfileId ?? undefined,
                   runtimeMode: startedRuntimeMode,
                   interactionMode,
+                  autoPlaced: mayMoveOn || undefined,
                 },
               );
-        if (placed !== null) return yield* recordLaunchThere(input, placed.environmentId, placed);
+        if (placed === "here") autoPlaced = mayMoveOn;
+        else if (placed !== null) {
+          return yield* recordLaunchThere(input, placed.environmentId, placed);
+        }
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
@@ -871,6 +882,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
+        ...(autoPlaced ? { autoPlaced } : {}),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {

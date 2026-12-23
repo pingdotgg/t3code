@@ -30,8 +30,8 @@ describe("load balancing shared project machines", () => {
     sampledAt: now,
     cpuUtilization: 0.2,
     cpuCount: 8,
-    availableMemoryBytes: 8_000,
-    totalMemoryBytes: 16_000,
+    availableMemoryBytes: 8e9,
+    totalMemoryBytes: 16e9,
   };
 
   it("compares three machines using free capacity and preference", () => {
@@ -86,7 +86,7 @@ describe("load balancing shared project machines", () => {
     const unknown = [on("stale", { sampledAt: now - 15_001 }), on("unread", null, 2)];
     const cpuFull = { ...on("cpu-full", { cpuUtilization: 1 }), workingThreads: 1 };
     const crowded = { ...on("crowded", { cpuUtilization: 0.95 }), workingThreads: 9 };
-    const memoryFull = on("memory-full", { availableMemoryBytes: 100 });
+    const memoryFull = on("memory-full", { availableMemoryBytes: 1.9e9 });
     const excluded = on("excluded", {}, 0);
     const full = [...unknown, crowded, cpuFull, memoryFull, excluded];
 

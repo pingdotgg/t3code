@@ -40,8 +40,8 @@ export const make = Effect.gen(function* () {
   let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly until: number }> = [];
 
   /**
-   * Undefined when this machine is the best one, or no other can take the task. `release` takes
-   * the choice back when the subagent does not start there.
+   * Undefined when this machine is the best one, or no other can take the task, and null when Auto
+   * has no say in where it runs. `release` takes the choice back when it does not start there.
    */
   return Effect.fn("LeastBusyMachine.choose")(function* (
     scope: McpInvocationContext.McpInvocationScope,
@@ -57,12 +57,12 @@ export const make = Effect.gen(function* () {
       Effect.map((current) => current.autoPlacement),
       Effect.orElseSucceed(() => ({ enabled: false, weights: {} as Record<string, number> })),
     );
-    if (!enabled || links.disabled !== undefined || taskNamesThisMachine(task)) return undefined;
+    if (!enabled || links.disabled !== undefined || taskNamesThisMachine(task)) return null;
     const weightOf = (environmentId: EnvironmentId) => weights[environmentId] ?? 50;
     const linked = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).filter(
       ({ environmentId }) => weightOf(environmentId) > 0,
     );
-    if (linked.length === 0) return undefined;
+    if (linked.length === 0) return null;
 
     const readHere = Effect.all({
       resources: hostResources.read,

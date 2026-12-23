@@ -220,6 +220,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Set by a linked environment whose Auto picked this machine, so Auto may move the thread on. */
+    autoPlaced: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     /** Set when Auto started it on a linked machine; tools need it beside the ids there. */
