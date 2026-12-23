@@ -70,6 +70,22 @@ vi.mock("expo-file-system", () => ({
       files.set(destination.uri, { ...entry });
     }
 
+    open() {
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) throw new Error("missing file");
+      const bytes = new Uint8Array(Buffer.from(entry.base64, "base64"));
+      return {
+        offset: 0,
+        size: bytes.byteLength,
+        readBytes(length: number) {
+          const chunk = bytes.slice(this.offset, this.offset + length);
+          this.offset += chunk.byteLength;
+          return chunk;
+        },
+        close() {},
+      };
+    }
+
     async base64(): Promise<string> {
       const entry = files.get(this.uri);
       if (!entry || entry.deleted) {
@@ -122,6 +138,7 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
+import { fitComposerImageFile } from "./composerImageFit";
 import { convertPastedImagesToAttachments } from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
@@ -245,6 +262,38 @@ describe("native pasted image cleanup", () => {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
+  });
+});
+
+describe("truncated JPEGs within the edge limit", () => {
+  // SOI, a 1220x659 SOF0, SOS and scan data that stops before the EOI marker.
+  const truncatedJpeg = Buffer.from(
+    "ffd8ffc0000b08029304c401011100ffda0008010100003f00123456",
+    "hex",
+  ).toString("base64");
+
+  beforeEach(() => {
+    files.clear();
+    manipulator.state.sourceSize = { width: 1220, height: 659 };
+    manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+  });
+
+  it("re-encodes a picked file", async () => {
+    const uri = "file:///cache/crop.jpg";
+    files.set(uri, { base64: truncatedJpeg, deleted: false });
+
+    expect(await fitComposerImageFile({ uri, mimeType: "image/jpeg" })).toMatchObject({
+      uri: "file:///cache/rendered.jpeg",
+    });
+  });
+
+  it("re-encodes a pasted image", async () => {
+    const uri = "content://media/external/images/media/44";
+    files.set(uri, { base64: truncatedJpeg, deleted: false, mimeType: "image/jpeg" });
+
+    await convertPastedImagesToAttachments({ uris: [uri], existingCount: 0 });
+
+    expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe("cmVuZGVyZWQ=");
   });
 });
 
