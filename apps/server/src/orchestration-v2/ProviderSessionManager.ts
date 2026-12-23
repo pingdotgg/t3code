@@ -747,11 +747,13 @@ export const layerWithOptions = (
       const losesWorkOnRelease = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) {
-        if (yield* owesWake(runtime)) return true;
-        if (runtime.backgroundTasksEndWithProcess !== true) return false;
-        return yield* (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
-          Effect.catchCause(() => Effect.succeed(false)),
-        );
+        // Work goes from running to owing a wake, so this order cannot miss it in between.
+        const working =
+          runtime.backgroundTasksEndWithProcess === true &&
+          (yield* (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+            Effect.catchCause(() => Effect.succeed(false)),
+          ));
+        return working || (yield* owesWake(runtime));
       });
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
