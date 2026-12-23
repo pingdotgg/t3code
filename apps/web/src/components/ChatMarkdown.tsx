@@ -55,6 +55,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type OrchestrationV2MessageMediaSizes,
+  type ProjectId,
   type ServerConfig,
   type ScopedThreadRef,
   type ThreadPullRequestKey,
@@ -284,6 +285,7 @@ interface ChatMarkdownProps {
   agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
+  projectId?: ProjectId | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
@@ -766,6 +768,7 @@ function useChatMarkdownState(
     agentDirectories,
     threadRef,
     pullRequestPanelRef,
+    projectId,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
     isStreaming = false,
@@ -1014,7 +1017,7 @@ function useChatMarkdownState(
         : payload.html,
     );
   };
-  const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
+  const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef, projectId);
   const startDeferredLinkOpen = () =>
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
@@ -1417,6 +1420,7 @@ function useChatMarkdownState(
     openExternalLink,
     openExternalLinkInPreview,
     openMarkdownMedia,
+    projectId,
     projects,
     issueProjects,
     issueTrackers,
@@ -1663,6 +1667,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       pullRequestLinkTargetPreference,
       openExternalLink,
       openExternalLinkInPreview,
+      projectId,
       projects,
       issueProjects,
       issueTrackers,
@@ -1755,13 +1760,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
         confirmBeforeOpen && href
           ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
           : href;
+      const resolvedProjectId =
+        projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined);
       const pullRequestPreviewTarget = pullRequestCandidateUrl
         ? resolvePullRequestPreviewTarget({
             environmentId,
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
-            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+            projectId: resolvedProjectId,
+            lendHostProject: confirmBeforeOpen,
           })
         : null;
       const issueTarget =
@@ -1790,7 +1798,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   const target = pullRequestLinkPanelTarget({
                     url: pullRequestCandidateUrl,
                     environmentId: environmentId ?? undefined,
-                    projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+                    projectId: resolvedProjectId,
                     primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
                     lendHostProject: threadRef !== undefined,
                   });
