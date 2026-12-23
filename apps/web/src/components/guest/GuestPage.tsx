@@ -53,7 +53,7 @@ import { OwnerMessageAuthorContext } from "../chat/TimelineRowParts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
-import { GuestHtmlRender } from "./GuestHtmlRender";
+import { GuestHtmlRender, guestStreamReconnected } from "./GuestHtmlRender";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -345,6 +345,12 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       }
       dispatch(event);
       if (event.type === "ended") source.close();
+    });
+    // The browser opens the stream again by itself after an interruption.
+    let hasOpened = false;
+    source.addEventListener("open", () => {
+      if (hasOpened) guestStreamReconnected();
+      hasOpened = true;
     });
     source.addEventListener("error", () => {
       if (source.readyState === EventSource.CLOSED) setRejected(true);

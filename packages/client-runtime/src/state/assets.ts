@@ -175,27 +175,35 @@ export const pageAttemptUrl = (url: string, attempt: number) =>
 
 /**
  * Lets pages that are still loading hear that their environment has connected again. A thread can
- * show many pages, so they share one `watch` per environment, and a page that has finished stops
- * listening: the result of a call takes false then, and true when the page has to load again.
+ * show many pages, so they share one `watch` per environment, held only while a page waits. A page
+ * that has finished stops listening: the result of a call takes false then, and true when the page
+ * has to load again.
  */
 export function createNewSessionListeners(
-  watch: (environmentId: EnvironmentId, onSession: () => void) => void,
+  watch: (environmentId: EnvironmentId, onSession: () => void) => () => void,
 ) {
-  const waiting = new Map<EnvironmentId, Set<() => void>>();
+  const waiting = new Map<EnvironmentId, { pages: Set<() => void>; stop: () => void }>();
   return (environmentId: EnvironmentId, onSession: () => void) => {
-    let listeners = waiting.get(environmentId);
-    if (listeners === undefined) {
-      const added = new Set<() => void>();
-      waiting.set(environmentId, (listeners = added));
-      watch(environmentId, () => {
-        for (const listener of added) listener();
-      });
-    }
-    const pages = listeners;
     // Its own function, so two pages that pass the same one each have an entry.
     const listener = () => onSession();
-    pages.add(listener);
-    return (isLoading: boolean) => void (isLoading ? pages.add(listener) : pages.delete(listener));
+    const setListening = (isLoading: boolean) => {
+      let entry = waiting.get(environmentId);
+      if (isLoading) {
+        if (entry === undefined) {
+          const pages = new Set<() => void>();
+          const stop = watch(environmentId, () => {
+            for (const page of pages) page();
+          });
+          waiting.set(environmentId, (entry = { pages, stop }));
+        }
+        entry.pages.add(listener);
+      } else if (entry?.pages.delete(listener) && entry.pages.size === 0) {
+        waiting.delete(environmentId);
+        entry.stop();
+      }
+    };
+    setListening(true);
+    return setListening;
   };
 }
 

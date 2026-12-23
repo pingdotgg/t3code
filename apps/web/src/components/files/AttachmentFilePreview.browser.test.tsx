@@ -3,7 +3,7 @@ import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  HTML_DOCUMENT_END_SCRIPT,
+  HTML_DOCUMENT_SIGNAL_SCRIPT,
   htmlDocumentEndUrl,
   isHtmlDocumentEnd,
 } from "@t3tools/shared/htmlRender";
@@ -38,6 +38,11 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     return callback;
   },
   useAssetUrlState: assetUrlState,
+}));
+let signalsHtmlDocuments = false;
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readEnvironmentSignalsHtmlDocuments: () => signalsHtmlDocuments,
 }));
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
@@ -926,18 +931,17 @@ it("loads an HTML page again at the same URL after a reconnect only until it has
   const heldImage = '<img src="http://t3-held-request.invalid/">';
   const signed = (html: string) => `data:text/html,${encodeURIComponent(html)}`;
   const shown = (url: string, attempt = 0) => pageAttemptUrl(htmlDocumentEndUrl(url), attempt);
-  // All of it is there and says so, while its image is still on the way.
-  const arrived = signed(`<textarea></textarea>${heldImage}${HTML_DOCUMENT_END_SCRIPT}`);
-  // Neither sign, as for a page that was cut: its end never came and its load never fires.
-  const cut = signed(heldImage);
-  // Its own policy blocks the server's script, so only its load tells.
-  const scriptless = signed(
-    `<meta http-equiv="Content-Security-Policy" content="script-src 'none'"><textarea></textarea>${HTML_DOCUMENT_END_SCRIPT}`,
+  // All of it is there and says so, though its own policy blocks scripts and its image is still
+  // on the way.
+  const arrived = signed(
+    `<!doctype html>${HTML_DOCUMENT_SIGNAL_SCRIPT}<meta http-equiv="Content-Security-Policy" content="script-src 'none'"><textarea></textarea>${heldImage}`,
   );
+  // Loads without a word from the server's script, as the browser's error page does.
+  const errorPage = signed("Bad gateway");
   const ended = vi.fn();
   const onMessage = (event: MessageEvent) => isHtmlDocumentEnd(event.data) && ended();
   window.addEventListener("message", onMessage);
-  refresh.mockReset().mockResolvedValue(arrived);
+  refresh.mockReset().mockResolvedValue(errorPage);
   const preview = () => (
     <AttachmentFilePreview
       name="report.html"
@@ -964,29 +968,29 @@ it("loads an HTML page again at the same URL after a reconnect only until it has
     const frames = () => [...screen.container.querySelectorAll("iframe")];
     const sources = () => frames().map((frame) => frame.getAttribute("src"));
 
+    // A server that cannot tell: nothing shows the page is unfinished, so it stays.
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(errorPage));
+    await reconnect();
+    expect(sources()).toEqual([errorPage]);
+
+    signalsHtmlDocuments = true;
+    await reconnect();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(shown(errorPage)));
+    await vi.waitFor(() => expect(sources()).toEqual([shown(errorPage)]));
+    await reconnect();
+    await vi.waitFor(() => expect(sources()).toContain(shown(errorPage, 1)));
+
+    refresh.mockResolvedValue(arrived);
+    await reconnect();
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+    await vi.waitFor(() => expect(sources()).toEqual([shown(arrived)]), { timeout: 10_000 });
     const [arrivedFrame] = frames();
     await reconnect();
     expect(frames()).toEqual([arrivedFrame]);
     expect(sources()).toEqual([shown(arrived)]);
-    expect(loaded).not.toHaveBeenCalled();
-
-    refresh.mockResolvedValue(cut);
-    await reconnect();
-    await vi.waitFor(() => expect(sources()).toContain(shown(cut)));
-    await reconnect();
-    await vi.waitFor(() => expect(sources()).toContain(shown(cut, 1)));
-
-    refresh.mockResolvedValue(scriptless);
-    await reconnect();
-    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(shown(scriptless)));
-    await vi.waitFor(() => expect(sources()).toEqual([shown(scriptless)]));
-    const [scriptlessFrame] = frames();
-    await reconnect();
-    expect(frames()).toEqual([scriptlessFrame]);
-    expect(sources()).toEqual([shown(scriptless)]);
-    expect(ended).toHaveBeenCalledTimes(1);
+    expect(loaded).not.toHaveBeenCalledWith(shown(arrived));
   } finally {
+    signalsHtmlDocuments = false;
     window.removeEventListener("message", onMessage);
     await session.send("Fetch.disable");
   }

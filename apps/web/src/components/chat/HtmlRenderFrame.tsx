@@ -16,6 +16,7 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { useNewSessionWhileLoading } from "~/assets/newSession";
+import { readEnvironmentSignalsHtmlDocuments } from "~/state/entities";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -27,8 +28,14 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 
-/** A try's URL for a signed one. The page tells when all of it has arrived, where the server can. */
-const pageSrc = (url: string, attempt: number) => pageAttemptUrl(htmlDocumentEndUrl(url), attempt);
+/**
+ * A try's URL for a signed one, from a server whose pages tell when all of one has arrived. Without
+ * that nothing shows that a page is unfinished, so it keeps its URL and is never tried again.
+ */
+const pageSrc = (environmentId: EnvironmentId, url: string, attempt: number) =>
+  readEnvironmentSignalsHtmlDocuments(environmentId)
+    ? pageAttemptUrl(htmlDocumentEndUrl(url), attempt)
+    : url;
 
 function fullscreenSrc(url: string) {
   const src = new URL(url, window.location.href);
@@ -51,7 +58,10 @@ function ExpandedHtmlRender(
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
     // The server signs the same URL again for a while, and the same URL would start no new load.
-    setPage({ src: fullscreenSrc(pageSrc(assetUrl.url, attempt + reconnects)), reconnects });
+    setPage({
+      src: fullscreenSrc(pageSrc(environmentId, assetUrl.url, attempt + reconnects)),
+      reconnects,
+    });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -89,21 +99,27 @@ export function HtmlRenderFrame(props: {
     disposition: "inline" as const,
   };
   // The frame keeps the first URL it loads, so later mints do not reload the page.
-  const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ src: string; url: string; expiresAt: number } | null>(
+    null,
+  );
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+    setLoaded({
+      src: pageSrc(props.environmentId, assetUrl.url, attempt),
+      url: assetUrl.url,
+      expiresAt: assetUrl.expiresAt,
+    });
   }
-  const [attempt, setAttempt] = useState(0);
   // A ref keeps a thread's many pages from rendering again as each finishes.
   const complete = useRef(false);
   // A page that a dropped connection left unfinished loads again once the environment is back.
   const setLoading = useNewSessionWhileLoading(props.environmentId, () => {
-    if (loaded === null || complete.current) return;
+    if (loaded === null || loaded.src === loaded.url || complete.current) return;
     setLoaded(null);
     setAttempt((value) => value + 1);
   });
-  const src = loaded === null ? null : pageSrc(loaded.src, attempt);
+  const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedPage, setExpandedPage] = useState<{ src: string; attempt: number } | null>(null);
@@ -153,10 +169,13 @@ export function HtmlRenderFrame(props: {
                   onClick={async () => {
                     const url =
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? loaded.src
+                        ? loaded.url
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      setExpandedPage({ src: fullscreenSrc(pageSrc(url, attempt)), attempt });
+                      setExpandedPage({
+                        src: fullscreenSrc(pageSrc(props.environmentId, url, attempt)),
+                        attempt,
+                      });
                     } else
                       toastManager.add({
                         type: "error",

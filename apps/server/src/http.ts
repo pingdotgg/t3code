@@ -18,7 +18,8 @@ import {
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_DOCUMENT_END_PARAM,
-  HTML_DOCUMENT_END_SCRIPT,
+  HTML_DOCUMENT_SIGNAL_SCRIPT,
+  htmlDocumentSignalOffset,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
@@ -100,6 +101,8 @@ const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inlin
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+
+const DOCUMENT_SIGNAL_HEAD_BYTES = 1024;
 
 const XML_DOCUMENT_MIME_TYPE_PATTERN = /(?:\/xml(?:$|-)|\+xml$)/i;
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
@@ -284,8 +287,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
-    /** Markup that goes after an inline HTML page. */
-    readonly appendedHtml?: string;
+    /** Sends `HTML_RENDER_ESCAPE_SCRIPT` after an inline HTML page. */
+    readonly forwardHtmlEscape?: boolean;
+    /** Sends `HTML_DOCUMENT_SIGNAL_SCRIPT` with an inline HTML page. */
+    readonly signalsDocument?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -344,7 +349,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.appendedHtml &&
+    (asset.forwardHtmlEscape || asset.signalsDocument) &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
@@ -352,10 +357,27 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
     const fs = yield* FileSystem.FileSystem;
+    const encoder = new TextEncoder();
+    let page = fs.stream(asset.path);
+    if (asset.signalsDocument) {
+      // The script goes after the doctype, which the first bytes hold; the rest streams as it is.
+      const chunks = yield* Stream.runCollect(
+        fs.stream(asset.path, { bytesToRead: DOCUMENT_SIGNAL_HEAD_BYTES }),
+      );
+      const head = Buffer.concat(chunks);
+      const at = htmlDocumentSignalOffset(head.toString("latin1"));
+      if (at !== undefined) {
+        page = Stream.make<Array<Uint8Array>>(
+          head.subarray(0, at),
+          encoder.encode(HTML_DOCUMENT_SIGNAL_SCRIPT),
+          head.subarray(at),
+        ).pipe(Stream.concat(fs.stream(asset.path, { offset: head.byteLength })));
+      }
+    }
     return HttpServerResponse.stream(
-      fs
-        .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.appendedHtml)))),
+      asset.forwardHtmlEscape
+        ? page.pipe(Stream.concat(Stream.make(encoder.encode(HTML_RENDER_ESCAPE_SCRIPT))))
+        : page,
       { headers },
     );
   }
@@ -906,11 +928,12 @@ export const layerAssetRoute = HttpRouter.add(
       );
     }
     const { searchParams } = url.value;
-    const appendedHtml =
-      (searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) ? HTML_RENDER_ESCAPE_SCRIPT : "") +
-      (searchParams.has(HTML_DOCUMENT_END_PARAM) ? HTML_DOCUMENT_END_SCRIPT : "");
     return yield* assetFileResponse(
-      { ...asset, appendedHtml },
+      {
+        ...asset,
+        forwardHtmlEscape: searchParams.has(HTML_RENDER_FULLSCREEN_PARAM),
+        signalsDocument: searchParams.has(HTML_DOCUMENT_END_PARAM),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

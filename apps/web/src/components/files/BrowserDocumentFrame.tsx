@@ -182,9 +182,8 @@ export function BrowserDocumentFrame(props: {
   /** An `htmlRender` page has loaded in full; other frames cannot tell. */
   readonly onComplete?: () => void;
   /**
-   * An ordinary HTML page's document has arrived, so its download was not cut and is not stuck:
-   * the page said so (see `HTML_DOCUMENT_END_SCRIPT`) or, for one that cannot, its frame loaded.
-   * The browser's own error page loads as well.
+   * An ordinary HTML page asked for with `htmlDocumentEndUrl` has arrived in full. The frame's
+   * `load` cannot tell: the browser's error page loads as well.
    */
   readonly onArrive?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
@@ -353,7 +352,6 @@ function FileDocument(props: {
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
-              if (revision === (next ?? frames.shown)) props.onArrive?.();
               const restore = revision === next ? scroll.current : restoreOnLoad.current;
               restoreOnLoad.current = null;
               if (restore === null) {
@@ -384,8 +382,8 @@ export function HtmlRenderDocument(props: {
     measured: { readonly width: number | undefined; readonly height: number },
   ) => void;
   /**
-   * The whole page has arrived, so it is not an error or cut page: it said so (see
-   * `HTML_DOCUMENT_END_SCRIPT`) or, for one that cannot, it reported in and finished loading.
+   * The whole page has arrived, so it is not an error or cut page: it said so (one asked for with
+   * `htmlDocumentEndUrl`), or it reported in and finished loading.
    */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;

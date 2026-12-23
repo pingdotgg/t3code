@@ -161,8 +161,12 @@ export function useNewSession(environmentId: EnvironmentId | null, onSession: ()
 const listenForNewSession = createNewSessionListeners((environmentId, onSession) => {
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
   // A listener alone does not compute the atom, so nothing would follow the connection.
-  appAtomRegistry.mount(sessionGeneration);
-  appAtomRegistry.subscribe(sessionGeneration, onSession);
+  const unmount = appAtomRegistry.mount(sessionGeneration);
+  const unsubscribe = appAtomRegistry.subscribe(sessionGeneration, onSession);
+  return () => {
+    unsubscribe();
+    unmount();
+  };
 });
 
 /**

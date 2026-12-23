@@ -1,5 +1,6 @@
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { htmlDocumentEndUrl } from "@t3tools/shared/htmlRender";
+import { readEnvironmentSignalsHtmlDocuments } from "~/state/entities";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -231,10 +232,13 @@ export function AttachmentFilePreview(props: {
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [reconnects, setReconnects] = useState(0);
-  /** Tries of an HTML page whose URL a reconnect gave again (see `pageAttemptUrl`). */
-  const [pageAttempt, setPageAttempt] = useState<{ url: string | null; count: number }>({
+  /**
+   * An HTML attachment's URL from a server whose pages tell when all of one has arrived, and the
+   * tries at it (see `pageAttemptUrl`). Without that nothing shows that a page is unfinished.
+   */
+  const [signalledPage, setSignalledPage] = useState<{ url: string | null; attempt: number }>({
     url: null,
-    count: 0,
+    attempt: 0,
   });
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
@@ -248,7 +252,7 @@ export function AttachmentFilePreview(props: {
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
-  /** The URL whose ordinary HTML page has arrived in its frame. */
+  /** The URL whose ordinary HTML page has told that all of it arrived. */
   const arrivedPageUrl = useRef<string | null>(null);
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
@@ -343,13 +347,19 @@ export function AttachmentFilePreview(props: {
         ? content !== null || unsupported !== null
         : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
-  // A frame keeps the page it has for a URL it is given again. One that has not arrived was cut or
-  // is stuck, and only another URL loads it again.
+  const signalsDocuments = useEffectEvent(
+    () =>
+      resource?._tag === "attachment" &&
+      props.asset !== undefined &&
+      readEnvironmentSignalsHtmlDocuments(props.asset.environmentId),
+  );
+  // A frame keeps the page it has for a URL it is given again. One that has not arrived was cut,
+  // is stuck or is the browser's error page, and only another URL loads it again.
   const isUnfinishedPage = useEffectEvent(
     (next: string) =>
       kind === "html" &&
       rendered &&
-      next === remoteUrl &&
+      next === signalledPage.url &&
       arrivedPageUrl.current !== next &&
       loadedViewerUrl.current !== next,
   );
@@ -379,12 +389,19 @@ export function AttachmentFilePreview(props: {
         openRequest.current = request;
         setError(null);
         setRemoteUrl(next);
-        if (isOpen && isUnfinishedPage(next)) {
-          setPageAttempt((current) => ({
-            url: next,
-            count: current.url === next ? current.count + 1 : 1,
-          }));
-        }
+        const retries = isOpen && isUnfinishedPage(next);
+        const signals = signalsDocuments();
+        setSignalledPage((current) =>
+          !signals
+            ? current.url === null
+              ? current
+              : { url: null, attempt: 0 }
+            : current.url !== next
+              ? { url: next, attempt: 0 }
+              : retries
+                ? { url: next, attempt: current.attempt + 1 }
+                : current,
+        );
         if (isOpen) setReconnects((value) => value + 1);
       })
       .catch((cause: unknown) => {
@@ -541,10 +558,9 @@ export function AttachmentFilePreview(props: {
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={
-        // A local file is all there; a page from the server tells when all of it has arrived.
-        kind !== "html" || url.startsWith("blob:")
-          ? url
-          : pageAttemptUrl(htmlDocumentEndUrl(url), pageAttempt.url === url ? pageAttempt.count : 0)
+        kind === "html" && signalledPage.url === url
+          ? pageAttemptUrl(htmlDocumentEndUrl(url), signalledPage.attempt)
+          : url
       }
       title={props.name}
       pdf={kind === "pdf"}

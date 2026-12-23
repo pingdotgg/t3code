@@ -306,23 +306,42 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
-/** Asks the server to append `HTML_DOCUMENT_END_SCRIPT`. Servers that cannot ignore it. */
+/** Asks the server for `HTML_DOCUMENT_SIGNAL_SCRIPT`; needs the `htmlDocumentEnd` capability. */
 export const HTML_DOCUMENT_END_PARAM = "t3-document-end";
 
+const DOCUMENT_START_METHOD = "t3/notifications/document-start";
 const DOCUMENT_END_METHOD = "t3/notifications/document-end";
 
 /**
- * Appended after a page, so it runs only once the whole document has arrived. A frame's `load`
- * also waits for every image, and a page's own policy can block this script, so hosts take
- * either as proof.
+ * Tells the frame's host that the page began to arrive and when all of it has; `load` also fires
+ * for an error page and waits for every image. It runs before the page's markup, where the page's
+ * own policy cannot block it, and removes itself, so the page's elements stay as written.
  */
-export const HTML_DOCUMENT_END_SCRIPT = `<script>if(window.parent!==window)window.parent.postMessage(${JSON.stringify({ jsonrpc: "2.0", method: DOCUMENT_END_METHOD })},"*")</script>`;
+export const HTML_DOCUMENT_SIGNAL_SCRIPT = `<script>(function(){var p=window.parent,s=document.currentScript;if(s)s.remove();if(p===window)return;function post(m){p.postMessage({jsonrpc:"2.0",method:m},"*")}function end(){post(${JSON.stringify(DOCUMENT_END_METHOD)})}post(${JSON.stringify(DOCUMENT_START_METHOD)});if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",end,{once:true});else end()})()</script>`;
 
-export function isHtmlDocumentEnd(data: unknown): boolean {
-  if (typeof data !== "object" || data === null) return false;
-  const { jsonrpc, method } = data as Record<string, unknown>;
-  return jsonrpc === "2.0" && method === DOCUMENT_END_METHOD;
+/**
+ * Where `HTML_DOCUMENT_SIGNAL_SCRIPT` goes in a page that starts with `head`: after the doctype,
+ * as a script before it would put the page in quirks mode. Undefined when `head` ends before the
+ * doctype could have come.
+ */
+export function htmlDocumentSignalOffset(head: string): number | undefined {
+  const at = /^(?:\uFEFF|\u00EF\u00BB\u00BF)?\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>)?/i.exec(
+    head,
+  )![0].length;
+  return head.startsWith("<!", at) ? undefined : at;
 }
+
+function readDocumentSignal(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method } = data as Record<string, unknown>;
+  return jsonrpc === "2.0" && typeof method === "string" ? method : undefined;
+}
+
+export const isHtmlDocumentStart = (data: unknown) =>
+  readDocumentSignal(data) === DOCUMENT_START_METHOD;
+
+export const isHtmlDocumentEnd = (data: unknown) =>
+  readDocumentSignal(data) === DOCUMENT_END_METHOD;
 
 export const htmlDocumentEndUrl = (url: string) =>
   `${url}${url.includes("?") ? "&" : "?"}${HTML_DOCUMENT_END_PARAM}=1`;

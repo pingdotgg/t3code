@@ -255,7 +255,12 @@ const renderRoute = HttpRouter.add(
     const guestShares = yield* GuestShareService;
     return yield* guestShares.render(yield* sessionToken, itemId).pipe(
       Effect.flatMap(({ path, title }) =>
-        assetFileResponse({ path, mimeType: "text/html", fileName: htmlRenderFileName(title) }),
+        assetFileResponse({
+          path,
+          mimeType: "text/html",
+          fileName: htmlRenderFileName(title),
+          signalsDocument: true,
+        }),
       ),
       // Each load re-checks the share, so a closed, replaced, or expired link stops it at once.
       Effect.map((response) => HttpServerResponse.setHeaders(response, NO_STORE)),

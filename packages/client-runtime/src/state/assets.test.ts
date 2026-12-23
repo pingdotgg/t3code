@@ -546,14 +546,20 @@ describe("retainShownAssetUrl", () => {
 
 it("tells only the pages still loading that their environment has connected again", () => {
   const watched: Array<() => void> = [];
-  const listen = createNewSessionListeners((_, onSession) => watched.push(onSession));
+  let stops = 0;
+  const listen = createNewSessionListeners((_, onSession) => {
+    watched.push(onSession);
+    return () => {
+      stops += 1;
+    };
+  });
   const environmentId = EnvironmentId.make("environment");
   let calls = 0;
   const onSession = () => {
     calls += 1;
   };
   const first = listen(environmentId, onSession);
-  listen(environmentId, onSession);
+  const second = listen(environmentId, onSession);
   expect(watched).toHaveLength(1);
   first(false);
   watched[0]!();
@@ -561,4 +567,8 @@ it("tells only the pages still loading that their environment has connected agai
   first(true);
   watched[0]!();
   expect(calls).toBe(3);
+  first(false);
+  expect(stops).toBe(0);
+  second(false);
+  expect(stops).toBe(1);
 });
