@@ -72,6 +72,7 @@ const makeTestLayer = (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
   testAdapter = adapter,
+  ...otherAdapters: ReadonlyArray<typeof adapter>
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -79,7 +80,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter, ...otherAdapters]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -3925,22 +3926,10 @@ it.effect("control and workspace commands do not read finished runs or answered 
     assert.equal(updated.projectId, sourceProjectId);
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        layerDatabase,
-        ProjectionStore.layer.pipe(
-          Layer.provide(NodeCrypto.layerDigest),
-          Layer.provide(layerDatabase),
-        ),
-        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "control-guards" },
-          ProviderAdapterRegistry.layerFromAdapters([
-            adapter,
-            { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
-          ]),
-          { databaseLayer: layerDatabase, runEffectWorker: false },
-        ),
-      ),
+      makeTestLayer(undefined, adapter, {
+        ...adapter,
+        instanceId: ProviderInstanceId.make("codex-other"),
+      }),
     ),
   ),
 );
