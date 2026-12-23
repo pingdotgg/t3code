@@ -1695,6 +1695,19 @@ describe("AntigravityAdapter html_render pages", () => {
               );
               yield* upd("recording-stop", "completed");
 
+              const issue = { host: "github.com", tracker: "github", scope: "a/b", key: "7" };
+              yield* start("issue-reported", "read_issue", { key: "7" });
+              yield* mcpSessions.recordToolResult(threadId, "read_issue", { key: "7" }, issue);
+              yield* upd("issue-reported", "completed", "The issue's long body");
+              yield* start("issue-omitted", "read_issue", { key: "7", projectId: "p" });
+              yield* mcpSessions.recordToolResult(
+                threadId,
+                "read_issue",
+                { key: "7", projectId: "p" },
+                issue,
+              );
+              yield* upd("issue-omitted", "completed");
+
               yield* start("snapshot", "preview_snapshot", { includeImage: true });
               yield* mcpSessions.recordToolResult(
                 threadId,
@@ -1768,6 +1781,13 @@ describe("AntigravityAdapter html_render pages", () => {
           previewRecordingIdFromToolItem(toolOf(turn1, "recording-stop")!),
           `${threadId}-rec-1`,
         );
+        assert.strictEqual(toolOf(turn1, "issue-reported")?.output, "The issue's long body");
+        assert.deepEqual(toolOf(turn1, "issue-omitted")?.output, {
+          host: "github.com",
+          tracker: "github",
+          scope: "a/b",
+          key: "7",
+        });
         assert.deepEqual(toolOutputImages(toolOf(turn1, "snapshot")?.output), [
           { mimeType: "image/png", data: "AAAA" },
         ]);

@@ -182,15 +182,31 @@ const TARGET_COUNTED_TOOLS: ReadonlySet<string> = new Set([
   "set_issue_state",
 ]);
 
+const TARGET_KEYS: ReadonlySet<string> = new Set([
+  "host",
+  "repository",
+  "number",
+  "tracker",
+  "scope",
+  "key",
+]);
+
+/** Whether a compact result says which pull request or issue a call was about, and nothing else. */
+export function toolOutputNamesOnlyTarget(output: unknown): boolean {
+  return Predicate.isObject(output) && Object.keys(output).every((key) => TARGET_KEYS.has(key));
+}
+
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
   const tool = resolveT3McpToolId(toolName) ?? "";
   const readsThread = tool === "t3_thread_read";
+  const countsTargets = TARGET_COUNTED_TOOLS.has(tool);
   const budget: ResultReadBudget = {
-    // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-    remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
+    // Thread-read pages can exceed the generic envelope budget before JSON escaping, and so can a
+    // pull request's diff or an issue's body, which providers that keep results as text carry whole.
+    remainingBytes: readsThread || countsTargets ? 128 * 1024 : MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
@@ -218,7 +234,7 @@ export function compactDynamicToolOutput(
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
     }
-    if (TARGET_COUNTED_TOOLS.has(tool)) {
+    if (countsTargets) {
       // A call can leave its target to the thread's branch or project, so only the result names it.
       const host = boundedId(data.host);
       const repository = boundedId(data.repository);

@@ -60,6 +60,7 @@ import {
   mcpToolResultOutput,
   omitToolOutputImageData,
   toolOutputImages,
+  toolOutputNamesOnlyTarget,
 } from "@t3tools/shared/toolOutput";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -6713,7 +6714,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
                 if (recoveredOutput !== undefined) {
                   context.claimedToolResults.set(callInputKey, recoveredOutput);
-                  output = recoveredOutput;
+                  // A record that only names the call's target is no substitute for a reported result.
+                  if (output === undefined || !toolOutputNamesOnlyTarget(recoveredOutput)) {
+                    output = recoveredOutput;
+                  }
                 }
               }
             }

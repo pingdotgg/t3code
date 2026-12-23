@@ -26,6 +26,27 @@ describe("summarizeT3ToolCalls", () => {
         completed({ number: 7 }, pullRequest(7)),
       ]).label,
     ).toBe("Read 2 pull requests");
+    // Providers that keep results as text carry a diff whole, and a result can be missing.
+    const withDiff = compactT3McpToolOutput("pull_request_read", [
+      {
+        type: "text",
+        text: JSON.stringify({
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 42,
+          state: "open",
+          diff: { patch: "x".repeat(20_000) },
+        }),
+      },
+    ]);
+    expect(
+      summarizeT3ToolCalls("read-pr", [
+        completed({}, pullRequest(42)),
+        completed({ include: ["diff"] }, withDiff),
+        completed({ url: "https://github.com/pingdotgg/t3code/pull/42" }, { state: "open" }),
+        completed({ host: "GitHub.com", repository: "pingdotgg/T3code", number: 42 }),
+      ]).label,
+    ).toBe("Read 1 pull request");
     const issue = (scope: string) =>
       compactT3McpToolOutput("comment_on_issue", {
         projectId: "project-1",

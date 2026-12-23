@@ -2,6 +2,9 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 
+import { sourceControlClients } from "./sourceControlClients.ts";
+import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
+
 export interface T3ToolSummaryCall {
   readonly input: unknown;
   readonly output: unknown;
@@ -118,20 +121,37 @@ interface ReadCall {
  * thread's branch or project, so its result wins; the input stands in for a call without one.
  */
 function targetId({ input, output }: ReadCall): string | undefined {
-  const host = id(output?.host);
-  if (host !== undefined) {
-    const repository = id(output?.repository);
-    if (repository !== undefined && typeof output?.number === "number") {
-      return `${host}\n${repository}\n${output.number}`;
+  const resolvedHost = id(output?.host);
+  if (resolvedHost !== undefined) {
+    const resolvedRepository = id(output?.repository);
+    if (resolvedRepository !== undefined && typeof output?.number === "number") {
+      return `${resolvedHost}\n${resolvedRepository}\n${output.number}`;
     }
     const tracker = id(output?.tracker);
     const scope = id(output?.scope);
     const key = id(output?.key);
     if (tracker !== undefined && scope !== undefined && key !== undefined) {
-      return `${tracker}\n${host}\n${scope}\n${key}`.toLowerCase();
+      return `${tracker}\n${resolvedHost}\n${scope}\n${key}`.toLowerCase();
     }
   }
-  if (input?.url === undefined && input?.number === undefined && input?.key === undefined) {
+  if (input === undefined) return undefined;
+  // A call without such a result names the same pull request the way a result would when it can.
+  const link =
+    typeof input.url === "string"
+      ? sourceControlClients.parseChangeRequestUrl(input.url)?.link
+      : undefined;
+  const host = id(input.host);
+  const repository = id(input.repository);
+  const named =
+    link ??
+    (host !== undefined && repository !== undefined && typeof input.number === "number"
+      ? { host, repository, number: input.number }
+      : undefined);
+  if (named !== undefined) {
+    const key = normalizeThreadPullRequestKey(named);
+    return `${key.host}\n${key.repository}\n${key.number}`;
+  }
+  if (input.url === undefined && input.number === undefined && input.key === undefined) {
     return undefined;
   }
   return [
