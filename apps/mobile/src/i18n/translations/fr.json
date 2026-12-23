@@ -7975,5 +7975,6 @@
   "e72c1b0a9ef2ff0c": "Complètes",
   "2d9d3ae9615d03f3": ["Révoquer tous les autres clients sur ", ["count"], " environnements ?"],
   "c8a097c76a313f46": ["Cela déconnecte tous les autres clients de ", ["environments"], "."],
-  "f50ee1bee092e82a": "T3 Code ne peut pas savoir s’il s’agit de l’appareil que vous utilisez. Ses sessions ne peuvent donc être révoquées qu’un environnement à la fois."
+  "f50ee1bee092e82a": "T3 Code ne peut pas savoir s’il s’agit de l’appareil que vous utilisez. Ses sessions ne peuvent donc être révoquées qu’un environnement à la fois.",
+  "949fdf5a9e72b27a": ["Votre organisation n’autorise pas de nouveaux liens d’appairage pour ", ["environments"], "."]
 }

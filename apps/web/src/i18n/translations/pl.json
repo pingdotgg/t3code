@@ -13703,5 +13703,6 @@
   "51d1e328cda18a2f": ["zostało ", ["count"], " dn."],
   "120bfc3e92025463": "Link parowania aktywny",
   "f50ee1bee092e82a": "T3 Code nie może ustalić, czy to urządzenie, którego używasz, więc jego sesje można unieważniać tylko po jednym środowisku.",
-  "d957c0b43a644b6a": "Linki parowania"
+  "d957c0b43a644b6a": "Linki parowania",
+  "949fdf5a9e72b27a": ["Twoja organizacja nie zezwala na nowe linki parowania dla: ", ["environments"], "."]
 }

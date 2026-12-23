@@ -7715,5 +7715,6 @@
   "e72c1b0a9ef2ff0c": "Fullständiga",
   "2d9d3ae9615d03f3": ["Återkalla alla andra klienter på ", ["count"], " miljöer?"],
   "c8a097c76a313f46": ["Det här loggar ut alla andra klienter från ", ["environments"], "."],
-  "f50ee1bee092e82a": "T3 Code kan inte avgöra om det här är enheten du använder, så dess sessioner kan bara återkallas en miljö i taget."
+  "f50ee1bee092e82a": "T3 Code kan inte avgöra om det här är enheten du använder, så dess sessioner kan bara återkallas en miljö i taget.",
+  "949fdf5a9e72b27a": ["Din organisation tillåter inte nya parkopplingslänkar för ", ["environments"], "."]
 }

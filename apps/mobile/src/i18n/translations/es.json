@@ -7955,5 +7955,6 @@
   "e72c1b0a9ef2ff0c": "Completos",
   "2d9d3ae9615d03f3": ["¿Revocar todos los demás clientes en ", ["count"], " entornos?"],
   "c8a097c76a313f46": ["Esto cierra la sesión de todos los demás clientes en ", ["environments"], "."],
-  "f50ee1bee092e82a": "T3 Code no puede saber si este es el dispositivo que estás usando, así que sus sesiones solo se pueden revocar de un entorno en uno."
+  "f50ee1bee092e82a": "T3 Code no puede saber si este es el dispositivo que estás usando, así que sus sesiones solo se pueden revocar de un entorno en uno.",
+  "949fdf5a9e72b27a": ["Tu organización no permite nuevos enlaces de emparejamiento para ", ["environments"], "."]
 }

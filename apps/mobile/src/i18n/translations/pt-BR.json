@@ -7919,5 +7919,6 @@
   "e72c1b0a9ef2ff0c": "Completas",
   "2d9d3ae9615d03f3": ["Revogar todos os outros clientes em ", ["count"], " ambientes?"],
   "c8a097c76a313f46": ["Isso desconecta todos os outros clientes de ", ["environments"], "."],
-  "f50ee1bee092e82a": "O T3 Code não consegue saber se este é o dispositivo que você está usando, por isso as sessões só podem ser revogadas um ambiente por vez."
+  "f50ee1bee092e82a": "O T3 Code não consegue saber se este é o dispositivo que você está usando, por isso as sessões só podem ser revogadas um ambiente por vez.",
+  "949fdf5a9e72b27a": ["Sua organização não permite novos links de pareamento para ", ["environments"], "."]
 }

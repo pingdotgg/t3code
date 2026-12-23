@@ -8115,5 +8115,6 @@
   "e72c1b0a9ef2ff0c": "Voll",
   "2d9d3ae9615d03f3": ["Alle anderen Clients auf ", ["count"], " Umgebungen widerrufen?"],
   "c8a097c76a313f46": ["Dadurch werden alle anderen Clients von ", ["environments"], " abgemeldet."],
-  "f50ee1bee092e82a": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Seine Sitzungen lassen sich daher nur Umgebung für Umgebung widerrufen."
+  "f50ee1bee092e82a": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Seine Sitzungen lassen sich daher nur Umgebung für Umgebung widerrufen.",
+  "949fdf5a9e72b27a": ["Deine Organisation erlaubt keine neuen Kopplungslinks für ", ["environments"], "."]
 }

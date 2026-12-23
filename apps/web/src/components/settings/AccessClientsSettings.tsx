@@ -17,6 +17,7 @@ import {
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
+  pairingLinksDeniedNote,
   otherClientsTargets,
   sessionRevocationCopy,
   withUnansweredPlaces,
@@ -132,7 +133,11 @@ export function AccessClientsSettings(props: {
   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
   const empty = emptyNote === null ? null : m(emptyNote);
   const notes = [
-    ...[offlineAccessNote(environments), hiddenAccessNote(environments)]
+    ...[
+      offlineAccessNote(environments),
+      hiddenAccessNote(environments),
+      pairingLinksDeniedNote(environments),
+    ]
       .flatMap((note) => (note === null ? [] : [m(note)]))
       .filter((note) => note !== empty),
     gt`Pick one environment above to change its own settings, such as network access and T3 Connect.`,

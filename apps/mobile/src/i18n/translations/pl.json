@@ -8567,5 +8567,6 @@
   "e72c1b0a9ef2ff0c": "Pełne",
   "2d9d3ae9615d03f3": ["Unieważnić wszystkich innych klientów w środowiskach (", ["count"], ")?"],
   "c8a097c76a313f46": ["Spowoduje to wylogowanie wszystkich innych klientów z: ", ["environments"], "."],
-  "f50ee1bee092e82a": "T3 Code nie może ustalić, czy to urządzenie, którego używasz, więc jego sesje można unieważniać tylko po jednym środowisku."
+  "f50ee1bee092e82a": "T3 Code nie może ustalić, czy to urządzenie, którego używasz, więc jego sesje można unieważniać tylko po jednym środowisku.",
+  "949fdf5a9e72b27a": ["Twoja organizacja nie zezwala na nowe linki parowania dla: ", ["environments"], "."]
 }

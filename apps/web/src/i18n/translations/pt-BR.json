@@ -12876,5 +12876,6 @@
   "51d1e328cda18a2f": ["restam ", ["count"], " d"],
   "120bfc3e92025463": "Link de pareamento aberto",
   "f50ee1bee092e82a": "O T3 Code não consegue saber se este é o dispositivo que você está usando, por isso as sessões só podem ser revogadas um ambiente por vez.",
-  "d957c0b43a644b6a": "Links de pareamento"
+  "d957c0b43a644b6a": "Links de pareamento",
+  "949fdf5a9e72b27a": ["Sua organização não permite novos links de pareamento para ", ["environments"], "."]
 }

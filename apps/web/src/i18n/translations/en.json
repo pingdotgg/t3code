@@ -12382,5 +12382,6 @@
   "51d1e328cda18a2f": [["count"], "d left"],
   "120bfc3e92025463": "Pairing link open",
   "f50ee1bee092e82a": "T3 Code can't tell whether this is the device you're using, so its sessions can only be revoked one environment at a time.",
-  "d957c0b43a644b6a": "Pairing links"
+  "d957c0b43a644b6a": "Pairing links",
+  "949fdf5a9e72b27a": ["Your organization doesn't allow new pairing links for ", ["environments"], "."]
 }

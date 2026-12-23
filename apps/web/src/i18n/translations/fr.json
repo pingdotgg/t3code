@@ -12975,5 +12975,6 @@
   "51d1e328cda18a2f": ["reste ", ["count"], " j"],
   "120bfc3e92025463": "Lien d’appairage ouvert",
   "f50ee1bee092e82a": "T3 Code ne peut pas savoir s’il s’agit de l’appareil que vous utilisez. Ses sessions ne peuvent donc être révoquées qu’un environnement à la fois.",
-  "d957c0b43a644b6a": "Liens d’appairage"
+  "d957c0b43a644b6a": "Liens d’appairage",
+  "949fdf5a9e72b27a": ["Votre organisation n’autorise pas de nouveaux liens d’appairage pour ", ["environments"], "."]
 }

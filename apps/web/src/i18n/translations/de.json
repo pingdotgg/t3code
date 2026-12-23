@@ -13170,5 +13170,6 @@
   "51d1e328cda18a2f": ["noch ", ["count"], " T."],
   "120bfc3e92025463": "Kopplungslink offen",
   "f50ee1bee092e82a": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Seine Sitzungen lassen sich daher nur Umgebung für Umgebung widerrufen.",
-  "d957c0b43a644b6a": "Kopplungslinks"
+  "d957c0b43a644b6a": "Kopplungslinks",
+  "949fdf5a9e72b27a": ["Deine Organisation erlaubt keine neuen Kopplungslinks für ", ["environments"], "."]
 }

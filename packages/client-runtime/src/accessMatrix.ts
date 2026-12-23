@@ -647,6 +647,18 @@ export function hiddenAccessNote(
     : msg`Not shown because this device can't see who has access: ${{ environments: labels(hidden) }}`;
 }
 
+/** Where an organization's policy forbids new pairing links, or null when nowhere does. */
+export function pairingLinksDeniedNote(
+  environments: ReadonlyArray<AccessEnvironment>,
+): string | Msg | null {
+  const denied = environments.filter(
+    ({ online, canWrite, canCreateLink }) => online && canWrite && !canCreateLink,
+  );
+  return denied.length === 0
+    ? null
+    : msg`Your organization doesn't allow new pairing links for ${{ environments: labels(denied) }}.`;
+}
+
 /**
  * What an empty clients list says. A failed or denied read doesn't mean that nobody has access: a
  * failed one has its own row and no text here, and denied ones are named.

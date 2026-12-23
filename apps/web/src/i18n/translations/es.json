@@ -12916,5 +12916,6 @@
   "51d1e328cda18a2f": ["quedan ", ["count"], " d"],
   "120bfc3e92025463": "Enlace de emparejamiento abierto",
   "f50ee1bee092e82a": "T3 Code no puede saber si este es el dispositivo que estás usando, así que sus sesiones solo se pueden revocar de un entorno en uno.",
-  "d957c0b43a644b6a": "Enlaces de emparejamiento"
+  "d957c0b43a644b6a": "Enlaces de emparejamiento",
+  "949fdf5a9e72b27a": ["Tu organización no permite nuevos enlaces de emparejamiento para ", ["environments"], "."]
 }

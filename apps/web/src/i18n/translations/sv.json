@@ -12656,5 +12656,6 @@
   "51d1e328cda18a2f": [["count"], " d kvar"],
   "120bfc3e92025463": "Parkopplingslänk öppen",
   "f50ee1bee092e82a": "T3 Code kan inte avgöra om det här är enheten du använder, så dess sessioner kan bara återkallas en miljö i taget.",
-  "d957c0b43a644b6a": "Parkopplingslänkar"
+  "d957c0b43a644b6a": "Parkopplingslänkar",
+  "949fdf5a9e72b27a": ["Din organisation tillåter inte nya parkopplingslänkar för ", ["environments"], "."]
 }

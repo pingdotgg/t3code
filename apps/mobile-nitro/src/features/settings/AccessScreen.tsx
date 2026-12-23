@@ -6,6 +6,7 @@ import {
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
+  pairingLinksDeniedNote,
   otherClientsTargets,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
@@ -201,6 +202,9 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const hidden = hiddenAccessNote(environments);
   const empty = rows.length > 0 ? null : emptyAccessNote(environments);
+  const footer = [empty === null ? hidden : null, pairingLinksDeniedNote(environments)].flatMap(
+    (note) => (note === null ? [] : [m(note)]),
+  );
   return (
     <EnvironmentMatrix
       title={m(msg("Clients"))}
@@ -219,7 +223,7 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
           ? reviewAccessRequest(row)
           : navigation.push("AccessClient", { clientKey: row.key })
       }
-      {...(hidden === null || empty !== null ? {} : { footer: m(hidden) })}
+      {...(footer.length === 0 ? {} : { footer: footer.join("\n") })}
     >
       {empty === null ? null : <MatrixListRow key="empty" dimmed title={m(empty)} />}
       <NewPairingLink

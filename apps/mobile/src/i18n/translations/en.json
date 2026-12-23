@@ -7463,5 +7463,6 @@
   "e72c1b0a9ef2ff0c": "Full",
   "2d9d3ae9615d03f3": ["Revoke all other clients on ", ["count"], " environments?"],
   "c8a097c76a313f46": ["This signs every other client out of ", ["environments"], "."],
-  "f50ee1bee092e82a": "T3 Code can't tell whether this is the device you're using, so its sessions can only be revoked one environment at a time."
+  "f50ee1bee092e82a": "T3 Code can't tell whether this is the device you're using, so its sessions can only be revoked one environment at a time.",
+  "949fdf5a9e72b27a": ["Your organization doesn't allow new pairing links for ", ["environments"], "."]
 }
