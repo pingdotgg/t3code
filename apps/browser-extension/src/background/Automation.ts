@@ -1,7 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExternalBrowserOriginDecision,
+  ExternalBrowserWsClientMessage,
+} from "@t3tools/contracts/externalBrowser";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import {
-  type EnvironmentId,
-  type ExternalBrowserOriginDecision,
-  type ExternalBrowserWsClientMessage,
   PreviewAutomationClickInput,
   PreviewAutomationDialogInput,
   PreviewAutomationEvaluateInput,
@@ -18,9 +21,7 @@ import {
   PreviewAutomationSnapshotInput,
   PreviewAutomationTypeInput,
   PreviewAutomationWaitForInput,
-  PreviewTabId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

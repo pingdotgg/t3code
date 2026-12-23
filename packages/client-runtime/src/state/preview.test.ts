@@ -1,8 +1,8 @@
-import {
-  type ExternalBrowserHostSummary,
-  type ExternalBrowserStateSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExternalBrowserHostSummary,
+  ExternalBrowserStateSnapshot,
+} from "@t3tools/contracts/externalBrowser";
 import { describe, expect, it } from "vite-plus/test";
 
 import { externalBrowserThreadState } from "./preview.ts";

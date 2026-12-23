@@ -1,4 +1,7 @@
-import type { PreviewAutomationColorScheme, PreviewAutomationOperation } from "@t3tools/contracts";
+import type {
+  PreviewAutomationColorScheme,
+  PreviewAutomationOperation,
+} from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

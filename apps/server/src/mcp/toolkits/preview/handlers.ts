@@ -2,28 +2,28 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { BUILTIN_BROWSER_HOST_ID } from "@t3tools/contracts/externalBrowser";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import {
-  BUILTIN_BROWSER_HOST_ID,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  PreviewAutomationRecordingTransferError,
-  PreviewAutomationRecordingDesktopUpdateRequiredError,
-  PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationHandoffInput,
-  type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
+  type PreviewAutomationOperation,
+  PreviewAutomationRecordingArtifact,
+  PreviewAutomationRecordingDesktopUpdateRequiredError,
   type PreviewAutomationRecordingStatus,
+  PreviewAutomationRecordingTransferError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 
 import {
   parseAttachmentUuid,
@@ -76,7 +76,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   chosenHost?: PreviewHost,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure,
+  import("@t3tools/contracts/previewAutomation").PreviewAutomationError | OrchestratorMcpFailure,
   | McpInvocationContext.McpInvocationContext
   | PreviewAutomationBroker.PreviewAutomationBroker
   | ThreadManagementService.ThreadManagementService
@@ -305,7 +305,13 @@ const handlers = {
       if (first.target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>(
         "navigate",
-        { target: first.target, tabId: opened.tabId },
+        {
+          target: first.target,
+          tabId: opened.tabId,
+          ...((input.open ?? input.show) === true
+            ? { [PreviewAutomationBroker.explicitReveal]: true }
+            : {}),
+        },
         undefined,
         host,
       );

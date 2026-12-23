@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
-  type PreviewAutomationRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
+import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
-import { BrowserHost } from "effect/ui/html";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import { Popup } from "./popup/Popup.ts";
 import { PopupClient } from "./popup/PopupClient.ts";

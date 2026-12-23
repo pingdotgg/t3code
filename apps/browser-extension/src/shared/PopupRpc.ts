@@ -1,11 +1,10 @@
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ExternalBrowserOriginDecision,
   ExternalBrowserOriginApproval,
+  ExternalBrowserOriginDecision,
   ExternalBrowserTabSummary,
-  PreviewTabId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";

@@ -6,11 +6,8 @@ import {
   environmentEndpointUrl,
   fetchRemoteEnvironmentDescriptor,
 } from "@t3tools/client-runtime/environment";
-import {
-  AuthAccessTokenType,
-  AuthBrowserHostServeScope,
-  EXTERNAL_BROWSER_WS_ROUTE,
-} from "@t3tools/contracts";
+import { AuthAccessTokenType, AuthBrowserHostServeScope } from "@t3tools/contracts/auth";
+import { EXTERNAL_BROWSER_WS_ROUTE } from "@t3tools/contracts/externalBrowser";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";

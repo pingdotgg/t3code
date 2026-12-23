@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { externalBrowserThreadState } from "@t3tools/client-runtime/state/preview";
-import type { ExternalBrowserOriginDecision, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ExternalBrowserOriginDecision } from "@t3tools/contracts/externalBrowser";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
