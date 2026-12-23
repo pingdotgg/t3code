@@ -60,6 +60,7 @@ import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
+import { copiedEditsConfigKey, DELEGATED_BRANCH_PREFIX } from "./peer/handoff/HandoffGit.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -1136,6 +1137,54 @@ const make = Effect.gen(function* () {
     });
     const resolved = path.resolve(worktreePath, commonDir.stdout.trim());
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
+  });
+
+  /**
+   * A linked machine's review starts with the edits of the checkout it copies. Takes them back out
+   * when nothing else changed since, so the copy goes like a clean one. False leaves it as it is.
+   */
+  const dropCopiedEdits = Effect.fn("StorageCleanup.dropCopiedEdits")(function* <E, R>(
+    cwd: string,
+    blocked: Effect.Effect<string | null, E, R>,
+  ) {
+    const run = (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
+      git.execute({
+        operation: "StorageCleanup.dropCopiedEdits",
+        cwd,
+        args,
+        allowNonZeroExit: true,
+        appendTruncationMarker: true,
+        ...(env === undefined ? {} : { env }),
+      });
+    const branch = (yield* run(["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim();
+    if (!branch.startsWith(DELEGATED_BRANCH_PREFIX)) return false;
+    const snapshot = (yield* run(["config", copiedEditsConfigKey(branch)])).stdout.trim();
+    if (snapshot === "") return false;
+    return yield* withWorkspaceLease(
+      cwd,
+      Effect.gen(function* () {
+        if ((yield* blocked) !== null) return false;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-copied-edits-" });
+        const env = { GIT_INDEX_FILE: path.join(directory, "index") };
+        if ((yield* run(["read-tree", snapshot], env)).exitCode !== 0) return false;
+        yield* run(["update-index", "-q", "--refresh"], env);
+        const changed = yield* run(["diff-files", "--name-only"], env);
+        const added = yield* run(["ls-files", "--others", "--exclude-standard"], env);
+        if (changed.exitCode !== 0 || added.exitCode !== 0) return false;
+        if (changed.stdout !== "" || added.stdout !== "") return false;
+        yield* git.execute({
+          operation: "StorageCleanup.dropCopiedEdits",
+          cwd,
+          args: ["reset", "--hard", "--quiet"],
+        });
+        yield* git.execute({
+          operation: "StorageCleanup.dropCopiedEdits",
+          cwd,
+          args: ["clean", "-fdq"],
+        });
+        return true;
+      }).pipe(Effect.scoped),
+    );
   });
 
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
@@ -2449,7 +2498,7 @@ const make = Effect.gen(function* () {
           return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
-        if (changes !== null) {
+        if (changes !== null && !(yield* dropCopiedEdits(worktreePath, blockedSinceCheck(true)))) {
           dirtyWorktrees.set(checkoutKey, changes);
           return keep(changes);
         }
