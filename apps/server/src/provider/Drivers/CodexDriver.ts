@@ -31,6 +31,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
+  enabledSkillNames,
   type CodexAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -76,6 +77,7 @@ import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
@@ -230,15 +232,16 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* withVendorCliInstallPath(
+    const instanceEnv = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    const environmentHome = processEnv.CODEX_HOME;
+    const environmentHome = instanceEnv.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
@@ -293,6 +296,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -301,6 +305,7 @@ export const CodexDriver: ProviderDriver<
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
         createCodexAdapter(
@@ -319,6 +324,7 @@ export const CodexDriver: ProviderDriver<
               Effect.map((value) => value.models),
             ),
             compatibility: installation.compatibility,
+            skillNamesByCwd,
           },
         ),
     });
@@ -431,7 +437,12 @@ export const CodexDriver: ProviderDriver<
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
               environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            }).pipe(
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+              Effect.tap((skills) =>
+                Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+              ),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
             Effect.mapError(

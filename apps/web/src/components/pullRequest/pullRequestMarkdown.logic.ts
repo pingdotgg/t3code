@@ -13,7 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
@@ -164,10 +164,11 @@ export function pullRequestMarkdownExtensions(
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
-        repositoryUrl,
+        provider: changeRequest.provider,
+        url: changeRequest.url,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
-      githubEmoji: changeRequest.provider === "github",
+      githubEmoji: sourceControlClients.get(changeRequest.provider).githubEmoji ?? false,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -181,7 +182,7 @@ const PREVIEW_MARKDOWN = {
   insights: false,
   extensions: NO_EXTENSIONS,
 };
-const GITHUB_PREVIEW_MARKDOWN = {
+const EMOJI_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
   extensions: { githubEmoji: true },
 };
@@ -220,6 +221,10 @@ function commentPreviewText(node: Nodes): string {
     // An inline image separates the words around it.
     return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
+  // A task list item keeps whether it is done, as the expanded comment shows.
+  if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
+    return node.properties.checked ? "[x]" : "[ ]";
+  }
   if (!("children" in node)) return "";
   // Footnote markers and the footnote list are not part of the comment's prose.
   if (
@@ -237,6 +242,8 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
-  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  const options = sourceControlClients.get(provider).githubEmoji
+    ? EMOJI_PREVIEW_MARKDOWN
+    : PREVIEW_MARKDOWN;
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

@@ -3,7 +3,9 @@ import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
+  assertAssistantTextIncludes,
   assertBaseProjection,
+  assertChildApprovalShowsOnParent,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
   projectionFor,
@@ -20,7 +22,6 @@ export function assertSubagentV2NestedApprovalOutput(
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [SUBAGENT_V2_NESTED_APPROVAL_PROMPT]);
-  const run = projection.runs[0]!;
 
   assert.lengthOf(projection.subagents, 1);
   const child = projection.subagents[0]!;
@@ -38,75 +39,17 @@ export function assertSubagentV2NestedApprovalOutput(
   assert.equal(grandchildProjection.thread.lineage.parentThreadId, childProjection.thread.id);
   assert.equal(grandchildProjection.thread.lineage.rootThreadId, projection.thread.id);
 
-  const requests = projection.runtimeRequests;
-  assert.lengthOf(requests, 1);
-  const request = requests[0]!;
-  assert.equal(request.kind, "command");
-  assert.equal(request.status, "resolved");
-  assert.equal(request.decision, "accept");
-  assert.equal(
-    projection.providerTurns.find((turn) => turn.id === request.providerTurnId)?.runAttemptId,
-    run.activeAttemptId,
-    "the request belongs to the top-level provider turn",
-  );
+  assertChildApprovalShowsOnParent({
+    result,
+    projection,
+    subagent: child,
+    descendants: [childProjection, grandchildProjection],
+    prompt: "nested-approval.txt",
+    pendingShellKey: NESTED_SUBAGENT_APPROVAL_PENDING_SHELL_KEY,
+  });
+  assert.equal(projection.runtimeRequests[0]?.decision, "accept");
 
-  const node = projection.nodes.find((candidate) => candidate.id === request.nodeId);
-  assert.isDefined(node);
-  assert.equal(node.kind, "approval_request");
-  assert.equal(node.threadId, projection.thread.id);
-  assert.equal(node.runId, run.id);
-  assert.equal(
-    node.parentNodeId,
-    child.id,
-    "the approval hangs off the top-level subagent, the one node on this thread that leads to the grandchild",
-  );
-  assert.equal(node.status, "completed");
-
-  const approvalItems = projection.turnItems.filter((item) => item.type === "approval_request");
-  assert.lengthOf(approvalItems, 1);
-  const approval = approvalItems[0]!;
-  assert.equal(approval.runId, run.id);
-  assert.equal(approval.status, "completed");
-  const pendingRequestIndex = result.domainEvents.findIndex(
-    (event) =>
-      event.type === "runtime-request.updated" &&
-      event.payload.id === request.id &&
-      event.payload.status === "pending",
-  );
-  const waitingItemIndex = result.domainEvents.findIndex(
-    (event) =>
-      event.type === "turn-item.updated" &&
-      event.payload.id === approval.id &&
-      event.payload.status === "waiting",
-  );
-  assert.isAtLeast(waitingItemIndex, 0);
-  assert.isAbove(pendingRequestIndex, waitingItemIndex);
-  if (approval.type !== "approval_request") throw new Error("expected an approval item");
-  assert.equal(approval.requestId, request.id);
-  assert.include(approval.prompt ?? "", "nested-approval.txt");
-
-  const pendingShell = result.capturedShellSnapshots.get(
-    NESTED_SUBAGENT_APPROVAL_PENDING_SHELL_KEY,
-  );
-  assert.isDefined(pendingShell);
-  const pendingThreads = pendingShell.threads;
-  const rootShell = pendingThreads.find((thread) => thread.id === projection.thread.id);
-  assert.equal(rootShell?.pendingRuntimeRequest?.id, request.id);
-  for (const nested of [childProjection, grandchildProjection]) {
-    const nestedShell = pendingThreads.find((thread) => thread.id === nested.thread.id);
-    assert.isDefined(nestedShell, `${nested.thread.id} exists while the approval is pending`);
-    assert.isNull(nestedShell.pendingRuntimeRequest);
-  }
-
-  for (const nested of [childProjection, grandchildProjection]) {
-    assert.lengthOf(nested.runtimeRequests, 0);
-    assert.isFalse(nested.turnItems.some((item) => item.type === "approval_request"));
-  }
   const command = grandchildProjection.turnItems.find((item) => item.type === "command_execution");
   assert.equal(command?.status, "completed");
-  assert.isTrue(
-    grandchildProjection.turnItems.some(
-      (item) => item.type === "assistant_message" && item.text.includes("Written."),
-    ),
-  );
+  assertAssistantTextIncludes(grandchildProjection, "Written.");
 }
