@@ -352,7 +352,8 @@ export function ThreadMcpApp(props: {
         const question = m(
           msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`,
         );
-        const detail = JSON.stringify(args, null, 2);
+        // Only formatted when the user is asked: read-only and remembered calls skip it.
+        const detail = () => JSON.stringify(args, null, 2);
         const approval = await mcpAppToolApprovals.approve({
           card: {
             environmentId,
@@ -363,10 +364,10 @@ export function ThreadMcpApp(props: {
           info: info.value,
           ask: async (canRemember) =>
             canRemember
-              ? reviews.ask(question, detail)
+              ? reviews.ask(question, detail())
               : (await confirm(
                     question,
-                    detail,
+                    detail(),
                     m(msg({ context: "verb, confirm button" })`Allow`),
                     m,
                   ))
@@ -725,9 +726,7 @@ export function ThreadMcpApp(props: {
             contentContainerStyle={{ flexGrow: 1, justifyContent: "center", gap: 8, padding: 12 }}
           >
             <Text className="text-sm font-medium text-foreground">{review.title}</Text>
-            <Text className="text-xs text-foreground-muted" numberOfLines={12}>
-              {review.detail}
-            </Text>
+            <Text className="text-xs text-foreground-muted">{review.detail}</Text>
             <View className="flex-row flex-wrap justify-end gap-2">
               <Button
                 label={m(msg("Cancel"))}

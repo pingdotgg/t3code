@@ -67,6 +67,8 @@ const commandFailure = (result: {
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
+// Room to read a question's arguments on a card shorter than this.
+const REVIEW_MIN_HEIGHT = 240;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 // Exclude activation left by input elsewhere in T3.
 const PAGE_ACTIVATION_MS = 5_000;
@@ -206,6 +208,16 @@ export function McpAppFrame(props: {
     toolDefinition,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
+  // Keys must not reach an app hidden behind a question: the iframe is inert meanwhile and the
+  // question takes the focus, which goes back to the app once it is answered.
+  const attachReview = useStableCallback((question: HTMLDivElement) => {
+    const frame = frameRef.current;
+    const restoreFocus = frame !== null && document.activeElement === frame;
+    question.focus();
+    return () => {
+      if (restoreFocus && frameRef.current === frame) frame.focus();
+    };
+  });
 
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
   if (stepAsideFor !== props.awaitingUser) {
@@ -319,7 +331,8 @@ export function McpAppFrame(props: {
         const question = m(
           msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`,
         );
-        const detail = JSON.stringify(args, null, 2);
+        // Only formatted when the user is asked: read-only and remembered calls skip it.
+        const detail = () => JSON.stringify(args, null, 2);
         const approval = await mcpAppToolApprovals.approve({
           card: {
             environmentId,
@@ -330,8 +343,8 @@ export function McpAppFrame(props: {
           info: info.value,
           ask: async (canRemember) =>
             canRemember
-              ? reviews.ask(question, detail)
-              : (await ask(`${question}\n${detail}`))
+              ? reviews.ask(question, detail())
+              : (await ask(`${question}\n${detail()}`))
                 ? "once"
                 : "deny",
         });
@@ -533,12 +546,14 @@ export function McpAppFrame(props: {
     // Preserve inline row height during fullscreen to prevent timeline jumps.
     <div
       // Content-box keeps the iframe at the height the app reported.
-      className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
-      }
-      style={{ height }}
+      // Positioned so an inline question covers exactly the card.
+      className={cn(
+        "relative",
+        app.prefersBorder === true && "box-content overflow-hidden rounded-lg border border-border",
+      )}
+      style={{
+        height: review === null || fullscreen ? height : Math.max(height, REVIEW_MIN_HEIGHT),
+      }}
     >
       <div
         ref={attachBox}
@@ -586,6 +601,7 @@ export function McpAppFrame(props: {
             title={gt`${{ server: app.server }} app`}
             // Omitting allow-same-origin isolates the app from the session.
             sandbox="allow-scripts allow-forms"
+            inert={review !== null}
             allow={mcpAppAllowAttribute(app.permissions)}
             className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
             style={{ colorScheme: theme.appearance }}
@@ -599,15 +615,18 @@ export function McpAppFrame(props: {
         ) : null}
         {review === null ? null : (
           <div
+            ref={attachReview}
+            tabIndex={-1}
             role="group"
             aria-label={review.title}
-            className="absolute inset-x-0 bottom-0 z-10 flex flex-col justify-center bg-background p-3 text-sm"
+            className="absolute inset-x-0 bottom-0 z-10 flex scrollbar-gutter-both flex-col overflow-auto bg-background p-3 text-sm outline-none"
             // Full screen keeps its header, with the way out, above the question.
             style={{ top: fullscreen ? nativeTitlebarHeight + 40 : 0 }}
           >
-            <div className="mx-auto flex max-h-full w-full max-w-2xl flex-col gap-2">
+            {/* The arguments scroll by themselves until they are 4rem short; then the question scrolls. */}
+            <div className="mx-auto my-auto flex max-h-full w-full max-w-2xl shrink-0 flex-col gap-2">
               <p className="shrink-0 font-medium">{review.title}</p>
-              <pre className="min-h-0 overflow-auto rounded-md border border-border p-2 text-muted-foreground text-xs">
+              <pre className="min-h-16 overflow-auto rounded-md border border-border p-2 text-muted-foreground text-xs">
                 {review.detail}
               </pre>
               <div className="flex shrink-0 flex-wrap justify-end gap-2">

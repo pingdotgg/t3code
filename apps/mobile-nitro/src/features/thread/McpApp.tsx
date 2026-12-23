@@ -353,7 +353,8 @@ export function McpAppFrame(props: {
         const question = mNow(
           msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`,
         );
-        const detail = JSON.stringify(args, null, 2);
+        // Only formatted when the user is asked: read-only and remembered calls skip it.
+        const detail = () => JSON.stringify(args, null, 2);
         const approval = await mcpAppToolApprovals.approve({
           card: {
             environmentId,
@@ -364,10 +365,10 @@ export function McpAppFrame(props: {
           info,
           ask: async (canRemember) =>
             canRemember
-              ? reviews.ask(question, detail)
+              ? reviews.ask(question, detail())
               : (await confirm(
                     question,
-                    detail,
+                    detail(),
                     mNow(msg({ context: "verb, confirm button" })`Allow`),
                   ))
                 ? "once"
@@ -690,7 +691,7 @@ export function McpAppFrame(props: {
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {review.title}
               </Text>
-              <Text fontSize={12} color={theme.muted} numberOfLines={12}>
+              <Text fontSize={12} color={theme.muted}>
                 {review.detail}
               </Text>
               <View

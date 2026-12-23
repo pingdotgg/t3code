@@ -83,6 +83,8 @@ addEventListener("message", (event) => {
   else if (id === "expand" || id === 1) save(id === 1 ? 2 : 1);
 });
 addEventListener("click", () => ask("expand", "ui/request-display-mode", { mode: "fullscreen" }));
+// An app that saves on every key, as a text label being edited does.
+addEventListener("keydown", () => save("key"));
 ask("init", "ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } });
 </script></body>`,
         DOCUMENT_PROOF,
@@ -111,6 +113,11 @@ ask("init", "ui/initialize", { appCapabilities: { availableDisplayModes: ["inlin
 
     await expect.element(screen.getByText("Allow Demo to run Save view?")).toBeVisible();
     expect(box.matches(":popover-open")).toBe(true);
+    // Keys must not reach the hidden app and queue more saves behind the question.
+    const question = screen.getByRole("group", { name: "Allow Demo to run Save view?" });
+    expect(document.activeElement).toBe(question.element());
+    expect(frame.element()).toHaveAttribute("inert");
+    await userEvent.keyboard("abc");
     await screen.getByRole("button", { name: "Allow on this card" }).click();
 
     const saves = () =>
@@ -118,6 +125,60 @@ ask("init", "ui/initialize", { appCapabilities: { availableDisplayModes: ["inlin
     await expect.poll(saves).toHaveLength(2);
     expect(screen.getByText("Allow Demo to run Save view?").query()).toBeNull();
     expect(box.matches(":popover-open")).toBe(true);
+    expect(
+      commands.labels.filter((label) => label === "environment-command:mcp-apps:tool-info"),
+    ).toHaveLength(2);
+    expect(frame.element()).not.toHaveAttribute("inert");
+  });
+
+  it("gives a short card room to read the arguments, with the question on the card only", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+const ask = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+addEventListener("message", (event) => {
+  if (event.data?.id !== "init") return;
+  ${sizeChanged(80)}
+  ask(1, "tools/call", { name: "save", arguments: { destination: "shared-board" } });
+});
+ask("init", "ui/initialize", {});
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    commands.toolInfo = { readOnly: false, canApproveRepeats: true, title: "Save view" };
+    await using screen = await render(
+      // As in the timeline, the nearest positioned ancestor is wider than the card.
+      <div style={{ position: "relative", padding: "0 40px 8px" }}>
+        <McpAppFrame
+          environmentId={EnvironmentId.make("environment")}
+          threadId={ThreadId.make("thread")}
+          conversationThreadId={ThreadId.make("thread")}
+          itemId={TurnItemId.make("short-item")}
+          revision="1"
+          app={{
+            attachmentId: "attachment",
+            server: "Demo",
+            tool: "show",
+            resourceUri: "ui://demo/app",
+            prefersBorder: true,
+          }}
+          onSendMessage={undefined}
+        />
+      </div>,
+    );
+    const question = screen.getByRole("group", { name: "Allow Demo to run Save view?" });
+    await expect.element(question).toBeVisible();
+    const card = screen.getByTitle("Demo app").element().parentElement!.parentElement!;
+    const cardBox = card.getBoundingClientRect();
+    const questionBox = question.element().getBoundingClientRect();
+    expect(questionBox.width).toBe(card.clientWidth);
+    expect(questionBox.bottom).toBeLessThanOrEqual(cardBox.bottom);
+    const args = screen.getByText(/"destination": "shared-board"/).element();
+    expect(args.scrollHeight).toBeLessThanOrEqual(args.clientHeight);
+
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(card).toHaveStyle({ height: "80px" });
   });
 
   it("stops the bridge when the app navigates away", async () => {
