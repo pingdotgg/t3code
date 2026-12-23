@@ -157,6 +157,30 @@ function SourceControlItemMark({
   );
 }
 
+/** An install hint with its `commands` set as code and its URLs linked. */
+function InstallHint({ text }: { readonly text: string }) {
+  return text.split(/(`[^`]+`|https:\/\/[\w./-]*[\w/])/).map((part, index) => {
+    if (index % 2 === 0) return part;
+    return part.startsWith("`") ? (
+      // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
+      <code key={index} className="rounded bg-muted px-1 py-px text-2xs">
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <a
+        // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
+        key={index}
+        href={part}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        {part}
+      </a>
+    );
+  });
+}
+
 function itemSummary({
   item,
   auth,
@@ -168,7 +192,9 @@ function itemSummary({
   readonly authAccount: string | null;
   readonly resolve: MessageResolver;
 }) {
-  const installHint = sourceControlInstallHintText(item.installHint, resolve);
+  const installHint = (
+    <InstallHint text={sourceControlInstallHintText(item.installHint, resolve)} />
+  );
   if (isVcsNotReady(item)) {
     return (
       <span>
