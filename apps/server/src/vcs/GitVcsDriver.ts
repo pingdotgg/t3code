@@ -1649,27 +1649,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       readonly checkpointRef: string;
     }) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const directories = (yield* fileSystem
-        .readDirectory(input.privateObjects)
-        .pipe(Effect.orElseSucceed(() => []))).filter(
-        (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
-      );
-      let totalBytes = 0;
-      for (const directory of directories) {
-        const source = path.join(input.privateObjects, directory);
-        const names = yield* fileSystem.readDirectory(source).pipe(Effect.orElseSucceed(() => []));
-        const sizes = yield* Effect.forEach(
-          names,
-          (name) =>
-            fileSystem.lstat(path.join(source, name)).pipe(
-              Effect.map((stat) => (stat.type === "File" ? Number(stat.size) : 0)),
-              Effect.orElseSucceed(() => 0),
-            ),
-          { concurrency: 16 },
+      const totalBytes = yield* Effect.gen(function* () {
+        const directories = (yield* fileSystem.readDirectory(input.privateObjects)).filter(
+          (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
         );
-        for (const size of sizes) totalBytes += size;
-        if (totalBytes > checkpointNewObjectsMaxBytes) break;
-      }
+        let bytes = 0;
+        for (const directory of directories) {
+          const source = path.join(input.privateObjects, directory);
+          const stats = yield* Effect.forEach(
+            yield* fileSystem.readDirectory(source),
+            (name) => fileSystem.lstat(path.join(source, name)),
+            { concurrency: 16 },
+          );
+          for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
+          if (bytes > checkpointNewObjectsMaxBytes) break;
+        }
+        return bytes;
+      }).pipe(
+        // An object that cannot be measured must not slip past the limit.
+        Effect.mapError(
+          (cause) =>
+            new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
+        ),
+      );
       if (totalBytes <= checkpointNewObjectsMaxBytes) return;
       // A scope's first checkpoint records the workspace as it is, so a large but stable file
       // costs one copy instead of disabling checkpoints; later captures are budgeted.
