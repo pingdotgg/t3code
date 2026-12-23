@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { collectStudioThreadKeys } from "@t3tools/client-runtime/studio-threads";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useMessages } from "../../../../apps/web/src/i18n/messages.ts";
@@ -484,7 +485,15 @@ export function CueBrainView(props: CueBrainViewProps) {
     return map;
   }, [allShells]);
 
-  const activity = useMemo(() => deriveRightSidebarActivity(allShells), [allShells]);
+  const studioThreadKeys = useMemo(
+    () => collectStudioThreadKeys(projects, allShells),
+    [projects, allShells],
+  );
+
+  const activity = useMemo(
+    () => deriveRightSidebarActivity(allShells, undefined, studioThreadKeys),
+    [allShells, studioThreadKeys],
+  );
 
   const runningSchedules = useMemo(
     () =>
@@ -543,7 +552,7 @@ export function CueBrainView(props: CueBrainViewProps) {
       }
       if (isSubagentThread(shell)) continue;
       const key = `${shell.environmentId}:${shell.id}`;
-      if (activity.workingThreadKeys.has(key)) continue;
+      if (studioThreadKeys.has(key) || activity.workingThreadKeys.has(key)) continue;
       candidates.push({
         environmentId: shell.environmentId,
         threadId: shell.id,
@@ -557,6 +566,7 @@ export function CueBrainView(props: CueBrainViewProps) {
     allShells,
     envAccess.canReadAgents,
     props.environmentId,
+    studioThreadKeys,
     widgets.readyToDeploy,
   ]);
 
@@ -627,7 +637,7 @@ export function CueBrainView(props: CueBrainViewProps) {
     return allDeployStatuses.flatMap((entry) => {
       if (entry.environmentId !== props.environmentId) return [];
       const threadKey = `${entry.environmentId}:${entry.threadId}`;
-      if (activity.workingThreadKeys.has(threadKey)) return [];
+      if (studioThreadKeys.has(threadKey) || activity.workingThreadKeys.has(threadKey)) return [];
       const shell = shellByKey.get(threadKey);
       if (
         !shell ||
@@ -650,7 +660,14 @@ export function CueBrainView(props: CueBrainViewProps) {
         },
       ];
     });
-  }, [activity.workingThreadKeys, allDeployStatuses, props.environmentId, releases, shellByKey]);
+  }, [
+    activity.workingThreadKeys,
+    allDeployStatuses,
+    props.environmentId,
+    releases,
+    shellByKey,
+    studioThreadKeys,
+  ]);
 
   const deployQueueSummary = useMemo(
     () =>

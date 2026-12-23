@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { collectStudioThreadKeys } from "@t3tools/client-runtime/studio-threads";
 import {
   closestCenter,
   DndContext,
@@ -102,11 +103,12 @@ function readOpenChat(router: AnyRouter): LinkedProjectScopeThread | null {
 /** The threads the Threads list can show: no side chats, subagents or Studio chats. */
 function readListedThreads() {
   const claimed = claimedSidebarThreadKeys();
-  return readNavigationThreadShells().filter(
-    (thread) =>
-      isListedThreadLineage(thread.lineage) &&
-      !claimed.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
-  );
+  const threads = readNavigationThreadShells();
+  const studioThreadKeys = collectStudioThreadKeys(readProjects(), threads);
+  return threads.filter((thread) => {
+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    return isListedThreadLineage(thread.lineage) && !claimed.has(key) && !studioThreadKeys.has(key);
+  });
 }
 
 interface ProjectItem {

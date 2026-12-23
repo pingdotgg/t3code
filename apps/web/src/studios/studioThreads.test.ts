@@ -86,11 +86,19 @@ describe("studioThreads sidebar helpers", () => {
         relationshipToParent: "subagent",
       },
     });
+    const nestedChildSubagent = makeThread("thread-child-subagent", {
+      projectId: CODING_ID,
+      lineage: {
+        rootThreadId: directChild.id,
+        parentThreadId: directChild.id,
+        relationshipToParent: "subagent",
+      },
+    });
     const regularCodingThread = makeThread("thread-regular", { projectId: CODING_ID });
 
     const claimed = collectClaimedStudioThreadKeys(
       [{ environmentId: ENV, id: STUDIO_ID, studioMainThreadId: MAIN_ID }],
-      [main, directChild, delegatedCodingChild, regularCodingThread],
+      [main, directChild, delegatedCodingChild, nestedChildSubagent, regularCodingThread],
     );
 
     expect(claimed).toEqual(
@@ -98,6 +106,7 @@ describe("studioThreads sidebar helpers", () => {
         scopedThreadKey(scopeThreadRef(ENV, MAIN_ID)),
         scopedThreadKey(scopeThreadRef(ENV, directChild.id)),
         scopedThreadKey(scopeThreadRef(ENV, delegatedCodingChild.id)),
+        scopedThreadKey(scopeThreadRef(ENV, nestedChildSubagent.id)),
       ].toSorted(),
     );
   });

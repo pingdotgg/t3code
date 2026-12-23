@@ -317,6 +317,7 @@ export function useSidebarDrafts(
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
   excludedEnvironmentIds?: ReadonlySet<string>,
+  excludedProjectKeys?: ReadonlySet<string>,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
@@ -334,10 +335,9 @@ export function useSidebarDrafts(
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
         if (session.promotedTo != null || excludedEnvironmentIds?.has(session.environmentId))
           continue;
-        if (
-          scopedProjectKeys !== null &&
-          !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
-        ) {
+        const projectKey = `${session.environmentId}:${session.projectId}`;
+        if (excludedProjectKeys?.has(projectKey)) continue;
+        if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) {
           continue;
         }
         // Composer edits stay frozen while open; terminals and pending keys come and go live.

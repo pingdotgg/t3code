@@ -316,6 +316,7 @@ function isUnseenFailure(shell: EnvironmentThreadShell): boolean {
 export function deriveRightSidebarActivity(
   shells: ReadonlyArray<EnvironmentThreadShell>,
   nowIso?: string,
+  excludedThreadKeys?: ReadonlySet<string>,
 ): RightSidebarActivity {
   const needsYou: NeedsYouThreadEntry[] = [];
   const workingShells: Array<{
@@ -338,6 +339,11 @@ export function deriveRightSidebarActivity(
       continue;
     }
 
+    const key = `${shell.environmentId}:${shell.id}`;
+    if (excludedThreadKeys?.has(key)) {
+      continue;
+    }
+
     // An agent asking for input still owns its checkout while its row is in Needs you.
     if (isCheckoutRunningStatus(shell.source.activityRunStatus ?? shell.runtime?.status)) {
       const checkout = checkoutKey(shell);
@@ -348,8 +354,6 @@ export function deriveRightSidebarActivity(
       subagentShells.push(shell);
       continue;
     }
-
-    const key = `${shell.environmentId}:${shell.id}`;
     const hasApproval = shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval";
     const hasInput = shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input";
     const hasGuestRequest = (shell.pendingGuestMessageCount ?? 0) > 0;

@@ -1,5 +1,11 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  collectStudioThreadKeys,
+  isStudioChildThread,
+  type StudioProjectLike,
+  type StudioThreadLike,
+} from "@t3tools/client-runtime/studio-threads";
+import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
@@ -9,7 +15,6 @@ import {
   resolveThreadListStatus,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import {
   resolveThreadStatusLabel,
@@ -231,63 +236,17 @@ export function studioThreadBucket(
   return "idle";
 }
 
-/**
- * Matches every child thread belonging to a Studio: threads created directly
- * inside the Studio project plus cross-project tasks delegated from the Studio
- * main chat into a linked coding project.
- */
-export function isStudioChildThread(
-  thread: Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
-  studio: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-    readonly mainThreadId: ThreadId | null;
-  },
-): boolean {
-  if (thread.environmentId !== studio.environmentId) return false;
-  if (studio.mainThreadId !== null && thread.id === studio.mainThreadId) return false;
-  if (thread.projectId === studio.projectId) return true;
-  if (studio.mainThreadId === null) return false;
-  return (
-    thread.lineage.rootThreadId === studio.mainThreadId ||
-    thread.lineage.parentThreadId === studio.mainThreadId
-  );
-}
+export { isStudioChildThread };
 
 /**
- * Collects every scoped thread key owned by active Studios (main chats plus
- * nested child threads) so the sidebar's flat Threads list leaves them out.
+ * Collects every scoped thread key owned by Studios (main chats, nested child
+ * threads, and subagents) so the sidebar's flat Threads list leaves them out.
  */
 export function collectClaimedStudioThreadKeys(
-  studios: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly id: ProjectId;
-    readonly studioMainThreadId?: ThreadId | null | undefined;
-  }>,
-  threads: ReadonlyArray<
-    Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">
-  >,
+  studios: ReadonlyArray<StudioProjectLike>,
+  threads: ReadonlyArray<StudioThreadLike>,
 ): ReadonlyArray<string> {
-  if (studios.length === 0) return [];
-  const claimed = new Set<string>();
-  for (const studio of studios) {
-    const mainThreadId = studio.studioMainThreadId ?? null;
-    if (mainThreadId !== null) {
-      claimed.add(scopedThreadKey(scopeThreadRef(studio.environmentId, mainThreadId)));
-    }
-    for (const thread of threads) {
-      if (
-        isStudioChildThread(thread, {
-          environmentId: studio.environmentId,
-          projectId: studio.id,
-          mainThreadId,
-        })
-      ) {
-        claimed.add(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-      }
-    }
-  }
-  return [...claimed].toSorted();
+  return [...collectStudioThreadKeys(studios, threads)].toSorted();
 }
 
 function studioSidebarSortRank<

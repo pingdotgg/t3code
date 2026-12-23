@@ -3,6 +3,10 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { isStudioProject, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import {
+  collectStudioProjectKeys,
+  collectStudioThreadKeys,
+} from "@t3tools/client-runtime/studio-threads";
+import {
   dropThreadContext,
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
@@ -454,6 +458,7 @@ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Ma
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_PROJECT_GROUPS: readonly SidebarProjectSnapshot[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
@@ -592,6 +597,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   // Suppresses the left Working shelf when the right Cue Monitor HUD is already displaying it.
   readonly hideWorkingShelf: boolean;
+  // Studio-owned threads derived synchronously so they never flash in Threads before effects run.
+  readonly studioThreadKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -607,9 +614,16 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
     hideWorkingShelf,
+    studioThreadKeys,
   } = input;
   const settledEnvironmentIds = useSettledEnvironmentIds();
   const claimedThreadKeys = useClaimedSidebarThreadKeys();
+  const effectiveClaimedThreadKeys =
+    studioThreadKeys.size === 0
+      ? claimedThreadKeys
+      : claimedThreadKeys.size === 0
+        ? studioThreadKeys
+        : new Set([...claimedThreadKeys, ...studioThreadKeys]);
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
@@ -661,7 +675,7 @@ function useSidebarThreads(input: {
     workingShelfEnabled,
     settledEnvironmentIds,
     projectLinks,
-    claimedThreadKeys,
+    claimedThreadKeys: effectiveClaimedThreadKeys,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -1458,6 +1472,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projects,
     scope: computerScope,
   });
+  const cueSidebarActive = productSurface("sidebarProjects") === "cue";
+  const excludedStudioProjectKeys = cueSidebarActive
+    ? collectStudioProjectKeys(projects)
+    : undefined;
+  const excludedStudioThreadKeys = cueSidebarActive
+    ? collectStudioThreadKeys(projects, listedThreads)
+    : EMPTY_STRING_SET;
   const draftTerminalLabels = useDraftTerminalLabels();
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
     let count = 0;
@@ -1471,10 +1492,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ) {
         continue;
       }
-      if (
-        draftProjectKeys !== null &&
-        !draftProjectKeys.has(`${session.environmentId}:${session.projectId}`)
-      ) {
+      const projectKey = `${session.environmentId}:${session.projectId}`;
+      if (excludedStudioProjectKeys?.has(projectKey)) {
+        continue;
+      }
+      if (draftProjectKeys !== null && !draftProjectKeys.has(projectKey)) {
         continue;
       }
       count += 1;
@@ -1639,12 +1661,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          [
+            ...scopeGroups,
+            ...projectGroups.filter((project) => project.archived && !isStudioProject(project)),
+          ]
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     hideWorkingShelf: rightMonitorShowingWorking,
+    studioThreadKeys: excludedStudioThreadKeys,
   });
 
   const threadListShown = useSidebarThreadListShown();
@@ -1811,6 +1837,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftIdForRows,
     draftTerminalLabels,
     excludedEnvironmentIds,
+    excludedStudioProjectKeys,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.

@@ -1,5 +1,6 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
+import { collectStudioThreadKeys } from "@t3tools/client-runtime/studio-threads";
 import {
   EnvironmentId,
   ProjectId,
@@ -403,6 +404,59 @@ describe("deriveRightSidebarActivity", () => {
       completed.id,
       olderIdle.id,
     ]);
+  });
+
+  it("excludes Studio threads and their subagents from Needs you, Working, and orphan subagents", () => {
+    const studioProjectId = ProjectId.make("proj-studio");
+    const studioMainId = ThreadId.make("thread-studio-main");
+    const studioMain = makeShell(studioMainId, {
+      projectId: studioProjectId,
+      title: "Company Launch",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-studio"),
+      latestRunId: RunId.make("run-studio"),
+    });
+    const studioChild = makeShell("thread-studio-child", {
+      projectId: studioProjectId,
+      title: "Launch copy",
+      pendingRuntimeRequest: {
+        id: "req-studio",
+        kind: "command_approval",
+        createdAt: NOW,
+      } as unknown as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+    });
+    const studioSubagent = makeSubagentShell("sub-studio", studioChild.id, {
+      projectId: PROJECT,
+      title: "Subagent: Asset Finder",
+      creationSource: "mcp",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-sub-studio"),
+      latestRunId: RunId.make("run-sub-studio"),
+    });
+    const codingThread = makeShell("thread-coding", {
+      projectId: PROJECT,
+      title: "Fix sidebar",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-coding"),
+      latestRunId: RunId.make("run-coding"),
+    });
+
+    const shells = [studioMain, studioChild, studioSubagent, codingThread];
+    const excluded = collectStudioThreadKeys(
+      [
+        { environmentId: ENV, id: studioProjectId, studioMainThreadId: studioMainId },
+        { environmentId: ENV, id: PROJECT, studioMainThreadId: null },
+      ],
+      shells,
+    );
+
+    const result = deriveRightSidebarActivity(shells, NOW_ISO, excluded);
+    expect(result.needsYou).toEqual([]);
+    expect(result.working.map((entry) => entry.shell.id)).toEqual([codingThread.id]);
+    expect(result.orphanSubagents).toEqual([]);
   });
 });
 

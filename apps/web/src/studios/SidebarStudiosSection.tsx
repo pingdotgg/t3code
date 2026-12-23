@@ -302,9 +302,9 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
   );
 
-  // Claim active Studio threads (main chat + nested children) so they live under
-  // their Studio folder instead of cluttering the flat Threads list below.
-  const claimedStudioKeys = collectClaimedStudioThreadKeys(studios, threads);
+  // Claim Studio threads (main chat + nested children, including archived Studios)
+  // so they live under Studios instead of cluttering the flat Threads list below.
+  const claimedStudioKeys = collectClaimedStudioThreadKeys(projects, threads);
   const claimedStudioSignature = claimedStudioKeys.join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Studio threads in the external sidebar claim store while this section is mounted
   useEffect(() => {

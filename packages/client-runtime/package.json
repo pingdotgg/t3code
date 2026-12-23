@@ -72,6 +72,10 @@
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
     },
+    "./studio-threads": {
+      "types": "./src/studioThreads.ts",
+      "default": "./src/studioThreads.ts"
+    },
     "./composerThreadItems": {
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
