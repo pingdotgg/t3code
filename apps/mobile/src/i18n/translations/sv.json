@@ -3940,6 +3940,7 @@
   "15054a99a0bf2e22": "Den sparade autentiseringsuppgiften avvisades.",
   "d1b3f4aa69283c36": ["Ansluten som ", ["account"], " · inga projekt länkade än. Länka ett till ett Linear-team för att lista dess ärenden."],
   "020ad88a80ac8aa5": ["Ansluten som ", ["account"], " · inga projekt länkade än. Länka ett till ett Jira-projekt för att lista dess ärenden."],
+  "0b09bc46b88344cf": ["Ansluten som ", ["account"], " · inga projekt länkade än. Länka ett till ett Plane-projekt för att lista dess ärenden."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Ansluten som ", ["account"], " · ", ["count"], " projekt länkat"], "other": ["Ansluten som ", ["account"], " · ", ["count"], " projekt länkade"] }]],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],

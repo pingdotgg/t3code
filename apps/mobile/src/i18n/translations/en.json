@@ -3908,6 +3908,7 @@
   "15054a99a0bf2e22": "The saved credential was rejected.",
   "d1b3f4aa69283c36": ["Connected as ", ["account"], " · no projects linked yet. Link one to a Linear team to list its issues."],
   "020ad88a80ac8aa5": ["Connected as ", ["account"], " · no projects linked yet. Link one to a Jira project to list its issues."],
+  "0b09bc46b88344cf": ["Connected as ", ["account"], " · no projects linked yet. Link one to a Plane project to list its issues."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Connected as ", ["account"], " · ", ["count"], " project linked"], "other": ["Connected as ", ["account"], " · ", ["count"], " projects linked"] }]],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],

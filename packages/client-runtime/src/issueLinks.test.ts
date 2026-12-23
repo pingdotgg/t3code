@@ -42,6 +42,39 @@ describe("resolveIssueLinkTarget", () => {
     expect(target?.ref).toMatchObject({ tracker: "github", host: "github.com", ...expected });
   });
 
+  it("matches a self-hosted Plane URL only to the connected instance, port and workspace", () => {
+    const tracker = IssueTrackerKind.make("plane");
+    const workspace = "tasks.example:8443/acme";
+    const scope = workspace + "/WEB";
+    const trackers = {
+      trackers: [
+        {
+          tracker,
+          workspace,
+          displayName: "Plane",
+          host: "plane.so",
+          scopeNoun: "project",
+          credential: { label: "API key", helpUrl: null },
+          connected: true,
+          account: "Alex",
+          detail: null,
+          scopes: [],
+        },
+      ],
+      bindings: { [ProjectId.make("p2")]: { tracker, scope } },
+    };
+    const resolve = (url: string) => resolveIssueLinkTarget({ url, projects, trackers })?.ref;
+    expect(resolve("https://" + workspace + "/browse/WEB-14/?a=1#comment")).toMatchObject({
+      projectId: "p2",
+      tracker,
+      scope,
+      key: "WEB-14",
+    });
+    expect(resolve("https://tasks.example/acme/browse/WEB-14/")).toBeUndefined();
+    expect(resolve("https://tasks.example:8443/other/browse/WEB-14/")).toBeUndefined();
+    expect(resolve("https://app.plane.so/acme/browse/WEB-14/")).toBeUndefined();
+  });
+
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {
     const trackers = {
       trackers: [
@@ -121,6 +154,7 @@ describe("resolveIssueLinkTarget", () => {
 
 describe("mayContainStandaloneIssueLink", () => {
   it.each([
+    ["[issue](https://tasks.example/acme/browse/WEB-17/)", true],
     ["[issue](https://linear.app/acme/issue/WEB-17)", true],
     ["[issue](https://github.com/acme/web/issues/7)", false],
   ])("classifies %s as %s", (text, expected) => {

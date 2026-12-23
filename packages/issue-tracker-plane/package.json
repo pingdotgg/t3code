@@ -1,0 +1,31 @@
+{
+  "name": "@t3tools/issue-tracker-plane",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server/driver": "./src/server/driver.ts",
+    "./shared/issueUrl": "./src/shared/issueUrl.ts"
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/source-control-core": "workspace:*",
+    "effect": "catalog:",
+    "hast-util-to-html": "^9.0.5",
+    "rehype-parse": "9.0.1",
+    "rehype-remark": "10.0.1",
+    "rehype-sanitize": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "remark-rehype": "catalog:",
+    "remark-stringify": "11.0.0",
+    "unified": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

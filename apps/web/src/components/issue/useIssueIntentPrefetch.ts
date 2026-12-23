@@ -24,7 +24,8 @@ export function issuePanelReference(
 export function useIssueIntentPrefetch(isListed: (target: IssueRowTarget) => boolean) {
   const [target, setIntent] = useIntentTarget(isListed);
   useAtomMount(
-    target === null
+    // Plane shares a small per-key request budget. Save detail reads for explicit opens.
+    target === null || target.tracker === "plane"
       ? EMPTY_PREFETCH_ATOM
       : issueEnvironment.detail({
           environmentId: target.environmentId,

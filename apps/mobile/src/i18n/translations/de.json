@@ -3974,6 +3974,7 @@
   "15054a99a0bf2e22": "Die gespeicherten Anmeldedaten wurden abgelehnt.",
   "d1b3f4aa69283c36": ["Verbunden als ", ["account"], " · noch keine Projekte verknüpft. Verknüpfe eines mit einem Linear-Team, um seine Issues aufzulisten."],
   "020ad88a80ac8aa5": ["Verbunden als ", ["account"], " · noch keine Projekte verknüpft. Verknüpfe eines mit einem Jira-Projekt, um seine Issues aufzulisten."],
+  "0b09bc46b88344cf": ["Verbunden als ", ["account"], " · noch keine Projekte verknüpft. Verknüpfe eines mit einem Plane-Projekt, um seine Issues aufzulisten."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Verbunden als ", ["account"], " · ", ["count"], " Projekt verknüpft"], "other": ["Verbunden als ", ["account"], " · ", ["count"], " Projekte verknüpft"] }]],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " Min."],

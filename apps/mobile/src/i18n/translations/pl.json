@@ -4219,6 +4219,7 @@
   "15054a99a0bf2e22": "Zapisane poświadczenie zostało odrzucone.",
   "d1b3f4aa69283c36": ["Połączono jako ", ["account"], " · brak jeszcze podłączonych projektów. Powiąż jeden z zespołem Linear, aby wyświetlić jego zgłoszenia."],
   "020ad88a80ac8aa5": ["Połączono jako ", ["account"], " · brak jeszcze podłączonych projektów. Powiąż jeden z projektem Jira, aby wyświetlić jego zgłoszenia."],
+  "0b09bc46b88344cf": ["Połączono jako ", ["account"], " · brak jeszcze podłączonych projektów. Powiąż jeden z projektem Plane, aby wyświetlić jego zgłoszenia."],
   "38eeb45ad3f80152": [
     [
       "count",

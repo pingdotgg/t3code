@@ -24,7 +24,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { JiraIcon, LinearIcon } from "../Icons";
+import { JiraIcon, LinearIcon, PlaneIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
@@ -43,13 +43,14 @@ type TrackerIcon = ElementType<{ className?: string }>;
 /** Web art per tracker kind; the server supplies everything else about a tracker. */
 const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
   jira: JiraIcon,
+  plane: PlaneIcon,
   linear: LinearIcon,
 };
 
 /**
  * Standalone issue trackers for one environment: connect each with a credential, and bind the
  * environment's projects to the tracker's scopes so their issues list beside the git
- * host's. Generic over the trackers the server reports; nothing here names Linear but its icon.
+ * host's. The server describes each tracker and the client supplies its icon.
  */
 export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -407,7 +408,7 @@ function ProjectBindings({
                     >
                       <span className="flex items-center gap-2">
                         <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
+                        {scope.label}
                       </span>
                     </SelectItem>
                   ))}

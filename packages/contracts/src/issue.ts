@@ -676,6 +676,9 @@ export const issueTrackerBindingScopes = (binding: IssueTrackerProjectBinding) =
   ...(binding.additionalScopes ?? []),
 ];
 
+/** A standalone scope can include a workspace path. Its last segment prefixes issue keys. */
+export const issueTrackerScopeKey = (scope: string) => scope.slice(scope.lastIndexOf("/") + 1);
+
 /** One container the connected account can read, offered when a project is bound. */
 export const IssueTrackerScope = Schema.Struct({
   key: TrimmedNonEmptyString,

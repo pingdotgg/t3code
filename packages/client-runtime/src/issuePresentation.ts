@@ -1,4 +1,9 @@
-import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t3tools/contracts";
+import {
+  issueTrackerScopeKey,
+  type IssueDetail,
+  type IssueEvent,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -6,7 +11,7 @@ type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
 
 /** A team key already includes its scope, while an issue number needs its repository. */
 export function issueKeyIncludesScope({ scope, displayKey }: IssueKeyFields) {
-  return displayKey.startsWith(`${scope}-`);
+  return displayKey.startsWith(`${issueTrackerScopeKey(scope)}-`);
 }
 
 export function issueDisplayKey(issue: IssueKeyFields) {

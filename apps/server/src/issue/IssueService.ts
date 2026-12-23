@@ -40,6 +40,7 @@ import {
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   issueTrackerBindingScopes,
+  issueTrackerScopeKey,
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -889,13 +890,21 @@ const make = Effect.gen(function* () {
     const key = select?.key?.trim();
     const prefix = key?.toLowerCase();
     const prefixed = key !== undefined && PREFIXED_KEY.test(key);
+    const projectKey = ({ tracker, scope }: ProjectTrackerBinding) =>
+      registry.standaloneKinds.includes(tracker) ? issueTrackerScopeKey(scope) : scope;
     const own =
       named === undefined
-        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+        ? (supported.find((candidate) =>
+            prefix?.startsWith(`${projectKey(candidate).toLowerCase()}-`),
+          ) ??
           (prefixed
             ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
             : supported[0]))
-        : supported.find((candidate) => candidate.scope.toLowerCase() === named);
+        : supported.find(
+            (candidate) =>
+              candidate.scope.toLowerCase() === named ||
+              projectKey(candidate).toLowerCase() === named,
+          );
     if (own === undefined && named === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",
@@ -907,7 +916,7 @@ const make = Effect.gen(function* () {
       return yield* new IssueOperationError({
         operation: "scope",
         reason: "not-found",
-        detail: `This project does not track ${select?.scope?.trim()}. Use one of: ${[...new Set(supported.map((candidate) => candidate.scope))].join(", ")}.`,
+        detail: `This project does not track ${select?.scope?.trim()}. Use one of: ${[...new Set(supported.map(projectKey))].join(", ")}.`,
       });
     }
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };

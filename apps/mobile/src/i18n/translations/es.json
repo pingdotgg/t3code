@@ -3927,6 +3927,7 @@
   "15054a99a0bf2e22": "Se rechazó la credencial guardada.",
   "d1b3f4aa69283c36": ["Conectado como ", ["account"], " · aún no hay proyectos vinculados. Vincula uno a un equipo de Linear para listar sus issues."],
   "020ad88a80ac8aa5": ["Conectado como ", ["account"], " · aún no hay proyectos vinculados. Vincula uno a un proyecto de Jira para listar sus issues."],
+  "0b09bc46b88344cf": ["Conectado como ", ["account"], " · aún no hay proyectos vinculados. Vincula uno a un proyecto de Plane para listar sus issues."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Conectado como ", ["account"], " · ", ["count"], " proyecto vinculado"], "other": ["Conectado como ", ["account"], " · ", ["count"], " proyectos vinculados"] }]],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],

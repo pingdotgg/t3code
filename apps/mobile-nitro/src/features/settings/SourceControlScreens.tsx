@@ -1052,7 +1052,7 @@ function IssueTrackerProjectsSection(props: {
         .filter((scope) => scope.addable)
         .map((scope) => ({
           key: scope.key,
-          title: `${scope.name} (${scope.key})`,
+          title: scope.label,
           selected: value.includes(scope.key),
         })),
     ];

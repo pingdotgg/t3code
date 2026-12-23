@@ -897,6 +897,26 @@ describe("IssueService with a standalone tracker", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("routes an agent's short key and creation scope to the correct qualified binding", () =>
+    Effect.gen(function* () {
+      const second = "acme/OPS";
+      const projectId = "web" as ProjectId;
+      const service = yield* makeService({
+        projects: [project({ id: projectId })],
+        trackers: [fakeStandaloneTracker()],
+        bindings: {
+          [projectId]: {
+            tracker: LINEAR,
+            scope: "acme/ENG",
+            additionalScopes: [second],
+          },
+        },
+      });
+      expect((yield* service.projectScope(projectId, { key: "ops-12" })).scope).toBe(second);
+      expect((yield* service.projectScope(projectId, { scope: "OPS" })).scope).toBe(second);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reads another team's key from a project bound to a named account", () =>
     Effect.gen(function* () {
       const service = yield* makeService({

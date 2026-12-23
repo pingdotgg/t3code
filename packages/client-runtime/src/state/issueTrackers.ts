@@ -3,6 +3,7 @@ import {
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   WS_METHODS,
   issueTrackerBindingScopes,
+  issueTrackerScopeKey,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
@@ -24,7 +25,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 
 /**
- * Standalone issue trackers (Linear, Jira) per environment: which are connected, as whom, which
+ * Standalone issue trackers per environment: which are connected, as whom, which
  * scopes they reach, and which project is bound to which scope. One query carries all of it, and
  * every mutation refreshes that query, so the settings page never shows a stale status.
  */
@@ -142,6 +143,7 @@ export function issueTrackerSummary(
         [
           msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Linear team to list its issues.`,
           msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Jira project to list its issues.`,
+          msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Plane project to list its issues.`,
         ],
         resolve,
       )
@@ -197,13 +199,17 @@ export function issueTrackerBindInput(
 export function issueTrackerScopeOptions(
   tracker: IssueTrackerConnection,
   bound: ReadonlyArray<string>,
-): ReadonlyArray<{ readonly key: string; readonly name: string; readonly addable: boolean }> {
+): ReadonlyArray<{ readonly key: string; readonly label: string; readonly addable: boolean }> {
   const offered = new Set(tracker.scopes.map((scope) => scope.key));
   const full = bound.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES;
   return [
     ...tracker.scopes,
     ...bound.filter((key) => !offered.has(key)).map((key) => ({ key, name: key })),
-  ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
+  ].map(({ key, name }) => ({
+    key,
+    label: name === key ? name : `${name} (${issueTrackerScopeKey(key)})`,
+    addable: !full || bound.includes(key),
+  }));
 }
 
 export function hasIssueTrackerTeams(

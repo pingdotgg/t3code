@@ -1293,6 +1293,7 @@
   "15054a99a0bf2e22": "Zapisane poświadczenie zostało odrzucone.",
   "d1b3f4aa69283c36": ["Połączono jako ", ["account"], " · brak powiązanych projektów. Powiąż jeden z zespołem Linear, aby wyświetlić jego zgłoszenia."],
   "020ad88a80ac8aa5": ["Połączono jako ", ["account"], " · brak powiązanych projektów. Powiąż jeden z projektem Jira, aby wyświetlić jego zgłoszenia."],
+  "0b09bc46b88344cf": ["Połączono jako ", ["account"], " · brak powiązanych projektów. Powiąż jeden z projektem Plane, aby wyświetlić jego zgłoszenia."],
   "38eeb45ad3f80152": [
     [
       "count",
@@ -12295,7 +12296,7 @@
   "c20dc0afc7217fec": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",
   "28245cf117e2dba3": "Domyślna metoda scalania",
   "05687ad16a38bd2d": "pull request scalenie squash rebase ostatnio wybrane",
-  "8741aa00df2aae1a": "linear jira zgłoszenia tracker zespół klucz api połącz powiąż projekt",
+  "bd042484ab3e9895": "linear jira plane zgłoszenia tracker zespół klucz api połącz powiąż projekt",
   "c3b53d05717c10dd": "Kontrola wersji",
   "21eb8942d936fa12": "Interwał git fetch",
   "ae890328c0aa7f00": "automatyczne zdalne gałąź odświeżanie w tle poświadczenia bezpieczeństwo klucze sekundy wyłączone",

@@ -3941,6 +3941,7 @@
   "15054a99a0bf2e22": "A credencial salva foi recusada.",
   "d1b3f4aa69283c36": ["Conectado como ", ["account"], " · nenhum projeto vinculado ainda. Vincule um a uma equipe do Linear para listar as issues dele."],
   "020ad88a80ac8aa5": ["Conectado como ", ["account"], " · nenhum projeto vinculado ainda. Vincule um a um projeto do Jira para listar as issues dele."],
+  "0b09bc46b88344cf": ["Conectado como ", ["account"], " · nenhum projeto vinculado ainda. Vincule um a um projeto do Plane para listar as issues dele."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Conectado como ", ["account"], " · ", ["count"], " projeto vinculado"], "other": ["Conectado como ", ["account"], " · ", ["count"], " projetos vinculados"] }]],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "min"],

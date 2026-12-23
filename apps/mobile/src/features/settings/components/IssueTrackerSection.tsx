@@ -44,6 +44,10 @@ const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
 
 /** Art per tracker kind; the server supplies everything else about a tracker. */
 const TRACKER_MARKS: Partial<Record<string, { readonly box: number; readonly path: string }>> = {
+  plane: {
+    box: 24,
+    path: "M0 5.358a.854.854 0 0 1 1.235-.767L6.134 7.05v5.768c0 .81.456 1.553 1.179 1.915l4.42 2.218v1.692a.853.853 0 0 1-1.235.766L1.18 14.732A2.14 2.14 0 0 1 0 12.817zm6.134 0a.853.853 0 0 1 1.235-.766l4.898 2.458v5.768c0 .81.457 1.552 1.18 1.915l4.42 2.218v1.692a.853.853 0 0 1-1.235.765l-4.899-2.457v-5.769a2.14 2.14 0 0 0-1.179-1.914L6.134 7.05zm6.133 0a.853.853 0 0 1 1.235-.766l9.319 4.676A2.14 2.14 0 0 1 24 11.182v7.46a.853.853 0 0 1-1.235.766l-4.899-2.457v-5.769a2.14 2.14 0 0 0-1.179-1.914l-4.42-2.218z",
+  },
   jira: {
     box: 24,
     path: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
@@ -325,7 +329,7 @@ export function IssueTrackerProjectRows(props: {
           },
           ...options.map((scope) => ({
             id: scope.key,
-            title: `${scope.name} (${scope.key})`,
+            title: scope.label,
             state: value.includes(scope.key) ? ("on" as const) : ("off" as const),
             attributes: { disabled: locked || !scope.addable },
           })),

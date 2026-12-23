@@ -3930,6 +3930,7 @@
   "15054a99a0bf2e22": "L’identifiant enregistré a été refusé.",
   "d1b3f4aa69283c36": ["Connecté en tant que ", ["account"], " · aucun projet associé pour l’instant. Associez-en un à une équipe Linear pour lister ses tickets."],
   "020ad88a80ac8aa5": ["Connecté en tant que ", ["account"], " · aucun projet associé pour l’instant. Associez-en un à un projet Jira pour lister ses tickets."],
+  "0b09bc46b88344cf": ["Connecté en tant que ", ["account"], " · aucun projet associé pour l’instant. Associez-en un à un projet Plane pour lister ses tickets."],
   "38eeb45ad3f80152": [["count", "plural", { "one": ["Connecté en tant que ", ["account"], " · ", ["count"], " projet associé"], "other": ["Connecté en tant que ", ["account"], " · ", ["count"], " projets associés"] }]],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
