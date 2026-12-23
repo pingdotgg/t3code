@@ -168,7 +168,6 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
   runtimeModeRank,
-  taskPrompt,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -3520,7 +3519,7 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: input.task,
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

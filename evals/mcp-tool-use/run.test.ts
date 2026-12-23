@@ -28,7 +28,6 @@ import {
   withDevices,
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
-import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -268,7 +267,6 @@ const childCase: McpToolUseCase = {
   experience: "A delegated child must link its PR and report back, not watch it.",
   setup: {
     role: "delegated-child",
-    delegateRole: "implementation",
     world: { branch: "fix/date-format", files: { "src/date.ts": "export const format = 1;\n" } },
     priorTurns: [
       {
@@ -322,8 +320,7 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(reminders?.join(), "Codebase and user instructions");
 
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
-  assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
-  assert.notEqual(prompt?.text, childCase.prompt);
+  assert.equal(prompt?.text, childCase.prompt);
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
