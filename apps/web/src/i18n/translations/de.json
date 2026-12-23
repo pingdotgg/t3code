@@ -7399,6 +7399,7 @@
     }
   ],
   "404ee0e0134b60ae": "Alle Hosts werden nach „{query}“ durchsucht",
+  "af86f4d50d502f0b": "{error} {count, plural, one {{count} weiteres Projekt konnte nicht durchsucht werden.} other {{count} weitere Projekte konnten nicht durchsucht werden.}}",
   "ca612a0074954046": "Wird geprüft...",
   "8b04f78f836b6c11": "Nichts mit diesen Filtern",
   "928f3b907784507e": "Keine Pull Requests",
@@ -7407,6 +7408,15 @@
   "ce407f97b7f5ea71": "Weitere Pull Requests laden",
   "45084f66eb18094b": "Keine Projekte in diesem Arbeitsbereich",
   "12caa5f714eef2d1": "Füge ein Projekt hinzu, dann erscheinen hier die Pull Requests aus seinem Repository.",
+  "762c4cddf4a29acb": [
+    "Die Suche nach „",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "“ konnte nicht abgeschlossen werden"
+  ],
   "eed696a7905d305e": [
     "Nichts passt zu „",
     {

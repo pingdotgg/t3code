@@ -7399,6 +7399,7 @@
     }
   ],
   "404ee0e0134b60ae": "Buscando «{query}» en todos los hosts",
+  "af86f4d50d502f0b": "{error} {count, plural, one {{count} proyecto más no se pudo buscar.} other {{count} proyectos más no se pudieron buscar.}}",
   "ca612a0074954046": "Comprobando...",
   "8b04f78f836b6c11": "No hay nada con estos filtros",
   "928f3b907784507e": "No hay pull requests",
@@ -7407,6 +7408,15 @@
   "ce407f97b7f5ea71": "Cargar más pull requests",
   "45084f66eb18094b": "No hay proyectos en este espacio de trabajo",
   "12caa5f714eef2d1": "Añade un proyecto y aquí aparecerán las pull requests de su repositorio.",
+  "762c4cddf4a29acb": [
+    "No se pudo completar la búsqueda de «",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "»"
+  ],
   "eed696a7905d305e": [
     "Nada coincide con «",
     {

@@ -7406,6 +7406,7 @@
     }
   ],
   "404ee0e0134b60ae": "Searching every host for “{query}”",
+  "af86f4d50d502f0b": "{error} {count, plural, one {{count} more project could not be searched.} other {{count} more projects could not be searched.}}",
   "ca612a0074954046": "Checking...",
   "8b04f78f836b6c11": "Nothing under these filters",
   "928f3b907784507e": "No pull requests",
@@ -7414,6 +7415,15 @@
   "ce407f97b7f5ea71": "Load more pull requests",
   "45084f66eb18094b": "No projects in this workspace",
   "12caa5f714eef2d1": "Add a project, and the pull requests from its repository appear here.",
+  "762c4cddf4a29acb": [
+    "Could not finish searching for “",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "”"
+  ],
   "eed696a7905d305e": [
     "Nothing matches “",
     {

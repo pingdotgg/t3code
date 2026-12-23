@@ -51,6 +51,7 @@ export function PullRequestListEmptyState({
   query,
   filtered,
   searching,
+  searchErrors,
   hasProjects,
   canLoadMore,
   loadingMore,
@@ -62,6 +63,7 @@ export function PullRequestListEmptyState({
   query: string;
   filtered: boolean;
   searching: boolean;
+  searchErrors: ReadonlyArray<{ readonly message: string }>;
   hasProjects: boolean;
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -107,20 +109,37 @@ export function PullRequestListEmptyState({
   }
 
   if (query.length > 0) {
+    const searchError = searchErrors[0];
+    const otherErrorCount = searchErrors.length - 1;
     return (
       <Empty>
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>
-            <T>
-              Nothing matches “<Var>{shownQuery}</Var>”
-            </T>
+            {searchError ? (
+              <T>
+                Could not finish searching for “<Var>{shownQuery}</Var>”
+              </T>
+            ) : (
+              <T>
+                Nothing matches “<Var>{shownQuery}</Var>”
+              </T>
+            )}
           </EmptyTitle>
           <EmptyDescription>
-            <T>
-              The hosts were searched for it. Try fewer words, or search by number, author or
-              branch.
-            </T>
+            {searchError === undefined ? (
+              <T>
+                The hosts were searched for it. Try fewer words, or search by number, author or
+                branch.
+              </T>
+            ) : otherErrorCount === 0 ? (
+              searchError.message
+            ) : (
+              gt(
+                "{error} {count, plural, one {{count} more project could not be searched.} other {{count} more projects could not be searched.}}",
+                { error: searchError.message, count: otherErrorCount },
+              )
+            )}
           </EmptyDescription>
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">

@@ -185,6 +185,10 @@ export function parseRepositoryLookup(repository: string): {
   }
 }
 
+// GitLab's sentence for an endpoint's own limit, such as search. glab prints it without the status.
+export const isEndpointLimit = (text: string) =>
+  text.toLowerCase().includes("too many times. try again later");
+
 // glab prints a missing resource as `404 ... Not Found (HTTP 404)`, or just `HTTP 404` when the
 // response has no message, and an expired OAuth login as an `invalid_grant` refresh failure
 // without suggesting `glab auth login`.
@@ -193,6 +197,10 @@ export const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind |
   const normalized = stderr.toLowerCase();
   if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
     return "authentication";
+  }
+
+  if (isEndpointLimit(stderr)) {
+    return "rate-limited";
   }
 
   if (normalized.includes("not found") || normalized.includes("http 404")) {

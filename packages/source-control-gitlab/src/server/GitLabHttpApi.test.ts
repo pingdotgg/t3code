@@ -200,7 +200,37 @@ describe("GitLabHttpApi", () => {
       const err429 = yield* Effect.flip(
         api.executeApi({ cwd: "/repo", credential: credential(), args: ["api", "user"] }),
       );
-      expect(err429._tag).toBe("GitLabCliRateLimitError");
+      expect(err429).toMatchObject({ _tag: "GitLabCliRateLimitError" });
+      expect(err429).not.toHaveProperty("endpointOnly");
+    }),
+  );
+
+  it.effect("tells a refused search from a host-wide limit", () =>
+    Effect.gen(function* () {
+      const request = (status: number, body: string, endpoint: string) =>
+        Effect.gen(function* () {
+          const api = yield* GitLabHttpApi.GitLabHttpApi;
+          return yield* api.executeApi({
+            cwd: "/repo",
+            credential: credential(),
+            args: ["api", endpoint],
+          });
+        }).pipe(Effect.provide(makeHttpLayer(() => new Response(body, { status }))));
+      const refusal =
+        "This endpoint has been requested with the search argument too many times. Try again later.";
+
+      for (const [status, body, endpoint] of [
+        [429, JSON.stringify({ message: { error: refusal } }), "merge_requests?search=x"],
+        [200, JSON.stringify({ errors: [{ message: refusal }] }), "graphql"],
+      ] as const) {
+        expect(yield* Effect.flip(request(status, body, endpoint))).toMatchObject({
+          _tag: "GitLabCliRateLimitError",
+          endpointOnly: true,
+        });
+      }
+
+      const quoted = JSON.stringify({ data: { project: { description: refusal } } });
+      expect((yield* request(200, quoted, "graphql")).stdout).toBe(quoted);
     }),
   );
 

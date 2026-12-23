@@ -23,6 +23,7 @@ import * as GitLabHttpApi from "./GitLabHttpApi.ts";
 import {
   argsNeedFullPath,
   classifyGlabFailure,
+  isEndpointLimit,
   decodeGitLabDefaultBranch,
   decodeGitLabMergeRequestProject,
   decodeGitLabNamespace,
@@ -43,6 +44,7 @@ import {
 import {
   GitLabCliAuthenticationError,
   GitLabCliCommandError,
+  GitLabCliRateLimitError,
   GitLabMergeRequestDecodeError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestNotFoundError,
@@ -280,6 +282,8 @@ export const make = Effect.gen(function* () {
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
+    // The process error drops stderr, so note here which limit refused the request.
+    let endpointOnly = false;
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -291,13 +295,29 @@ export const make = Effect.gen(function* () {
           ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
-        classifyFailure: classifyGlabFailure,
+        classifyFailure: (stderr) => {
+          endpointOnly = isEndpointLimit(stderr);
+          return classifyGlabFailure(stderr);
+        },
         notFoundDetail: "Merge request not found.",
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(Effect.mapError(mapError));
+      .pipe(
+        Effect.mapError((cause) => {
+          const error = mapError(cause);
+          return endpointOnly && error._tag === "GitLabCliRateLimitError"
+            ? new GitLabCliRateLimitError({
+                operation: error.operation,
+                command: error.command,
+                cwd: error.cwd,
+                cause,
+                endpointOnly,
+              })
+            : error;
+        }),
+      );
   });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>

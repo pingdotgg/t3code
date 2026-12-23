@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -17,6 +18,7 @@ import {
   GitLabCliRateLimitError,
   type GitLabCliError,
 } from "./gitLabCliErrors.ts";
+import { isEndpointLimit } from "./gitLabCliHelpers.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
@@ -151,6 +153,20 @@ const decodeApiErrorJson = Schema.decodeUnknownOption(
     }),
   ),
 );
+
+const decodeGraphqlErrorsJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ errors: Schema.Array(Schema.Struct({ message: Schema.String })) }),
+  ),
+);
+
+// GitLab refuses a GraphQL search over its limit with HTTP 200 and the reason in `errors`.
+const graphqlEndpointLimit = (body: string) =>
+  isEndpointLimit(body)
+    ? Option.getOrUndefined(decodeGraphqlErrorsJson(body))?.errors.find(({ message }) =>
+        isEndpointLimit(message),
+      )?.message
+    : undefined;
 
 function extractErrorDetail(body: string, status: number): string {
   const parsed = decodeApiErrorJson(body);
@@ -404,7 +420,8 @@ export const make = Effect.gen(function* () {
       }
 
       const { status, headers, body, truncated } = response.value;
-      if (status >= 200 && status < 300) {
+      const graphqlLimit = parsed.endpoint === "graphql" ? graphqlEndpointLimit(body) : undefined;
+      if (status >= 200 && status < 300 && graphqlLimit === undefined) {
         return {
           exitCode: ChildProcessSpawner.ExitCode(0),
           stdout: parsed.includeHeaders ? formatIncludedResponse(status, headers, body) : body,
@@ -414,7 +431,7 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const detail = extractErrorDetail(body, status);
+      const detail = graphqlLimit ?? extractErrorDetail(body, status);
       if (
         status === 401 ||
         (status === 403 &&
@@ -435,11 +452,12 @@ export const make = Effect.gen(function* () {
           }),
         });
       }
-      if (status === 429) {
+      if (status === 429 || graphqlLimit !== undefined) {
         return yield* new GitLabCliRateLimitError({
           operation: "execute",
           command: "glab",
           cwd: input.cwd,
+          ...(isEndpointLimit(detail) ? { endpointOnly: true } : {}),
           cause: new VcsProcessExitError({
             operation: "execute",
             command: "glab",

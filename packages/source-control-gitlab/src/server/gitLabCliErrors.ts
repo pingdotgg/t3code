@@ -43,7 +43,11 @@ export class GitLabCliAuthenticationError extends Schema.TaggedError<GitLabCliAu
 
 export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLimitError>()(
   "GitLabCliRateLimitError",
-  gitLabCliExecutionErrorContext,
+  {
+    ...gitLabCliExecutionErrorContext,
+    /** One endpoint's own limit, such as search; the host still answers other requests. */
+    endpointOnly: Schema.optional(Schema.Boolean),
+  },
 ) {
   get detail(): string {
     return "GitLab API rate limit exceeded.";

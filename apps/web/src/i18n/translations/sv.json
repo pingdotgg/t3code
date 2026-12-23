@@ -7405,6 +7405,7 @@
     }
   ],
   "404ee0e0134b60ae": "Söker på alla värdar efter ”{query}”",
+  "af86f4d50d502f0b": "{error} {count, plural, one {{count} projekt till kunde inte genomsökas.} other {{count} projekt till kunde inte genomsökas.}}",
   "ca612a0074954046": "Kontrollerar...",
   "8b04f78f836b6c11": "Inget med de här filtren",
   "928f3b907784507e": "Inga pull requests",
@@ -7413,6 +7414,15 @@
   "ce407f97b7f5ea71": "Läs in fler pull requests",
   "45084f66eb18094b": "Inga projekt i den här arbetsytan",
   "12caa5f714eef2d1": "Lägg till ett projekt, så visas pull requests från dess repo här.",
+  "762c4cddf4a29acb": [
+    "Det gick inte att slutföra sökningen efter ”",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "”"
+  ],
   "eed696a7905d305e": [
     "Inget matchar ”",
     {
