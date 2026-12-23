@@ -39,6 +39,8 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+// Name of an MCP server that fails to initialize; like glm-acp-agent, that rejects the whole session.
+const failingMcpServer = process.env.T3_ACP_FAILING_MCP_SERVER;
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
@@ -337,9 +339,14 @@ const program = Effect.gen(function* () {
     }
   });
 
-  yield* agent.handleCreateSession(() =>
+  yield* agent.handleCreateSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+      if (request.mcpServers?.some((server) => server.name === failingMcpServer)) {
+        return yield* AcpError.AcpRequestError.internalError("Internal error", {
+          details: `MCP ${failingMcpServer} initialize failed: could not launch it`,
+        });
+      }
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }

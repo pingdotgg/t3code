@@ -763,6 +763,21 @@ describe("AcpSessionRuntime", () => {
   });
 
   // regression: #3156 harden ACP resume with replay-idle load readiness
+  it.effect("opens a session when one of its MCP servers fails to initialize", () =>
+    Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FAILING_MCP_SERVER: "broken" } },
+        mcpServers: [
+          { name: "t3-code", command: "t3-code-mcp", args: [], env: [] },
+          { name: "broken", command: "/nonexistent/mcp", args: [], env: [] },
+        ],
+      });
+
+      expect((yield* runtime.start()).sessionId).toBe("mock-session-1");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails session startup when session/load returns an error", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
