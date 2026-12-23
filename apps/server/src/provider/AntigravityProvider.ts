@@ -66,6 +66,9 @@ const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
   (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
+// A failed or address-less read says nothing about whose models are listed.
+const isKnownOtherAccount = (known: string | undefined, email: string | undefined) =>
+  !!known && !!email && known.toLowerCase() !== email.toLowerCase();
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -417,6 +420,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  let signInRevision = 0;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
@@ -645,6 +649,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
     const before = yield* SubscriptionRef.get(metadata);
+    const startedSignIn = signInRevision;
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
@@ -652,9 +657,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
+      // The account changed since this session began, so its models may be the previous one's.
       if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
+        signInRevision !== startedSignIn ||
+        isKnownOtherAccount(before.draft.auth.email ?? sessionEmail, state.draft.auth.email)
       ) {
         return [supportedRuntimeModes, state] as const;
       }
@@ -667,7 +673,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
       // Compare with the stored list, not `before`: another session or a sign-out can land first.
-      const replacesCatalog = session?.fromCatalogProbe === true || isOtherAccount(draft, email);
+      const replacesCatalog =
+        session?.fromCatalogProbe === true || isKnownOtherAccount(draft.auth.email, email);
       if (
         authoritative &&
         (replacesCatalog ||
@@ -815,6 +822,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    signInRevision += 1;
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
       state.draft.supportedRuntimeModes,
       {
@@ -912,6 +920,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onSignedIn: resetUsage.pipe(
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
+          signInRevision += 1;
           const { usageLimits: _previousAccount, ...draft } = state.draft;
           return { ...state, draft };
         }),

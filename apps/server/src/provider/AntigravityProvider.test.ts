@@ -466,7 +466,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 
   it.effect("only a catalog probe shrinks the shared model list", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
+      let email: string | undefined = "person@example.com";
+      const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onAvailableCommands(commands, "/workspace");
@@ -479,6 +480,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         },
       ];
       // agy's fallback list after a model discovery timeout, in a new thread and then live.
+      // An unreadable account address is not another account.
+      email = undefined;
       yield* harness.provider.onSessionStarted(
         { ...started, sessionSetupResult: { sessionId: "session-fallback", configOptions } },
         "/workspace",
@@ -486,7 +489,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       yield* harness.provider.onConfigOptionsUpdated([]);
-      const kept = (yield* harness.provider.snapshot.getSnapshot).models;
+      const fallback = yield* harness.provider.snapshot.getSnapshot;
+      const kept = fallback.models;
       expect(kept.map((model) => model.slug)).toEqual(before.models.map((model) => model.slug));
       expect(kept.find((model) => model.isDefault)?.slug).toBe(modelConfig.currentValue);
       const nextSnapshot = yield* Stream.toPull(
@@ -500,7 +504,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ...model,
           supportsAudioInput: true,
         })),
-        auth: before.auth,
+        auth: fallback.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
