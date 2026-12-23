@@ -21,7 +21,8 @@ import {
   readProviderConfigBoolean,
   readSelectValue,
 } from "@t3tools/client-runtime/provider-settings-form";
-import { isSecretReference, type ProviderInstanceConfig } from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -151,29 +152,35 @@ export function ProviderConfigSections({
             </SettingsSection>
           );
         }
+        const id: ProviderTextId = `config.${field.key}`;
+        const problem = !problems.has(id)
+          ? undefined
+          : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+            ? gt`Enter a value.`
+            : gt`Enter a valid value. It was not saved.`;
         if (field.secret) {
           const setting = providerConfigSecret(description, field);
           return (
-            <SettingsSection key={field.key} footer={footer}>
-              <SecretRow
-                setting={setting}
-                disabled={disabled}
-                onPress={() => onOpenSecret(setting)}
-              />
-            </SettingsSection>
+            <View
+              key={field.key}
+              onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
+            >
+              <SettingsSection footer={footer} problem={problem}>
+                <SecretRow
+                  setting={setting}
+                  disabled={disabled}
+                  onPress={() => onOpenSecret(setting)}
+                />
+              </SettingsSection>
+            </View>
           );
         }
-        const id: ProviderTextId = `config.${field.key}`;
         return (
           <View
             key={field.key}
             onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
           >
-            <SettingsSection
-              title={field.label}
-              footer={footer}
-              problem={problems.has(id) ? gt`Enter a valid value. It was not saved.` : undefined}
-            >
+            <SettingsSection title={field.label} footer={footer} problem={problem}>
               <ListInputRow
                 accessibilityLabel={field.label}
                 placeholder={field.placeholder}

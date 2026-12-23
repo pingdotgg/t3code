@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type DeviceActionInput,
   type DeviceCloseInput,
@@ -5,33 +6,32 @@ import {
   type DeviceDetail,
   type DeviceDetailInput,
   type DeviceError,
-  DeviceHostId,
-  DeviceId,
-  DeviceHostUnavailableError,
-  DeviceNotFoundError,
-  DeviceOperationError,
   type DeviceOpenInput,
   type DevicePlatform,
-  DevicePlatformUnavailableError,
   type DeviceServiceState,
   type DeviceSession,
   type DeviceShutdownInput,
   type DeviceSummary,
   type DeviceEasAccount,
-  DeviceEasAccountError,
   type DeviceEasAccountInput,
   type DeviceSimlockIdentity,
-  DeviceSimlockIdentityError,
   type DeviceSimlockIdentityInput,
   type DeviceHostConfig,
   type EasDeviceHostConfig,
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  DeviceHostId,
+  DeviceId,
+  DeviceHostUnavailableError,
+  DeviceNotFoundError,
+  DeviceOperationError,
+  DevicePlatformUnavailableError,
+  DeviceEasAccountError,
+  DeviceSimlockIdentityError,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import { extractPng } from "@t3tools/shared/png";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as FileSystem from "effect/FileSystem";

@@ -1,29 +1,33 @@
 import {
   AuthProvidersManageScope,
-  DEFAULT_SERVER_SETTINGS,
-  defaultInstanceIdForDriver,
-  disallowedProviderMessage,
-  type EnvironmentId,
+  sessionGrantsScope,
+  type SessionGrantInput,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
   isManagedDriverAllowed,
   isManagedSettingPath,
   type ManagedPolicySummary,
-  type ProjectId,
-  type ProjectSettingsOverrides,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  ProviderInstanceId,
   type ProviderInstanceMutation,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  disallowedProviderMessage,
   requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-  sessionGrantsScope,
-  type ServerConfig,
-  type ServerProvider,
+  type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
-  type SessionGrantInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {
@@ -35,7 +39,6 @@ import {
 import { thrownErrorMessage } from "./errors/index.ts";
 import { providerClients } from "./providerClients.ts";
 import { providerEnvironmentWithoutNames } from "./providerEnvironmentVariables.ts";
-import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceIds.ts";
 import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
 import { getProviderInstanceSummary, getProviderVersionLabel } from "./providerStatus.ts";
 import {
@@ -299,7 +302,6 @@ export const canManageProviderAccount = (
   provider.setup?.canAuthenticate === true ||
   (provider.driver === ACP_REGISTRY_DRIVER && provider.installed);
 
-export const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 const ALWAYS_LISTED_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
@@ -469,49 +471,6 @@ export function withGenericProviderEnvironment(
     ),
     ...environment,
   ]);
-}
-
-export interface ClaudeAccountDraft {
-  readonly name: string;
-  readonly configDir: string;
-}
-
-/** Adds an account as its own Claude instance on a config folder that is already signed in. */
-export function planClaudeAccount(
-  input: {
-    readonly providerInstances: ServerSettings["providerInstances"];
-    readonly policy: ManagedPolicySummary | undefined;
-    readonly draft: ClaudeAccountDraft;
-  },
-  resolve: M = mSource,
-): { readonly mutation: ProviderInstanceMutation } | { readonly error: string } {
-  const displayName = input.draft.name.trim();
-  const homePath = input.draft.configDir.trim();
-  if (displayName.length === 0) return { error: resolve(msg("Enter a name for this account.")) };
-  if (homePath.length === 0) {
-    return {
-      error: resolve(
-        msg`Enter the ${{ provider: "Claude" }} config folder this account is signed in with.`,
-      ),
-    };
-  }
-  const instanceId = ProviderInstanceId.make(
-    deriveAvailableInstanceId(
-      (label) => deriveInstanceId(CLAUDE_DRIVER, label) || CLAUDE_DRIVER,
-      displayName,
-      new Set([defaultInstanceIdForDriver(CLAUDE_DRIVER), ...Object.keys(input.providerInstances)]),
-    ),
-  );
-  if (input.policy && isManagedSettingPath(input.policy, `providerInstances.${instanceId}`)) {
-    return { error: resolve(msg`Managed by ${{ organization: input.policy.organization }}.`) };
-  }
-  return {
-    mutation: {
-      operation: "create",
-      instanceId,
-      instance: { driver: CLAUDE_DRIVER, enabled: true, displayName, config: { homePath } },
-    },
-  };
 }
 
 /** The enabled, available provider that writes text such as titles: the chosen one, else the first. */

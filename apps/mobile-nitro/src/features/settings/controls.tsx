@@ -63,6 +63,7 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 }
 
 function RowBody(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -82,6 +83,13 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={props.disabled === true ? theme.tertiary : theme.iconMuted}
+        />
+      )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -103,18 +111,22 @@ function RowBody(props: {
 
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      disabled={props.disabled === true || props.dimmed === true}
       trailing={
         props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
@@ -496,5 +508,56 @@ export function TextBlock(props: {
         </Text>
       )}
     </View>
+  );
+}
+
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
+export function ValueRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly chevron: "down" | "right";
+  readonly onPress?: () => void;
+  readonly menu?: ReactNode;
+  readonly disabled?: boolean;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text fontSize={17} color={theme.foreground}>
+        {props.label}
+      </Text>
+      <Text
+        fontSize={15}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        textAlign="end"
+        layout={{ flex: 1 }}
+      >
+        {props.value}
+      </Text>
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
+      {disabled ? null : props.menu}
+    </View>
+  );
+  return props.onPress === undefined || disabled ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }

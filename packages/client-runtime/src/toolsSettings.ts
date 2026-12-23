@@ -1,24 +1,20 @@
 import {
-  isManagedSettingPath,
   isSuggestedMcpServerName,
-  type EnvironmentId,
-  type ManagedPolicySummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type McpGatewayServer,
-  type McpGatewaySignOutInput,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type McpServerTransport,
-  type McpStartupFailure,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -52,10 +48,10 @@ export interface GroupedMcpServers {
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
-export function configOf(
-  configs: Readonly<Record<string, McpServerConfig>>,
+export function configOf<Config extends McpServerConfig>(
+  configs: Readonly<Record<string, Config>>,
   name: string,
-): McpServerConfig | undefined {
+): Config | undefined {
   return Object.hasOwn(configs, name) ? configs[name] : undefined;
 }
 
@@ -63,14 +59,24 @@ export function configOf(
 export function projectMcpServerConfigs(
   settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
   projectId: ProjectId,
-): Readonly<Record<string, McpServerConfig>> {
+): Readonly<Record<string, McpServerConfig & Pick<McpServerProjectOverride, "eager">>> {
   return Object.fromEntries(
     Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
-      ([name, { enabled, transport }]) =>
-        transport === undefined ? [] : [[name, { enabled, transport }]],
+      ([name, { transport, ...entry }]) =>
+        transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
 }
+
+/** Saves one server: a project's own, or the environment's without `projectId`. */
+export const saveMcpServerPatch = (
+  name: string,
+  server: McpServerConfig & Pick<McpServerProjectOverride, "eager">,
+  projectId: ProjectId | undefined,
+): ServerSettingsPatch =>
+  projectId === undefined
+    ? { mcpServers: { [name]: server } }
+    : { setProjectMcpServer: { projectId, name, server } };
 
 /** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
 export interface McpServerFailure extends McpStartupFailure {

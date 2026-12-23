@@ -1,14 +1,14 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
 import {
-  acceptsSecretReference,
   isSecretSetting,
   type ProviderSettingsFormAnnotation,
   type ProviderSettingsFormControl,
   type ProviderSettingsFormOption,
   type ProviderSettingsFormSchemaAnnotation,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 

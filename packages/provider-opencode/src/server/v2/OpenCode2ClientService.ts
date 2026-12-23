@@ -1,6 +1,6 @@
 import type { OpenCodeClient } from "@opencode/client/effect";
 import type { OpenCodeEvent } from "@opencode/protocol/groups/event";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Sse from "effect/encoding/Sse";

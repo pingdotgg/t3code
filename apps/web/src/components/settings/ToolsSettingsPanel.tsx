@@ -1,17 +1,15 @@
 import {
-  AuthSettingsWriteScope,
-  codexMcpToolApprovalKey,
-  isManagedSettingPath,
   mcpServerTransportSummary,
   suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type EnvironmentId,
-  type McpGatewayServer,
   type McpServerConfig,
-  type ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import { codexMcpToolApprovalKey, type ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -78,6 +76,7 @@ import {
   projectMcpServerConfigs,
   removeMcpServer,
   removeMcpServerCopy,
+  saveMcpServerPatch,
   type McpServerNote,
   type McpServerNoteTone,
   type McpServerSource,
@@ -145,12 +144,14 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       : [],
   );
   const configs = settings?.mcpServers ?? {};
-  const names = new Set(Object.keys(configs));
+  const canEditProjectServers = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.projectMcpServerEdits === true,
+  );
   // A server just added at an address signs in as soon as its row shows it offers one.
   const [signInNext, setSignInNext] = useState<string | null>(null);
   const servers = useMcpServerDialog({
     environmentId,
-    names,
     onAdded: (name, config) => {
       if (config.transport.type === "http") setSignInNext(name);
     },
@@ -274,6 +275,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             canEdit={canChange}
             editDisabledReason={writeDisabledReason}
             lockedReason={lockedReason}
+            {...(canEditProjectServers
+              ? { onEdit: (name, config) => servers.edit(name, config, project.id) }
+              : {})}
             sectionId={`project-mcp-servers-${project.id}`}
             title={gt`This project's servers`}
             description={
@@ -795,7 +799,9 @@ function McpGatewayServerRow({
               onClick={() =>
                 void save({
                   environmentId,
-                  input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
+                  input: {
+                    patch: saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
+                  },
                 })
               }
             >

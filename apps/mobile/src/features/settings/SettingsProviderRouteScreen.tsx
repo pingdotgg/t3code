@@ -29,10 +29,12 @@ import {
 } from "@t3tools/client-runtime/provider-instance-draft";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
-import { type EnvironmentId, ProjectIconColor, type ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectIconColor } from "@t3tools/contracts/project";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { providerSecretSettings } from "@t3tools/client-runtime/provider-secret-forms";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";
@@ -60,7 +62,7 @@ import {
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
-import { ProviderAccount } from "./SettingsProviderAccountsRouteScreen";
+import { ProviderAccount } from "./ProviderAccount";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -513,7 +515,7 @@ const SWATCH_ROWS = Array.from(
   (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
 );
 
-function AccentSwatches(props: {
+export function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
   readonly onPick: (color: string) => void;

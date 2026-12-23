@@ -1,17 +1,13 @@
-import {
-  AuthProvidersManageScope,
-  type ManagedPolicySummary,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
   managedInstanceLocks,
-  planClaudeAccount,
   canWriteProviderOverride,
   resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
@@ -168,37 +164,5 @@ describe("managedInstanceLocks", () => {
     expect(locks && [...locks.configKeys]).toEqual(["binaryPath"]);
     expect(locks && [...locks.environmentNames]).toEqual(["OPENAI_BASE_URL", "HTTPS_PROXY"]);
     expect(locks?.reason).toBe("Managed by Example Corp.");
-  });
-});
-
-describe("planClaudeAccount", () => {
-  it("adds a signed-in config folder as a new Claude instance with a free id", () => {
-    const work = ProviderInstanceId.make("claudeAgent_work");
-    const plan = (name: string, configDir: string) =>
-      planClaudeAccount({
-        providerInstances: {
-          [work]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            config: { homePath: "~/.claude-work" },
-          },
-        },
-        policy: undefined,
-        draft: { name, configDir },
-      });
-
-    expect(plan(" Work ", " ~/.claude-willy ")).toEqual({
-      mutation: {
-        operation: "create",
-        instanceId: "claudeAgent_work_2",
-        instance: {
-          driver: "claudeAgent",
-          enabled: true,
-          displayName: "Work",
-          config: { homePath: "~/.claude-willy" },
-        },
-      },
-    });
-    expect(plan("", "~/.claude-willy")).toHaveProperty("error");
-    expect(plan("Willy", " ")).toHaveProperty("error");
   });
 });

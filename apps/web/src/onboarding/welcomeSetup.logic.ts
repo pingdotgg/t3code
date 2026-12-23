@@ -1,12 +1,11 @@
-import {
-  isProviderAvailable,
-  type ProviderAuthInteraction,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ProviderInstanceConfig,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderAuthInteraction,
+  ProviderAuthState,
+  ProviderInstallState,
+} from "@t3tools/contracts/providerSetup";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import {
   readCodexSetupMode,
