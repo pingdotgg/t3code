@@ -1,3 +1,5 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type ConnectMcpApprovalCall,
   ConnectMcpApprovalUnavailableError,
@@ -23,6 +25,7 @@ import {
 } from "./ConnectAgentSurface";
 
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 function readEnvironmentId(): EnvironmentId | null {
   const value = new URL(window.location.href).searchParams.get("environment");
@@ -39,10 +42,18 @@ function connectTransport(
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
     const result = await runConnectMcpApproval(environmentId, call);
     if (Result.isFailure(result)) {
+      const { failure } = result;
+      if (isConnectionTransientError(failure) && failure.verificationCode !== undefined) {
+        return {
+          kind: "error",
+          message: errorDisplayMessage(failure, m) ?? failure.message,
+          deviceCode: failure.verificationCode,
+        };
+      }
       return {
         kind: "error",
-        message: isUnavailable(result.failure)
-          ? result.failure.message
+        message: isUnavailable(failure)
+          ? failure.message
           : m(msg("Could not reach this environment. Try again.")),
       };
     }
