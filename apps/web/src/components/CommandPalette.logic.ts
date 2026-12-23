@@ -342,36 +342,6 @@ export type CommandPaletteRow =
       readonly itemIndex: number | null;
     };
 
-/**
- * `held`, the groups on screen when the user moved into the results, with current items, then
- * the items that arrived since. `isGone` tells a held item that no longer exists from one the
- * ranking dropped, which stays.
- */
-export function holdCommandPaletteGroups(
-  held: ReadonlyArray<CommandPaletteGroup>,
-  groups: ReadonlyArray<CommandPaletteGroup>,
-  isGone: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => boolean,
-): { readonly groups: ReadonlyArray<CommandPaletteGroup>; readonly hasLate: boolean } {
-  const current = new Map(
-    groups.flatMap((group) => group.items.map((item) => [item.value, item] as const)),
-  );
-  const heldValues = new Set(held.flatMap((group) => group.items.map((item) => item.value)));
-  const next = held.map((group) => ({
-    ...group,
-    items: group.items.flatMap((item) => current.get(item.value) ?? (isGone(item) ? [] : [item])),
-  }));
-  let hasLate = false;
-  for (const group of groups) {
-    const late = group.items.filter((item) => !heldValues.has(item.value));
-    if (late.length === 0) continue;
-    hasLate = true;
-    const last = next.at(-1);
-    if (last?.label === group.label) last.items.push(...late);
-    else next.push({ ...group, value: `${group.value}-late-${next.length}`, items: late });
-  }
-  return { groups: next.filter((group) => group.items.length > 0), hasLate };
-}
-
 export function buildCommandPaletteRows(groups: ReadonlyArray<CommandPaletteGroup>) {
   const rows: CommandPaletteRow[] = [];
   const itemValues: string[] = [];

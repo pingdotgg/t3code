@@ -232,7 +232,6 @@ import {
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
   filterCommandPaletteGroups,
-  holdCommandPaletteGroups,
   buildNestedSearchItems,
   filterPinnedBrowseEntries,
   getCommandPaletteInputPlaceholder,
@@ -533,9 +532,7 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
-  const [heldSearchGroups, setHeldSearchGroups] = useState<CommandPaletteView["groups"] | null>(
-    null,
-  );
+  const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -670,7 +667,9 @@ function OpenCommandPaletteDialog(props: {
   const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
   if (previousThreadSearchQuery !== threadSearchQuery) {
     setPreviousThreadSearchQuery(threadSearchQuery);
-    setHeldSearchGroups(null);
+    if (interactedSearchQuery !== null) {
+      setInteractedSearchQuery(null);
+    }
   }
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
@@ -1189,12 +1188,14 @@ function OpenCommandPaletteDialog(props: {
     threadMessageItems,
     leadingMessageValue,
     now: searchNow,
+    holdSearchOrder,
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
-    hasInteractedWithResults: heldSearchGroups !== null,
+    hasInteractedWithResults:
+      threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
   });
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
@@ -3083,22 +3084,6 @@ function OpenCommandPaletteDialog(props: {
         ];
 
   let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
-  if (heldSearchGroups !== null) {
-    const hold = holdCommandPaletteGroups(
-      heldSearchGroups,
-      filteredGroups,
-      ({ threadSearch, value }) =>
-        threadSearch !== undefined && !allThreadItems.some((item) => item.value === value),
-    );
-    displayedGroups = hold.groups;
-    if (hold.hasLate) setHeldSearchGroups(hold.groups);
-  }
-  // Rows must not move once the user points at, presses, scrolls or steps through them.
-  const holdSearchRows = () => {
-    if (heldSearchGroups === null && threadSearchQuery.length > 0) {
-      setHeldSearchGroups(filteredGroups);
-    }
-  };
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),
@@ -3395,7 +3380,9 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       highlightClearedRef.current = false;
       highlightItem(firstItemValue);
-      holdSearchRows();
+      if (threadSearchQuery.length > 0) {
+        setInteractedSearchQuery(threadSearchQuery);
+      }
       scrollCommandPaletteRowIntoView(
         resultListRef.current,
         resultRows.rowIndexByItemIndex[0] ?? 0,
@@ -3742,8 +3729,11 @@ function OpenCommandPaletteDialog(props: {
         if (eventDetails.reason === "none" && highlightClearedRef.current) return;
         highlightClearedRef.current = false;
         highlightItem(typeof value === "string" ? value : null);
-        if (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") {
-          holdSearchRows();
+        if (
+          (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") &&
+          threadSearchQuery.length > 0
+        ) {
+          setInteractedSearchQuery(threadSearchQuery);
         }
         const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
         if (eventDetails.reason === "keyboard" && rowIndex !== undefined) {
@@ -3800,12 +3790,13 @@ function OpenCommandPaletteDialog(props: {
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}
+          onInteract={holdSearchOrder}
           onHoverItem={(value) => {
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;
             highlightItem(value);
+            if (threadSearchQuery.length > 0) setInteractedSearchQuery(threadSearchQuery);
           }}
-          onInteract={holdSearchRows}
           {...(addProjectCloneFlow?.step === "repository"
             ? {
                 emptyStateMessage:

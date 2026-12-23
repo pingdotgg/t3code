@@ -8,6 +8,7 @@ import {
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
@@ -56,9 +57,6 @@ const PROJECT_CONTENT_SEARCH_LIMIT = 500;
 const PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS = 30_000;
 const isProjectSearchContentsError = Schema.is(ProjectSearchContentsError);
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
-// A linked server with a large history takes about a second to search. Rows may re-rank this long
-// only because the sidebar and palette hold them once the user points at or steps into them.
-const THREAD_SEARCH_SETTLE_MS = 2_000;
 const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
@@ -126,6 +124,8 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
   readonly isSettled: boolean;
+  /** Locks the order early, for when the user touches the results. Undefined with nothing to lock. */
+  readonly holdOrder: (() => void) | undefined;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -226,6 +226,7 @@ export function useThreadSearch(
     query: visible.query,
     isPending,
     isSettled,
+    holdOrder: shownKey === null || isSettled ? undefined : () => setSettledKey(shownKey),
     failed,
   };
 }

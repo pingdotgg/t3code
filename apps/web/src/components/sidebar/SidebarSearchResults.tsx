@@ -118,7 +118,7 @@ export function SidebarThreadSearchResults({
   searchQuery: string;
   searchMatchQuery: string;
   /** The pointer moved over, pressed or scrolled the results, even on the highlighted one. */
-  onInteract: () => void;
+  onInteract: (() => void) | undefined;
   onHighlight: RowProps["onHighlight"];
   onSelect: RowProps["onSelect"];
   onContextMenu: RowProps["onContextMenu"];

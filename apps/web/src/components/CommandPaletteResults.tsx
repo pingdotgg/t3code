@@ -120,7 +120,7 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResul
   listRef: RefObject<LegendListRef | null>;
   onHoverItem?: (value: string) => void;
   /** The pointer moved over, pressed or scrolled the results, even on the highlighted one. */
-  onInteract?: () => void;
+  onInteract?: (() => void) | undefined;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for

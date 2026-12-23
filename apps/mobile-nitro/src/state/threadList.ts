@@ -180,6 +180,8 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
   readonly isSettled: boolean;
+  /** Locks the order early, for when the user touches the results. Undefined with nothing to lock. */
+  readonly holdOrder: (() => void) | undefined;
   readonly failed: boolean;
 } {
   const normalizedQuery = normalizeThreadSearchQuery(query);
@@ -254,11 +256,13 @@ export function useThreadSearch(
     const timer = setTimeout(() => setSettledKey(shownKey), settleDelayMs);
     return () => clearTimeout(timer);
   }, [settleDelayMs, shownKey]);
+  const isSettled = shownKey !== null && settledKey === shownKey;
   return {
     matches: visible.matches,
     query: visible.query,
     isPending,
-    isSettled: shownKey !== null && settledKey === shownKey,
+    isSettled,
+    holdOrder: shownKey === null || isSettled ? undefined : () => setSettledKey(shownKey),
     failed,
   };
 }

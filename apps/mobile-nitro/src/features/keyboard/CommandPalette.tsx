@@ -83,7 +83,7 @@ import {
 } from "../../state/threads.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { Pressable, useTouchStart } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -361,6 +361,7 @@ function OpenCommandPaletteContent() {
     query.startsWith(">") ? "" : query,
     environmentLabels ? { environmentLabels } : {},
   );
+  const touchRecognizers = useTouchStart(search.holdOrder);
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
   const triageEnvironmentId = pickTriageEnvironment({
@@ -882,6 +883,7 @@ function OpenCommandPaletteContent() {
   return (
     <PaletteHandlersContext.Provider value={handlersRef}>
       <View
+        gestureRecognizers={touchRecognizers}
         layout={{
           flex: 1,
           paddingLeft: insets.left,

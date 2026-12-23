@@ -236,6 +236,8 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
   readonly isSettled: boolean;
+  /** Locks the order early, for when the user touches the results. Undefined with nothing to lock. */
+  readonly holdOrder: (() => void) | undefined;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -328,6 +330,7 @@ export function useThreadSearch(
     query: visible.query,
     isPending,
     isSettled,
+    holdOrder: shownKey === null || isSettled ? undefined : () => setSettledKey(shownKey),
     failed,
   };
 }
