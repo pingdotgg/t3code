@@ -2,7 +2,9 @@ import { expect, it } from "@effect/vitest";
 import { computeDpopJwkThumbprint } from "@t3tools/shared/dpop";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { layer, loadOrCreateProofKey } from "./dpop";
@@ -107,6 +109,50 @@ it.live("does not finish a signature before a key the browser deleted is stored 
       return key;
     }).pipe(Effect.scoped);
     expect(events).toEqual(["key stored", "signed"]);
+    expect(yield* thumbprint).toBe(computeDpopJwkThumbprint(running.publicJwk));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("stores a deleted key again once the disk has space, without another signature", () =>
+  Effect.gen(function* () {
+    yield* withCleanStorage;
+    const running = yield* Effect.gen(function* () {
+      const key = yield* loadOrCreateProofKey();
+      const writes = yield* Queue.unbounded<"refused" | "stored">();
+      let full = true;
+      const open = IDBDatabase.prototype.transaction;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+            this: IDBDatabase,
+            ...args
+          ) {
+            const transaction = open.apply(this, args);
+            if (transaction.mode !== "readwrite") return transaction;
+            transaction.addEventListener("abort", () => Queue.offerUnsafe(writes, "refused"));
+            transaction.addEventListener("complete", () => Queue.offerUnsafe(writes, "stored"));
+            if (full) queueMicrotask(() => transaction.abort());
+            return transaction;
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      // The next attempt, after the pause the one before it left.
+      const nextWrite = Effect.gen(function* () {
+        yield* Effect.promise(() => indexedDB.databases());
+        yield* TestClock.adjust("5 seconds");
+        return yield* Queue.take(writes);
+      });
+      yield* wipeStorage;
+      expect(yield* Queue.take(writes)).toBe("refused");
+      const signing = yield* key.sign(new Uint8Array(4)).pipe(Effect.forkChild);
+      for (let retry = 0; retry < 3; retry += 1) expect(yield* nextWrite).toBe("refused");
+      // The last signature is made while the disk is still full, and does not fail.
+      yield* Fiber.join(signing);
+      full = false;
+      expect(yield* nextWrite).toBe("stored");
+      return key;
+    }).pipe(Effect.scoped);
     expect(yield* thumbprint).toBe(computeDpopJwkThumbprint(running.publicJwk));
   }).pipe(Effect.provide(layer)),
 );

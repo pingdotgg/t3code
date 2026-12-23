@@ -6,10 +6,10 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 export interface BrowserDpopKey {
   readonly privateKey: CryptoKey;
@@ -44,18 +44,20 @@ function dpopError(message: string, cause?: unknown) {
 
 function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
   return Effect.callback<IDBDatabase, BrowserDpopError>((resume) => {
-    const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
-    request.addEventListener("error", () =>
-      resume(
-        Effect.fail(dpopError(msg("Could not open DPoP key storage."), request.error ?? undefined)),
-      ),
-    );
-    request.addEventListener("upgradeneeded", () => {
-      if (!request.result.objectStoreNames.contains(DPOP_KEY_STORE_NAME)) {
-        request.result.createObjectStore(DPOP_KEY_STORE_NAME);
-      }
-    });
-    request.addEventListener("success", () => resume(Effect.succeed(request.result)));
+    const fail = (cause: unknown) =>
+      resume(Effect.fail(dpopError(msg("Could not open DPoP key storage."), cause)));
+    try {
+      const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
+      request.addEventListener("error", () => fail(request.error ?? undefined));
+      request.addEventListener("upgradeneeded", () => {
+        if (!request.result.objectStoreNames.contains(DPOP_KEY_STORE_NAME)) {
+          request.result.createObjectStore(DPOP_KEY_STORE_NAME);
+        }
+      });
+      request.addEventListener("success", () => resume(Effect.succeed(request.result)));
+    } catch (cause) {
+      fail(cause);
+    }
   });
 }
 
@@ -82,22 +84,25 @@ function storeBrowserDpopKeyIfMissing(
   key: BrowserDpopKey,
 ): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
   return Effect.callback((resume) => {
-    // One transaction, so no other tab can write between the read and the write.
-    const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-    const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
-    let stored = key;
-    const fail = () =>
-      resume(
-        Effect.fail(dpopError(msg("Could not write DPoP key."), transaction.error ?? undefined)),
-      );
-    transaction.addEventListener("error", fail);
-    transaction.addEventListener("abort", fail);
-    transaction.addEventListener("complete", () => resume(Effect.succeed(stored)));
-    const existing = store.get(DPOP_KEY_ID);
-    existing.addEventListener("success", () => {
-      if (existing.result === undefined) store.put(key, DPOP_KEY_ID);
-      else stored = existing.result as BrowserDpopKey;
-    });
+    const fail = (cause: unknown) =>
+      resume(Effect.fail(dpopError(msg("Could not write DPoP key."), cause)));
+    try {
+      // One transaction, so no other tab can write between the read and the write.
+      const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+      let stored = key;
+      // Every failed write aborts its transaction.
+      transaction.addEventListener("abort", () => fail(transaction.error ?? undefined));
+      transaction.addEventListener("complete", () => resume(Effect.succeed(stored)));
+      const existing = store.get(DPOP_KEY_ID);
+      existing.addEventListener("success", () => {
+        if (existing.result === undefined) store.put(key, DPOP_KEY_ID);
+        else stored = existing.result as BrowserDpopKey;
+      });
+    } catch (cause) {
+      // The browser can close the connection again before this runs.
+      fail(cause);
+    }
   });
 }
 
@@ -106,10 +111,12 @@ function storeBrowserDpopKeyIfMissing(
  * storage, so the key is put back then, and a healthy signature has nothing to check or wait for.
  */
 const makeBrowserKeyStorage = Effect.fn("dpop.makeBrowserKeyStorage")(function* () {
-  const lock = yield* Semaphore.make(1);
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let connection: IDBDatabase | null = null;
   let kept: BrowserDpopKey | null = null;
+  let attempt: Fiber.Fiber<void> | null = null;
+  let repairing = false;
+  let failing = false;
 
   const isConnected = () => {
     try {
@@ -123,7 +130,7 @@ const makeBrowserKeyStorage = Effect.fn("dpop.makeBrowserKeyStorage")(function* 
   const lose = (database: IDBDatabase) => {
     // Another tab deleting the storage waits for this connection.
     database.close();
-    if (connection === database) runFork(restore);
+    if (connection === database) runFork(repair);
   };
   const withConnection = Effect.fn("dpop.withBrowserKeyConnection")(function* <A>(
     use: (database: IDBDatabase) => Effect.Effect<A, BrowserDpopError>,
@@ -139,17 +146,41 @@ const makeBrowserKeyStorage = Effect.fn("dpop.makeBrowserKeyStorage")(function* 
     connection = database;
     return result;
   });
-  const restore: Effect.Effect<void> = lock.withPermits(1)(
-    Effect.suspend(() => {
-      const key = kept;
-      if (key === null || isConnected()) return Effect.void;
-      return withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)).pipe(
-        // Chromium closes the connection before it is done deleting, and refuses to open until then.
-        Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 3 }),
-        Effect.ignore({ log: true }),
+  const needsRepair = () => kept !== null && !isConnected();
+  const storeKept = Effect.suspend(() => {
+    const key = kept;
+    if (key === null || isConnected()) return Effect.void;
+    return withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)).pipe(
+      // Chromium closes the connection before it is done deleting, and refuses to open until then.
+      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: failing ? 0 : 3 }),
+      Effect.tap(() => Effect.sync(() => (failing = false))),
+      Effect.tapError(() => Effect.sync(() => (failing = true))),
+      Effect.ignore({ log: !failing }),
+    );
+  });
+  // Requests that sign at the same time wait for one attempt together.
+  const joinAttempt = Effect.suspend(() => {
+    attempt ??= runFork(
+      Effect.yieldNow.pipe(
+        Effect.andThen(storeKept),
+        Effect.ensuring(Effect.sync(() => (attempt = null))),
+      ),
+    );
+    return Fiber.await(attempt);
+  });
+  /** Waits for one attempt. If it fails, as on a full disk, one background loop goes on until the key is stored. */
+  const repair: Effect.Effect<void> = Effect.suspend(() => {
+    if (!repairing) {
+      repairing = true;
+      runFork(
+        joinAttempt.pipe(
+          Effect.repeat({ schedule: Schedule.spaced("5 seconds"), while: needsRepair }),
+          Effect.ensuring(Effect.sync(() => (repairing = false))),
+        ),
       );
-    }),
-  );
+    }
+    return Effect.asVoid(joinAttempt);
+  });
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       kept = null;
@@ -161,20 +192,18 @@ const makeBrowserKeyStorage = Effect.fn("dpop.makeBrowserKeyStorage")(function* 
     read:
       typeof indexedDB === "undefined"
         ? Effect.succeed(null)
-        : lock.withPermits(1)(withConnection(readStoredBrowserDpopKey)),
+        : withConnection(readStoredBrowserDpopKey),
     storeIfMissing: (key: BrowserDpopKey) =>
       typeof indexedDB === "undefined"
         ? Effect.succeed(key)
-        : lock.withPermits(1)(
-            withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)),
-          ),
+        : withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)),
     /** Puts `key` back whenever the browser deletes it, for as long as the app runs. */
     keep: (key: BrowserDpopKey) =>
       Effect.sync(() => {
         if (typeof indexedDB !== "undefined") kept = key;
       }),
     /** Waits only while the key is missing from storage. */
-    ensureStored: Effect.suspend(() => (isConnected() ? Effect.void : restore)),
+    ensureStored: Effect.suspend(() => (needsRepair() ? repair : Effect.void)),
   };
 });
 type BrowserKeyStorage = Effect.Success<ReturnType<typeof makeBrowserKeyStorage>>;
