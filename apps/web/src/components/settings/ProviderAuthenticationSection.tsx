@@ -83,6 +83,14 @@ interface SignInDialogSession {
   readonly previousFlowId: string | null;
 }
 
+interface SignInAttempt {
+  readonly flowId: string | null;
+  readonly active: boolean;
+  readonly signedIn: boolean;
+}
+
+type SignInError = { readonly message: string } & (SignInAttempt | { readonly linkId: string });
+
 export function ProviderAuthenticationSection({
   environmentId,
   environmentLabel,
@@ -108,8 +116,8 @@ export function ProviderAuthenticationSection({
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
-  const [error, setError] = useState<string | { id: string; message: string } | null>(null);
-  const [pending, setPending] = useState<"start" | "cancel" | "other" | null>(null);
+  const [error, setError] = useState<SignInError | null>(null);
+  const [pending, setPending] = useState<"start" | "cancel" | "signOut" | "other" | null>(null);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
@@ -129,11 +137,14 @@ export function ProviderAuthenticationSection({
     !signedIn &&
     !query.error &&
     auth?.methods === undefined;
+  // A local ACP agent reports canAuthenticate false while it is checked again.
+  const canAuthenticate =
+    provider.setup?.canAuthenticate !== false ||
+    (provider.driver === "acpRegistry" && (auth?.methods?.length ?? 0) > 0);
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
-      (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
+    (!canAuthenticate || (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
@@ -167,7 +178,7 @@ export function ProviderAuthenticationSection({
   const canStart =
     !active &&
     !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
+    canAuthenticate &&
     provider.enabled &&
     provider.installed &&
     Boolean(auth);
@@ -196,28 +207,34 @@ export function ProviderAuthenticationSection({
   const acceptsCallback =
     interaction?.type === "browser" ? interaction.acceptsCallback : !interaction;
 
-  // Success can win the race against a cancel, whose error then no longer applies.
+  // Success can win the race against a cancel.
   const stopping = pending === "cancel" && auth?.phase !== "succeeded";
-  const actionError =
-    typeof error === "string"
-      ? error
-      : (active && error?.id === auth?.flowId) ||
-          (auth?.phase === "waiting" && error?.id === draftId)
-        ? (error?.message ?? null)
-        : null;
-  const shownError = actionError ?? query.error ?? (pending ? null : statusMessage);
+  const attempt: SignInAttempt = { flowId: auth?.flowId ?? null, active, signedIn };
+  // A failed sign-out can clear the flow id, and its error must stay.
+  const errorApplies =
+    error !== null &&
+    ("linkId" in error
+      ? auth?.phase === "waiting" && error.linkId === draftId
+      : error.active === active &&
+        error.signedIn === signedIn &&
+        (error.flowId === attempt.flowId || (!active && attempt.flowId === null)));
+  const shownError =
+    (errorApplies ? error.message : null) ?? query.error ?? (pending ? null : statusMessage);
 
   function setLinkError(message: string) {
-    setError({ id: draftId, message });
+    setError({ linkId: draftId, message });
+  }
+
+  function closeDialog() {
+    setError(null);
+    setSession(null);
   }
 
   async function run(
     command: () => Promise<AtomCommandResult<unknown, unknown>>,
     action: NonNullable<typeof pending> = "other",
-    flowId?: string,
   ) {
     if (pendingRef.current) return false;
-    const fail = (message: string) => setError(flowId ? { id: flowId, message } : message);
     pendingRef.current = true;
     setPending(action);
     setError(null);
@@ -227,14 +244,16 @@ export function ProviderAuthenticationSection({
       if (result._tag === "Success") succeeded = true;
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        fail(
-          failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Provider sign-in failed. Try again.`,
-        );
+        setError({
+          ...attempt,
+          message:
+            failure instanceof Error
+              ? (thrownErrorMessage(failure, m) ?? failure.message)
+              : gt`Provider sign-in failed. Try again.`,
+        });
       }
     } catch {
-      fail(gt`Provider sign-in failed. Try again.`);
+      setError({ ...attempt, message: gt`Provider sign-in failed. Try again.` });
     }
     pendingRef.current = false;
     setPending(null);
@@ -259,7 +278,7 @@ export function ProviderAuthenticationSection({
   function cancelSignIn() {
     const flowId = auth?.flowId;
     if (!flowId) return Promise.resolve(false);
-    return run(() => cancel({ environmentId, input: { instanceId, flowId } }), "cancel", flowId);
+    return run(() => cancel({ environmentId, input: { instanceId, flowId } }), "cancel");
   }
 
   // With one way to sign in the dialog starts it at once, as the row's button did.
@@ -327,7 +346,7 @@ export function ProviderAuthenticationSection({
         gt`Sign out of ${{ provider: providerName }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
       )
       .then((confirmed) => {
-        if (confirmed) void run(() => logout(target));
+        if (confirmed) void run(() => logout(target), "signOut");
       });
   }
 
@@ -432,14 +451,21 @@ export function ProviderAuthenticationSection({
                 if (result._tag !== "Success") {
                   terminalQueue.current = [];
                   if (!isAtomCommandInterrupted(result))
-                    setError(gt`The provider sign-in terminal is no longer available.`);
+                    setError({
+                      ...attempt,
+                      flowId: input.flowId,
+                      message: gt`The provider sign-in terminal is no longer available.`,
+                    });
                   break;
                 }
               }
             })()
               .catch(() => {
                 terminalQueue.current = [];
-                setError(gt`Could not send input to the provider sign-in terminal.`);
+                setError({
+                  ...attempt,
+                  message: gt`Could not send input to the provider sign-in terminal.`,
+                });
               })
               .finally(() => {
                 terminalSending.current = false;
@@ -619,30 +645,35 @@ export function ProviderAuthenticationSection({
               >
                 <T>Open docs</T>
               </Button>
-            ) : active && auth?.flowId ? (
+            ) : (active ? auth?.flowId : !needsExternalSetup && canAuthenticate) ? (
               <>
-                <Button size="sm" variant="outline" disabled={disabled} onClick={openDialog}>
-                  <T>Continue sign-in</T>
-                </Button>
+                {/* One button, off only while signing out, so a closing dialog can return focus to it. */}
                 <Button
                   size="sm"
-                  variant="ghost-muted"
-                  aria-label={gt`Cancel sign-in`}
-                  disabled={disabled}
-                  onClick={() => void cancelSignIn()}
+                  variant="outline"
+                  disabled={
+                    readOnly ||
+                    pending === "signOut" ||
+                    query.error !== null ||
+                    isDiscovering ||
+                    !(active || canStart)
+                  }
+                  onClick={openDialog}
                 >
-                  <T>Cancel</T>
+                  {active ? <T>Continue sign-in</T> : startLabel}
                 </Button>
+                {active ? (
+                  <Button
+                    size="sm"
+                    variant="ghost-muted"
+                    aria-label={gt`Cancel sign-in`}
+                    disabled={disabled}
+                    onClick={() => void cancelSignIn()}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                ) : null}
               </>
-            ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || !canStart}
-                onClick={openDialog}
-              >
-                {startLabel}
-              </Button>
             ) : null}
             {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
               <Button
@@ -661,7 +692,7 @@ export function ProviderAuthenticationSection({
         <Dialog
           open={session !== null}
           onOpenChange={(open) => {
-            if (!open) setSession(null);
+            if (!open) closeDialog();
           }}
         >
           <WizardPopup keepMounted={keepTerminal} size={keepTerminal ? "wide" : "default"}>
@@ -724,16 +755,16 @@ export function ProviderAuthenticationSection({
               }
             >
               {showSignedIn ? (
-                <Button size="sm" onClick={() => setSession(null)}>
+                <Button size="sm" onClick={closeDialog}>
                   <T>Done</T>
                 </Button>
               ) : active || pending ? (
-                <Button size="sm" variant="outline" onClick={() => setSession(null)}>
+                <Button size="sm" variant="outline" onClick={closeDialog}>
                   <T>Close</T>
                 </Button>
               ) : (
                 <>
-                  <Button size="sm" variant="outline" onClick={() => setSession(null)}>
+                  <Button size="sm" variant="outline" onClick={closeDialog}>
                     <T>Cancel</T>
                   </Button>
                   {canStart ? (
