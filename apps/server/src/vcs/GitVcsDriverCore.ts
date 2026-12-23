@@ -11039,6 +11039,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           key: branchBaseConfigKey(newRefName),
           value: base.branchName,
         });
+        // The base key is also written for a person's own branch when it is pushed; this one is
+        // not, so storage cleanup may delete the branch. A copy of a remote branch is not T3's.
+        if (base.branchName !== newRefName) {
+          yield* writeConfigValue({
+            cwd: input.cwd,
+            key: `branch.${newRefName}.t3-created`,
+            value: "true",
+          });
+        }
         if (base.baseRef.startsWith("refs/remotes/")) {
           // The base key names a branch on the host; this one keeps the remote it came from.
           yield* writeConfigValue({

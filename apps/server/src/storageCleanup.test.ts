@@ -3046,12 +3046,15 @@ describe("storage cleanup reports and local file policies", () => {
           "t3/unmerged",
           "t3/merged-unpushed",
           "t3/ahead-of-pushed",
+          "t3/shared",
           "personal",
         ].entries()) {
           const worktreePath = `${worktree}-${index}`;
           yield* command(repo, ["worktree", "add", "-b", branch, worktreePath, "main"]);
+          // Pushing a person's own branch records its base too.
+          yield* command(repo, ["config", `branch.${branch}.t3-merge-base`, "main"]);
           if (branch !== "personal")
-            yield* command(repo, ["config", `branch.${branch}.t3-merge-base`, "main"]);
+            yield* command(repo, ["config", `branch.${branch}.t3-created`, "true"]);
           threads.push(
             shell({
               id: ThreadId.make(branch),
@@ -3070,7 +3073,10 @@ describe("storage cleanup reports and local file policies", () => {
         // Only this checkout's own `main` holds the work, so `git branch -d` would delete it.
         yield* commit(2);
         yield* command(repo, ["merge", "--ff-only", "t3/merged-unpushed"]);
-        setThreads(threads);
+        setThreads([
+          ...threads,
+          shell({ id: ThreadId.make("local"), branch: "t3/shared", worktreePath: null }),
+        ]);
 
         expect((yield* service.runNow).counts).toMatchObject({ removed: threads.length });
         const branches = yield* command(repo, ["branch", "--format=%(refname:short)"]);
@@ -3080,6 +3086,7 @@ describe("storage cleanup reports and local file policies", () => {
           "personal",
           "t3/ahead-of-pushed",
           "t3/merged-unpushed",
+          "t3/shared",
           "t3/unmerged",
         ]);
       }),

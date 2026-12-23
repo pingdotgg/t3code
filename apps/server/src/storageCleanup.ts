@@ -1138,30 +1138,16 @@ const make = Effect.gen(function* () {
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
 
-  // Force-deletes, so every check must prove the commits are on the remote: a missing remote, a
-  // missing ref and a failed read all keep the branch. `git branch -d` compares with the project
-  // checkout instead, which can hold unpushed commits or lag behind the remote.
-  const deleteShippedBranch = Effect.fn("StorageCleanup.deleteShippedBranch")(
-    function* (repository: string, branch: string) {
-      // Recorded when T3 creates a branch. A person's own branch has none, or names itself.
-      const base = yield* git.readConfigValue(repository, `branch.${branch}.t3-merge-base`);
-      if (base === null || base === branch) return;
-      const remote = yield* git
-        .resolvePrimaryRemoteName(repository)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (remote === null) return;
-      // A resumed thread rebuilds its branch from the pushed copy, so that must be current too.
-      const pushed = yield* git.resolvePublishedBranchRef(repository, branch);
-      for (const ref of [`refs/remotes/${remote}/HEAD`, ...(pushed === null ? [] : [pushed])]) {
-        const contained = yield* git.execute({
-          operation: "StorageCleanup.deleteShippedBranch",
-          cwd: repository,
-          args: ["merge-base", "--is-ancestor", `refs/heads/${branch}`, ref],
-          allowNonZeroExit: true,
-        });
-        if (contained.exitCode !== 0) return;
-      }
-      yield* git.deleteLocalBranch({ cwd: repository, refName: branch, force: true });
+  // A push deletes only while the branch still holds `commit`, and like `git branch -D` it refuses
+  // one that another worktree uses. It leaves the branch's config behind.
+  const deleteBranchAt = Effect.fn("StorageCleanup.deleteBranchAt")(
+    function* (repository: string, branch: string, commit: string) {
+      const ref = `refs/heads/${branch}`;
+      for (const args of [
+        ["push", "--quiet", "--no-verify", `--force-with-lease=${ref}:${commit}`, ".", `:${ref}`],
+        ["config", "--remove-section", `branch.${branch}`],
+      ])
+        yield* git.execute({ operation: "StorageCleanup.deleteBranchAt", cwd: repository, args });
     },
     Effect.ignoreCause({ log: true }),
   );
@@ -1759,6 +1745,60 @@ const make = Effect.gen(function* () {
       defaultBranches.set(defaultBranchKey, branch);
       return branch;
     });
+    const refreshDefaultRef = Effect.fnUntraced(function* (
+      repositoryCwd: string,
+      remote: string,
+      branch: string,
+    ) {
+      const defaultRef = `refs/remotes/${remote}/${branch}`;
+      const refreshed =
+        refreshedDefaultRefs.get(repositoryCwd) ??
+        new Map<string, Exit.Exit<void, GitCommandError>>();
+      let refresh = refreshed.get(defaultRef);
+      if (refresh === undefined) {
+        refresh = yield* Effect.exit(
+          git.fetchRemoteTrackingBranch({
+            cwd: repositoryCwd,
+            remoteName: remote,
+            remoteBranch: branch,
+          }),
+        );
+        refreshed.set(defaultRef, refresh);
+        refreshedDefaultRefs.set(repositoryCwd, refreshed);
+      }
+      yield* refresh;
+      return defaultRef;
+    });
+    // Whether cleanup may delete a removed worktree's branch: T3 created it and the remote's
+    // default branch, fetched this sweep, holds `commit`. A failed or missing read keeps it.
+    // `git branch -d` compares with the project checkout instead, which can hold unpushed commits.
+    const branchShipped = Effect.fnUntraced(
+      function* (repositoryCwd: string, worktreePath: string, branch: string, commit: string) {
+        const config = (key: string) =>
+          git.readConfigValue(repositoryCwd, `branch.${branch}.${key}`);
+        if ((yield* gitWorkflow.currentBranch(worktreePath)) !== branch) return false;
+        if ((yield* config("t3-created")) === null) return false;
+        // Deletion drops this key, and a resumed thread could then pick another pushed copy.
+        if ((yield* config("pushRemote")) !== null) return false;
+        const remote = yield* git.resolvePrimaryRemoteName(repositoryCwd);
+        const defaultBranch = yield* resolveDefaultBranch(repositoryCwd, remote);
+        if (defaultBranch === null || defaultBranch === branch) return false;
+        const defaultRef = yield* refreshDefaultRef(repositoryCwd, remote, defaultBranch);
+        // A resumed thread rebuilds its branch from the pushed copy, so that must be current too.
+        const pushed = yield* git.resolvePublishedBranchRef(repositoryCwd, branch);
+        for (const ref of [defaultRef, ...(pushed === null ? [] : [pushed])]) {
+          const contained = yield* git.execute({
+            operation: "StorageCleanup.branchShipped",
+            cwd: repositoryCwd,
+            args: ["merge-base", "--is-ancestor", commit, ref],
+            allowNonZeroExit: true,
+          });
+          if (contained.exitCode !== 0) return false;
+        }
+        return true;
+      },
+      Effect.orElseSucceed(() => false),
+    );
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
@@ -2274,23 +2314,7 @@ const make = Effect.gen(function* () {
           } else {
             branch = yield* resolveDefaultBranch(repositoryCwd, remote);
             if (branch === null) return yield* keepNotDue("default branch is unavailable");
-            defaultRef = `refs/remotes/${remote}/${branch}`;
-            const refreshed =
-              refreshedDefaultRefs.get(repositoryCwd) ??
-              new Map<string, Exit.Exit<void, GitCommandError>>();
-            let refresh = refreshed.get(defaultRef);
-            if (refresh === undefined) {
-              refresh = yield* Effect.exit(
-                git.fetchRemoteTrackingBranch({
-                  cwd: repositoryCwd,
-                  remoteName: remote,
-                  remoteBranch: branch,
-                }),
-              );
-              refreshed.set(defaultRef, refresh);
-              refreshedDefaultRefs.set(repositoryCwd, refreshed);
-            }
-            yield* refresh;
+            defaultRef = yield* refreshDefaultRef(repositoryCwd, remote, branch);
           }
           const base = yield* git.resolveCommit({
             cwd: worktreePath,
@@ -2487,6 +2511,20 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
+        // Before the lease too: this can fetch.
+        const shippedBranch =
+          thread.branch !== null &&
+          !snapshot.threads.some(
+            (other) => other.branch === thread.branch && !group.includes(other),
+          ) &&
+          (yield* branchShipped(
+            path.resolve(project.workspaceRoot),
+            worktreePath,
+            thread.branch,
+            head.commitSha,
+          ))
+            ? thread.branch
+            : null;
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2529,7 +2567,8 @@ const make = Effect.gen(function* () {
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
-            if (thread.branch !== null) yield* deleteShippedBranch(repository, thread.branch);
+            if (shippedBranch !== null)
+              yield* deleteBranchAt(repository, shippedBranch, head.commitSha);
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // The thread keeps its branch and path so ProviderTurnStartService can recreate the
             // checkout on resume.

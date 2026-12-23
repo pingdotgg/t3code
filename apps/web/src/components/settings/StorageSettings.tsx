@@ -776,7 +776,7 @@ export function WorktreeCleanupSection() {
               title={gt`Delete inactive worktrees`}
               status={ruleStatus("worktreeAfterDays")}
               managedPaths={lockablePath("worktreeAfterDays")}
-              description={gt`Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.`}
+              description={gt`Remove worktrees after their threads have been inactive for this many days. Thread history and branches with unmerged work are kept.`}
               serverScoped={!isProjectScope}
               control={
                 <RetentionControl
@@ -809,7 +809,7 @@ export function WorktreeCleanupSection() {
                     ]
                       .filter(Boolean)
                       .join(". ")}
-                    description={gt`Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.`}
+                    description={gt`Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Thread history and branches with unmerged work are kept.`}
                     serverScoped={!isProjectScope}
                     control={
                       <RetentionControl
