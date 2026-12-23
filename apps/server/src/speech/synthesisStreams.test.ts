@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import {
@@ -13,8 +14,12 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
@@ -401,4 +406,85 @@ it.effect.each([
       ),
     );
   }),
+);
+
+it.live.each(["xai", "openrouter"] as const)(
+  "times the first words of %s speech before the provider has sent the whole reply",
+  (provider) => {
+    const sentences = Array.from({ length: 6 }, (_, index) => `Sentence number ${index} is here.`);
+    const text = sentences.join(" ");
+    const unfinished = Promise.withResolvers<void>();
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { text?: string; input?: string };
+      const spoken = body.text ?? body.input ?? "";
+      const count = spoken.split(". ").length;
+      const ends = spoken.includes(sentences.at(-1)!);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            // Two seconds of 24 kHz PCM a sentence; the reply's last one is still being spoken.
+            for (let index = 0; index < (ends ? count - 1 : count); index++)
+              controller.enqueue(new Uint8Array(2 * 24_000 * 2));
+            if (ends) await unfinished.promise;
+            controller.close();
+          },
+        }),
+        { headers: { "content-type": "audio/pcm;rate=24000;channels=1" } },
+      );
+    });
+    const localLayer = Layer.succeed(
+      LocalSpeechSynthesis.LocalSpeechSynthesis,
+      LocalSpeechSynthesis.LocalSpeechSynthesis.of({
+        catalog: Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+        download: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+        cancel: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+        prepare: () => Effect.void,
+        link: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+        remove: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+        stream: () => Stream.empty,
+        wordTiming: Effect.succeed({ state: "installed", size: 1 }),
+        align: (input) =>
+          Effect.sync(() => {
+            const words = input.text.split(" ");
+            const each = input.audio.samples.length / input.audio.sampleRate / words.length;
+            return words.map((word, index) => ({
+              word,
+              startSeconds: index * each,
+              endSeconds: (index + 1) * each,
+            }));
+          }),
+      }),
+    );
+    const cloudLayer = CloudSpeech.layer.pipe(
+      Layer.provide(SecretResolverLayer.layer),
+      Layer.provide(NodeCrypto.layerSecureRandom),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+      Layer.provide(FetchHttpClient.layer),
+    );
+    const layer = SpeechSynthesisStreams.layer.pipe(
+      Layer.provide(SpeechAligner.layer),
+      Layer.provide(localLayer),
+      Layer.provide(NodeCrypto.layerSecureRandom),
+      Layer.provideMerge(cloudLayer),
+    );
+    return Effect.gen(function* () {
+      const cloud = yield* CloudSpeech.CloudSpeech;
+      yield* cloud.setKey(provider, Redacted.make("speech-key"));
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      const token = yield* streams.start(provider, {
+        ...request,
+        text,
+        model: "speech-model",
+        voice: "reader",
+      });
+      const { words, done } = yield* streams.timings(token, 0);
+      expect(done).toBe(false);
+      expect(words[0]).toMatchObject({ start: 0, end: "Sentence".length });
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => unfinished.resolve())),
+      Effect.provide(layer),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+  },
 );
