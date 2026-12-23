@@ -51,7 +51,10 @@ export const voiceGrantAtom = Atom.make((get) => {
 export const voiceRecordingGrantAtom = Atom.make((get) => {
   const grant = get(voiceGrantAtom);
   if (!grant) return null;
-  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  const { environmentId, kind } = grant.destination;
+  const capability = kind === "cloud" ? "cloudVoiceTranscription" : "voiceTranscription";
+  if (!reachesVoice(get, environmentId, capability)) return grant;
+  const session = get(environmentSession.sessionStateAtom(environmentId));
   return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
 });
 
@@ -113,14 +116,23 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+type VoiceCapability = "voiceTranscription" | "cloudVoiceTranscription";
+
+/** Checked before the session state, which must not be subscribed for an unreachable environment. */
+function reachesVoice(get: Atom.AtomContext, id: EnvironmentId, capability: VoiceCapability) {
+  const environment = get(environmentPresentations.presentationAtom(id));
+  return (
+    hasEnvironmentVoiceCapture &&
+    environment?.connection.phase === "connected" &&
+    environment.serverConfig?.environment.capabilities[capability] === true
+  );
+}
+
+const voiceConnections = (capability: VoiceCapability) =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
-      const environment = get(environmentPresentations.presentationAtom(id));
       if (
-        !hasEnvironmentVoiceCapture ||
-        environment?.connection.phase !== "connected" ||
-        !environment.serverConfig?.environment.capabilities[capability] ||
+        !reachesVoice(get, id, capability) ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(id)),
           AuthOrchestrationOperateScope,

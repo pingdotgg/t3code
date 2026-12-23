@@ -73,7 +73,10 @@ export const voiceGrantAtom = Atom.make((get) => {
 export const voiceRecordingGrantAtom = Atom.make((get) => {
   const grant = get(voiceGrantAtom);
   if (!grant) return null;
-  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  const { environmentId, kind } = grant.destination;
+  const capability = kind === "cloud" ? "cloudVoiceTranscription" : "voiceTranscription";
+  if (!reachesVoice(get, environmentId, capability)) return grant;
+  const session = get(environmentSession.sessionStateAtom(environmentId));
   return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
 }).pipe(Atom.withLabel("nitro:voice-recording-grant"));
 
@@ -122,13 +125,22 @@ export function pendingCloudVoiceChoice(
   };
 }
 
-const makeVoiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+type VoiceCapability = "voiceTranscription" | "cloudVoiceTranscription";
+
+/** Checked before the session state, which must not be subscribed for an unreachable environment. */
+function reachesVoice(get: Atom.AtomContext, id: EnvironmentId, capability: VoiceCapability) {
+  const presentation = get(environmentPresentations.presentationAtom(id));
+  return (
+    presentation?.connection.phase === "connected" &&
+    presentation.serverConfig?.environment.capabilities[capability] === true
+  );
+}
+
+const makeVoiceConnections = (capability: VoiceCapability) =>
   Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): PreparedConnection | null => {
-      const presentation = get(environmentPresentations.presentationAtom(environmentId));
       if (
-        presentation?.connection.phase !== "connected" ||
-        presentation.serverConfig?.environment.capabilities[capability] !== true ||
+        !reachesVoice(get, environmentId, capability) ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(environmentId)),
           AuthOrchestrationOperateScope,

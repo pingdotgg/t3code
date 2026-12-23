@@ -43,7 +43,11 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -118,6 +122,8 @@ type HookInput = {
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
   readonly disabled?: boolean | undefined;
+  /** Blocks starting like `disabled`, but a dictation in progress or kept for retry survives it. */
+  readonly environmentUnavailable?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
@@ -152,7 +158,7 @@ type HookInput = {
 
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
+ * recording is abandoned the moment that choice changes or its host refuses it. Apple Speech
  * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
  * on the device; the latter becomes a grant only on a mic press.
  */
@@ -187,6 +193,7 @@ export function useVoiceTranscriptionDestination() {
   );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -209,6 +216,7 @@ export function useVoiceTranscriptionDestination() {
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
+    ...(denied ? { denied: true } : {}),
     label: device
       ? APPLE_SPEECH_LABEL
       : provider && environmentLabel !== null
@@ -247,20 +255,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
+  const startBlocked = Boolean(input.disabled || input.environmentUnavailable);
   const [previousOwner, setPreviousOwner] = useState({
     key: input.ownerKey,
-    disabled: input.disabled,
+    disabled: startBlocked,
   });
   if (previousDestination.prepared !== prepared || previousDestination.grantId !== grantId) {
     setPreviousDestination({ prepared, grantId });
     setSetup(INITIAL_SETUP);
   }
-  if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
-    setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
+  if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== startBlocked) {
+    setPreviousOwner({ key: input.ownerKey, disabled: startBlocked });
     setSetup(INITIAL_SETUP);
   }
 
   const { session, destinationSession } = useRetainedVoiceInputSession({
+    environmentId: destination.environmentId,
+    denied: destination.denied,
     prepared,
     grantId,
     onDevice,
@@ -304,6 +315,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latestSetupRef = useRef(setup);
   const latest = {
     input,
+    startBlocked,
     cleanupPrepared,
     session,
     destinationSession,
@@ -326,7 +338,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       mountedRef.current = false;
       startRequestRef.current += 1;
     };
-  }, [destinationSession]);
+  }, [destinationSession, prepared]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
@@ -386,15 +398,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
   useEffect(() => {
     const previous = previousOwnerRef.current;
-    if (previous === input.ownerKey && !input.disabled) return;
+    if (previous === input.ownerKey && !startBlocked) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
-  }, [input.ownerKey, input.disabled, session]);
+    else if (
+      session?.ownerKey === input.ownerKey &&
+      (input.disabled ||
+        session.state.phase === "preparing" ||
+        session.getSnapshot().target?.attachRecording)
+    )
+      session.cancel();
+  }, [input.ownerKey, input.disabled, startBlocked, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
-    if (latestRef.current.input.disabled || state.phase === "preparing") return;
+    if (latestRef.current.startBlocked || state.phase === "preparing") return;
     if (!session || !voiceInputBlocksSubmission(state)) {
       submit(latestRef.current.input.readDraft().text);
       return;
@@ -432,7 +450,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();
             const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
+            if (!live() || latestRef.current.startBlocked || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
                 ...translatableMessage(msg("This draft is no longer available.")),
@@ -599,7 +617,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
+    if (latestRef.current.startBlocked || (session && voiceInputBlocksSubmission(session.state)))
       return;
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
@@ -632,7 +650,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
-    if (!destinationSession) return;
+    if (!destinationSession || (!onDevice && !prepared)) return;
     if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
       toastManager.add({
@@ -657,7 +675,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       request === startRequestRef.current &&
       latestRef.current.destinationSession === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
-      !latestRef.current.input.disabled;
+      !latestRef.current.startBlocked;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
@@ -705,7 +723,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     const press = grantedPressRef.current;
     if (!press) return;
-    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
+    const canResume = press.owner === input.ownerKey && !startBlocked && !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
     if (
       canResume &&
@@ -721,7 +739,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     prepared,
     status,
     input.ownerKey,
-    input.disabled,
+    startBlocked,
     rawAudio,
     start,
   ]);
@@ -737,7 +755,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      (rawAudio || destinationReady) &&
+      // A recording that outlives its connection still needs its Stop button.
+      (rawAudio || destinationReady || voiceInputBlocksSubmission(state)) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&

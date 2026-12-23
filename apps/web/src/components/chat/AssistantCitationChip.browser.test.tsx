@@ -43,6 +43,8 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
     environmentId === preparedConnection.environmentId
       ? Option.some(preparedConnection)
       : Option.none()) as never,
+  readEnvironmentScope: () => true,
+  readPreparedConnection: (() => preparedConnection) as never,
 }));
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),

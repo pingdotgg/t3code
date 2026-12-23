@@ -61,7 +61,9 @@ export function IssueCommentComposer({
     text: body,
     textareaRef,
     onTextChange: setBody,
-    disabled: locked,
+    disabled: submitting,
+    // Write permission also reads as missing while the connection is down.
+    environmentUnavailable: blocked !== null,
   });
 
   const submit = async (text: string) => {
