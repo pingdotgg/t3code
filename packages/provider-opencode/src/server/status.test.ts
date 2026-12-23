@@ -124,6 +124,7 @@ it.effect(
       const fingerprints = new Map([
         ["console-key", "3e45cfde9158185930d4cc7020a4e390895574fd54bd8f9631d23a336bbf94f0"],
         ["go-key", "d0e590e93fc9bd9353f2b993c0c287391cae505da2a78cb698b75418d2f5367e"],
+        ["env-key", "25fc7227fe1c3f8765a8f8bf5dd32d3ea866e9c72464fef182493ef72f85d8a3"],
         ["inline-key", "85649de18e63305548b6407e185f708483727ee6189cc4bc9512ddb17e23e776"],
       ]);
       for (const {
@@ -131,6 +132,7 @@ it.effect(
         active = 1,
         consoleStatus = 200,
         inline = false,
+        environmentKey,
         databaseFile,
         requested,
       } of [
@@ -142,6 +144,7 @@ it.effect(
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
+        { active: 0, environmentKey: "env-key", requested: ["env-key"] },
         {
           consoleRow: {
             type: "oauth",
@@ -173,6 +176,10 @@ it.effect(
           9,
         );
         insert.run("cred_other", "other", JSON.stringify(consoleKey), 1, 10, 10);
+        if (environmentKey !== undefined) {
+          const storedGo = JSON.stringify({ type: "key", key: "go-key" });
+          insert.run("cred_go", "opencode-go", storedGo, 1, 2, 2);
+        }
         if (databaseFile === "selected.db") {
           yield* fs.writeFile(
             `${dataHome}/opencode/selected.db`,
@@ -189,6 +196,7 @@ it.effect(
           serverUrl: "",
           environment: {
             XDG_DATA_HOME: dataHome,
+            ...(environmentKey !== undefined ? { OPENCODE_API_KEY: environmentKey } : {}),
             ...(databaseFile !== undefined ? { OPENCODE_DB: databaseFile } : {}),
             ...(inline
               ? { OPENCODE_AUTH_CONTENT: '{"opencode-go":{"type":"api","key":"inline-key"}}' }

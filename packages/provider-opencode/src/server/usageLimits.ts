@@ -124,14 +124,20 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
     // overrides local credentials, including the Console connection.
     const databaseFile = env.OPENCODE_DB ?? "opencode.db";
     const databasePath = path.resolve(dataHome, "opencode", databaseFile);
-    const storedKeys =
-      env.OPENCODE_AUTH_CONTENT || databaseFile === ":memory:"
-        ? []
-        : [
-            yield* readStoredApiKey(databasePath, "opencode"),
-            // OpenCode 2 imports auth.json once, so a replaced Go key only exists here.
-            yield* readStoredApiKey(databasePath, "opencode-go"),
-          ];
+    const readsDatabase = !env.OPENCODE_AUTH_CONTENT && databaseFile !== ":memory:";
+    // OpenCode 2 imports auth.json once, so a replaced Go key only exists here.
+    const storedGoKey = readsDatabase
+      ? yield* readStoredApiKey(databasePath, "opencode-go")
+      : undefined;
+    const storedKeys = readsDatabase
+      ? [
+          yield* readStoredApiKey(databasePath, "opencode"),
+          // OpenCode 2 connects Go through Console when the environment key has Go,
+          // which puts that key ahead of a stored Go key.
+          storedGoKey && env.OPENCODE_API_KEY?.trim(),
+          storedGoKey,
+        ]
+      : [];
     const keys = [...new Set([...storedKeys, goKey].filter((key): key is string => Boolean(key)))];
     let apiKey = keys[0];
     if (!apiKey) return unsupported;
