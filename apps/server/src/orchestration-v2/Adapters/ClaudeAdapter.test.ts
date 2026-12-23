@@ -8568,6 +8568,53 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not match a wait on a task that dies with its foreground subagent", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const shell = (task_id: string, parent_task_id?: string) => ({
+        task_id,
+        task_type: "local_bash",
+        description: task_id,
+        parent_task_id,
+      });
+      yield* h.startTurn("Run tests in subagents.");
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: "foreground-agent",
+          toolUseId: "toolu_foreground_agent",
+          subagentType: "general-purpose",
+          taskType: "local_agent",
+          isBackgrounded: false,
+        }),
+        F.taskStarted({
+          taskId: "background-agent",
+          toolUseId: "toolu_background_agent",
+          subagentType: "general-purpose",
+          taskType: "local_agent",
+          isBackgrounded: true,
+        }),
+        F.bgTasksChanged([
+          shell("root-shell"),
+          shell("background-owned-shell", "background-agent"),
+          shell("foreground-owned-shell", "foreground-agent"),
+        ]),
+      ]);
+      yield* h.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 3,
+      );
+
+      assert.deepStrictEqual(
+        (yield* h.runtime.awaitBackgroundTasks!({
+          providerThread: h.providerThread,
+          taskIds: ["root-shell", "background-owned-shell", "foreground-owned-shell"],
+          awaited: true,
+        })).matched,
+        ["root-shell", "background-owned-shell"],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "matches background waits, wakes, restarts, and interrupts after init adopts a new session id",
     () =>
