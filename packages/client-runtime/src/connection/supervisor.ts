@@ -83,7 +83,7 @@ const RESUME_REPLACEMENT_AFTER = "150 millis";
 // stalled ones, so the connect's own requests open fresh connections.
 const RESUME_HOST_CHECK_EVERY = Duration.millis(300);
 const RESUME_HOST_CHECKS = 3;
-const HOST_CHECK_LIMIT = "1 second";
+const RESUME_HOST_CHECK_LIMIT = "1 second";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
@@ -1046,7 +1046,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Effect.filterOrFail((check) => check !== "silent"),
         ),
       ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(HOST_CHECK_LIMIT));
+    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
       progress.stage === "synchronizing"
@@ -1767,9 +1767,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* Effect.sleep(every * (0.5 + (yield* Random.next) / 2));
       const routes = usableRoutes(yield* Ref.get(currentEntry));
       if (!routes.some((route) => connectionRouteId(route.target) === lostRouteId)) return false;
-      const check = yield* driver
-        .checkHostReturn(lost.prepared)
-        .pipe(Effect.timeoutOption(HOST_CHECK_LIMIT));
+      const check = yield* driver.checkHostReturn(lost.prepared).pipe(Effect.timeoutOption(every));
       if (Option.contains(check, "rate-limited")) return false;
       if (Option.contains(check, "answered")) return true;
     }
