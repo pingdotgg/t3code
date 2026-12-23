@@ -37,6 +37,87 @@ import {
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
 
+describe.each(["question", "approval"] as const)("a turn that waited on the user (%s)", (kind) => {
+  const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, 17, 12, 0, second));
+  const threadId = ThreadId.make("waiting-request-thread");
+  const runId = RunId.make("waiting-request-run");
+  const requestId = RuntimeRequestId.make("waiting-request");
+  const base = (id: string, ordinal: number, start: number, end: number) => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed" as const,
+    title: null,
+    startedAt: at(start),
+    completedAt: at(end),
+    updatedAt: at(end),
+  });
+
+  it("leaves the wait out of the finished turn's Worked for", () => {
+    const request = base("request", 2, 2, 62);
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("prompt", 0, 0, 0),
+        type: "user_message",
+        messageId: MessageId.make("prompt"),
+        text: "Ask me first",
+        attachments: [],
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+      },
+      { ...base("before", 1, 1, 2), type: "command_execution", input: "pwd" },
+      kind === "question"
+        ? { ...request, type: "user_input_request", requestId, questions: [] }
+        : {
+            ...request,
+            type: "approval_request",
+            requestId,
+            requestKind: "command",
+            prompt: "Allow pwd?",
+          },
+      { ...base("after", 3, 62, 64), type: "command_execution", input: "ls" },
+      {
+        ...base("answer", 4, 65, 65),
+        type: "assistant_message",
+        messageId: MessageId.make("answer"),
+        text: "Done",
+        streaming: false,
+      },
+    ];
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local" as const,
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(65)),
+      },
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(rows.find((row) => row.kind === "turn-fold")).toMatchObject({ label: "Worked for 5s" });
+  });
+});
+
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",
