@@ -185,6 +185,19 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
+/**
+ * The desktop runs this server as Node. Inherited by the agent, that flag makes every Electron app
+ * it starts, an MCP server included, run as Node and exit. T3's own entries set it themselves.
+ */
+export const acpRegistryAgentEnvironment = (
+  environment: ProviderAdapterDriverCreateInput<AcpRegistrySettings>["environment"],
+  hostEnvironment: NodeJS.ProcessEnv,
+) =>
+  mergeProviderInstanceEnvironment(environment, {
+    ...hostEnvironment,
+    ELECTRON_RUN_AS_NODE: undefined,
+  });
+
 export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
   options: AcpRegistryAdapterOptions,
 ) {
@@ -464,7 +477,7 @@ export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
       return yield* makeAcpRegistryAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* acpRegistryAgentEnvironment(input.environment, hostEnvironment),
         selfInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>

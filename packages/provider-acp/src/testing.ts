@@ -32,6 +32,7 @@ export interface FakeAcpRuntimeOptions {
   readonly models?: EffectAcpSchema.SessionModelState;
   readonly modelConfigId?: string;
   readonly acceptsHttpMcpServers?: boolean;
+  readonly droppedMcpServers?: AcpSessionRuntimeStartResult["droppedMcpServers"];
   /** When true, custom `onPrompt` handlers must resolve `promptOptions.dispatched` themselves. */
   readonly manualDispatch?: boolean;
   readonly onInitialize?: () => Effect.Effect<
@@ -301,6 +302,9 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       ...(options.acceptsHttpMcpServers === undefined
         ? {}
         : { acceptsHttpMcpServers: options.acceptsHttpMcpServers }),
+      ...(options.droppedMcpServers === undefined
+        ? {}
+        : { droppedMcpServers: options.droppedMcpServers }),
     };
   });
 

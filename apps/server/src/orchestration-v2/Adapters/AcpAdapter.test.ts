@@ -334,6 +334,7 @@ interface OpenAcpOptions {
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
+  readonly willRetry?: boolean;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
   readonly flavor?: Partial<AcpAdapterFlavor>;
   readonly testHooks?: AcpAdapterOptions["testHooks"];
@@ -414,6 +415,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
+    ...(options.willRetry === true ? { willRetry: true } : {}),
   });
   const thread = options.ensureThread === false ? undefined : yield* harness.ensureThread();
 
@@ -2564,6 +2566,37 @@ describe("AcpAdapter", () => {
           })),
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("warns once in the thread about MCP servers the agent refused", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-test-dropped-mcp"),
+        threadId: ThreadId.make("thread-acp-dropped-mcp"),
+        runtime: () => ({
+          sessionId: "mock-dropped-mcp-session",
+          droppedMcpServers: { names: ["docs", "gh"], named: "gh", code: -32603 },
+        }),
+      });
+      yield* acp.thread.turn("turn 1");
+      yield* acp.thread.turn("turn 2");
+
+      const input = acp.controller().attachedInput();
+      assert.deepEqual(input.requiredMcpServerNames, ["t3-code"]);
+      assert.equal(input.setupWillRetry, undefined);
+      const retried = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-test-dropped-mcp-retry"),
+        threadId: ThreadId.make("thread-acp-dropped-mcp-retry"),
+        willRetry: true,
+      });
+      assert.equal(retried.controller().attachedInput().setupWillRetry, true);
+      assert.deepEqual(
+        acp.items().flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+        [
+          "MCP servers left out: docs, gh\n\nThe agent refused to open this session with them (error -32603), and its error names gh. T3 Code opened the session without them; its own tools still work. Fix or turn off the failing server in Settings. They are tried again when the next session starts.",
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("projects ACP v2 fidelity updates and terminalizes empty successful Bash tools", () =>

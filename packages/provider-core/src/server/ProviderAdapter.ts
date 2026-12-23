@@ -649,6 +649,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** The caller opens again after a failure, so the adapter need not degrade to get this one open. */
+  readonly willRetry?: boolean;
 }
 
 export interface ProviderAdapterEnsureThreadInput {

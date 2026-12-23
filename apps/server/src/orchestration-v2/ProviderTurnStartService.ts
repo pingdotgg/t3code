@@ -1669,6 +1669,7 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
+          ...(input.willRetry === true ? { willRetry: true } : {}),
         }),
       );
       if (sessionResult._tag === "Failure") {

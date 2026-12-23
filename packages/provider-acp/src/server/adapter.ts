@@ -296,6 +296,8 @@ export interface AcpAdapterRuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly requiredMcpServerNames?: ReadonlyArray<string>;
+  readonly setupWillRetry?: boolean;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -1203,6 +1205,9 @@ function acpUserMcpServers(
         },
   );
 }
+
+/** T3's own server under every transport; a session never opens without it. */
+const T3_MCP_SERVER_NAMES: ReadonlyArray<string> = ["t3-code"];
 
 function isGatewayRoutedHttpMcpServer(server: ResolvedMcpServer, endpoint: string): boolean {
   return server.transport.type === "http" && server.transport.url.startsWith(`${endpoint}/up/`);
@@ -3829,6 +3834,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           },
         );
+        // The worker starts this open over when it fails; later setups on the session have no such caller.
+        let openWillRetry = input.willRetry === true;
         const makeRuntimeInput = (
           runtimeGeneration: number,
           agentRequests: Set<string>,
@@ -3846,6 +3853,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
+            requiredMcpServerNames: T3_MCP_SERVER_NAMES,
+            ...(openWillRetry ? { setupWillRetry: true } : {}),
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
@@ -6842,6 +6851,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        /** Said once per native session, and again when the set the agent refused changes. */
+        const noticedDroppedMcpServers = new Map<string, string>();
+        const emitDroppedMcpServersNotice = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const dropped = (yield* Ref.get(activeSessionSetup))?.droppedMcpServers;
+          const names = dropped?.names ?? [];
+          const key = names.join("\n");
+          if (key === (noticedDroppedMcpServers.get(context.nativeThreadId) ?? "")) return;
+          noticedDroppedMcpServers.set(context.nativeThreadId, key);
+          if (dropped === undefined || names.length === 0) return;
+          yield* emitNotice(context, {
+            severity: "warning",
+            title: `MCP servers left out: ${names.join(", ")}`,
+            description: `The agent refused to open this session with them (error ${dropped.code})${
+              dropped.named === undefined ? "" : `, and its error names ${dropped.named}`
+            }. T3 Code opened the session without them; its own tools still work. Fix or turn off the failing server in Settings. They are tried again when the next session starts.`,
+          });
+        });
+
         const emitPlan = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           update: AcpPlanUpdate,
@@ -9634,6 +9661,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           started = yield* startAcpRuntime(input.threadId);
         }
+        openWillRetry = false;
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
@@ -11989,6 +12017,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               updatedAt: startedAt,
             });
             yield* emitSkippedMcpServersNotice(context);
+            yield* emitDroppedMcpServersNotice(context);
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
             if (

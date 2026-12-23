@@ -31,6 +31,11 @@ const mockRuntimeOptions = {
   clientInfo: { name: "t3-test", version: "0.0.0" },
   authMethodId: "test",
 } satisfies AcpSessionRuntime.AcpSessionRuntimeOptions;
+const failingMcpServers = [
+  { name: "t3-code", command: "t3-code-mcp", args: [], env: [] },
+  { name: "docs", command: "docs-mcp", args: [], env: [] },
+  { name: "broken", command: "/nonexistent/mcp", args: [], env: [] },
+];
 
 // The spawner extends the real process environment, so the test must set it there.
 const setProcessEnv = (name: string, value: string) => {
@@ -775,6 +780,75 @@ describe("AcpSessionRuntime", () => {
       });
 
       expect((yield* runtime.start()).sessionId).toBe("mock-session-1");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps its required MCP server and names the one the agent's error mentions", () =>
+    Effect.gen(function* () {
+      const sent: Array<unknown> = [];
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FAILING_MCP_SERVER: "broken" } },
+        mcpServers: failingMcpServers,
+        requiredMcpServerNames: ["t3-code"],
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            if (event.method === "session/new" && event.status === "started") {
+              sent.push(event.payload);
+            }
+          }),
+      });
+
+      expect((yield* runtime.start()).droppedMcpServers).toEqual({
+        names: ["docs", "broken"],
+        named: "broken",
+        code: -32603,
+      });
+      expect(sent).toMatchObject([
+        { mcpServers: [{ name: "t3-code" }, { name: "docs" }, { name: "broken" }] },
+        { mcpServers: [{ name: "t3-code" }] },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("leaves the MCP server list alone while its caller still retries", () =>
+    Effect.gen(function* () {
+      const sent: Array<unknown> = [];
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FAILING_MCP_SERVER: "broken" } },
+        mcpServers: failingMcpServers,
+        requiredMcpServerNames: ["t3-code"],
+        setupWillRetry: true,
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            if (event.method === "session/new" && event.status === "started") {
+              sent.push(event.payload);
+            }
+          }),
+      });
+
+      expect((yield* Effect.flip(runtime.start()))._tag).toBe("AcpRequestError");
+      expect(sent).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports the agent's own error when it refuses the session without them too", () =>
+    Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_NEW_SESSION_ERROR_DATA: '{"details":"quota"}' },
+        },
+        mcpServers: failingMcpServers,
+        requiredMcpServerNames: ["t3-code"],
+      });
+
+      expect(yield* Effect.flip(runtime.start())).toMatchObject({
+        _tag: "AcpRequestError",
+        data: { details: "quota" },
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
