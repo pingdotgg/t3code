@@ -4325,6 +4325,42 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #64311 a steered skill joins the running turn instead of being refused
+  it.effect.each(["$full-send", "then fix it with $full-send . Ask it"])(
+    "steers an installed skill into the running turn: %s",
+    (text) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
+        const dir = path.join(homePath, "skills", "full-send");
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(dir, "SKILL.md"),
+          "---\nname: full-send\n---\nShip it.\n",
+        );
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+          runtimePolicy: { cwd: homePath },
+        });
+        const turn = yield* h.startTurn("Start the long task.");
+        yield* h.steerTurn(turn, text);
+
+        const steer = h.claude.offers()[1];
+        assert.equal(steer?.priority, "next");
+        const content = steer?.message.content ?? [];
+        const blocks =
+          typeof content === "string"
+            ? [content]
+            : content.map((block) => (block.type === "text" ? block.text : ""));
+        assert.include(blocks.join("\n"), "full-send");
+        // Claude Code holds a message it parses as a slash command until the turn ends.
+        assert.isTrue(
+          steer?.client_composed === true || !blocks.some((block) => block.startsWith("/")),
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
