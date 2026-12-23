@@ -11,6 +11,7 @@ export const MessageOrder = Schema.Struct({
   query: Schema.String,
   keys: Schema.Array(Schema.String),
   shown: Schema.Number,
+  lead: Schema.NullOr(Schema.String),
   locked: Schema.Boolean,
 });
 export type MessageOrder = typeof MessageOrder.Type;
