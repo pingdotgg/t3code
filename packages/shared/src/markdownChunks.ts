@@ -1149,12 +1149,10 @@ function splitMarkdownBlocks(
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
   let openWrappers = 0;
+  // The content column of the list item whose HTML block opened last, and the count before it.
+  let itemHtmlIndent = 0;
   let wrappersBeforeItemHtml = 0;
-  let itemHtmlWrappers = 0;
-  let htmlOnMarkerLine = false;
   let heldCut = 0;
-  // A cut the line lookup takes only when the piece would otherwise outgrow its parse budget.
-  let spareCut = 0;
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
   let activeFootnoteLines: string[] | null = null;
@@ -1225,7 +1223,7 @@ function splitMarkdownBlocks(
     chunks.push(separator === "\n" || separator === "\r" ? { ...chunk, separator } : chunk);
     if (mayHaveFootnotes) chunkLineRanges.push([chunkStartLine, endLine]);
     chunkStartLine = endLine;
-    if (heldCut <= endLine) heldCut = 0;
+    heldCut = 0;
   };
 
   // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
@@ -1341,13 +1339,18 @@ function splitMarkdownBlocks(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
-    let leftItemHtml = false;
+    // A wrapper the item's HTML left open ends with the item. Past a blank line or out of the
+    // HTML block itself, an outdented line cannot be the item's lazy text.
+    if (
+      itemHtmlIndent &&
+      !blank &&
+      indent < itemHtmlIndent &&
+      (afterBlankLine || closes === closesAtBlankLine)
+    ) {
+      openWrappers = Math.min(openWrappers, wrappersBeforeItemHtml);
+      itemHtmlIndent = 0;
+    }
     if (closes && blockIndent && !blank && indent < blockIndent) {
-      if (closes === closesAtBlankLine) {
-        leftItemHtml = true;
-        // A wrapper the item's HTML left open ends with the item.
-        openWrappers = Math.min(openWrappers, wrappersBeforeItemHtml);
-      }
       closes = null;
       displayMathStart = -1;
       blockIndent = 0;
@@ -1477,10 +1480,8 @@ function splitMarkdownBlocks(
           ((line.startsWith("#") && ATX_HEADING.test(line)) ||
             (afterBlankLine && BLOCK_START.test(line) && !LIST_ITEM.test(line)) ||
             (knownLines !== undefined && chars > 0 && startsDedentedBlock));
-        if (cutPoint && openWrappers > 0) heldCut = lineIndex;
-        // Every piece the line lookup parses has a minimum cost, so an item's end is no cut of its own.
-        else if (cutPoint && knownLines && leftItemHtml) spareCut = lineIndex;
-        else if (cutPoint) flush(lineIndex);
+        if (cutPoint && openWrappers === 0) flush(lineIndex);
+        else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !blank) {
           if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
@@ -1705,7 +1706,9 @@ function splitMarkdownBlocks(
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
           // A new item's first line starts a block, so HTML there is a block as on a line of its own.
-          htmlOnMarkerLine =
+          // The line lookup parses each piece, and its cuts and parse budget stay as they are.
+          const htmlOnMarkerLine =
+            !knownLines &&
             itemFenceIndent > 0 &&
             !listCloser &&
             itemContent.startsWith("<") &&
@@ -1781,22 +1784,11 @@ function splitMarkdownBlocks(
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
           }
-          if (closes === closesAtBlankLine) {
+          if (closes === closesAtBlankLine && !knownLines) {
             // An HTML block in a list item also ends where the item does.
             blockIndent = fenceIndent;
+            itemHtmlIndent = fenceIndent;
             wrappersBeforeItemHtml = openWrappers;
-            itemHtmlWrappers = 0;
-          } else if (
-            knownLines &&
-            dedented &&
-            chars > 0 &&
-            !ambiguousHtml &&
-            openWrappers === 0 &&
-            (lineMarker === "`" || lineMarker === "~") &&
-            FENCE_OPEN.test(line)
-          ) {
-            // A fence outside every list item starts a block, whatever precedes it.
-            spareCut = lineIndex;
           }
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
@@ -1945,24 +1937,9 @@ function splitMarkdownBlocks(
       }
     }
 
-    if (closes === closesAtBlankLine) {
-      const opened = openedWrappers(line);
-      itemHtmlWrappers += opened;
-      // HTML on an item's marker line can close a wrapper around the list but holds no cut itself.
-      openWrappers = Math.max(
-        0,
-        htmlOnMarkerLine
-          ? wrappersBeforeItemHtml + Math.min(0, itemHtmlWrappers)
-          : openWrappers + opened,
-      );
-    }
+    if (closes === closesAtBlankLine)
+      openWrappers = Math.max(0, openWrappers + openedWrappers(line));
     first = false;
-    if (
-      spareCut > chunkStartLine &&
-      lineStarts[lineIndex]! + line.length - lineStarts[chunkStartLine]! > HTML_PARSE_BUDGET_CHARS
-    ) {
-      flush(spareCut);
-    }
     // A piece too large to render goes back to the last cut a wrapper held.
     if (
       heldCut > chunkStartLine &&

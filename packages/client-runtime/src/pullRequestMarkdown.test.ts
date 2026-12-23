@@ -324,9 +324,9 @@ describe("pull request body segmentation", () => {
       expect(media, JSON.stringify(eol)).toEqual([]);
     }
     const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
-    // Each item's end is no piece of its own, or the short items would use up the parse budget.
+    // The lookup keeps an item's HTML open to the blank line. Ending it with the item would spend
+    // the parse budget on short pieces, or leave the comment in a piece too long to parse.
     expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
-    // A fence too long to parse is cut off, so the comment before it still is.
     for (const html of ["<div>x</div>", "<div>"]) {
       const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
       expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);

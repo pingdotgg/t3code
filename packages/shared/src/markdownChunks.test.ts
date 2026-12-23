@@ -232,13 +232,18 @@ describe("splitMarkdown", () => {
       "after",
     ]);
     expect(starts([...list, "after"].join("\n"))).toEqual(["- a", "inside", "after"]);
-    // HTML on a marker line closes the wrapper around the list, and holds no cut of its own.
-    const marker = ["- <details>", "  </details>", "- <details>", "", "inside", ""];
+    // On a marker line too, closed after a blank line or left open.
+    const marker = ["- <details>", "", "  </details>", "- <details>", "", "inside", ""];
     expect(starts(["<details>", "", ...marker, "</details>", "", "after"].join("\n"))).toEqual([
       "<details>",
       "after",
     ]);
     expect(starts([...marker, "after"].join("\n"))).toEqual(["- <details>", "inside", "after"]);
+    const inner = ["- a", "  <div>x</div>", "- <details>", "", "  inner", "", "  </details>", ""];
+    const outer = ["<details>", "", ...inner, "x".repeat(5000), "", "inside", "", "</details>"];
+    expect(
+      splitLargeMarkdown([...outer, "", "after"].join("\n")).map((chunk) => chunk.text.slice(0, 5)),
+    ).toEqual(["<deta", "after"]);
   });
 
   it("waits for the target size before cutting", () => {
