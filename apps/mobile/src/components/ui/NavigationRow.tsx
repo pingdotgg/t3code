@@ -24,7 +24,6 @@ export function NavigationRow({
   readonly subtitle?: string | null;
   readonly subtitleNumberOfLines?: ComponentProps<typeof AppText>["numberOfLines"];
   readonly subtitleEllipsizeMode?: ComponentProps<typeof AppText>["ellipsizeMode"];
-  /** A short status before the chevron. */
   readonly detail?: string | null;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;

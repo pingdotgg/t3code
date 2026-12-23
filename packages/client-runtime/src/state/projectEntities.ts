@@ -3,14 +3,12 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import {
   AVAILABLE_CONNECTION_STATE,
   type ConnectionAttemptError,
-  type NetworkStatus,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import type { EnvironmentProject } from "./models.ts";
@@ -23,18 +21,15 @@ const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
 
 /** Trouble on this device, in T3 Connect or with an outdated server has its own message. */
-function isMachineUnreachable({ reason, hop, failureCause }: ConnectionAttemptError): boolean {
+function isMachineUnreachable({
+  _tag,
+  reason,
+  hop,
+  failureCause,
+}: ConnectionAttemptError): boolean {
   if (failureCause === "not_linked" || failureCause === "different_install") return true;
-  switch (reason) {
-    case "network":
-    case "timeout":
-    case "transport":
-    case "endpoint-unavailable":
-    case "remote-unavailable":
-      return hop !== "relay";
-    default:
-      return false;
-  }
+  if (_tag === "ConnectionBlockedError" || hop === "relay") return false;
+  return reason !== "session-pending" && reason !== "approval-pending";
 }
 
 export function createEnvironmentProjectAtoms(input: {
@@ -48,32 +43,17 @@ export function createEnvironmentProjectAtoms(input: {
   readonly connectionStateAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
-  /** For clients with a primary server, whose connection state never reports this device offline. */
-  readonly networkStatusValueAtom?: Atom.Atom<NetworkStatus>;
 }) {
-  // While an attempt has not failed yet, or the sign-in still loads, the last answer stands. It is
-  // kept and updated without a mounted picker, or a reopened one would show an outdated answer.
   const environmentOfflineAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      if (!input.connectionStateAtom) return false;
-      const { network, phase, lastFailure } = AsyncResult.getOrElse(
+      const target = get(input.catalogValueAtom).entries.get(environmentId)?.target;
+      if (!input.connectionStateAtom || target?._tag === "PrimaryConnectionTarget") return false;
+      const { network, lastFailure } = AsyncResult.getOrElse(
         get(input.connectionStateAtom(environmentId)),
         () => AVAILABLE_CONNECTION_STATE,
       );
-      const deviceOffline =
-        network === "offline" ||
-        (input.networkStatusValueAtom && get(input.networkStatusValueAtom) === "offline");
-      if (deviceOffline || phase === "available" || phase === "connected") return false;
-      const signInLoading =
-        lastFailure?.reason === "session-pending" && lastFailure.failureCause === undefined;
-      return lastFailure === null || signInLoading
-        ? Option.getOrElse(get.self<boolean>(), () => false)
-        : isMachineUnreachable(lastFailure);
-    }).pipe(
-      Atom.keepAlive,
-      Atom.setLazy(false),
-      Atom.withLabel(`environment-offline:${environmentId}`),
-    ),
+      return network !== "offline" && lastFailure !== null && isMachineUnreachable(lastFailure);
+    }).pipe(Atom.withLabel(`environment-offline:${environmentId}`)),
   );
 
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -112,7 +92,6 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
-    let previousOffline = false;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -128,13 +107,12 @@ export function createEnvironmentProjectAtoms(input: {
       if (
         source === previousSource &&
         scratch === previousIsScratch &&
-        offline === previousOffline
+        offline === (previousValue?.offline ?? false)
       ) {
         return previousValue;
       }
       previousSource = source;
       previousIsScratch = scratch;
-      previousOffline = offline;
       previousValue =
         source === null
           ? null

@@ -768,9 +768,7 @@ function ChatsContent() {
           ...projectOptions.map((scope) => ({
             value: scope.key,
             label: scope.title,
-            ...(scope.offline
-              ? { subtitle: m(msg({ context: "connection status" })`Offline`) }
-              : {}),
+            subtitle: scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined,
           })),
         ],
         projectFilter,

@@ -9595,6 +9595,7 @@
   "fc1af5f5b59bca35": "Dieser Checkout ist im ausgewählten Projekt und in der ausgewählten Umgebung nicht mehr verfügbar.",
   "d2ad2df4c015f417": "Die Gruppierungsregel bestimmt, wie jeder Checkout Projektgruppen in der Seitenleiste beitritt. Eine Änderung kann einen Checkout in ein anderes Projekt verschieben.",
   "0bdf6ae2117b6c23": "Einstellung nicht gefunden? Lass dieses Projekt oben ausgewählt und wechsle zu einer anderen Einstellungsseite.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " ist nicht verbunden."],
   "3310e10f1efdc9bd": "Symbol auswählen",
   "c2a156c79373dce9": "Befehl zum Erstellen",
   "bdcdd717b7d6bdb4": "Befehl zum Entfernen",

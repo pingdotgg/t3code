@@ -9313,6 +9313,7 @@
   "fc1af5f5b59bca35": "Este checkout não está mais disponível no projeto e no ambiente selecionados.",
   "d2ad2df4c015f417": "A regra de agrupamento define como cada checkout entra nos grupos de projetos da barra lateral. Alterá-la pode mover um checkout para outro projeto.",
   "0bdf6ae2117b6c23": "Não encontrou uma configuração? Mantenha este projeto selecionado acima e vá para qualquer outra página de configurações.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " não está conectado."],
   "3310e10f1efdc9bd": "Escolher ícone",
   "c2a156c79373dce9": "Comando de criação",
   "bdcdd717b7d6bdb4": "Comando de remoção",

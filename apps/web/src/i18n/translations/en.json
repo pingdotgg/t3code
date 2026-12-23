@@ -8821,6 +8821,7 @@
   "fc1af5f5b59bca35": "This checkout is no longer available in the selected project and environment.",
   "d2ad2df4c015f417": "Grouping rule decides how each checkout joins project groups in the sidebar. Changing it can move a checkout to a different project.",
   "0bdf6ae2117b6c23": "Can't find a setting? Keep this project picked above and hop to any other settings page.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " is not connected."],
   "3310e10f1efdc9bd": "Choose icon",
   "c2a156c79373dce9": "Create command",
   "bdcdd717b7d6bdb4": "Remove command",

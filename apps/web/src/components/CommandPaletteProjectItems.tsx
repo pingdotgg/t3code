@@ -15,6 +15,7 @@ import {
   ITEM_ICON_CLASS,
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { ProjectOfflineLabel } from "./ProjectEnvironmentBadge";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
 import { textDirection } from "~/textDirection";
@@ -85,21 +86,18 @@ export function buildProjectSearchItems(
               <bdi dir={textDirection(label)}>{label}</bdi>
             </Fragment>
           ))}
-          {input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.offline ? (
-            <>
-              <span aria-hidden> · </span>
-              <T>Offline</T>
-            </>
-          ) : null}
         </span>
       ) : (
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
           workspaceRoot={project.workspaceRoot}
-          offline={project.offline}
         />
       );
     },
+    renderTrailingContent: (project) =>
+      input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.offline ? (
+        <ProjectOfflineLabel />
+      ) : null,
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
@@ -128,10 +126,10 @@ export function buildNewThreadInProjectItems(
       <ProjectLocationDescription
         location={input.locationByEnvironmentId.get(project.environmentId)}
         workspaceRoot={project.workspaceRoot}
-        offline={project.offline}
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
       />
     ),
+    renderTrailingContent: (project) => (project.offline ? <ProjectOfflineLabel /> : null),
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
@@ -141,7 +139,6 @@ export function buildNewThreadInProjectItems(
 function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
-  readonly offline?: boolean | undefined;
   readonly current?: boolean;
 }) {
   const gt = useGT();
@@ -172,14 +169,6 @@ function ProjectLocationDescription(props: {
           {location.label}
         </span>
       </span>
-      {props.offline ? (
-        <>
-          <CommandPaletteMetaDot />
-          <span className="shrink-0">
-            <T>Offline</T>
-          </span>
-        </>
-      ) : null}
       <CommandPaletteMetaDot />
       <span dir="ltr" className="min-w-0 flex-1 truncate">
         {props.workspaceRoot}

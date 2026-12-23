@@ -18,7 +18,7 @@ import {
 import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
@@ -283,11 +283,16 @@ function ProjectDetail({
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-  const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const editableIds = useEnvironmentsWithScope(
+    allMembers.filter((member) => !member.offline),
+    AuthOrchestrationOperateScope,
+  );
+  const canEditGroup = group.memberProjects.every((member) =>
+    editableIds.has(member.environmentId),
+  );
   const offlineMember = group.memberProjects.find((member) => member.offline);
-  const offlineNotice = gt`${{ environment: offlineMember?.environmentLabel ?? gt`Environment` }} is not connected.`;
-  const canEditGroup =
-    !offlineMember && group.memberProjects.every((member) => editableIds.has(member.environmentId));
+  const offlineLabel = offlineMember?.environmentLabel ?? gt`Environment`;
+  const offlineName = <bdi dir={textDirection(offlineLabel)}>{offlineLabel}</bdi>;
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -318,7 +323,6 @@ function ProjectDetail({
     allMembers.every((member) => editableIds.has(member.environmentId)) &&
     canOrganizeProjectGroup(allMembers);
   const [isOrganizing, setIsOrganizing] = useState(false);
-  const organizeDisabled = isOrganizing || allMembers.some((member) => member.offline);
   const organize = async (input: ProjectGroupUpdate, failureTitle: string) => {
     setIsOrganizing(true);
     await updateProjectGroup(allMembers, input, failureTitle);
@@ -473,7 +477,7 @@ function ProjectDetail({
         <Button
           size="sm"
           variant="outline"
-          disabled={member.offline || !editableIds.has(member.environmentId)}
+          disabled={!editableIds.has(member.environmentId)}
           onClick={() => void removeMembers([member])}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
         >
@@ -575,8 +579,10 @@ function ProjectDetail({
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
           {offlineMember ? (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-              <p className="text-sm text-muted-foreground" dir={textDirection(offlineNotice)}>
-                {offlineNotice}
+              <p className="text-sm text-muted-foreground">
+                <T>
+                  <Var>{offlineName}</Var> is not connected.
+                </T>
               </p>
               <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
                 <T>Open Environments</T>
@@ -689,7 +695,7 @@ function ProjectDetail({
                 control={
                   <Switch
                     checked={group.pinned}
-                    disabled={organizeDisabled}
+                    disabled={isOrganizing}
                     onCheckedChange={(checked) =>
                       void organize(
                         { pinned: Boolean(checked) },
@@ -711,7 +717,7 @@ function ProjectDetail({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={organizeDisabled}
+                    disabled={isOrganizing}
                     onClick={() =>
                       void organize(
                         { archived: !group.archived },
