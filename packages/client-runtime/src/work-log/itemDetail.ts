@@ -1,6 +1,7 @@
 import type {
   AssetResource,
   OrchestrationV2FileSearchResult,
+  OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -15,6 +16,7 @@ import {
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
+  THREAD_ACTION_TOOLS,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
@@ -39,18 +41,7 @@ export function threadReadTarget(
   const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
   if (threadId === null) return null;
   const thread = returned?.threadId === threadId ? returned : undefined;
-  let linkedEnvironmentId: EnvironmentId | null = null;
-  if (thread?.link) {
-    replaceThreadLinks(thread.link, (link) => {
-      if (
-        link.environmentId !== null &&
-        threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
-      ) {
-        linkedEnvironmentId ??= link.environmentId;
-      }
-      return undefined;
-    });
-  }
+  const linkedEnvironmentId = threadLinkEnvironment(thread?.link, threadId, sourceEnvironmentId);
   const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
   const environmentId = inputEnvironment
     ? EnvironmentId.make(inputEnvironment)
@@ -62,6 +53,57 @@ export function threadReadTarget(
         ? (thread?.title ?? null)
         : null,
   };
+}
+
+/** The environment `markdown`'s link to `threadId` names, if it names one. */
+function threadLinkEnvironment(
+  markdown: string | undefined,
+  threadId: ThreadId,
+  sourceEnvironmentId: EnvironmentId,
+): EnvironmentId | null {
+  let environmentId: EnvironmentId | null = null;
+  replaceThreadLinks(markdown ?? "", (link) => {
+    if (
+      link.environmentId !== null &&
+      threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+    ) {
+      environmentId ??= link.environmentId;
+    }
+    return undefined;
+  });
+  return environmentId;
+}
+
+/** The other thread a finished tool call wrote to, launched or stopped. */
+export function threadActionReference(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+): OrchestrationV2ThreadReference | null {
+  if (item?.type !== "dynamic_tool" || item.status !== "completed") return null;
+  const tool = resolveT3McpToolId(item.toolName) ?? "";
+  if (!THREAD_ACTION_TOOLS.has(tool)) return null;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError || output?.threadId === undefined) return null;
+  const threadId = ThreadId.make(output.threadId);
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const named = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  // An older server returns no link, and a long input is cut down to a summary without the
+  // environment. Attachments only go to threads here.
+  if (
+    !named &&
+    output.link === undefined &&
+    input?.truncated === true &&
+    tool !== "t3_thread_send_attachments"
+  ) {
+    return null;
+  }
+  const environmentId = named
+    ? EnvironmentId.make(named)
+    : (threadLinkEnvironment(output.link, threadId, sourceEnvironmentId) ?? sourceEnvironmentId);
+  // Attachments sent without a target go to the calling thread itself.
+  if (threadId === item.threadId && environmentId === sourceEnvironmentId) return null;
+  return { threadId, environmentId };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -291,7 +333,13 @@ export function toolCallLines(input: {
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson:
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "number" ||
+            (key === "include" &&
+              Array.isArray(value) &&
+              value.every((item) => typeof item === "string")),
         },
       ];
     });
