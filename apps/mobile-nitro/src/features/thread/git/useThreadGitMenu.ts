@@ -150,9 +150,11 @@ export function useThreadGitMenu(input: {
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId) !== undefined,
   );
+  // The lists leave an archived thread out, so its links come from the loaded conversation.
+  const linkedThread = shell ?? projection?.thread;
   const reconciledPullRequests = useReconciledThreadPullRequests(
     threadRef.environmentId,
-    shell?.pullRequests,
+    linkedThread?.pullRequests,
   );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
@@ -263,10 +265,10 @@ export function useThreadGitMenu(input: {
                 MAX_LINKED_PR_SUBTITLE_LENGTH,
               ),
         onPress: () => {
-          if (shell === null) return;
+          if (linkedThread === undefined) return;
           navigation.push("PullRequest", {
-            environmentId: shell.environmentId,
-            projectId: shell.projectId,
+            environmentId: threadRef.environmentId,
+            projectId: linkedThread.projectId,
             host: link.host,
             repository: link.repository,
             number: link.number,

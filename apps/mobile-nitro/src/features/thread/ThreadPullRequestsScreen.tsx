@@ -5,6 +5,7 @@ import {
   resolveLinkPullRequestInput,
 } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -36,6 +37,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import {
+  environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
@@ -133,6 +135,12 @@ function LinkedPullRequestRow(props: {
   );
 }
 
+const selectProjectAndLinks = (structure: ThreadStructure | null) =>
+  structure && {
+    projectId: structure.thread.projectId,
+    pullRequests: structure.thread.pullRequests,
+  };
+
 /** apps/mobile's ThreadPullRequestsSheet: the thread's linked pull requests, open ones first. */
 export function ThreadPullRequestsScreen() {
   const theme = useTheme();
@@ -144,7 +152,12 @@ export function ThreadPullRequestsScreen() {
     threadId: params.threadId,
   }));
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
+  // The lists leave an archived thread out, so its links come from the loaded conversation.
+  const unlistedThread = useAtomValue(
+    environmentThreadDetails.structureValueAtom(threadRef, selectProjectAndLinks),
+  );
+  const linkedThread = thread ?? unlistedThread;
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, linkedThread?.projectId));
   const capabilities = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities,
@@ -158,7 +171,7 @@ export function ThreadPullRequestsScreen() {
 
   const pullRequests = useReconciledThreadPullRequests(
     threadRef.environmentId,
-    thread?.pullRequests,
+    linkedThread?.pullRequests,
   );
   const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
@@ -167,15 +180,14 @@ export function ThreadPullRequestsScreen() {
     reference: { host: string; repository: string; number: number; url: string },
     linked: boolean,
   ) => {
-    if (thread === null) return;
     const mutation = planThreadPullRequestMutation({
       capabilities,
-      threadId: thread.id,
+      threadId: threadRef.threadId,
       reference,
       linked,
     });
     if (mutation === null) return;
-    const { environmentId } = thread;
+    const { environmentId } = threadRef;
     void report(
       linked
         ? mNow(
@@ -292,10 +304,10 @@ export function ThreadPullRequestsScreen() {
   };
 
   const open = (link: ThreadPullRequestLink) => {
-    if (thread === null) return;
+    if (linkedThread === null) return;
     navigation.push("PullRequest", {
-      environmentId: thread.environmentId,
-      projectId: thread.projectId,
+      environmentId: threadRef.environmentId,
+      projectId: linkedThread.projectId,
       fromLinkedList: true,
       host: link.host,
       repository: link.repository,

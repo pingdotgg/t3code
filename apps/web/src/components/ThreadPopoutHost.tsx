@@ -6,6 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
+import * as Option from "effect/Option";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -128,19 +129,24 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     shell === null ? threadRef.environmentId : null,
     shell === null ? threadRef.threadId : null,
   );
+  const unlistedThread = Option.getOrUndefined(unlistedDetail.data)?.thread;
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
+  const live = isThreadRouteSnapshotAuthoritative(shellStatus);
+  // Archiving the thread closes its window. A window opened from an archived thread stays.
+  const [listed, setListed] = useState(false);
+  if (live && shell !== null && !listed) setListed(true);
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
     resolveThreadRouteRenderState({
-      bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+      bootstrapComplete: live,
       serverThreadExists: shell !== null,
       serverThreadDeleted: shell?.deletedAt != null,
       unlistedThreadDetail: unlistedDetail,
       draftThreadExists: false,
-      closesWhenArchived: true,
+      closesWhenArchived: listed,
     }) === "missing";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
   useEffect(() => {
@@ -160,7 +166,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
     >
       {/* React moves a title to the head of the document it is drawn in: the native window's name. */}
-      <title>{broadcasting ? APP_DISPLAY_NAME : shell?.title}</title>
+      <title>{broadcasting ? APP_DISPLAY_NAME : (shell ?? unlistedThread)?.title}</title>
       <RouterContextProvider router={popoutRouter}>
         <OwnerWindowContext value={popout.window}>
           <PortalContainerContext value={popout.popups}>

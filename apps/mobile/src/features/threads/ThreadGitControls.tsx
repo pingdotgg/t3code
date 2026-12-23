@@ -13,6 +13,7 @@ import {
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   linkedPullRequestMenuTitle,
   selectInlineLinkedPullRequests,
@@ -25,6 +26,7 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useThreadShell } from "../../state/entities";
+import { useThreadStructureValue } from "../../state/use-thread-detail";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
@@ -37,6 +39,11 @@ import {
 } from "./ThreadGitControls.logic";
 
 const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
+const selectProjectAndLinks = (structure: ThreadStructure | null) =>
+  structure && {
+    projectId: structure.thread.projectId,
+    pullRequests: structure.thread.pullRequests,
+  };
 
 type QuickActionIcon =
   | "arrow.down.circle"
@@ -87,16 +94,27 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       ? { environmentId: resolvedEnvironmentId, threadId: ThreadId.make(String(threadId)) }
       : null;
   const thread = useThreadShell(threadRef);
+  // The lists leave an archived thread out, so its links come from the loaded conversation.
+  const unlistedThread = useThreadStructureValue(
+    thread === null ? threadRef : null,
+    selectProjectAndLinks,
+  );
+  const linkedThread = thread ?? unlistedThread;
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
   const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
   const reconciledPullRequests = useReconciledThreadPullRequests(
-    thread?.environmentId ?? null,
-    thread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
+    resolvedEnvironmentId,
+    linkedThread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
   );
   const linkedPullRequests = supportsPullRequestLinks
     ? reconciledPullRequests
     : NO_LINKED_PULL_REQUESTS;
-  const openPullRequest = useOpenPullRequest({ context: thread ?? undefined });
+  const openPullRequest = useOpenPullRequest({
+    context:
+      linkedThread && resolvedEnvironmentId
+        ? { environmentId: resolvedEnvironmentId, projectId: linkedThread.projectId }
+        : undefined,
+  });
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
   const currentBranchLabel =
