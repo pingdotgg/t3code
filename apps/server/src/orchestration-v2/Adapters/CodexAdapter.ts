@@ -2312,12 +2312,34 @@ const findCodexProgram = Effect.fn("CodexAdapter.findCodexProgram")(function* (
     }
   } else if (platform === "darwin") {
     const table = yield* spawner
-      .string(ChildProcess.make("ps", ["-A", "-o", "pid=,ppid=,comm="]))
+      .string(ChildProcess.make("ps", ["-A", "-o", "pid=,ppid="]))
       .pipe(Effect.orElseSucceed(() => ""));
-    for (const line of table.split("\n")) {
-      const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-      if (row && (Number(row[1]) === pid || Number(row[2]) === pid)) programs.push(row[3]!);
-    }
+    const pids = table
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter((row) => row.includes(String(pid)))
+      .map((row) => row[0]!);
+    // `ps` only knows the name a program was started with, which can be a bare "codex".
+    // The limit is for lsof, which closes every possible fd. The locale keeps non-ASCII paths readable.
+    const files = yield* spawner
+      .string(
+        ChildProcess.make("/bin/sh", [
+          "-c",
+          'ulimit -n 256 2>/dev/null; LC_ALL=en_US.UTF-8 exec lsof "$@"',
+          "lsof",
+          "-a",
+          "-p",
+          pids.join(","),
+          "-d",
+          "txt",
+          "-Fn",
+        ]),
+      )
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => ""),
+      );
+    for (const line of files.split("\n")) if (line.startsWith("n")) programs.push(line.slice(1));
   }
   const program = programs.find((path) =>
     /^\/(?:.*\/)?codex(?:-[^/]*)?(?: \(deleted\))?$/.test(path),
@@ -2333,8 +2355,6 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
 ) {
   const program = yield* findCodexProgram(pid, fileSystem, spawner);
   if (program === undefined) return Effect.succeed(false);
-  // Replaced before this first look. The path may already name the new program.
-  if (program.endsWith(" (deleted)")) return Effect.succeed(true);
   const identify = fileSystem.stat(program).pipe(
     Effect.map(
       ({ ino, size, mtime }) =>
@@ -2343,8 +2363,13 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
     Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? "gone" : undefined)),
   );
   const launched = yield* identify;
-  // Linux marks a deleted program itself. A path missing without that mark is inside a container.
-  if (launched === "gone") return Effect.succeed((yield* HostProcess.Platform) === "darwin");
+  const onLinux = (yield* HostProcess.Platform) === "linux";
+  // Linux marks a deleted program. Asked last, or `launched` could already be the new program.
+  if (onLinux && (yield* findCodexProgram(pid, fileSystem, spawner))?.endsWith(" (deleted)")) {
+    return Effect.succeed(true);
+  }
+  // A path missing without that mark is inside a container.
+  if (launched === "gone") return Effect.succeed(!onLinux);
   return identify.pipe(
     Effect.map(
       (current) => current !== undefined && launched !== undefined && current !== launched,
@@ -9069,7 +9094,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context,
                 `codex-program-replaced:${payload.turn.id}`,
                 "Codex was updated outside T3 Code",
-                "Tools may have failed, Codex was updated. Send another message.",
+                "Send another message if a tool failed. Codex was updated.",
                 "warning",
               );
             }
