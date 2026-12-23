@@ -33,4 +33,22 @@ describe("workspace mutation navigation", () => {
     await checkout.promise.catch(() => undefined);
     expect(selected).toBe(true);
   });
+
+  it("opens a page held by native Back once the pop ends, while a checkout still runs", async () => {
+    const navigation = createDeferredNavigation();
+    const checkout = Promise.withResolvers<void>();
+    const opened: string[] = [];
+    navigation.waitFor(checkout.promise);
+    navigation.hold(true);
+    navigation.runAfterNativePop(() => opened.push("settings"));
+    expect(opened).toEqual([]);
+    navigation.hold(false);
+    await Promise.resolve();
+    expect(opened).toEqual(["settings"]);
+    navigation.run(() => opened.push("thread"));
+    expect(opened).toEqual(["settings"]);
+    checkout.resolve();
+    await checkout.promise;
+    expect(opened).toEqual(["settings", "thread"]);
+  });
 });

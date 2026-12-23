@@ -6,6 +6,7 @@ import {
   rootStackState,
   type RootStackNavigation,
 } from "../../lib/root-stack-reset";
+import { threadSelectionDeferral } from "../layout/deferred-navigation";
 
 type RootParams = ReactNavigation.RootParamList;
 
@@ -115,7 +116,10 @@ export function openSettings<Name extends SettingsPageName>(
   page: Name,
   ...[params]: SettingsPageArgs<Name>
 ) {
-  resetRootStack(navigation, (state) => settingsNavigationState(state, page, params));
+  // Resetting while UIKit still pops a card would leave the page alone on the stack, with no Back.
+  threadSelectionDeferral.runAfterNativePop(() =>
+    resetRootStack(navigation, (state) => settingsNavigationState(state, page, params)),
+  );
 }
 
 /**
