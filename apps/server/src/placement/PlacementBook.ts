@@ -5,11 +5,13 @@ import {
   type ProjectId,
   type ServerProvider,
   type ServerSettings,
+  type ThreadId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 import {
   placementAcceptsNewWork,
+  placementAccountKey,
   placementEntryKey,
   type PlacementLoad,
   type PlacementProfileDecision,
@@ -17,6 +19,7 @@ import {
   placementReading,
   rankPlacementProfile,
   resolvePlacementProfile,
+  sameEntry,
 } from "@t3tools/shared/placement";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
@@ -58,6 +61,8 @@ interface Sample {
 export interface PlacementBook {
   sources: ReadonlyArray<UsageLimitSourceSnapshot>;
   readonly running: Map<string, number>;
+  /** The entry each of those threads is counted on. */
+  readonly countedOn: Map<ThreadId, string>;
   readonly samples: Map<string, Sample[]>;
   readonly burn: Map<string, number>;
   readonly weeklySamples: Map<string, Sample[]>;
@@ -70,6 +75,14 @@ export interface PlacementBook {
   readonly limitedSinceByAccount: Map<string, number>;
   /** When a reading last ended a refusal early; the sweep must not record an older one again. */
   readonly limitReleasedAtByAccount: Map<string, number>;
+  /**
+   * Accounts a banked reset refilled, by `placementAccountKey`: when, when the usage showed it, and
+   * the cooldown ends a peer that has not read it yet still reports.
+   */
+  readonly refilledAccounts: Map<
+    string,
+    { readonly at: number; readonly shownAt: number; readonly staleEnds: ReadonlyArray<number> }
+  >;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
   /** Entries whose provider could not route the model on a run here, until they are tried again. */
@@ -88,6 +101,7 @@ export function makePlacementBook(): PlacementBook {
   return {
     sources: [],
     running: new Map(),
+    countedOn: new Map(),
     samples: new Map(),
     burn: new Map(),
     weeklySamples: new Map(),
@@ -96,6 +110,7 @@ export function makePlacementBook(): PlacementBook {
     guessedLimitAccounts: new Set(),
     limitedSinceByAccount: new Map(),
     limitReleasedAtByAccount: new Map(),
+    refilledAccounts: new Map(),
     spentUntilByAccount: new Map(),
     unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
@@ -124,7 +139,9 @@ function fastestForModel(burn: ReadonlyMap<string, number>, model: string) {
   return fastest;
 }
 
-function placementLoad(book: PlacementBook) {
+/** The load on each account, without `arriving`, the thread that asks where to run. */
+function placementLoad(book: PlacementBook, arriving?: ThreadId) {
+  const arrivingOn = arriving === undefined ? undefined : book.countedOn.get(arriving);
   return (selection: ModelSelection): PlacementLoad => {
     const key = placementEntryKey(selection);
     const burn = book.burn.get(key);
@@ -133,7 +150,7 @@ function placementLoad(book: PlacementBook) {
     const session = fastestForModel(book.burn, model);
     const weeklyPace = fastestForModel(book.weeklyBurn, model);
     return {
-      running: book.running.get(key) ?? 0,
+      running: Math.max(0, (book.running.get(key) ?? 0) - (arrivingOn === key ? 1 : 0)),
       ...(burn === undefined ? {} : { burnPerThreadPerHour: burn }),
       ...(weekly === undefined ? {} : { weeklyBurnPerThreadPerHour: weekly }),
       modelPace: {
@@ -287,10 +304,60 @@ function releaseLimitOnLaterReading(
   const reading = placementReading(entry.selection, input.providers, book.sources, input.now);
   if (since === undefined || reading === null || reading.windows.length === 0) return;
   if (!(reading.checkedAt > since)) return;
-  book.limitReleasedAtByAccount.set(key, reading.checkedAt);
+  releasePlacementLimit(book, entry.selection, reading.checkedAt);
+}
+
+/** Ends a refusal of the selection's account early: it has room again as of `at`. */
+function releasePlacementLimit(book: PlacementBook, selection: ModelSelection, at: number) {
+  const key = placementCooldownKey(selection);
+  book.limitReleasedAtByAccount.set(key, at);
   book.limitedUntilByAccount.delete(key);
   book.guessedLimitAccounts.delete(key);
   book.limitedSinceByAccount.delete(key);
+}
+
+/**
+ * A banked reset refilled the account of `selection`; `selections` are all the entries, and
+ * `resets` when the spent windows would have reset.
+ */
+export function recordPlacementRefill(
+  book: PlacementBook,
+  selection: ModelSelection,
+  selections: Iterable<ModelSelection>,
+  refill: {
+    readonly at: number;
+    readonly shownAt: number;
+    readonly resets: ReadonlyArray<number>;
+  },
+) {
+  const account = placementAccountKey(selection);
+  const staleEnds = [...refill.resets];
+  for (const other of selections) {
+    if (placementAccountKey(other) !== account) continue;
+    releasePlacementLimit(book, other, refill.shownAt);
+    for (const peer of book.peerCooldownsBySource.values()) {
+      const cooldown = peer.byAccount.get(placementCooldownKey(other));
+      if (cooldown !== undefined) staleEnds.push(cooldown.until);
+    }
+  }
+  book.refilledAccounts.set(account, { at: refill.at, shownAt: refill.shownAt, staleEnds });
+}
+
+/** A run already under way at a banked reset can still be refused by the limit it cleared. */
+const REFILL_LAG_MS = 15_000;
+
+/** Whether the limit a run met there was cleared by a banked reset since. */
+export function placementRefilledSince(
+  book: PlacementBook,
+  selection: ModelSelection,
+  run: { readonly requestedAt: number; readonly failedAt: number },
+) {
+  const refill = book.refilledAccounts.get(placementAccountKey(selection));
+  if (refill === undefined) return false;
+  return (
+    run.failedAt <= refill.at ||
+    (run.requestedAt < refill.at && run.failedAt <= refill.shownAt + REFILL_LAG_MS)
+  );
 }
 
 /** Whether one of these selections holds a refusal here that a fresh usage reading could end. */
@@ -333,13 +400,19 @@ function laterCooldown(a: PeerCooldown | undefined, b: PeerCooldown): PeerCooldo
   return b.until === a.until && !b.guessed ? b : a;
 }
 
-function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
+/** Two readings of one window can name its reset a few seconds apart. */
+const SAME_RESET_MS = 60_000;
+
+export function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
   const key = placementCooldownKey(selection);
+  const staleEnds = book.refilledAccounts.get(placementAccountKey(selection))?.staleEnds ?? [];
   let latest: PeerCooldown | undefined;
   for (const peer of book.peerCooldownsBySource.values()) {
     if (now - peer.receivedAt > PEER_COOLDOWN_STALE_MS) continue;
     const cooldown = peer.byAccount.get(key);
-    if (cooldown !== undefined && cooldown.until > now) latest = laterCooldown(latest, cooldown);
+    if (cooldown === undefined || cooldown.until <= now) continue;
+    if (staleEnds.some((end) => Math.abs(end - cooldown.until) < SAME_RESET_MS)) continue;
+    latest = laterCooldown(latest, cooldown);
   }
   return latest ?? null;
 }
@@ -422,6 +495,8 @@ export function decideProfile(
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly now: number;
     readonly projectId?: ProjectId | null;
+    /** The stopped thread this decides for, so it does not count against its own account. */
+    readonly arriving?: ThreadId;
   },
 ): PlacementProfileDecision | null {
   const profile = resolvePlacementProfile(input.settings.placementProfiles, input.profileId);
@@ -433,7 +508,7 @@ export function decideProfile(
     providers: input.providers,
     sources: book.sources,
     now: input.now,
-    load: placementLoad(book),
+    load: placementLoad(book, input.arriving),
     settings: input.settings,
     readingIntervalMs: Duration.toMillis(
       resolveServerBackgroundActivitySettings(input.settings).providerHealthRefreshInterval,
@@ -489,4 +564,19 @@ export function decideProfile(
     return entry;
   });
   return { ...decision, ranked, next: ranked.find(placementAcceptsNewWork)?.selection ?? null };
+}
+
+/** Why a turn of `arriving` may not start on `selection`: its account is at the minimum it keeps. */
+export function placementMinimumHold(
+  book: PlacementBook,
+  input: Parameters<typeof decideProfile>[1] & {
+    readonly arriving: ThreadId;
+    readonly selection: ModelSelection;
+  },
+) {
+  const own = decideProfile(book, input)?.ranked.find((entry) =>
+    sameEntry(entry.selection, input.selection),
+  );
+  // A spent account tells of its own reset, which the provider's refusal names.
+  return own === undefined || own.state === "exhausted" ? undefined : own.keepsMinimum;
 }

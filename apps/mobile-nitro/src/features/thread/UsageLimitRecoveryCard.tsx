@@ -5,7 +5,7 @@ import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId, PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -83,6 +83,10 @@ function UsageLimitRecoveryCardContent(props: {
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  // A profile's rule stopped the thread, so the provider's own limit is not reached.
+  const minimumTitle =
+    code === PLACEMENT_MINIMUM_FAILURE_CODE ? m(msg("Account minimum reached")) : null;
+  const title = chatGptLimit ? m(msg("ChatGPT usage limit reached")) : minimumTitle;
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -172,19 +176,21 @@ function UsageLimitRecoveryCardContent(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : retryPending
-        ? m(msg("Usage limit reached. Waiting to retry."))
-        : resetDate !== null
-          ? resumesUpcoming
-            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-            : resetPassed
-              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-          : m(
-              msg(
-                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-              ),
-            );
+      : minimumTitle !== null && resetText !== null
+        ? resetText
+        : retryPending
+          ? m(msg("Usage limit reached. Waiting to retry."))
+          : resetDate !== null
+            ? resumesUpcoming
+              ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+              : resetPassed
+                ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+                : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+            : m(
+                msg(
+                  "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+                ),
+              );
 
   return (
     <View
@@ -201,12 +207,12 @@ function UsageLimitRecoveryCardContent(props: {
         </View>
       ) : null}
       <View layout={{ flex: 1, gap: 4 }}>
-        {chatGptLimit ? (
+        {title === null ? null : (
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-            {m(msg("ChatGPT usage limit reached"))}
+            {title}
           </Text>
-        ) : null}
-        <Text fontSize={14} color={chatGptLimit ? theme.muted : theme.warningForeground}>
+        )}
+        <Text fontSize={14} color={title === null ? theme.warningForeground : theme.muted}>
           {message}
         </Text>
         {workspaceLimit && isRetry && resumes && resetText !== null ? (

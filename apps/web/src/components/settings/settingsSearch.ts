@@ -374,6 +374,16 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "placement-rules",
+    title: msg("Rules"),
+    to: "/settings/profiles",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("placement profile account minimum reserve keep 5-hour weekly limit banked reset"),
+    ],
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

@@ -10,10 +10,13 @@ import {
   type PlacementEntry,
   type PlacementPolicy,
   type PlacementProfileId,
+  type PlacementRule,
   type ProjectId,
+  type ProviderConsumeResetCreditInput,
   type ResolvedPlacementProfile,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
+  type ServerProviderResetCredits,
   type ServerProviderUsageWindow,
   type ServerSettings,
   type UsageLimitSourceSnapshot,
@@ -21,7 +24,13 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
-import { hubModelSlug, isUsageSpent, modelUsageWindows } from "./usageLimits.ts";
+import {
+  hubModelSlug,
+  instanceHubs,
+  isModelScopedWindow,
+  isUsageSpent,
+  modelUsageWindows,
+} from "./usageLimits.ts";
 
 const HOUR = 3_600_000;
 const SESSION_HOURS = 5;
@@ -54,6 +63,11 @@ export interface PlacementEntryDecision {
   readonly runningThreads: number;
   /** A live run may stay on an entry that has too little headroom for a new run. */
   readonly acceptsNewWork?: boolean;
+  /**
+   * The account's rule keeps the rest of a window unused, so it takes no new turn before
+   * `resetsAt`. State "over_threshold" with it means the threads running there leave too.
+   */
+  readonly keepsMinimum?: { readonly reason: string; readonly resetsAt?: string };
   /** Local ranking may compact in place before an intentional limit. */
   readonly compactBeforeLimit?: string;
   /**
@@ -138,6 +152,17 @@ export function placementTag(profileId: string): string {
 
 export function placementEntryKey(selection: Pick<ModelSelection, "instanceId" | "model">) {
   return `${selection.instanceId}\u0000${selection.model}`;
+}
+
+/**
+ * The account a rule applies to: the gateway account in front of the model, else the provider
+ * instance. Unlike `placementCooldownKey` it never splits an account by model.
+ */
+export function placementAccountKey(selection: Pick<ModelSelection, "instanceId" | "model">) {
+  const slash = selection.model.indexOf("/");
+  return slash > 0
+    ? `${selection.instanceId}/${selection.model.slice(0, slash)}`
+    : selection.instanceId;
 }
 
 export function sameEntry(
@@ -341,43 +366,177 @@ function placementWindows(
   return placementReading(selection, providers, sources, now)?.windows ?? null;
 }
 
-/** The usage windows placement reads for a selection, and when they were read. */
+export interface PlacementReading {
+  /** The windows that limit the selection's model. */
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly checkedAt: number;
+  readonly resetCredits: ServerProviderResetCredits | undefined;
+  /** Redeems this account's reset credit with that id; null when it needs one and has none. */
+  readonly resetInput: (creditId: string | undefined) => ProviderConsumeResetCreditInput | null;
+}
+
+/** Every account a selection can run on: several for a pool, the one with the most room first. */
+function placementReadings(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+): ReadonlyArray<PlacementReading> {
+  const slug = hubModelSlug(sources, selection.model);
+  const routed = sources.flatMap((source) =>
+    source.accounts
+      .filter((account) => account.models?.includes(slug) && !account.usageLimits.unavailable)
+      .map((account) => ({ source, account })),
+  );
+  if (routed.length > 0) {
+    const model = selection.model.slice(selection.model.indexOf("/") + 1);
+    const readings = routed.map(({ source, account }): PlacementReading => ({
+      windows: modelUsageWindows(
+        { driver: account.driver, usageLimits: account.usageLimits },
+        model,
+      ),
+      checkedAt: Date.parse(account.usageLimits.checkedAt),
+      resetCredits: account.usageLimits.resetCredits,
+      resetInput: (creditId) =>
+        creditId === undefined ? null : { sourceId: source.id, accountId: account.id, creditId },
+    }));
+    const used = ({ windows }: PlacementReading) => worst(windows, now)?.usedPercent ?? 0;
+    return readings.sort((a, b) => used(a) - used(b));
+  }
+  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+  if (!provider?.usageLimits || provider.usageLimits.unavailable) return [];
+  return [
+    {
+      windows: modelUsageWindows(provider, selection.model),
+      checkedAt: Date.parse(provider.usageLimits.checkedAt),
+      resetCredits: provider.usageLimits.resetCredits,
+      resetInput: (creditId) => ({
+        instanceId: provider.instanceId,
+        ...(creditId === undefined ? {} : { creditId }),
+      }),
+    },
+  ];
+}
+
+/** The usage placement reads for a selection, and when it was read. */
 export function placementReading(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
-): {
-  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
-  readonly checkedAt: number;
-} | null {
-  const slug = hubModelSlug(sources, selection.model);
-  const routed = sources
-    .flatMap((source) => source.accounts)
-    .filter((account) => account.models?.includes(slug) && !account.usageLimits.unavailable);
-  if (routed.length > 0) {
-    const scored = routed.map((account) => {
-      const windows = modelUsageWindows(
-        { driver: account.driver, usageLimits: account.usageLimits },
-        selection.model.includes("/")
-          ? selection.model.split("/").slice(1).join("/")
-          : selection.model,
-      );
-      return {
-        windows,
-        checkedAt: Date.parse(account.usageLimits.checkedAt),
-        used: worst(windows, now)?.usedPercent ?? 0,
-      };
-    });
-    scored.sort((a, b) => a.used - b.used);
-    return scored[0] ?? null;
+): PlacementReading | null {
+  return placementReadings(selection, providers, sources, now)[0] ?? null;
+}
+
+type ResettableWindow = "session" | "weekly" | "fable";
+
+/** What a banked reset would have to refill for this window, or null when none can. */
+function resettableWindow(window: ServerProviderUsageWindow): ResettableWindow | null {
+  if (isPlacementSession(window)) return "session";
+  if (window.kind !== "weekly") return null;
+  if (!isModelScopedWindow(window)) return "weekly";
+  return window.id.includes("fable") ? "fable" : null;
+}
+
+/** The banked credit that brings an account back from these spent windows, best fit first. */
+function bankedCredit(
+  credits: ServerProviderResetCredits | undefined,
+  spent: ReadonlyArray<ResettableWindow | null>,
+): { readonly creditId: string | undefined } | null {
+  if (!credits || credits.availableCount < 1 || spent.length === 0 || spent.includes(null)) {
+    return null;
   }
+  // Without options, as on Codex, one reset clears every window.
+  if (credits.options === undefined) return { creditId: credits.nextCreditId };
+  // A model's own allowance needs its own reset first; the rest can follow with another.
+  const wanted = spent.includes("weekly")
+    ? spent.includes("session")
+      ? (["full", "weekly"] as const)
+      : (["weekly", "full"] as const)
+    : spent.includes("fable")
+      ? (["fable"] as const)
+      : (["session", "full"] as const);
+  for (const refills of wanted) {
+    const option = credits.options.find(
+      (candidate) => candidate.refills === refills && candidate.availableCount > 0,
+    );
+    if (option) return option;
+  }
+  return null;
+}
+
+/**
+ * The hubs whose accounts a reset may be redeemed on. Another hub can list the same model, so only
+ * one the instance sends its requests to counts; without one, the credit is the provider's own.
+ */
+function redeemableHubs(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+) {
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
-  if (!provider?.usageLimits || provider.usageLimits.unavailable) return null;
-  return {
-    windows: modelUsageWindows(provider, selection.model),
-    checkedAt: Date.parse(provider.usageLimits.checkedAt),
-  };
+  return provider === undefined ? [] : instanceHubs(provider, sources);
+}
+
+/** How many resets are banked for the selection's account; undefined when it never banks any. */
+export function placementBankedCount(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+) {
+  const hubs = redeemableHubs(selection, providers, sources);
+  const counts = placementReadings(selection, providers, hubs, now).flatMap((reading) =>
+    reading.resetCredits === undefined ? [] : [reading.resetCredits.availableCount],
+  );
+  return counts.length === 0 ? undefined : counts.reduce((total, count) => total + count, 0);
+}
+
+export interface PlacementBankedReset {
+  readonly input: ProviderConsumeResetCreditInput;
+  /** When the usage of the account it is banked on was read, and what was banked there then. */
+  readonly checkedAt: number;
+  readonly credits: ServerProviderResetCredits;
+}
+
+/**
+ * The banked reset that would bring the selection's account back, and when its usage was read.
+ * Null while the account has room, or when no banked reset refills what is spent. `ifSpent` asks
+ * as though that window were spent.
+ */
+export function placementBankedReset(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+  ifSpent?: "session" | "weekly",
+): PlacementBankedReset | null {
+  const hubs = redeemableHubs(selection, providers, sources);
+  const readings = placementReadings(selection, providers, hubs, now);
+  const slug = hubModelSlug(hubs, selection.model);
+  // A pool may still run on a member whose usage could not be read.
+  const unread = hubs.some((hub) =>
+    hub.accounts.some(
+      (account) => account.models?.includes(slug) && account.usageLimits.unavailable !== undefined,
+    ),
+  );
+  if (ifSpent === undefined && unread) return null;
+  const spentWindows = (reading: PlacementReading) =>
+    reading.windows.filter((window) => isUsageSpent(liveUsed(window, now)));
+  if (ifSpent === undefined && readings.some((reading) => spentWindows(reading).length === 0)) {
+    return null;
+  }
+  for (const reading of readings) {
+    const credit = bankedCredit(
+      reading.resetCredits,
+      ifSpent === undefined ? spentWindows(reading).map(resettableWindow) : [ifSpent],
+    );
+    const input = credit && reading.resetInput(credit.creditId);
+    if (input && reading.resetCredits) {
+      return { input, checkedAt: reading.checkedAt, credits: reading.resetCredits };
+    }
+  }
+  return null;
 }
 
 /** Whether a window that limits this model is spent: a run on it fails at once. */
@@ -541,6 +700,58 @@ function placementPreemptReason(
   return null;
 }
 
+/** Percent of a window left above a minimum at which its threads start to leave, at least. */
+const MINIMUM_FLOOR_PERCENT = { session: PLACEMENT_PREEMPT_FLOOR_PERCENT, weekly: 1 } as const;
+
+/**
+ * Why `threads` running threads would take the account below a minimum its rule keeps: what is
+ * left above it does not cover the next usage reading plus a compaction at the measured pace.
+ */
+function placementMinimumReached(input: {
+  readonly rule: PlacementRule | undefined;
+  readonly session: Reading | undefined;
+  readonly weekly: Reading | undefined;
+  readonly sessionPace: number | undefined;
+  readonly weeklyPace: number | undefined;
+  readonly threads: number;
+  readonly readingIntervalMs: number;
+}): PlacementEntryDecision["keepsMinimum"] {
+  const { rule, session, weekly } = input;
+  if (rule === undefined) return undefined;
+  const leadHours = (Math.max(0, input.readingIntervalMs) + PLACEMENT_COMPACT_ALLOWANCE_MS) / HOUR;
+  const reached = [
+    { kind: "session", window: session, keep: rule.minSessionPercent, pace: input.sessionPace },
+    { kind: "weekly", window: weekly, keep: rule.minWeeklyPercent, pace: input.weeklyPace },
+  ] as const;
+  const held = reached.flatMap(({ kind, window, keep, pace }) => {
+    if (window === undefined || keep === undefined) return [];
+    const usable = 100 - keep;
+    // At most half of what may be used, so a high minimum still lets the account work.
+    const reserve = Math.min(
+      MINIMUM_FLOOR_PERCENT[kind] + (pace ?? 0) * input.threads * leadHours,
+      usable / 2,
+    );
+    if (usable - window.usedPercent > reserve) return [];
+    return [
+      {
+        text: `${percent(100 - window.usedPercent)} of the ${kind === "session" ? "5-hour" : "weekly"} limit is left and the account keeps at least ${percent(keep)}`,
+        resetsAt: window.resetsAt,
+      },
+    ];
+  });
+  if (held.length === 0) return undefined;
+  const resets = held.map(({ resetsAt }) => resetsAt ?? null).filter((reset) => reset !== null);
+  // Every window at its minimum must reset; one without a known reset leaves the wait unknown.
+  const resetsAt =
+    resets.length < held.length
+      ? undefined
+      : resets.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  return {
+    reason: `${held.map(({ text }) => text).join("; ")}.`,
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+  };
+}
+
 function decideEntry(entry: PlacementEntry, input: PlacementRankInput): PlacementEntryDecision {
   const { selection } = entry;
   const load = input.load(selection);
@@ -569,11 +780,55 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
       reason: `Out of usage${all.resetsAt ? ` until ${all.resetsAt}` : ""}.`,
     };
   }
+  // One more thread at the account's own pace, or at the pace of the work moving onto it.
+  const sessionPace = load.burnPerThreadPerHour ?? load.modelPace?.session;
+  const weeklyPace =
+    load.weeklyBurnPerThreadPerHour ??
+    load.modelPace?.weekly ??
+    (sessionPace !== undefined && entry.sessionShareOfWeekly !== undefined
+      ? (sessionPace * entry.sessionShareOfWeekly) / 100
+      : undefined);
+  const threads = load.running + 1;
+
+  const rule = input.settings?.placementRules[placementAccountKey(selection)];
+  const minimumFor = (count: number) =>
+    placementMinimumReached({
+      rule,
+      session,
+      weekly,
+      sessionPace,
+      weeklyPace,
+      threads: count,
+      readingIntervalMs: input.readingIntervalMs ?? DEFAULT_READING_INTERVAL_MS,
+    });
+  const minimum = minimumFor(Math.max(1, load.running));
+  if (minimum !== undefined) {
+    return {
+      ...base,
+      ...readings,
+      keepsMinimum: minimum,
+      state: "over_threshold",
+      reason: minimum.reason,
+    };
+  }
+  const minimumWithNext = minimumFor(threads);
+  const sessionUsable = 100 - (rule?.minSessionPercent ?? 0);
+  const weeklyUsable = 100 - (rule?.minWeeklyPercent ?? 0);
+  // A window a banked reset refills is used up first: a thread moved off it earlier would leave
+  // the account just short of the limit, and the reset would never come.
+  const usesUp = (kind: "session" | "weekly") =>
+    rule?.useBankedResets === true &&
+    (kind === "session" ? rule.minSessionPercent : rule.minWeeklyPercent) === undefined &&
+    placementBankedReset(selection, input.providers, input.sources, input.now, kind) !== null;
+  const limitingSession = usesUp("session") ? undefined : session;
+  const limitingWeekly = usesUp("weekly") ? undefined : weekly;
+
   let weeklySlackSessions: number | undefined;
   if (weekly !== undefined && weekly.resetsAt) {
     // Without a known share, assume one session can spend the whole weekly window: the account
     // is then preferred only in its last few sessions, while what is left would otherwise expire.
-    const needed = (100 - weekly.usedPercent) / (entry.sessionShareOfWeekly ?? 100);
+    const needed =
+      Math.max(0, weeklyUsable - weekly.usedPercent) / (entry.sessionShareOfWeekly ?? 100);
     const left =
       usableHours(input.now, Date.parse(weekly.resetsAt), input.policy.activeHours) / SESSION_HOURS;
     weeklySlackSessions = Math.round((left - needed) * 10) / 10;
@@ -586,8 +841,8 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     weeklySlackSessions <=
       (input.policy.weeklyMoveSlackSessions ?? DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS);
   const preempt = placementPreemptReason(
-    session,
-    weekly,
+    limitingSession,
+    limitingWeekly,
     entry,
     input.policy.switchAtPercent,
     load,
@@ -605,23 +860,19 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     };
   }
 
-  // One more thread at the account's own pace, or at the pace of the work moving onto it.
-  const sessionPace = load.burnPerThreadPerHour ?? load.modelPace?.session;
-  const weeklyPace =
-    load.weeklyBurnPerThreadPerHour ??
-    load.modelPace?.weekly ??
-    (sessionPace !== undefined && entry.sessionShareOfWeekly !== undefined
-      ? (sessionPace * entry.sessionShareOfWeekly) / 100
-      : undefined);
-  const threads = load.running + 1;
   const runways = [
     runwayOf(
-      session,
+      limitingSession,
       sessionPace === undefined ? undefined : sessionPace * threads,
       input.now,
-      input.policy.switchAtPercent,
+      Math.min(input.policy.switchAtPercent, sessionUsable),
     ),
-    runwayOf(weekly, weeklyPace === undefined ? undefined : weeklyPace * threads, input.now),
+    runwayOf(
+      limitingWeekly,
+      weeklyPace === undefined ? undefined : weeklyPace * threads,
+      input.now,
+      weeklyUsable,
+    ),
   ].filter((minutes) => minutes !== undefined);
   const runwayMinutes = runways.length === 0 ? undefined : Math.min(...runways);
 
@@ -630,9 +881,12 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...readings,
     ...(runwayMinutes === undefined ? {} : { runwayMinutes }),
     ...(preempt !== null && fillsWeekly ? { compactBeforeLimit: preempt.reason } : {}),
-    ...(preempt !== null || (session?.usedPercent ?? 0) >= input.policy.switchAtPercent
+    ...(preempt !== null ||
+    minimumWithNext !== undefined ||
+    (limitingSession?.usedPercent ?? 0) >= input.policy.switchAtPercent
       ? { acceptsNewWork: false }
       : {}),
+    ...(minimumWithNext === undefined ? {} : { keepsMinimum: minimumWithNext }),
     ...(weeklySlackSessions === undefined ? {} : { weeklySlackSessions }),
   };
   // A window that only fills before it resets keeps the profile order; one that fills within the
@@ -681,8 +935,12 @@ export function placementAdmission(
 
 /** When an entry runs again: 0 when it can run now, Infinity when its reset is unknown. */
 function placementRunsAgainAt(entry: PlacementEntryDecision) {
-  if (entry.state !== "exhausted") return 0;
   const at = (reset: string | undefined) => (reset ? Date.parse(reset) : Number.NaN);
+  if (entry.state !== "exhausted") {
+    if (entry.keepsMinimum === undefined) return 0;
+    const reset = at(entry.keepsMinimum.resetsAt);
+    return Number.isFinite(reset) ? reset : Number.POSITIVE_INFINITY;
+  }
   // Every spent window must reset before the entry runs; one without a known reset is unknown.
   const spent = [entry.session, entry.weekly]
     .filter((window) => window !== undefined && isUsageSpent(window.usedPercent))

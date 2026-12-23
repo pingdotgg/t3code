@@ -48,6 +48,8 @@ import { ModelSelection } from "./modelSelection.ts";
 import {
   DEFAULT_PLACEMENT_POLICY,
   PlacementPolicy,
+  PlacementRule,
+  PlacementRules,
   PlacementProfiles,
   PlacementProfilesUpdate,
 } from "./placement.ts";
@@ -1632,6 +1634,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Ordered model lists a thread tagged `placement:<id>` is scheduled across. */
   placementProfiles: PlacementProfiles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Per account, the minimum limits profiles keep and whether banked resets are used. */
+  placementRules: PlacementRules.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   autoFavoritePlacementProfiles: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2447,6 +2451,10 @@ export const ServerSettingsPatch = Schema.Struct({
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   autoPlacement: Schema.optionalKey(AutoPlacement),
   placementProfiles: Schema.optionalKey(PlacementProfilesUpdate),
+  // Merges per account, so clients editing different accounts keep each other's rules; null removes one.
+  placementRules: Schema.optionalKey(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(PlacementRule)),
+  ),
   autoFavoritePlacementProfiles: Schema.optionalKey(Schema.Boolean),
   placementPolicy: Schema.optionalKey(PlacementPolicy),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
