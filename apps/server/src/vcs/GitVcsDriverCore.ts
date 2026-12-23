@@ -111,6 +111,7 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const GIT_COMMAND_TIMED_OUT_DETAIL = "Git command timed out.";
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -1566,9 +1567,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
-  // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
+  // Index path -> its stamp when a background refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
+  // A status refresh that hit its time limit saves nothing, so every later poll would start it
+  // again: an index another OS wrote makes Git re-read every file, and a network share is slow
+  // at it. These finish the timed-out refresh once, keyed like indexRefreshes.
+  const timedOutIndexRefreshes = yield* FiberMap.make<string>();
+  // A scan beside that refresh re-reads the same files, so neither finishes in time. Scans wait
+  // their usual limit for it instead.
+  const awaitTimedOutIndexRefresh = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    worktreeRoot: string,
+  ) {
+    const finishing = yield* FiberMap.get(timedOutIndexRefreshes, path.resolve(worktreeRoot));
+    if (Option.isNone(finishing)) return;
+    const finished = yield* Fiber.await(finishing.value).pipe(
+      Effect.timeoutOption(DEFAULT_TIMEOUT_MS),
+    );
+    if (Option.isSome(finished)) return;
+    return yield* new GitCommandError({
+      operation,
+      command: "git",
+      cwd,
+      detail: GIT_COMMAND_TIMED_OUT_DETAIL,
+    });
+  });
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
@@ -2079,7 +2104,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             () =>
               new GitCommandError({
                 ...gitCommandContext(commandInput),
-                detail: "Git command timed out.",
+                detail: GIT_COMMAND_TIMED_OUT_DETAIL,
               }),
           ),
         ),
@@ -4824,8 +4849,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         try: async () => cachedRefresh.key === (await indexFileStamp(indexPath)).key,
         catch: () => false,
       }).pipe(Effect.orElseSucceed(() => false)));
-    if (skipped) return true;
+    if (skipped) return { skipped: true, timedOut: false };
 
+    let timedOut = false;
     const saveFailed = (cause: unknown) =>
       new GitCommandError({
         operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
@@ -4879,6 +4905,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--refresh",
             ],
             { allowNonZeroExit: true, timeoutMs, env: { ...env, GIT_INDEX_FILE: copyPath } },
+          ).pipe(
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                timedOut = error.detail === GIT_COMMAND_TIMED_OUT_DETAIL;
+              }),
+            ),
           );
           if (refreshResult.exitCode !== 0 && refreshResult.exitCode !== 1) return;
           const refreshed = yield* Effect.tryPromise({
@@ -4921,7 +4953,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
-    return false;
+    return { skipped: false, timedOut };
   });
 
   const isDefaultRefName = (name: string | null, base: string | null) =>
@@ -5252,6 +5284,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const slowReadMs = onWindowsDrive
       ? DRIVE_INDEX_REFRESH_SLOW_READ_MS
       : INDEX_REFRESH_SLOW_READ_MS;
+    const refreshKey = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
+    const refreshIndex = Effect.fnUntraced(function* (
+      indexFile: string,
+      env: NodeJS.ProcessEnv | undefined,
+    ) {
+      yield* awaitTimedOutIndexRefresh("GitVcsDriver.statusDetails.status", cwd, refreshKey);
+      const refresh = yield* saveIndexRefresh(cwd, indexFile, env, indexRefreshReusable);
+      if (!refresh.timedOut) return refresh.skipped;
+      const stamp = yield* readIndexStamp(cwd, indexFile).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
+      yield* FiberMap.run(
+        timedOutIndexRefreshes,
+        refreshKey,
+        withPrivateLfs((lfsEnv) =>
+          saveIndexRefresh(cwd, indexFile, lfsEnv, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+        ).pipe(
+          Effect.andThen(readIndexStamp(cwd, indexFile)),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((current) => {
+            if (current !== undefined && refreshedIndexKeys.get(indexFile)?.key === current) {
+              failedDriveRefreshes.delete(indexFile);
+            } else {
+              failedDriveRefreshes.set(indexFile, stamp);
+            }
+          }),
+        ),
+        { onlyIfMissing: true },
+      );
+      return false;
+    });
     const refreshOnNextRead = () => {
       // A relaxed read did not use the saved stats, so it says nothing about them.
       if (resolvedIndexPath !== undefined && !relaxStatCheck) {
@@ -5263,7 +5327,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.all(
           [
             (resolvedIndexPath && !onWindowsDrive
-              ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable)
+              ? refreshIndex(resolvedIndexPath, env)
               : Effect.succeed(onWindowsDrive)
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
@@ -9248,6 +9312,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       probeEol = true,
     ) {
       const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
+      if ((yield* FiberMap.size(timedOutIndexRefreshes)) > 0) {
+        const worktreeRoot = (yield* resolveRepositoryPaths(cwd).pipe(
+          Effect.orElseSucceed(() => null),
+        ))?.worktreeRoot;
+        yield* awaitTimedOutIndexRefresh(
+          "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          worktreeRoot ?? cwd,
+        );
+      }
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
@@ -11668,6 +11742,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
     yield* FiberMap.remove(indexRefreshes, target);
+    yield* FiberMap.remove(timedOutIndexRefreshes, target);
     const result = yield* removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,

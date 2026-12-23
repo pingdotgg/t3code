@@ -6778,6 +6778,62 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // regression: #63749 an index Linux wrote, read over SMB, needs longer than one poll allows
+    it.effect("finishes an index refresh that outlasted the poll and saves it", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const indexPath = NodePath.join(cwd, ".git", "index");
+        // Stat data the index does not record, as another OS's Git leaves for every file.
+        NodeFS.utimesSync(NodePath.join(cwd, "README.md"), 1, 1);
+        const staleIndex = NodeFS.readFileSync(indexPath);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const refreshing = yield* Deferred.make<void>();
+        const continuing = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        let refreshes = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh")) {
+            return delegate.spawn(command);
+          }
+          refreshes++;
+          if (refreshes === 1) {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                exitCode: Deferred.succeed(refreshing, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                ),
+              }),
+            );
+          }
+          // Only the continued refresh runs Git, so nothing else can have saved the index.
+          return refreshes === 2
+            ? Deferred.succeed(continuing, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.andThen(delegate.spawn(command)),
+              )
+            : Effect.succeed(makeSuccessfulHandle(""));
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const first = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(refreshing);
+        yield* TestClock.adjust("30 seconds");
+        assert.deepStrictEqual((yield* Fiber.join(first)).workingTree.files, []);
+        yield* Deferred.await(continuing);
+        assert.isTrue(NodeFS.readFileSync(indexPath).equals(staleIndex));
+
+        // The next poll waits for the running refresh instead of starting a competing one.
+        const second = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.succeed(finish, undefined);
+        assert.deepStrictEqual((yield* Fiber.join(second)).workingTree.files, []);
+        assert.isFalse(NodeFS.readFileSync(indexPath).equals(staleIndex));
+      }),
+    );
+
     it.effect("reports status when the index refresh prints more than its output limit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
