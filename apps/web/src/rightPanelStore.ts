@@ -1837,6 +1837,23 @@ useRightPanelStore.subscribe((next, previous) => {
   }
 });
 
+/** Whether the user just changed a thread's open panel, other than by closing something in it. */
+export function userOpenedInPanel(
+  state: RightPanelStoreState,
+  previous: RightPanelStoreState,
+  threadKey: string,
+): boolean {
+  const changed = (
+    field: "byThreadKey" | "userActionRevisionByThreadKey" | "closeRevisionByThreadKey",
+  ) => state[field][threadKey] !== previous[field][threadKey];
+  return (
+    state.byThreadKey[threadKey]?.isOpen === true &&
+    changed("byThreadKey") &&
+    changed("userActionRevisionByThreadKey") &&
+    !changed("closeRevisionByThreadKey")
+  );
+}
+
 function isConversationSurface(surface: RightPanelSurface) {
   return surface.kind === "thread" || surface.kind === "linked-thread";
 }

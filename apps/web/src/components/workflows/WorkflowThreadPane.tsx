@@ -1,10 +1,13 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { useEffect, useEffectEvent } from "react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { useRightPanelStore, userOpenedInPanel } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
@@ -80,6 +83,16 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
+  // So does the side panel: a subagent or folder opened in it would stay out of sight here.
+  const threadKey = scopedThreadKey(threadRef);
+  const showPanel = useEffectEvent(openFull);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows what the user opens in this thread's panel
+  useEffect(() => {
+    if (poppedOut) return;
+    return useRightPanelStore.subscribe((state, previous) => {
+      if (userOpenedInPanel(state, previous, threadKey)) showPanel();
+    });
+  }, [poppedOut, threadKey]);
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
