@@ -18,8 +18,8 @@ export function makeSpeechTextCorrector(
   const NON_ALNUM = /[^\p{L}\p{M}\p{N}]+/gu;
   const matchKey = (value: string) =>
     ASCII_SIMPLE.test(value)
-      ? value.toLocaleLowerCase()
-      : value.normalize("NFC").replace(NON_ALNUM, "").toLocaleLowerCase();
+      ? value.toLowerCase()
+      : value.normalize("NFC").replace(NON_ALNUM, "").toLowerCase();
 
   const isAsciiKey = (value: string) => ASCII_SIMPLE.test(value);
 
@@ -125,7 +125,7 @@ export function makeSpeechTextCorrector(
       const keys = sources.flatMap((source) => {
         const key = matchKey(source);
         // A term that loses its symbols to one letter (C# -> c) would claim every standalone letter.
-        const lostSymbols = key !== source.replace(/\s+/gu, "").toLocaleLowerCase();
+        const lostSymbols = key !== source.replace(/\s+/gu, "").toLowerCase();
         return key.length < 2 && lostSymbols ? [] : [key];
       });
       const wordInner = innerPossessives(word);
@@ -280,12 +280,10 @@ export function makeSpeechTextCorrector(
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
     .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
-  const lookup = new Map(
-    spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
-  );
+  const lookup = new Map(spellings.map(({ spelling, term }) => [spelling.toLowerCase(), term]));
   const foldedLookup = new Map<string, string>();
   for (const { spelling, term } of spellings) {
-    const key = foldApostrophes(spelling).toLocaleLowerCase();
+    const key = foldApostrophes(spelling).toLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
@@ -298,7 +296,7 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      const matched = match[0].toLocaleLowerCase();
+      const matched = match[0].toLowerCase();
       output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
       cursor = match.index + match[0].length;
     }
@@ -338,12 +336,12 @@ export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCust
   return words
     .flatMap(({ term, aliases }) => {
       const preferred = normalizeWord(term);
-      const key = preferred.toLocaleLowerCase();
+      const key = preferred.toLowerCase();
       if (!preferred || preferred.length > 50 || seen.has(key)) return [];
       seen.add(key);
       const normalizedAliases = aliases.flatMap((alias) => {
         const value = normalizeWord(alias);
-        const aliasKey = value.toLocaleLowerCase();
+        const aliasKey = value.toLowerCase();
         if (!value || value.length > 50 || seen.has(aliasKey)) return [];
         seen.add(aliasKey);
         return [value];
