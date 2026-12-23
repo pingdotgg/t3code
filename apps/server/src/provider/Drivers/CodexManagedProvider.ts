@@ -408,7 +408,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     textGeneration,
     investigatesCheckout: true,
     auth: runtime.auth.controller,
-    snapshotForCwd: (cwd: string, extraRoots?: ReadonlyArray<string>) =>
+    snapshotForCwd: (cwd: string) =>
       enabled
         ? resolveRuntime.pipe(
             Effect.matchEffect({
@@ -426,7 +426,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   homePath: effective.config.homePath,
                   launchArgs: effective.config.launchArgs,
                   cwd,
-                  ...(extraRoots === undefined ? {} : { extraRoots }),
                   environment: effective.environment,
                 }).pipe(
                   Effect.zipWith(snapshot.getSnapshot, (skills, draft) => ({ ...draft, skills })),

@@ -802,4 +802,53 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
   );
+
+  it.effect("takes skills from added folders, never from a repository a scan found", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const workspaceRoot = path.join(tmp, "app");
+      const added = path.join(tmp, "added");
+      const found = path.join(workspaceRoot, "vendor", "found");
+      const task = path.join(tmp, "worktrees", "task");
+      for (const repository of [added, found]) {
+        yield* fileSystem.makeDirectory(path.join(repository, ".git"), { recursive: true });
+      }
+
+      yield* Effect.gen(function* () {
+        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const thread = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
+        assert.sameMembers(
+          thread.folders.map((folder) => folder.path),
+          [added, found],
+        );
+        assert.deepEqual(WorkspaceFolders.skillRootsOf(thread), [added]);
+        assert.deepEqual(yield* workspaceFolders.skillRoots(workspaceRoot), [added]);
+
+        const worktree = (repositoryPath: string) => ({
+          repositoryPath,
+          worktreePath: path.join(task, path.relative(tmp, repositoryPath)),
+          name: path.basename(repositoryPath),
+        });
+        yield* taskFolders.put({
+          root: task,
+          projectId,
+          projectRoot: workspaceRoot,
+          anchor: tmp,
+          projectPath: path.join(task, "app"),
+          projectIsWorktree: true,
+          repositories: [worktree(added), worktree(found)],
+        });
+        assert.deepEqual(yield* workspaceFolders.skillRoots(path.join(task, "app")), [
+          path.join(task, "added"),
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerFor({ workspaceRoot, trackedFolders: [{ name: "added", path: added }] }),
+        ),
+      );
+    }),
+  );
 });

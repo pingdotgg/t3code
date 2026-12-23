@@ -425,7 +425,6 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
   readEnabledPlugins?: ReadEnabledPlugins,
-  extraRoots?: ReadonlyArray<string>,
 ) {
   const path = yield* Path.Path;
   const userHome =
@@ -441,7 +440,6 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
   const projectDirectories = cwd ? yield* resolveProjectSkillDirectories(cwd, userHome) : [];
   const roots = [
     ...projectDirectories.flatMap((directory) => rootsBelow(directory, "project")),
-    ...(extraRoots ?? []).flatMap((root) => rootsBelow(root, "project")),
     ...rootsBelow(userHome, "user"),
     // Cursor syncs its built-in skills here; same-named user and project skills win.
     { directory: path.join(userHome, ".cursor", "skills-cursor"), scope: "system" as const },
@@ -478,18 +476,16 @@ export const discoverCursorSkills = Effect.fn("discoverCursorSkills")(function* 
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
   readEnabledPlugins?: ReadEnabledPlugins,
-  extraRoots?: ReadonlyArray<string>,
 ) {
-  return (yield* inspectCursorSkills(cwd, environment, readEnabledPlugins, extraRoots)).skills;
+  return (yield* inspectCursorSkills(cwd, environment, readEnabledPlugins)).skills;
 });
 
 export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
   readEnabledPlugins?: ReadEnabledPlugins,
-  extraRoots?: ReadonlyArray<string>,
 ) {
-  const inspection = yield* inspectCursorSkills(cwd, environment, readEnabledPlugins, extraRoots);
+  const inspection = yield* inspectCursorSkills(cwd, environment, readEnabledPlugins);
   if (inspection.failureReason) {
     return yield* new CursorSkillsProbeError({
       reason: inspection.failureReason,

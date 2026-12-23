@@ -207,15 +207,13 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       accentColor,
       enabled,
       snapshot,
-      snapshotForCwd: (workspaceCwd, extraRoots) =>
+      snapshotForCwd: (workspaceCwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd, extraRoots).pipe(
+              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, pathService),
                 Effect.mapError(
                   (cause) =>
                     new ProviderDriverError({

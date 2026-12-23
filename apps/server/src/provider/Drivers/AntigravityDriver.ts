@@ -1347,12 +1347,11 @@ export const AntigravityDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: provider.snapshot,
-      snapshotForCwd: (cwd, extraRoots) =>
+      snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
           : discoverAntigravitySkills({
               cwd,
-              ...(extraRoots === undefined ? {} : { extraRoots }),
               userHome,
               profileDirectory,
               // Only the version the last health check read from this executable counts: the

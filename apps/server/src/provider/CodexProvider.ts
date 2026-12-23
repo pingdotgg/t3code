@@ -509,22 +509,12 @@ function appendCustomCodexModels(
 
 function parseCodexSkillsListResponse(
   response: CodexSchema.V2SkillsListResponse,
-  cwds: string | ReadonlyArray<string>,
+  cwd: string,
 ): ReadonlyArray<ServerProviderSkill> {
-  const requested = typeof cwds === "string" ? [cwds] : cwds;
-  const matched = requested.flatMap((cwd) => response.data.filter((entry) => entry.cwd === cwd));
-  const allSkills = (matched.length > 0 ? matched : response.data).flatMap((entry) => entry.skills);
-  const enabledNames = new Set(
-    allSkills.filter((skill) => skill.enabled).map((skill) => skill.name.trim().toLowerCase()),
-  );
-  const seen = new Set<string>();
-  const skills = allSkills.filter((skill) => {
-    const key = skill.name.trim().toLowerCase();
-    if (!skill.enabled && enabledNames.has(key)) return false;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const matchingEntry = response.data.find((entry) => entry.cwd === cwd);
+  const skills = matchingEntry
+    ? matchingEntry.skills
+    : response.data.flatMap((entry) => entry.skills);
 
   return skills.map((skill) => {
     const shortDescription =
@@ -942,16 +932,14 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
-  readonly extraRoots?: ReadonlyArray<string>;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const cwds = [input.cwd, ...(input.extraRoots ?? []).filter((r) => r !== input.cwd)];
-  const skillsResponse = yield* client.request("skills/list", { cwds });
-  return parseCodexSkillsListResponse(skillsResponse, cwds);
+  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
+  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -1017,15 +1005,13 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
-    readonly extraRoots?: ReadonlyArray<string>;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, extraRoots, ...rest } = input;
-    const cwds = [cwd, ...(extraRoots ?? []).filter((r) => r !== cwd)];
+    const { cwd, ...rest } = input;
     const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds, forceReload: true }),
+      client.request("skills/list", { cwds: [cwd], forceReload: true }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwds);
+    return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });
 

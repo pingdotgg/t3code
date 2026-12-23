@@ -41,8 +41,8 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -219,9 +219,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const providerRegistry = Option.getOrUndefined(
-    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
-  );
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -230,10 +228,8 @@ export const make = Effect.gen(function* () {
   );
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
-  const rescanLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
   let topologyRevision = 0;
-  const projectTopologyRevisions = new Map<ProjectId, number>();
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -286,18 +282,16 @@ export const make = Effect.gen(function* () {
       projectId: row.projectId,
     } as const;
     // `row` was read before the scan: an update since then may have added or removed a folder.
-    let syncedFolders: ReadonlyArray<ProjectTrackedFolder> | undefined;
     yield* commit(command, (current) => {
       if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
         return Effect.succeed(null);
       const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
-      if (sameProjectFolders(trackedFolders, current.trackedFolders)) return Effect.succeed(null);
-      syncedFolders = trackedFolders;
-      return Effect.succeed({ ...command, trackedFolders });
+      return Effect.succeed(
+        sameProjectFolders(trackedFolders, current.trackedFolders)
+          ? null
+          : { ...command, trackedFolders },
+      );
     });
-    if (syncedFolders !== undefined) {
-      yield* rescanTrackedFolderSkills(row.projectId);
-    }
   });
 
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
@@ -358,32 +352,6 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-
-  const rescanTrackedFolderSkills = (projectId: ProjectId) =>
-    providerRegistry === undefined
-      ? Effect.void
-      : rescanLocks
-          .withLock(
-            projectId,
-            Effect.gen(function* () {
-              while (true) {
-                const revisionBefore = projectTopologyRevisions.get(projectId) ?? 0;
-                const row = Option.getOrUndefined(yield* readRow(projectId));
-                if (row === undefined) return;
-                const folders = yield* withDiscovered(row.workspaceRoot, row.trackedFolders);
-                const existing = (yield* Effect.forEach(folders, (folder) =>
-                  fileSystem.exists(folder.path).pipe(
-                    Effect.map((ok) => (ok ? [folder.path] : [])),
-                    Effect.orElseSucceed(() => []),
-                  ),
-                )).flat();
-                if ((projectTopologyRevisions.get(projectId) ?? 0) !== revisionBefore) continue;
-                yield* providerRegistry.rescanWorkspace(row.workspaceRoot, existing);
-                return;
-              }
-            }),
-          )
-          .pipe(Effect.ignore, Effect.forkIn(scope), Effect.asVoid);
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
@@ -512,10 +480,7 @@ export const make = Effect.gen(function* () {
                 planned.success.payload.trackedFolders !== undefined)
             ) {
               topologyRevision += 1;
-              projectTopologyRevisions.set(
-                projectId,
-                (projectTopologyRevisions.get(projectId) ?? 0) + 1,
-              );
+              if (Option.isSome(providerRegistry)) yield* providerRegistry.value.rescanWorkspace();
             }
             return committedCommand;
           }),
@@ -761,7 +726,6 @@ export const make = Effect.gen(function* () {
       } as const;
       // Checked against the row under the lock: an update that ran meanwhile may have moved the
       // project's folder or changed what it tracks.
-      let committedSkillsChanged = false;
       yield* commit(
         command,
         Effect.fnUntraced(function* (current) {
@@ -819,9 +783,6 @@ export const make = Effect.gen(function* () {
             ],
             current.trackedFolders,
           );
-          committedSkillsChanged =
-            root !== current.workspaceRoot ||
-            !sameProjectFolders(current.trackedFolders, trackedFolders);
           return { ...command, trackedFolders };
         }),
         saveProjectSettings(input.projectId, input),
@@ -829,16 +790,7 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
-      const updated = yield* readCommitted(input.projectId);
-      const updatedTrackedFolders = updated.trackedFolders ?? [];
-      if (
-        committedSkillsChanged ||
-        updated.workspaceRoot !== previousRoot ||
-        !sameProjectFolders(existing.value.trackedFolders, updatedTrackedFolders)
-      ) {
-        yield* rescanTrackedFolderSkills(input.projectId);
-      }
-      return updated;
+      return yield* readCommitted(input.projectId);
     },
   );
 

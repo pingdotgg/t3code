@@ -88,8 +88,8 @@ import {
   piRecordField as recordField,
   piRecordNumber as recordNumber,
   piRecordString as recordString,
-  PiRpcError,
   type PiRpcConnection,
+  type PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
 import {
@@ -133,7 +133,6 @@ const PI_UNSOLICITED_ACTIVITY_ERROR =
   "Pi started agent work outside an active T3 turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 import { PiProviderCapabilities } from "./capabilities.ts";
-import { resolvePiExtraSkillArgs } from "./status.ts";
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
 const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
@@ -487,17 +486,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
-      const resolveExtraSkillArgsForPolicy = (
-        policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
-      ) =>
-        resolvePiExtraSkillArgs(
-          policy.workspace?.folders.map((f) => f.path),
-          resolvedLaunchArgs.args,
-        ).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-      let activeExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(input.runtimePolicy);
       // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
       const stateSessionFile = (stateData: unknown) => {
         const file = recordString(stateData, "sessionFile");
@@ -528,7 +516,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
-            launchArgs: [...resolvedLaunchArgs.args, ...activeExtraSkillArgs],
+            launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: {
               ...options.environment,
@@ -665,11 +653,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         return false;
       };
-      const hasPendingBackgroundWorkNow = () =>
-        pendingWake !== null ||
-        piAsyncRuns.size > 0 ||
-        asyncCompletionWakeHolds.size > 0 ||
-        hasOutlivedOpenTools();
       // The launch snapshot arrives before the tool result that names its run.
       let latestAsyncSnapshotRuns: ReadonlyArray<unknown> = [];
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
@@ -3912,47 +3895,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               "Cannot switch Pi threads while native work is awaiting a turn",
             );
           }
-          const previousThreadState = threadState;
-          const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
-            threadInput.runtimePolicy,
-          );
-          // A changed folder list alone must not terminate running background work; a later turn replaces Pi once idle.
-          if (
-            nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0") &&
-            !hasPendingBackgroundWorkNow() &&
-            openTools.size === 0
-          ) {
-            activeExtraSkillArgs = nextExtraSkillArgs;
-            threadState = null;
-            appliedModel = null;
-            appliedThinking = null;
-            appliedSessionName = null;
-            baselineModel = null;
-            baselineThinking = null;
-            contextWindow = null;
-            compactionPoint = null;
-            const gate = yield* Deferred.make<void>();
-            registrationLifecycle = gate;
-            yield* Effect.gen(function* () {
-              yield* Queue.fail(
-                connection.events,
-                new PiRpcError({
-                  operation: "read",
-                  detail: "Replacing Pi connection for updated skill roots",
-                }),
-              );
-              yield* replaceConnection();
-              initialActivationPending = false;
-              yield* Deferred.succeed(initialActivationDone, undefined);
-            }).pipe(
-              Effect.ensuring(
-                Effect.suspend(() => {
-                  if (registrationLifecycle === gate) registrationLifecycle = null;
-                  return Deferred.succeed(gate, undefined);
-                }),
-              ),
-            );
-          }
           const existing = threadInput.existingProviderThread;
           const resumeId = existing?.nativeThreadRef?.nativeId;
           const needsNewSession = resumeId == null && registrationAttempted;
@@ -4091,18 +4033,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
             }
-            const preservedSuperseded =
-              previousThreadState !== null &&
-              previousThreadState.providerThread.id === providerThread.id &&
-              previousThreadState.providerThread.appThreadId === threadInput.threadId &&
-              previousThreadState.providerThread.nativeThreadRef?.nativeId === nativeId
-                ? new Set(previousThreadState.supersededSessionFiles)
-                : new Set<string>();
             threadState = {
               providerThread,
               activeTurn: null,
               settledTurn: null,
-              supersededSessionFiles: preservedSuperseded,
+              supersededSessionFiles: new Set(),
             };
           }
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
@@ -4287,7 +4222,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
-        hasPendingBackgroundWork: Effect.sync(hasPendingBackgroundWorkNow),
+        hasPendingBackgroundWork: Effect.sync(
+          () =>
+            pendingWake !== null ||
+            piAsyncRuns.size > 0 ||
+            asyncCompletionWakeHolds.size > 0 ||
+            hasOutlivedOpenTools(),
+        ),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>
           Effect.sync(
             () =>
@@ -4366,11 +4307,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
               return yield* protocolError("Cannot start a Pi turn during rollback");
-            const initialState = threadState;
-            if (initialState === null) {
+            const state = threadState;
+            if (state === null) {
               return yield* protocolError("Pi session has no registered thread");
             }
-            let state = initialState;
             while (true) {
               if (state.activeTurn !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -4391,27 +4331,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation && !hasPendingBackgroundWorkNow() && openTools.size === 0) {
-              const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
-                turnInput.runtimePolicy,
-              );
-              if (nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0")) {
-                yield* registerThread(
-                  {
-                    threadId: turnInput.threadId,
-                    modelSelection: turnInput.modelSelection,
-                    runtimePolicy: turnInput.runtimePolicy,
-                    existingProviderThread: state.providerThread,
-                  },
-                  false,
-                );
-                const reloaded = threadState;
-                if (reloaded === null) {
-                  return yield* protocolError("Pi session has no registered thread");
-                }
-                state = reloaded;
-              }
-            }
             if (!continuation) yield* applySelection(turnInput.modelSelection);
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {

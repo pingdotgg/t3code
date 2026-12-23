@@ -16,8 +16,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -28,7 +26,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildPiRpcLaunch, PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -308,57 +306,16 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
-function piLaunchArgsDisableSkills(args: ReadonlyArray<string>): boolean {
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === undefined) continue;
-    if (arg === "--") break;
-    if (PI_ARGUMENTS_WITH_VALUES.has(arg)) {
-      index += 1;
-      continue;
-    }
-    if (arg === "--no-skills" || arg === "-ns") return true;
-  }
-  return false;
-}
-
-export const resolvePiExtraSkillArgs = Effect.fn("resolvePiExtraSkillArgs")(function* (
-  extraRoots?: ReadonlyArray<string>,
-  launchArgs?: ReadonlyArray<string>,
-) {
-  if (!extraRoots?.length || (launchArgs !== undefined && piLaunchArgsDisableSkills(launchArgs))) {
-    return [] as ReadonlyArray<string>;
-  }
-  const fileSystem = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
-  const dirs = extraRoots.flatMap((root) => [
-    pathService.join(root, ".agents", "skills"),
-    pathService.join(root, ".pi", "skills"),
-  ]);
-  return (yield* Effect.forEach(dirs, (dir) =>
-    fileSystem.exists(dir).pipe(
-      Effect.map((ok) => (ok ? ["--skill", dir] : [])),
-      Effect.orElseSucceed(() => []),
-    ),
-  )).flat();
-});
-
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (
-    piSettings: PiSettings,
-    environment: NodeJS.ProcessEnv,
-    cwd: string,
-    extraRoots?: ReadonlyArray<string>,
-  ) {
+  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
     const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
-    const extraSkillArgs = yield* resolvePiExtraSkillArgs(extraRoots, launchArgs.args);
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
       providerProbeEnvironment(environment),
-      [...launchArgs.args, ...extraSkillArgs],
+      launchArgs.args,
       cwd,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.

@@ -106,7 +106,7 @@ const layerWorkspaceFoldersTest = (onLookup?: () => void) =>
         onLookup?.();
         return Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace);
       },
-      forCwd: () => Effect.succeed(noWorkspace),
+      skillRoots: () => Effect.succeed([]),
       submodules: () => Effect.succeed([]),
       list: () => Effect.succeed({ folders: [] }),
       scan: () =>

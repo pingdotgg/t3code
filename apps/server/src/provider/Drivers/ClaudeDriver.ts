@@ -564,7 +564,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.orElseSucceed(() => []),
           Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
         ),
-      snapshotForCwd: (cwd: string, extraRoots?: ReadonlyArray<string>) =>
+      readsSkillRoots: true,
+      snapshotForCwd: (cwd: string, skillRoots?: ReadonlyArray<string>) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
             probeClaudeWorkspaceSnapshot(
@@ -572,7 +573,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               machineSnapshot,
               cwd,
               processEnv,
-              extraRoots,
+              skillRoots,
             ),
           ),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

@@ -288,7 +288,6 @@ function resolveSkillsConfigPath(
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
-  readonly extraRoots?: ReadonlyArray<string>;
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
@@ -331,11 +330,6 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     ...(yield* userSkillRoots(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
-    ...(input.extraRoots ?? []).flatMap((root) => [
-      { directory: path.resolve(root, ".gemini", "skills"), scope: "project", agentRoot: false },
-      { directory: path.resolve(root, ".agents", "skills"), scope: "project", agentRoot: true },
-      { directory: path.resolve(root, ".agent", "skills"), scope: "project", agentRoot: true },
-    ]),
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
@@ -509,20 +503,6 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       home: undefined,
       scope: "project",
     },
-    ...(input.extraRoots ?? []).flatMap((root) => [
-      {
-        configPath: path.resolve(root, ".agents", "skills.json"),
-        baseDir: root,
-        home: undefined,
-        scope: "project",
-      },
-      {
-        configPath: path.resolve(root, ".agent", "skills.json"),
-        baseDir: root,
-        home: undefined,
-        scope: "project",
-      },
-    ]),
     // agy loads this one (GEMINI_HOME); at launch it references ~/.gemini's skill roots and skills.json.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),

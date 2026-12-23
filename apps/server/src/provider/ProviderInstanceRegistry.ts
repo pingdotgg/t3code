@@ -140,8 +140,8 @@ const withLivePresentation = (
     },
     ...(snapshotForCwd
       ? {
-          snapshotForCwd: (cwd: string, extraRoots?: ReadonlyArray<string>) =>
-            snapshotForCwd(cwd, extraRoots).pipe(Effect.map(restamp)),
+          snapshotForCwd: (cwd: string, skillRoots?: ReadonlyArray<string>) =>
+            snapshotForCwd(cwd, skillRoots).pipe(Effect.map(restamp)),
         }
       : {}),
   };

@@ -43,6 +43,8 @@ export interface ThreadFolder {
   readonly isGitRepository: boolean;
   /** The folder `path` is a checkout of. Absent when `path` is that folder. */
   readonly repositoryPath?: string;
+  /** Nobody added this folder: a scan found the repository inside the project. */
+  readonly discovered?: true;
 }
 
 export interface ThreadWorkspace {
@@ -52,6 +54,17 @@ export interface ThreadWorkspace {
 }
 
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
+
+/** Folders whose skills an agent may load. Someone has to have added a folder for it to count. */
+export const skillRootsOf = (
+  workspace:
+    | { readonly folders: ReadonlyArray<Pick<ProjectTrackedFolder, "path" | "discovered">> }
+    | undefined,
+): ReadonlyArray<string> =>
+  (workspace?.folders ?? [])
+    .filter((folder) => folder.discovered !== true)
+    .map((folder) => folder.path);
+
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
@@ -66,7 +79,8 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
-    readonly forCwd: (cwd: string) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** `skillRootsOf` the folders a thread in `cwd` reaches now. Empty when they cannot be read. */
+    readonly skillRoots: (cwd: string) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -609,6 +623,18 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  const markDiscovered = (
+    folders: ReadonlyArray<ThreadFolder>,
+    trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
+  ): ReadonlyArray<ThreadFolder> => {
+    const added = new Set(
+      trackedFolders.filter((folder) => folder.discovered !== true).map((folder) => folder.path),
+    );
+    return folders.map((folder) =>
+      added.has(folder.repositoryPath ?? folder.path) ? folder : { ...folder, discovered: true },
+    );
+  };
+
   // `identity` is `root` in the checkout the thread's was made from: it names the same submodule
   // in every worktree. `budget` is shared by one listing: a `.gitmodules` file is untrusted, and
   // one that repeats a path or links back to its parent would otherwise be walked without end.
@@ -706,7 +732,13 @@ const make = Effect.gen(function* () {
       isGitRepository: true,
       repositoryPath: repository.repositoryPath,
     }));
-    const folders = [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))];
+    const folders = markDiscovered(
+      [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))],
+      yield* readProject(taskFolder.projectId).pipe(
+        Effect.map((project) => project.trackedFolders),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
     const outside = yield* Effect.forEach(
       folders,
       (folder) =>
@@ -736,10 +768,13 @@ const make = Effect.gen(function* () {
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
     if (tracked.length === 0) return EMPTY_WORKSPACE;
-    const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
-      folder.state === "missing"
-        ? []
-        : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+    const folders = markDiscovered(
+      (yield* classifyAll(tracked)).flatMap((folder) =>
+        folder.state === "missing"
+          ? []
+          : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+      ),
+      project.trackedFolders,
     );
     const projectRoot = yield* realPath(project.workspaceRoot);
     // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
@@ -754,28 +789,16 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
-  const forCwd: WorkspaceFolders["Service"]["forCwd"] = Effect.fn("WorkspaceFolders.forCwd")(
+  const skillRoots: WorkspaceFolders["Service"]["skillRoots"] = Effect.fn(
+    "WorkspaceFolders.skillRoots",
+  )(
     function* (cwd) {
-      const taskFolder = yield* taskFolders
-        .findContaining(cwd)
-        .pipe(
-          Effect.mapError(
-            (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
-          ),
-        );
-      if (taskFolder !== null) return yield* forTaskFolder(cwd, taskFolder);
-      const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd)).pipe(
-        Effect.tapError((cause) =>
-          Effect.logDebug("WorkspaceFolders.forCwd failed to read project.", { cwd, cause }),
-        ),
-        Effect.mapError(
-          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
-        ),
-      );
-      return Option.isNone(project)
-        ? EMPTY_WORKSPACE
-        : yield* forThread({ projectId: project.value.projectId, worktreePath: null });
+      const taskFolder = yield* taskFolders.findContaining(cwd);
+      if (taskFolder !== null) return skillRootsOf(yield* forTaskFolder(cwd, taskFolder));
+      const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd));
+      return Option.isNone(project) ? [] : skillRootsOf({ folders: project.value.trackedFolders });
     },
+    Effect.orElseSucceed(() => []),
   );
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
@@ -837,7 +860,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, forCwd, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, skillRoots, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);
