@@ -1,5 +1,6 @@
 import {
-  type OrchestrationV2AppThread,
+  type ChatAttachment,
+  getProviderAttachmentLimitError,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -47,9 +48,9 @@ const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
 export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaitingSteers")(
   function* (input: {
     readonly run: OrchestrationV2Run;
-    readonly thread: OrchestrationV2AppThread;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
+    readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { run, session } = input;
@@ -58,9 +59,9 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       readonly queued: OrchestrationV2Run;
       readonly message: OrchestrationV2ConversationMessage;
     }> = [];
-    let promptText = input.promptText;
-    if (!canJoinPrompt(input.providerMessage)) return { steers, promptText };
-    const { runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
+    let { promptText, attachments } = input;
+    if (!canJoinPrompt(input.providerMessage)) return { steers, promptText, attachments };
+    const { thread, runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
       runStatuses: ["queued"],
     });
     const waiting = runs
@@ -79,7 +80,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
-          (message.followsThreadSelection === true ? input.thread : queued).modelSelection,
+          (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
         ) ||
         // Claude expands one skill per message, so a steer naming one keeps its own turn.
@@ -91,12 +92,18 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         previous.createdBy,
       );
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
-      if (joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+      const files = [...attachments, ...message.attachments];
+      if (
+        joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
+        getProviderAttachmentLimitError(files) !== undefined
+      )
+        break;
       promptText = joined;
+      attachments = files;
       previous = message;
       steers.push({ queued, message });
     }
-    return { steers, promptText };
+    return { steers, promptText, attachments };
   },
 );
 
