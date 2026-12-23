@@ -1764,6 +1764,18 @@ for (const { editor, platform, executable, install } of [
           assert.equal(spawned.command, yield* fs.realPath(launcher));
           assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
         }
+        if (editor === "qoder" && platform === "linux") {
+          const resolved = yield* resolveQoder(
+            platform,
+            { HOME: home, PATH: "", WSL_DISTRO_NAME: "Ubuntu" },
+            path,
+            home,
+          );
+          assert.deepEqual(
+            Option.map(resolved, ({ command }) => command),
+            Option.some(yield* fs.realPath(launcher)),
+          );
+        }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 }
@@ -1812,6 +1824,7 @@ for (const { platform, kind } of [
   { platform: "win32", kind: "cli-before-ide" },
   { platform: "win32", kind: "no-code" },
   { platform: "darwin", kind: "app" },
+  { platform: "darwin", kind: "ide" },
   { platform: "darwin", kind: "cli-before-ide" },
   { platform: "linux", kind: "cli" },
   { platform: "linux", kind: "cli-before-ide" },
@@ -1824,7 +1837,7 @@ for (const { platform, kind } of [
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-qoder-path-" });
         const ide =
-          kind === "app"
+          kind === "app" || kind === "ide"
             ? path.join(home, "Applications/Qoder.app")
             : platform === "darwin"
               ? path.join(home, "Custom/Qoder IDE.app")
@@ -1838,9 +1851,13 @@ for (const { platform, kind } of [
         const cliDir = path.join(home, "cli");
         const ideBin = path.join(home, "ide-bin");
         const vscodeDir = path.join(home, "vscode");
-        if (kind === "app") {
+        if (kind === "app" || kind === "ide") {
           yield* writeEditorScripts([native]);
-          yield* writeQoderIdeInstall(ide, "darwin", "com.qoder.app");
+          yield* writeQoderIdeInstall(
+            ide,
+            "darwin",
+            kind === "app" ? "com.qoder.app" : "com.qoder.ide",
+          );
         } else if (kind !== "cli") {
           if (kind !== "no-code") yield* writeEditorScripts([native]);
           yield* writeEditorScripts([bridge]);

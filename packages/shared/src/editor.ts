@@ -121,6 +121,7 @@ const isQoderIdeInstall = Effect.fn("editor.isQoderIdeInstall")(function* (
     );
   }
   if (!(yield* exists(path.join(install, "resources", "app")))) return false;
+  if (isWsl && (yield* exists(path.join(install, "qoder-ide")))) return true;
   for (const binary of platform === "win32" || isWsl
     ? ["Qoder IDE.exe", "Qoder.exe"]
     : ["qoder-ide"]) {
