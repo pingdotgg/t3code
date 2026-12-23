@@ -2,7 +2,19 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const WrappedFamily = Schema.Literals(["claude", "codex", "gemini", "other"]);
+/** Who made a model, or for other labs' models the provider that ran it. */
+export const WrappedFamily = Schema.Literals([
+  "claude",
+  "codex",
+  "gemini",
+  "cursor",
+  "opencode",
+  "kiro",
+  "muse",
+  "pi",
+  "fx",
+  "other",
+]);
 export type WrappedFamily = typeof WrappedFamily.Type;
 
 export const WrappedModel = Schema.Struct({ name: TrimmedNonEmptyString, family: WrappedFamily });

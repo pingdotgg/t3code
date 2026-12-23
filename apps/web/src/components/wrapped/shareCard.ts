@@ -1,6 +1,6 @@
-import type { WrappedFamily } from "@t3tools/contracts";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
+import { FAMILIES, familyColor, familyLogo, familyName, shownFamilies } from "./families";
 import {
   CARD_INSET,
   type CardFrame,
@@ -9,10 +9,11 @@ import {
   fit,
   inkBounds,
   measure,
+  type Mark,
   type Prim,
   type Rect,
   type Scene,
-  T3_BOX,
+  T3_MARK,
   text,
 } from "./scene";
 import { smoothPath } from "./stage";
@@ -32,13 +33,6 @@ export interface ShareCardCopy {
   readonly wrapped: string;
 }
 
-const FAMILIES = ["claude", "codex", "gemini", "other"] as const;
-const FAMILY_COLOR: Record<WrappedFamily, string> = {
-  claude: "#F08A5D",
-  codex: "#F4EFE6",
-  gemini: "#6EA0FF",
-  other: "#6B7180",
-};
 const SANS_TRACK = -0.05;
 
 /** The image people post. It names public models only: no projects, computers or money. */
@@ -57,6 +51,11 @@ export function buildShareCard(
     o.push({ k: "rect", x: R.x, y: R.y, w: R.w, h: R.h, r, fill });
   const ink = (x: number, s: string, size: number, weight: number) =>
     x - inkBounds(s, size, weight).left;
+  const drawLogo = (mark: Mark, x: number, y: number, size: number, fill: string) => {
+    const scale = size / Math.max(mark.w, mark.h);
+    const [left, top] = [(size - mark.w * scale) / 2, (size - mark.h * scale) / 2];
+    o.push({ k: "mark", mark, x: x + left, y: y + top, scale, fill });
+  };
   const write = (
     x: number,
     base: number,
@@ -90,7 +89,12 @@ export function buildShareCard(
   const heroW = hero.w - pad * 2;
   const top = report.mainModel?.ranking[0];
   const title = top?.model.name ?? format.count(report.prompts, copy.locale);
-  const titleSize = fit(title, port ? 150 : 148, 700, SANS_TRACK, heroW);
+  const logo = top ? familyLogo(top.model.family) : null;
+  // The logo is as tall as a capital, with a gap after it.
+  const beside = (size: number) => (logo ? size * 0.92 : 0);
+  const alone = fit(title, port ? 150 : 148, 700, SANS_TRACK, heroW);
+  const together = measure(title, alone, 700, SANS_TRACK) + beside(alone);
+  const titleSize = Math.min(alone, Math.floor((alone * heroW) / together));
   const titleBounds = inkBounds(title, titleSize, 700);
   const titleBase = hero.y + pad + 34 + 26 + titleBounds.ascent;
   write(
@@ -102,14 +106,17 @@ export function buildShareCard(
     "rgba(244,239,230,.72)",
     heroW,
   );
+  const titleColor = top ? familyColor(top.model.family, true) : "#F4EFE6";
+  if (logo)
+    drawLogo(logo, hero.x + pad, titleBase - titleSize * 0.745, titleSize * 0.76, titleColor);
   write(
-    hero.x + pad,
+    hero.x + pad + beside(titleSize),
     titleBase,
     title,
     titleSize,
     700,
-    top ? FAMILY_COLOR[top.model.family] : "#F4EFE6",
-    heroW,
+    titleColor,
+    heroW - beside(titleSize),
     SANS_TRACK,
   );
   if (top) {
@@ -127,19 +134,18 @@ export function buildShareCard(
   const chartBottom = hero.y + hero.h - pad - 34;
   const families = report.families;
   if (families) {
-    const shown = FAMILIES.filter(
-      (family) =>
-        family !== "other" &&
-        families.some(({ shares }) => shares !== null && shares[family] >= 0.01),
-    );
     let lx = hero.x + pad;
-    for (const family of shown) {
-      const label = format.FAMILY_NAME[family];
-      o.push({ k: "rect", x: lx, y: chartTop + 3, w: 18, h: 18, r: 5, fill: FAMILY_COLOR[family] });
+    for (const family of shownFamilies(families)) {
+      const mark = familyLogo(family);
+      if (!mark) continue;
+      const label = familyName(family);
+      const width = 35 + measure(label, 25, 600, -0.02);
+      if (lx + width > hero.x + pad + heroW) break;
+      drawLogo(mark, lx, chartTop - 1, 26, familyColor(family, true));
       o.push(
-        text(lx + 27, chartTop + 21, label, 25, 600, "rgba(244,239,230,.86)", { track: -0.02 }),
+        text(lx + 35, chartTop + 21, label, 25, 600, "rgba(244,239,230,.86)", { track: -0.02 }),
       );
-      lx += 27 + measure(label, 25, 600, -0.02) + 30;
+      lx += width + 30;
     }
     const y0 = chartTop + 44;
     const room = chartBottom - y0;
@@ -150,7 +156,7 @@ export function buildShareCard(
       let y = chartBottom;
       if (shares) {
         for (const family of FAMILIES) {
-          const height = shares[family] * room;
+          const height = (shares[family] ?? 0) * room;
           if (height < 1) continue;
           y -= height;
           o.push({
@@ -160,7 +166,7 @@ export function buildShareCard(
             w: step - 8,
             h: Math.max(1, height - 4),
             r: 7,
-            fill: FAMILY_COLOR[family],
+            fill: familyColor(family, true),
           });
         }
       }
@@ -239,9 +245,9 @@ export function buildShareCard(
   const brand: Rect = { x: right.x + wide + gap, y: row(0), w: right.w - wide - gap, h: rowH };
   tile(brand, frame === "light" ? "#0B0D12" : "#1B1E29");
   const markH = rowH * 0.36;
-  const scale = markH / T3_BOX.h;
+  const scale = markH / T3_MARK.h;
   const markY = brand.y + (rowH - markH - 88) / 2;
-  o.push({ k: "mark", x: brand.x + pad, y: markY, scale, fill: "#F4EFE6" });
+  o.push({ k: "mark", mark: T3_MARK, x: brand.x + pad, y: markY, scale, fill: "#F4EFE6" });
   write(brand.x + pad, markY + markH + 50, copy.wrapped, 31, 600, "#F4EFE6", brand.w - pad * 2);
   write(
     brand.x + pad,

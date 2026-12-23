@@ -8,10 +8,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { build, transform } from "esbuild";
+import { build, type Plugin, transform } from "esbuild";
 import { compile } from "tailwindcss";
 
 import gtConfig from "../apps/web/gt.config.json" with { type: "json" };
+import { providerClients } from "../packages/client-runtime/src/providerClients.ts";
 
 class MobileWrappedBuildError extends Schema.TaggedError<MobileWrappedBuildError>()(
   "MobileWrappedBuildError",
@@ -55,6 +56,27 @@ const storyCatalogKeys = Effect.fn("storyCatalogKeys")(function* (webDir: string
     yield* fs.readFileString(path.join(dir, "en.json")).pipe(Effect.flatMap(decodeCatalog)),
   );
 });
+
+/** Providers' names and logos alone: their registry also loads every settings form. */
+const providerLogos: Plugin = {
+  name: "provider-logos",
+  setup({ onLoad, onResolve }) {
+    onResolve({ filter: /^@t3tools\/client-runtime\/provider-clients$/ }, ({ path }) => ({
+      path,
+      namespace: "provider-logos",
+    }));
+    onLoad({ filter: /.*/, namespace: "provider-logos" }, () => ({
+      contents: `const clients = ${JSON.stringify(
+        Object.fromEntries(
+          providerClients.definitions.map(({ driverKind, label, icon }) => [
+            driverKind,
+            { label, icon },
+          ]),
+        ),
+      )}; export const getProviderClient = (driver) => clients[driver];`,
+    }));
+  },
+};
 
 /* The web app's order of layers and its names for the theme tokens the story's controls read. The
    story sets those tokens itself, from the colours of the slide it is on. */
@@ -129,6 +151,7 @@ const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
         target: "es2022",
         jsx: "automatic",
         minify: true,
+        plugins: [providerLogos],
         define: {
           "process.env.NODE_ENV": '"production"',
         },

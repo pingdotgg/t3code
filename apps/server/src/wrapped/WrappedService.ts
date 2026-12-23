@@ -1,5 +1,5 @@
 import {
-  type WrappedFamily,
+  WrappedFamily,
   type WrappedHistory,
   type WrappedModel,
   WrappedReadError,
@@ -9,6 +9,7 @@ import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrap
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -46,17 +47,17 @@ interface TaskRow {
   readonly toModel: string | null;
 }
 
+const isWrappedFamily = Schema.is(WrappedFamily);
+
 const familyOf = (driver: string | null, slug: string): WrappedFamily => {
   if (/claude/i.test(slug)) return "claude";
   if (/gemini/i.test(slug)) return "gemini";
   if (/gpt|codex/i.test(slug)) return "codex";
-  return driver === "claudeAgent"
-    ? "claude"
-    : driver === "codex"
-      ? "codex"
-      : driver === "antigravity"
-        ? "gemini"
-        : "other";
+  if (/grok/i.test(slug)) return "cursor";
+  if (/muse/i.test(slug)) return "muse";
+  if (driver === "claudeAgent") return "claude";
+  if (driver === "antigravity") return "gemini";
+  return isWrappedFamily(driver) ? driver : "other";
 };
 
 const make = Effect.gen(function* () {

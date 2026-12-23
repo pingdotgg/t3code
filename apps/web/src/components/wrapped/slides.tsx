@@ -7,6 +7,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 
+import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
 import { formatHourLabel } from "./scene";
 import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
 import * as format from "./format";
@@ -118,21 +119,6 @@ export const ENDING: SlideLook = {
   accent: "#3B1A9E",
   dark: false,
 };
-
-const familyColor = (family: WrappedFamily, dark: boolean) =>
-  family === "claude"
-    ? dark
-      ? "#F08A5D"
-      : "#D2582B"
-    : family === "gemini"
-      ? dark
-        ? "#6EA0FF"
-        : "#2F5BFF"
-      : family === "codex"
-        ? dark
-          ? "#F4EFE6"
-          : "#10142A"
-        : "#8A90A0";
 
 /** Which slides a year has enough history for, in order. */
 export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
@@ -410,6 +396,37 @@ function Label({
         ...style,
       }}
     >
+      {children}
+    </span>
+  );
+}
+
+const WITH_LOGO = { display: "inline-flex", alignItems: "baseline", gap: "0.4em" } as const;
+
+/** A name in a headline behind its logo, which stands as tall as the capitals. */
+function Named({
+  family,
+  dark = false,
+  color = familyColor(family, dark),
+  children,
+}: {
+  readonly family: WrappedFamily;
+  readonly dark?: boolean;
+  readonly color?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span style={{ color, whiteSpace: "nowrap" }}>
+      <Logo
+        family={family}
+        style={{
+          display: "inline-block",
+          width: "0.76em",
+          height: "0.76em",
+          marginRight: "0.16em",
+          verticalAlign: "-0.02em",
+        }}
+      />
       {children}
     </span>
   );
@@ -720,12 +737,10 @@ export function StartSlide(props: SlideProps) {
 
 /* ───────────────────────── Families ───────────────────────── */
 
-const FAMILIES = ["claude", "codex", "gemini", "other"] as const;
-
 /** Who led each period, and how often that changed. Null when an unnamed lab led. */
 function familyStory(families: NonNullable<WrappedReport["families"]>) {
   const led = families.flatMap(({ start, shares }) =>
-    shares ? [{ start, family: FAMILIES.reduce((a, b) => (shares[b] > shares[a] ? b : a)) }] : [],
+    shares ? [{ start, family: leadingFamily(shares) }] : [],
   );
   if (led.length === 0 || led.some(({ family }) => family === "other")) return null;
   const switches = led.filter(
@@ -743,11 +758,10 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const families = report.families!;
   const { first, last, switches, leaders } = familyStory(families)!;
-  const shown = FAMILIES.filter((family) =>
-    families.some(({ shares }) => shares !== null && shares[family] >= 0.01),
-  );
   const name = (family: WrappedFamily) => (
-    <span style={{ color: familyColor(family, true) }}>{format.FAMILY_NAME[family]}</span>
+    <Named family={family} dark>
+      {familyName(family)}
+    </Named>
   );
   const roomy = (vp.w - vp.m * 2) / families.length > 46;
   return (
@@ -784,25 +798,33 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
         className="hz-fade"
         style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", marginBottom: 14, ...d(420) }}
       >
-        {shown.map((family) => (
-          <span key={family} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-            <span
-              style={{
-                width: 11,
-                height: 11,
-                borderRadius: 3,
-                background: familyColor(family, true),
-              }}
-            />
+        {shownFamilies(families).map((family) => (
+          <span
+            key={family}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              fontSize: labelSize(vp) + 3,
+              color: familyColor(family, true),
+            }}
+          >
+            {family === "other" ? (
+              <span
+                style={{ width: 11, height: 11, borderRadius: 3, background: "currentColor" }}
+              />
+            ) : (
+              <Logo family={family} />
+            )}
             <Label vp={vp} strong>
-              {family === "other" ? <T>Others</T> : format.FAMILY_NAME[family]}
+              {family === "other" ? <T>Others</T> : familyName(family)}
             </Label>
           </span>
         ))}
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: vp.portrait ? 4 : 8 }}>
         {families.map(({ start, shares }, index) => {
-          const lead = shares && FAMILIES.reduce((a, b) => (shares[b] > shares[a] ? b : a));
+          const lead = shares && leadingFamily(shares);
           return (
             <div
               key={start}
@@ -817,7 +839,7 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
               }}
             >
               {shares
-                ? FAMILIES.filter((family) => shares[family] > 0).map((family) => (
+                ? FAMILIES.filter((family) => shares[family]).map((family) => (
                     <span
                       key={family}
                       style={{
@@ -831,9 +853,9 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
                         overflow: "hidden",
                       }}
                     >
-                      {roomy && family === lead && shares[family] >= 0.16 ? (
+                      {roomy && family === lead && shares[family]! >= 0.16 ? (
                         <Label vp={vp} style={{ color: "#14161D", fontWeight: 700 }}>
-                          {format.percent(shares[family], locale)}
+                          {format.percent(shares[family]!, locale)}
                         </Label>
                       ) : null}
                     </span>
@@ -853,6 +875,8 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
 const SWEEP_DELAY = 350;
 const SWEEP = 2300;
 
+const modelColumn = (vp: Vp) => clamp(176, vp.w * 0.2, 320);
+
 export function MainModelSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const { days, ranking } = report.mainModel!;
@@ -870,7 +894,7 @@ export function MainModelSlide({ report, vp }: SlideProps) {
       title={
         <T>
           <Var>
-            <span style={{ color: familyColor(top!.model.family, false) }}>{top!.model.name}</span>
+            <Named family={top!.model.family}>{top!.model.name}</Named>
           </Var>{" "}
           was your main model for{" "}
           <Plural
@@ -929,11 +953,16 @@ export function MainModelSlide({ report, vp }: SlideProps) {
                   display: "flex",
                   justifyContent: "space-between",
                   gap: 12,
-                  width: vp.portrait ? undefined : clamp(150, vp.w * 0.19, 300),
+                  width: vp.portrait ? undefined : modelColumn(vp),
                   flex: "none",
                 }}
               >
-                <Label vp={vp} strong style={{ fontSize: labelSize(vp) + (vp.portrait ? 1 : 3) }}>
+                <Label
+                  vp={vp}
+                  strong
+                  style={{ ...WITH_LOGO, fontSize: labelSize(vp) + (vp.portrait ? 1 : 3) }}
+                >
+                  <Logo family={model.family} style={{ alignSelf: "center", color }} />
                   {model.name}
                 </Label>
                 <Label vp={vp} style={{ fontSize: labelSize(vp) + (vp.portrait ? 1 : 3) }}>
@@ -982,7 +1011,7 @@ export function MainModelSlide({ report, vp }: SlideProps) {
           flex: "none",
           justifyContent: "space-between",
           marginTop: 10,
-          marginLeft: vp.portrait ? 0 : clamp(150, vp.w * 0.19, 300) + 20,
+          marginLeft: vp.portrait ? 0 : modelColumn(vp) + 20,
         }}
       >
         <Label vp={vp}>{format.shortDay(days[0]!.day, locale)}</Label>
@@ -1083,6 +1112,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
           vp={vp}
           strong
           style={{
+            ...WITH_LOGO,
             fontSize: vp.portrait ? 13.5 : labelSize(vp) + 5,
             fontWeight: 700,
             letterSpacing: "-0.03em",
@@ -1090,6 +1120,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
             transition: "color 180ms ease",
           }}
         >
+          <Logo family={node.family} style={{ alignSelf: "center" }} />
           {node.name}
         </Label>
         {vp.portrait ? null : (
@@ -1108,9 +1139,17 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
       title={
         <T>
           <Var>
-            <span style={{ color: familyColor(most!.from.family, true) }}>{giver}</span>
+            <Named family={most!.from.family} dark>
+              {giver}
+            </Named>
           </Var>{" "}
-          keeps <Var>{taker}</Var> busy.
+          keeps{" "}
+          <Var>
+            <Named family={most!.to.family} color="inherit">
+              {taker}
+            </Named>
+          </Var>{" "}
+          busy.
         </T>
       }
       line={

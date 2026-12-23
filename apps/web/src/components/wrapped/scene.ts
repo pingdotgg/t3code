@@ -2,10 +2,26 @@
 
 import { T3_WORDMARK_PATH } from "../t3WordmarkPath";
 
-export const T3_PATH = T3_WORDMARK_PATH;
+/** A one-colour logo and the box its ink sits in. */
+export interface Mark {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly paths: ReadonlyArray<{
+    readonly d: string;
+    readonly fillRule?: "evenodd" | "nonzero" | undefined;
+  }>;
+}
 
 /* The T sits on y=93 and is 56 tall; the 3 overshoots that box slightly, as a round glyph should. */
-export const T3_BOX = { x: 15.5309, y: 37, w: 94.3941, h: 56 } as const;
+export const T3_MARK: Mark = {
+  x: 15.5309,
+  y: 37,
+  w: 94.3941,
+  h: 56,
+  paths: [{ d: T3_WORDMARK_PATH }],
+};
 
 export const SANS =
   '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
@@ -56,6 +72,7 @@ export type Prim =
     }
   | {
       readonly k: "mark";
+      readonly mark: Mark;
       readonly x: number;
       readonly y: number;
       readonly scale: number;
@@ -194,7 +211,6 @@ function roundRect(
 }
 
 function drawScene(ctx: CanvasRenderingContext2D, scene: Scene) {
-  const mark = new Path2D(T3_PATH);
   for (const p of scene.prims) {
     if (p.k === "rect") {
       roundRect(ctx, p.x, p.y, p.w, p.h, p.r);
@@ -208,10 +224,12 @@ function drawScene(ctx: CanvasRenderingContext2D, scene: Scene) {
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.scale(p.scale, p.scale);
-      ctx.translate(-T3_BOX.x, -T3_BOX.y);
+      ctx.translate(-p.mark.x, -p.mark.y);
       ctx.fillStyle = p.fill;
-      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.prototype.fill
-      ctx.fill(mark);
+      for (const { d, fillRule } of p.mark.paths) {
+        // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.prototype.fill
+        ctx.fill(new Path2D(d), fillRule);
+      }
       ctx.restore();
     } else {
       ctx.font = fontOf(p.size, p.weight);

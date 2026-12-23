@@ -13,8 +13,6 @@ import {
   measure,
   type Paint,
   type Scene,
-  T3_BOX,
-  T3_PATH,
 } from "./scene";
 
 /* The height of Button's `touch` size, and the least width of a control in the grid. */
@@ -169,12 +167,15 @@ function SceneSvg({
       nodes.push(<path key={key} d={p.d} fill={use(p.fill, `${i}f`)} />);
     } else if (p.k === "mark") {
       nodes.push(
-        <path
+        <g
           key={key}
-          d={T3_PATH}
           fill={p.fill}
-          transform={`translate(${p.x} ${p.y}) scale(${p.scale}) translate(${-T3_BOX.x} ${-T3_BOX.y})`}
-        />,
+          transform={`translate(${p.x} ${p.y}) scale(${p.scale}) translate(${-p.mark.x} ${-p.mark.y})`}
+        >
+          {p.mark.paths.map((path) => (
+            <path key={path.d} {...path} />
+          ))}
+        </g>,
       );
     } else {
       nodes.push(

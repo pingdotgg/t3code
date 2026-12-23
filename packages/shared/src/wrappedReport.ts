@@ -60,8 +60,8 @@ export interface WrappedReport {
   readonly daily: ReadonlyArray<{ readonly day: string; readonly prompts: number }>;
   readonly families?: ReadonlyArray<{
     readonly start: string;
-    /** Shares from 0 to 1; null when the period has too little to show. */
-    readonly shares: Readonly<Record<WrappedFamily, number>> | null;
+    /** Shares from 0 to 1, of the families used; null when the period has too little to show. */
+    readonly shares: Readonly<Partial<Record<WrappedFamily, number>>> | null;
   }>;
   /** The most prompted model of each day, and for how many days each one was that. */
   readonly mainModel?: {
@@ -293,21 +293,17 @@ function familyShares(
 ): WrappedReport["families"] {
   if (periods.filter((period) => period.enough).length < (unit === "month" ? 2 : 3))
     return undefined;
-  return periods.map(({ start, prompts, enough }) => {
-    const share = (family: WrappedFamily) =>
-      prompts.filter((prompt) => prompt.family === family).length / prompts.length;
-    return {
-      start,
-      shares: enough
-        ? {
-            claude: share("claude"),
-            codex: share("codex"),
-            gemini: share("gemini"),
-            other: share("other"),
-          }
-        : null,
-    };
-  });
+  return periods.map(({ start, prompts, enough }) => ({
+    start,
+    shares: enough
+      ? Object.fromEntries(
+          Array.from(
+            Map.groupBy(prompts, (prompt) => prompt.family),
+            ([family, list]) => [family, list.length / prompts.length],
+          ),
+        )
+      : null,
+  }));
 }
 
 type ModelPrompt = Prompt & { readonly model: WrappedModel };
