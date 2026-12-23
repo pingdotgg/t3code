@@ -48,7 +48,7 @@ export default function Presentation(props: {
     ): Promise<void> => {
       const result = await engine.call(
         "paint",
-        { index, density: (window.devicePixelRatio || 1) * scale },
+        { index, density: (canvas.ownerDocument.defaultView?.devicePixelRatio || 1) * scale },
         { key: `slide:${index}`, signal },
       );
       if (signal.aborted || result.kind === "cancelled") {

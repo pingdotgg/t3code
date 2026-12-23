@@ -293,6 +293,7 @@ function SpreadsheetGrid(props: {
     const columns = columnHeaderBand.current;
     const rows = rowHeaderBand.current;
     if (!root || !target || !space || !columns || !rows) return;
+    const view = target.ownerDocument.defaultView ?? window;
     const context = target.getContext("2d");
     if (!context) return;
     const controller = new AbortController();
@@ -337,7 +338,7 @@ function SpreadsheetGrid(props: {
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
-      raf = requestAnimationFrame(() => {
+      raf = view.requestAnimationFrame(() => {
         raf = 0;
         paint();
       });
@@ -356,7 +357,7 @@ function SpreadsheetGrid(props: {
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = view.devicePixelRatio || 1;
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
@@ -835,7 +836,7 @@ function SpreadsheetGrid(props: {
     root.addEventListener("lostpointercapture", cancel);
     root.addEventListener("pointerleave", leave);
     const unobserve = observeResize(root, schedule);
-    window.addEventListener("resize", schedule);
+    view.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
@@ -846,9 +847,9 @@ function SpreadsheetGrid(props: {
       controller.abort();
       readController?.abort();
       revealController?.abort();
-      cancelAnimationFrame(raf);
+      view.cancelAnimationFrame(raf);
       unobserve();
-      window.removeEventListener("resize", schedule);
+      view.removeEventListener("resize", schedule);
       painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);

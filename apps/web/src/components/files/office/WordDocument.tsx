@@ -66,7 +66,7 @@ export default function WordDocument(props: {
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
+        { index, scale, ratio: canvas.ownerDocument.defaultView?.devicePixelRatio || 1 },
         { key: `paint:${index}`, signal },
       );
       void engine

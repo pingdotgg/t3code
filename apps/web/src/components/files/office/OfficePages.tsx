@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useGT } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   useEffect,
   useImperativeHandle,
@@ -177,7 +178,8 @@ function OfficePage(props: {
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
-  const [ratio, setRatio] = useState(window.devicePixelRatio || 1);
+  const view = useOwnerWindow();
+  const [ratio, setRatio] = useState(view.devicePixelRatio || 1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
     if (!row.current) return;
@@ -190,11 +192,11 @@ function OfficePage(props: {
   }, [root]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to display density changes so canvas rasters match the current screen.
   useEffect(() => {
-    const query = matchMedia(`(resolution: ${ratio}dppx)`);
-    const change = () => setRatio(window.devicePixelRatio || 1);
+    const query = view.matchMedia(`(resolution: ${ratio}dppx)`);
+    const change = () => setRatio(view.devicePixelRatio || 1);
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
-  }, [ratio]);
+  }, [ratio, view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
   useEffect(() => {
     const target = canvas.current;
