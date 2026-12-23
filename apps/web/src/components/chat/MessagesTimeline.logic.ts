@@ -9,8 +9,8 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { getProjectionArrayReplacementIndex } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
@@ -779,6 +779,8 @@ type MessagesTimelineRowContent =
 export interface StableMessagesTimelineRowsState {
   byId: ReadonlyMap<string, number>;
   result: MessagesTimelineRow[];
+  /** The rows `result` was made from. */
+  source?: MessagesTimelineRow[];
 }
 
 function workGroupId(timelineEntryId: string): string {
@@ -3144,30 +3146,12 @@ function sameCheckpointSummaries(
   return true;
 }
 
-const replacedTimelineRowIndices = new WeakMap<
-  ReadonlyArray<MessagesTimelineRow>,
-  WeakMap<ReadonlyArray<MessagesTimelineRow>, ReadonlyArray<number>>
+// Which rows a patch replaced, for exactly this pair of arrays. Both keys are weak, so the
+// record keeps no streaming history alive.
+const patchedRowIndexes = new WeakMap<
+  MessagesTimelineRow[],
+  WeakMap<MessagesTimelineRow[], ReadonlyArray<number>>
 >();
-
-function recordTimelineRowReplacements(
-  previous: ReadonlyArray<MessagesTimelineRow>,
-  next: ReadonlyArray<MessagesTimelineRow>,
-  indices: ReadonlyArray<number>,
-): void {
-  let byNext = replacedTimelineRowIndices.get(previous);
-  if (byNext === undefined) {
-    byNext = new WeakMap();
-    replacedTimelineRowIndices.set(previous, byNext);
-  }
-  byNext.set(next, indices);
-}
-
-function getTimelineRowReplacements(
-  previous: ReadonlyArray<MessagesTimelineRow>,
-  next: ReadonlyArray<MessagesTimelineRow>,
-): ReadonlyArray<number> | undefined {
-  return replacedTimelineRowIndices.get(previous)?.get(next);
-}
 
 function replaceStreamingMessageRows(
   input: MessagesTimelineRowsInput,
@@ -3209,90 +3193,12 @@ function replaceStreamingMessageRows(
   ) {
     return null;
   }
-  const replacedEntryIndex = getProjectionArrayReplacementIndex(previousEntries, timelineEntries);
-  if (replacedEntryIndex !== undefined) {
-    const entry = timelineEntries[replacedEntryIndex]!;
-    const previousEntry = previousEntries[replacedEntryIndex]!;
-    if (entry === previousEntry) return previous.rows;
-    if (
-      entry.kind !== previousEntry.kind ||
-      entry.id !== previousEntry.id ||
-      entry.createdAt !== previousEntry.createdAt ||
-      entry.attempt !== previousEntry.attempt
-    ) {
-      return null;
-    }
-    if (entry.kind === "message" && previousEntry.kind === "message") {
-      if (
-        entry.projectedItem !== previousEntry.projectedItem &&
-        (entry.projectedItem === undefined ||
-          previousEntry.projectedItem === undefined ||
-          !isStreamingTurnItemTextUpdate(previousEntry.projectedItem, entry.projectedItem))
-      ) {
-        return null;
-      }
-      if (
-        entry.message === previousEntry.message &&
-        entry.projectedItem === previousEntry.projectedItem
-      ) {
-        return previous.rows;
-      }
-      if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
-      const changedIndices: number[] = [];
-      for (let rowIndex = previous.rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
-        const row = previous.rows[rowIndex]!;
-        if (
-          (row.kind === "message" || row.kind === "assistant-meta") &&
-          row.message === previousEntry.message
-        ) {
-          changedIndices.push(rowIndex);
-          // assistant-meta rows always follow their message row, so stop once we pass the message row.
-          if (row.kind === "message") break;
-        }
-      }
-      if (changedIndices.length === 0) return previous.rows;
-      const rows = previous.rows.slice();
-      for (const rowIndex of changedIndices) {
-        const row = rows[rowIndex] as Extract<
-          MessagesTimelineRow,
-          { kind: "message" | "assistant-meta" }
-        >;
-        rows[rowIndex] = {
-          ...row,
-          message: entry.message,
-          ...(entry.projectedItem === undefined ? {} : { projectedItem: entry.projectedItem }),
-        };
-      }
-      recordTimelineRowReplacements(previous.rows, rows, changedIndices);
-      return rows;
-    }
-    if (entry.kind === "proposed-plan" && previousEntry.kind === "proposed-plan") {
-      const { planMarkdown: _before, updatedAt: _beforeAt, ...before } = previousEntry.proposedPlan;
-      const { planMarkdown: _after, updatedAt: _afterAt, ...after } = entry.proposedPlan;
-      if (!shallow(before, after)) return null;
-      const changedIndices: number[] = [];
-      for (let rowIndex = previous.rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
-        const row = previous.rows[rowIndex]!;
-        if (row.kind === "proposed-plan" && row.id === entry.id) {
-          changedIndices.push(rowIndex);
-          break;
-        }
-      }
-      if (changedIndices.length === 0) return previous.rows;
-      const rows = previous.rows.slice();
-      const rowIndex = changedIndices[0]!;
-      rows[rowIndex] = {
-        ...(rows[rowIndex] as Extract<MessagesTimelineRow, { kind: "proposed-plan" }>),
-        proposedPlan: entry.proposedPlan,
-      };
-      recordTimelineRowReplacements(previous.rows, rows, changedIndices);
-      return rows;
-    }
-  }
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
   const plans = new Map<string, ProposedPlan>();
-  for (let index = 0; index < timelineEntries.length; index += 1) {
+  const replacedIndex = getProjectionArrayReplacementIndex(previousEntries, timelineEntries);
+  const end = replacedIndex === undefined ? timelineEntries.length : replacedIndex + 1;
+  for (let index = replacedIndex ?? 0; index < end; index += 1) {
     const entry = timelineEntries[index]!;
     const previousEntry = previousEntries[index]!;
     if (entry === previousEntry) continue;
@@ -3359,7 +3265,7 @@ function replaceStreamingMessageRows(
     return patched;
   };
   const patchedLiveThoughtIds = new Set<string>();
-  const rows = previous.rows.map((row): MessagesTimelineRow => {
+  const patchRow = (row: MessagesTimelineRow): MessagesTimelineRow => {
     if (row.kind === "proposed-plan") {
       const proposedPlan = plans.get(row.id);
       return proposedPlan ? { ...row, proposedPlan } : row;
@@ -3390,10 +3296,29 @@ function replaceStreamingMessageRows(
           ...(entry.projectedItem === undefined ? {} : { projectedItem: entry.projectedItem }),
         }
       : row;
-  });
+  };
+  const changedIndexes: number[] = [];
+  const rows = previous.rows.slice();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    const patched = patchRow(row);
+    if (patched === row) continue;
+    rows[index] = patched;
+    changedIndexes.push(index);
+    // One changed entry has no row before its own; an answer's meta row comes after it.
+    if (replacedIndex !== undefined && (row.kind === "message" || row.kind === "proposed-plan")) {
+      break;
+    }
+  }
   // Only a live row holds thinking without deriving a label from its text. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.
   for (const id of thoughts.keys()) if (!patchedLiveThoughtIds.has(id)) return null;
+  let patches = patchedRowIndexes.get(previous.rows);
+  if (patches === undefined) {
+    patches = new WeakMap();
+    patchedRowIndexes.set(previous.rows, patches);
+  }
+  patches.set(rows, changedIndexes);
   return rows;
 }
 
@@ -3439,52 +3364,19 @@ export function deriveMessagesTimelineRowsWithState(
   };
 }
 
-const stableTimelineSourceRows = new WeakMap<
-  StableMessagesTimelineRowsState,
-  ReadonlyArray<MessagesTimelineRow>
->();
-
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: StableMessagesTimelineRowsState,
 ): StableMessagesTimelineRowsState {
-  const previousSource = stableTimelineSourceRows.get(previous);
-  if (rows === previous.result || rows === previousSource) return previous;
-  const changedIndices = getTimelineRowReplacements(previousSource ?? previous.result, rows);
-  if (
-    changedIndices !== undefined &&
-    changedIndices.length > 0 &&
-    rows.length === previous.result.length &&
-    rows.length === previous.byId.size
-  ) {
-    let valid = true;
-    let anyChanged = false;
-    let nextResult: MessagesTimelineRow[] | null = null;
-    for (const index of changedIndices) {
-      const prior = previous.result[index];
-      const next = rows[index];
-      if (prior === undefined || next === undefined || prior.id !== next.id) {
-        valid = false;
-        break;
-      }
-      if (prior !== next && !isRowUnchanged(prior, next)) {
-        if (nextResult === null) nextResult = previous.result.slice();
-        nextResult[index] = next;
-        anyChanged = true;
-      }
-    }
-    if (valid) {
-      if (!anyChanged) {
-        stableTimelineSourceRows.set(previous, rows);
-        return previous;
-      }
-      const nextState: StableMessagesTimelineRowsState = {
-        byId: previous.byId,
-        result: nextResult!,
-      };
-      stableTimelineSourceRows.set(nextState, rows);
-      return nextState;
-    }
+  const patched = previous.source && patchedRowIndexes.get(previous.source)?.get(rows);
+  if (patched) {
+    const changed = patched.filter(
+      (index) => !isRowUnchanged(previous.result[index]!, rows[index]!),
+    );
+    if (changed.length === 0) return { ...previous, source: rows };
+    const result = previous.result.slice();
+    for (const index of changed) result[index] = rows[index]!;
+    return { byId: previous.byId, result, source: rows };
   }
   const sameOrder =
     rows.length === previous.byId.size &&
@@ -3499,16 +3391,7 @@ export function computeStableMessagesTimelineRows(
     anyChanged ||= previous.result[index] !== stable;
     return stable;
   });
-  if (!anyChanged) {
-    stableTimelineSourceRows.set(previous, rows);
-    return previous;
-  }
-  const nextState: StableMessagesTimelineRowsState = {
-    byId: rebuiltIndex ?? previous.byId,
-    result,
-  };
-  stableTimelineSourceRows.set(nextState, rows);
-  return nextState;
+  return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result, source: rows } : previous;
 }
 
 // Reused entries keep their references; only redecoded or rebuilt entries need deep equality.

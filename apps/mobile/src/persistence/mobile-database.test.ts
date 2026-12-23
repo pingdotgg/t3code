@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { THREAD_CACHE_LIMITS } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
@@ -60,7 +61,7 @@ describe("offline pull request cache", () => {
   );
 
   it.effect(
-    "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
+    "trims pull-request and thread caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
         const sqlite = yield* Effect.promise(sqliteDatabase);
@@ -146,6 +147,21 @@ describe("offline pull request cache", () => {
           )
           .get(environmentId) as { readonly count: number };
         expect(countRow.count).toBe(256);
+
+        // Saved threads have their own limit.
+        for (let index = 0; index < 200; index += 1) {
+          insert.run(environmentId, "thread", `thread-${index}`, "x", now - 1_000);
+        }
+        yield* database.saveCache(environmentId, "thread", "newest", 8, "x");
+        const threads = (
+          sqlite
+            .prepare(
+              "SELECT cache_key FROM client_cache WHERE environment_id = ? AND kind = 'thread'",
+            )
+            .all(environmentId) as Array<{ readonly cache_key: string }>
+        ).map((row) => row.cache_key);
+        expect(threads).toHaveLength(THREAD_CACHE_LIMITS.rows);
+        expect(threads).toContain("newest");
       }),
   );
 

@@ -575,39 +575,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const viewKey = `${environmentId}:${detail.url}`;
-  const mountedViewRef = useRef<{ key: string; view: SummaryView } | null>(null);
-  if (mountedViewRef.current?.key !== viewKey) {
-    mountedViewRef.current = {
-      key: viewKey,
-      view: summaryViewByScopeKey.get(viewKey) ?? {
-        order: "newest",
-        shown: COMMENT_PAGE,
-        scrollTop: 0,
-      },
-    };
-  }
-  const rememberView = (patch: Partial<SummaryView>) => {
-    const base =
-      summaryViewByScopeKey.get(viewKey) ??
-      (mountedViewRef.current?.key === viewKey
-        ? mountedViewRef.current.view
-        : {
-            order: "newest",
-            shown: COMMENT_PAGE,
-            scrollTop: 0,
-          });
-    const nextView = { ...base, ...patch };
-    mountedViewRef.current = { key: viewKey, view: nextView };
-    setBoundedMapEntry(summaryViewByScopeKey, viewKey, nextView, MAX_PR_SUMMARY_SCOPES);
-  };
   const [shown, setShownState] = useState(() => ({
     url: detail.url,
     count: summaryViewByScopeKey.get(viewKey)?.shown ?? COMMENT_PAGE,
   }));
-  const setShown = (next: { url: string; count: number }) => {
-    setShownState(next);
-    rememberView({ shown: next.count });
-  };
   const shownConversations = shown.url === detail.url ? shown.count : COMMENT_PAGE;
   const [commentFilter, setCommentFilter] = useLocalStorage(
     COMMENT_FILTER_STORAGE_KEY,
@@ -636,6 +607,23 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const [commentOrder, setCommentOrder] = useState(
     () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
   );
+  const rememberView = (patch: Partial<SummaryView>) => {
+    const view = summaryViewByScopeKey.get(viewKey) ?? {
+      order: commentOrder,
+      shown: shownConversations,
+      scrollTop: 0,
+    };
+    setBoundedMapEntry(
+      summaryViewByScopeKey,
+      viewKey,
+      { ...view, ...patch },
+      MAX_PR_SUMMARY_SCOPES,
+    );
+  };
+  const setShown = (next: { url: string; count: number }) => {
+    setShownState(next);
+    rememberView({ shown: next.count });
+  };
   const visibleItems = orderPullRequestComments(recentItems, commentOrder);
   const showOldestCommentsButton =
     hiddenConversationCount > 0 ? (

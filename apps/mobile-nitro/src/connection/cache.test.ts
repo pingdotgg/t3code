@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import { THREAD_CACHE_LIMITS } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
+import { createThreadFiles, threadFilePath } from "./threadFiles.ts";
 
 describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
@@ -150,5 +152,41 @@ describe("createImageStore", () => {
     // Both folders are full now, and only the older one may be emptied.
     await open().load("m");
     expect(stored().sort().join("")).toBe("ghijklm");
+  });
+});
+
+describe("createThreadFiles", () => {
+  it("keeps the newest threads within the limit, also over files it never listed", async () => {
+    const environmentId = EnvironmentId.make("env-a");
+    const sizes = new Map<string, number>();
+    const texts = new Map<string, string>();
+    const open = () =>
+      createThreadFiles({
+        readFile: async (path) => texts.get(path),
+        writeFile: async (path, contents) => void texts.set(path, contents),
+        writeCompressedFile: async (path) => void sizes.set(path, THREAD_CACHE_LIMITS.bytes / 4),
+        removeFiles: async (path) => {
+          for (const file of sizes.keys()) {
+            if (file === path || file.startsWith(`${path}/`)) sizes.delete(file);
+          }
+        },
+        filesSize: async (path) =>
+          [...sizes].reduce(
+            (total, [file, size]) =>
+              file === path || file.startsWith(`${path}/`) ? total + size : total,
+            0,
+          ),
+      });
+    const save = (files: ReturnType<typeof open>, threadId: string, wanted = true) =>
+      files.save(environmentId, threadId, "{}", 1, () => wanted);
+
+    sizes.set(threadFilePath(environmentId, "unlisted"), THREAD_CACHE_LIMITS.bytes + 1);
+    const files = open();
+    await Promise.all(["a", "b", "c", "d"].map((threadId) => save(files, threadId)));
+    expect(await save(files, "superseded", false)).toBe(false);
+    await save(open(), "e");
+    expect([...sizes.keys()]).toEqual(
+      ["b", "c", "d", "e"].map((threadId) => threadFilePath(environmentId, threadId)),
+    );
   });
 });

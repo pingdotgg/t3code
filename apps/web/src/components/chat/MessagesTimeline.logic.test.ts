@@ -1,3 +1,4 @@
+import { replaceProjectionArrayItem } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import {
   ThreadId,
   CheckpointRef,
@@ -2307,7 +2308,11 @@ describe("streaming v2 row projection", () => {
     for (const row of previous.rows) Object.freeze(row);
     const timelineInput = {
       ...initial.timelineInput,
-      visibleTurnItems: updateText(initial.visibleTurnItems, after),
+      visibleTurnItems: replaceProjectionArrayItem(
+        initial.visibleTurnItems,
+        initial.visibleTurnItems.length - 1,
+        updateText(initial.visibleTurnItems, after).at(-1)!,
+      ),
     };
     const timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(
       timelineInput,
@@ -2328,6 +2333,11 @@ describe("streaming v2 row projection", () => {
         timelineEntries: deriveTimelineEntriesFromVisibleTurnItems(timelineInput),
       }),
     );
+    const stable = computeStableMessagesTimelineRows(previous.rows, {
+      byId: new Map(),
+      result: [],
+    });
+    expect(computeStableMessagesTimelineRows(next.rows, stable).result).toEqual(next.rows);
     for (const [index, row] of previous.rows.entries()) {
       if (
         (row.kind === "message" || row.kind === "assistant-meta") &&

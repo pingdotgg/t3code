@@ -1,3 +1,4 @@
+import { THREAD_CACHE_LIMITS } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -59,6 +60,12 @@ const MobileDatabaseOperation = Schema.Literals([
   "load-preferences",
   "save-preferences",
 ]);
+
+const PULL_REQUEST_CACHE_LIMITS = {
+  rows: 256,
+  bytes: 32 * 1024 * 1024,
+  ageMs: 30 * 24 * 60 * 60_000,
+} as const;
 
 export class MobileDatabaseError extends Schema.TaggedError<MobileDatabaseError>()(
   "MobileDatabaseError",
@@ -229,7 +236,7 @@ const makeLazy = Effect.gen(function* () {
             environmentId,
             kind,
             cacheKey,
-            now - 30 * 24 * 60 * 60_000,
+            now - PULL_REQUEST_CACHE_LIMITS.ageMs,
           );
           return row?.payload instanceof Uint8Array ? decompressText(row.payload) : row?.payload;
         });
@@ -246,7 +253,7 @@ const makeLazy = Effect.gen(function* () {
       saveCache: Effect.fn("MobileDatabase.saveCache")(
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
           withDatabase("save-cache", async (database) => {
-            // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
+            // Reject huge diffs that would evict every other response.
             if (
               kind === "pull-request" &&
               typeof payload === "string" &&
@@ -269,9 +276,10 @@ const makeLazy = Effect.gen(function* () {
                 payload,
                 Date.now(),
               );
-              if (kind === "pull-request") {
+              if (kind === "pull-request" || kind === "thread") {
+                const limits = kind === "thread" ? THREAD_CACHE_LIMITS : PULL_REQUEST_CACHE_LIMITS;
                 await transaction.runAsync(
-                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
+                  `DELETE FROM client_cache WHERE environment_id = ? AND kind = ?
                  AND cache_key IN (
                    SELECT cache_key FROM (
                      SELECT cache_key, updated_at,
@@ -280,12 +288,16 @@ const makeLazy = Effect.gen(function* () {
                        SUM(octet_length(payload)) OVER (
                          ORDER BY updated_at DESC, cache_key
                        ) AS total_bytes
-                     FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                   ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
+                     FROM client_cache WHERE environment_id = ? AND kind = ?
+                   ) WHERE position > ? OR total_bytes > ? OR updated_at < ?
                  )`,
                   environmentId,
+                  kind,
                   environmentId,
-                  Date.now() - 30 * 24 * 60 * 60_000,
+                  kind,
+                  limits.rows,
+                  limits.bytes,
+                  Date.now() - limits.ageMs,
                 );
               }
             };

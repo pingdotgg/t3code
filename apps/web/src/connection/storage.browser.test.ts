@@ -2,6 +2,7 @@ import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
+import { THREAD_CACHE_LIMITS } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -42,5 +43,49 @@ describe("IndexedDB thread cache", () => {
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("a save bounds the threads stored before it, without losing its own", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-cache-bound");
+      const projection = makeThreadProjectionFixture();
+      const threadId = projection.thread.id;
+      // Opens the database, so that the rows below land in the app's own schema.
+      yield* cache.loadThread(environmentId, threadId);
+      const database = yield* Effect.promise(
+        () =>
+          new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open("t3code:connection-runtime");
+            request.addEventListener("success", () => resolve(request.result));
+            request.addEventListener("error", () => reject(request.error));
+          }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => database.close()));
+      const storedThreads = () =>
+        new Promise<number>((resolve) => {
+          const count = database
+            .transaction("thread")
+            .objectStore("thread")
+            .count(IDBKeyRange.bound(`${environmentId}:thread-`, `${environmentId}:thread-\uffff`));
+          count.addEventListener("success", () => resolve(count.result));
+        });
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            const transaction = database.transaction("thread", "readwrite");
+            for (let index = 0; index < THREAD_CACHE_LIMITS.rows + 40; index += 1) {
+              transaction
+                .objectStore("thread")
+                .put({ head: "", gzip: new Uint8Array(1) }, `${environmentId}:thread-old-${index}`);
+            }
+            transaction.addEventListener("complete", () => resolve());
+          }),
+      );
+      yield* cache.saveThread(environmentId, { snapshotSequence: 1, projection });
+      expect(yield* Effect.promise(storedThreads)).toBeLessThanOrEqual(THREAD_CACHE_LIMITS.rows);
+      expect(Option.isSome(yield* cache.loadThread(environmentId, threadId))).toBe(true);
+      yield* cache.clear(environmentId);
+    }).pipe(Effect.scoped, Effect.provide(ConnectionStorage.layer)),
   );
 });
