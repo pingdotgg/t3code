@@ -337,6 +337,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
                   ),
                 ),
               ),
+              Layer.provide(ProcessRunner.layer),
               Layer.provide(Layer.mergeAll(layerGit, layerConfig, layerNode)),
             ),
           ),
