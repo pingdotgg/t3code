@@ -40,6 +40,11 @@ export interface VoiceOptions {
   readonly synthesisBusy?: boolean;
   /** Each model download, which installs the model once it succeeds; at once unless set. */
   readonly download?: () => Effect.Effect<void, FakeUnavailable>;
+  /**
+   * The server links model files already on disk; no file here matches a model it could
+   * install, so every link is refused as the server refuses an unmatched path.
+   */
+  readonly modelLinking?: boolean;
 }
 
 const decodeModelRequest = Schema.decodeUnknownSync(
@@ -108,7 +113,21 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
           ? { state: "missing-model" as const }
           : { modelId: activeId, model: catalog.find((m) => m.id === activeId)?.name ?? activeId }),
         modelLoadState: loadState,
+        ...(options.modelLinking === true ? { supportsModelLinking: true } : {}),
       })),
+    ),
+    links: serve(ctx, endpoints.voice.endpoints.linkModels, () =>
+      Effect.succeed(
+        json(
+          EnvironmentRequestInvalidError,
+          new EnvironmentRequestInvalidError({
+            code: "invalid_request",
+            reason: "speech_model_unmatched",
+            traceId: "trace-unmatched",
+          }),
+          { status: 400 },
+        ),
+      ),
     ),
     prepares: serve(ctx, endpoints.voice.endpoints.prepareModel, () => Effect.void),
     modelReads: serve(ctx, endpoints.voice.endpoints.models, () =>

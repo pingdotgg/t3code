@@ -4,6 +4,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   WS_METHODS,
   EnvironmentInternalError,
+  EnvironmentRequestInvalidError,
   ClientServerSettingsPatch,
   type ClientSettings,
   type ClientSettingsPatch,
@@ -113,6 +114,7 @@ import * as T3Rpc from "./T3Rpc.ts";
 import { keybindingOverridesReply, keybindingsOfReply } from "./serverSettingsWire.ts";
 
 const decodeInternalError = Schema.decodeUnknownOption(EnvironmentInternalError);
+const decodeRequestInvalidError = Schema.decodeUnknownOption(EnvironmentRequestInvalidError);
 
 class SettingsServerStateError extends Schema.TaggedError<SettingsServerStateError>()(
   "SettingsServerStateError",
@@ -224,6 +226,10 @@ type KeybindingError = SettingsCoreRequestError | KeybindingInvalidError;
  * The text Settings shows for a failure, as it read when the service failed with strings:
  * server failures keep their own detail, which lives only in `cause`.
  */
+const isRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+const isSpeechModelUnmatched = (cause: unknown) =>
+  isRequestInvalidError(cause) && cause.reason === "speech_model_unmatched";
+
 export function coreErrorText(
   error:
     | SettingsServerStateError
@@ -241,9 +247,17 @@ export function coreErrorText(
       return asText(
         msg`Couldn't reach transcription on this environment. ${{ error: errorMessage(error.cause) }}`,
       );
+    case "SpeechRequestError":
+      // client-runtime's linkEnvironmentSpeechModels words it the same.
+      return isSpeechModelUnmatched(error.cause)
+        ? asText(
+            msg(
+              "No file at that path matches a supported model variant that is not installed yet.",
+            ),
+          )
+        : errorMessage(error.cause);
     case "SettingsCoreRequestError":
     case "LicenseManifestInvalidError":
-    case "SpeechRequestError":
       return errorMessage(error.cause);
     default:
       return error.message;
@@ -1241,9 +1255,16 @@ const make = Effect.gen(function* () {
             const internal = Option.flatMap(body, decodeInternalError).pipe(
               Option.filter((error) => speechModelDownloadErrorDetail(error) !== undefined),
             );
+            // So does a linked path that matches no model it could install.
+            const unmatched = Option.flatMap(body, decodeRequestInvalidError).pipe(
+              Option.filter((error) => error.reason === "speech_model_unmatched"),
+            );
             return yield* new SpeechRequestError({
               path,
-              cause: Option.getOrElse(internal, () => cause),
+              cause: Option.getOrElse(
+                Option.orElse(internal, () => unmatched),
+                () => cause,
+              ),
             });
           }),
         ),
