@@ -419,7 +419,30 @@ describe("CodexAdapter native protocol logging", () => {
           '{"method":"thread/event","params":{"http_headers":{"Authorization":"Bearer secret-codex-token"}}}\n',
       });
 
-      assert.equal(writes.length, 1);
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: {
+          id: 5,
+          result: {
+            config: {},
+            origins: {},
+            layers: [
+              {
+                name: { type: "project", dotCodexFolder: "/repo/.codex" },
+                version: "sha256:project",
+                config: { mcp_servers: { probe: { args: ["--api-key", "secret-layer-arg"] } } },
+                disabledReason: "Project is not trusted",
+              },
+            ],
+          },
+        },
+      });
+
+      assert.equal(writes.length, 2);
+      const layersWrite = JSON.stringify(writes[1]?.event);
+      assert.notInclude(layersWrite, "secret-layer-arg");
+      assert.include(layersWrite, "Project is not trusted");
       assert.equal(writes[0]?.threadId, threadId);
       assert.deepEqual(writes[0]?.event, {
         provider: "codex",
