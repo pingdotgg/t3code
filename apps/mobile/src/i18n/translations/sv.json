@@ -3809,6 +3809,8 @@
   "6908146eb86b8d87": "Processer som körs och ignorerade filer, som node_modules och .env, följer inte med.",
   "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],
   "780a7978687dcb5c": ["Ansluta till ", ["cloud"], "?"],
+  "37590aedb7bb7a67": ["Detta länkar ", ["machines"], " till ", ["cloud"], ", med full åtkomst för dess agenter där, så att subagenter kan köras i det."],
+  "c13b9a0bf3c72f5a": ["Kunde inte länka ", ["machine"], " till ", ["cloud"]],
   "be8c8ecf6a4254a2": ["Detta länkar ", ["machine"], " till ", ["cloud"], ", med full åtkomst för dess agenter där, och flyttar sedan tråden."],
   "4faa77e9e5e70430": "Anslut och flytta",
   "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",

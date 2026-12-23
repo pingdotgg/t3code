@@ -22,7 +22,7 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 ## Run subagents in the cloud
 
-With a T3 cloud environment linked to this computer, turn on **Settings → Threads → Run subagents in the cloud**. Subagents then work on your cloud machines, so this computer stays free.
+With a T3 cloud environment, turn on **Settings → Threads → Run subagents in the cloud**. Subagents then work on your cloud machines, so this computer stays free. If this computer is not linked to your cloud yet, T3 Code asks once and links it.
 
 - Each one starts from your code as it is now, including commits you have not pushed and edits you have not committed. Ignored files such as `node_modules` and `.env` stay here.
 - When a subagent changes files, the main agent brings those changes back into your checkout. Nothing is pushed.

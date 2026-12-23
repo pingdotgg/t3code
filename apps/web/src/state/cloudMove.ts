@@ -4,7 +4,7 @@ import {
   type EnvironmentThreadShell,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { type M, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -22,6 +22,20 @@ export const cloudMoves = createCloudMoves({
   handoff: threadHandoffEnvironment,
   mint: mintPairingCodeOn,
 });
+
+const confirmLink = async ({ title, message }: { title: string; message: string }) =>
+  (await readLocalApi()?.dialogs.confirm([title, message].join("\n"))) === true;
+
+const failed = (title: string, description: string) => {
+  toastManager.add(stackedThreadToast({ type: "error", title, description }));
+};
+
+/** Whether subagents of these computers can go to the cloud now, linked first if the user agrees. */
+export const linkCloudForSubagents = (
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  m: M,
+): Promise<boolean> =>
+  cloudMoves.linkForSubagents(environmentIds, { resolve: m, confirm: confirmLink, failed });
 
 type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "handoff" | "runtime">;
 
@@ -47,8 +61,7 @@ export async function moveThreadToCloud(
   const waits = !threadRuntimeCanArchive(thread.runtime);
   await cloudMoves.moveToCloud(threadRef, move, {
     resolve: m,
-    confirm: async ({ title, message }) =>
-      (await readLocalApi()?.dialogs.confirm([title, message].join("\n"))) === true,
+    confirm: confirmLink,
     started: (machine) => {
       toastManager.add(
         stackedThreadToast({
@@ -60,8 +73,6 @@ export async function moveThreadToCloud(
         }),
       );
     },
-    failed: (title, description) => {
-      toastManager.add(stackedThreadToast({ type: "error", title, description }));
-    },
+    failed,
   });
 }

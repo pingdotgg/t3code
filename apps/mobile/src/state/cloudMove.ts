@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CloudMove,
+  type CloudMoveUi,
   createCloudMoves,
   MOVE_TO_CLOUD_LABEL,
+  type SubagentClouds,
 } from "@t3tools/client-runtime/state/cloudMove";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -27,7 +29,25 @@ const cloudMoves = createCloudMoves({
 
 const NO_CLOUD_ATOM = Atom.make<CloudMove | null>(null);
 
-export const useHasCloud = (): boolean => useAtomValue(cloudMoves.hasCloudAtom);
+export const useSubagentClouds = (): SubagentClouds => useAtomValue(cloudMoves.subagentCloudsAtom);
+
+const confirmLink: CloudMoveUi["confirm"] = (request) =>
+  new Promise((resolve) => {
+    void Dialog.confirm({
+      ...request,
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+
+const failed: CloudMoveUi["failed"] = (title, detail) => Dialog.alert(title, detail);
+
+/** Whether subagents of these computers can go to the cloud now, linked first if the user agrees. */
+export const linkCloudForSubagents = (
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  m: M,
+): Promise<boolean> =>
+  cloudMoves.linkForSubagents(environmentIds, { resolve: m, confirm: confirmLink, failed });
 
 /** Whether the user has a cloud that threads of `environmentId` can move to. */
 export function useCanMoveToCloud(environmentId: EnvironmentId | null): boolean {
@@ -63,15 +83,8 @@ export async function moveThreadToCloud(
   }
   await cloudMoves.moveToCloud(thread, move, {
     resolve: m,
-    confirm: (request) =>
-      new Promise((resolve) => {
-        void Dialog.confirm({
-          ...request,
-          onConfirm: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      }),
+    confirm: confirmLink,
     started: show.thread,
-    failed: (title, detail) => Dialog.alert(title, detail),
+    failed,
   });
 }

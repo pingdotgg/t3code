@@ -1,5 +1,9 @@
-import { createCloudMoves, MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type CloudMoveUi,
+  createCloudMoves,
+  MOVE_TO_CLOUD_LABEL,
+} from "@t3tools/client-runtime/state/cloudMove";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { m } from "../i18n/messages.ts";
@@ -16,6 +20,19 @@ export const cloudMoves = createCloudMoves({
   handoff: threadHandoffEnvironment,
   mint: mintPairingCodeOn,
 });
+
+const confirmLink: CloudMoveUi["confirm"] = ({ title, message, confirmText }) =>
+  confirmAlert({ title, message, confirmTitle: confirmText });
+
+/** Whether subagents of these computers can go to the cloud now, linked first if the user agrees. */
+export const linkCloudForSubagents = (
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): Promise<boolean> =>
+  cloudMoves.linkForSubagents(environmentIds, {
+    resolve: m,
+    confirm: confirmLink,
+    failed: alert,
+  });
 
 /** One press: the thread continues in the user's cloud, linked first if they agree. */
 export async function moveThreadToCloud(
@@ -49,8 +66,7 @@ export async function moveThreadToCloud(
   }
   await cloudMoves.moveToCloud(thread, move, {
     resolve: m,
-    confirm: ({ title, message, confirmText }) =>
-      confirmAlert({ title, message, confirmTitle: confirmText }),
+    confirm: confirmLink,
     started: show.thread,
     failed: alert,
   });

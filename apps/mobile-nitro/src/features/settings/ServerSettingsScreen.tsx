@@ -37,8 +37,9 @@ import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import {
   CLOUD_SUBAGENTS_DESCRIPTION,
   CLOUD_SUBAGENTS_LABEL,
+  subagentsRunInCloud,
 } from "@t3tools/client-runtime/state/cloudMove";
-import { cloudMoves } from "../../state/cloudMove.ts";
+import { cloudMoves, linkCloudForSubagents } from "../../state/cloudMove.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   readEnvironmentScope,
@@ -450,7 +451,6 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
-  const hasCloud = useAtomValue(cloudMoves.hasCloudAtom);
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsScopeFilter();
@@ -744,13 +744,7 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
-                {hasCloud
-                  ? toggle(
-                      "subagentsInCloud",
-                      m(CLOUD_SUBAGENTS_LABEL),
-                      m(CLOUD_SUBAGENTS_DESCRIPTION),
-                    )
-                  : null}
+                <CloudSubagentsRow targets={selectedTargets} canWrite={canWrite} />
               </GroupedSection>
             )}
             <GroupedSection title={m(msg("Preview browser"))}>
@@ -1081,6 +1075,53 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
     description: msg("Agents also report T3 Code problems they hit on their own."),
   },
 ];
+
+function CloudSubagentsRow(props: {
+  readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly canWrite: boolean;
+}) {
+  const m = useMessages();
+  const clouds = useAtomValue(cloudMoves.subagentCloudsAtom);
+  const [linking, setLinking] = useState(false);
+  const computers = props.targets.filter(({ environmentId }) => clouds.has(environmentId));
+  if (computers.length === 0) return null;
+  const policy = computers
+    .map(({ serverConfig }) => serverConfig.managedPolicy)
+    .find((candidate) => isManagedSettingPath(candidate, "subagentsInCloud"));
+  const change = async (value: boolean) => {
+    const environmentIds = computers.map(({ environmentId }) => environmentId);
+    if (value) {
+      setLinking(true);
+      const linked = await linkCloudForSubagents(environmentIds);
+      setLinking(false);
+      if (!linked) return;
+    }
+    for (const environmentId of environmentIds)
+      void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+        environmentId,
+        input: { patch: { subagentsInCloud: value } },
+      });
+  };
+  return (
+    <ToggleRow
+      title={m(CLOUD_SUBAGENTS_LABEL)}
+      description={
+        policy === undefined
+          ? m(CLOUD_SUBAGENTS_DESCRIPTION)
+          : m(msg`Managed by ${{ organization: policy.organization }}.`)
+      }
+      value={subagentsRunInCloud(
+        clouds,
+        computers.map(({ environmentId, serverConfig }) => ({
+          environmentId,
+          subagentsInCloud: serverConfig.settings.subagentsInCloud,
+        })),
+      )}
+      disabled={linking || policy !== undefined || !props.canWrite}
+      onChange={(value) => void change(value)}
+    />
+  );
+}
 
 function AgentFeedbackSection(props: {
   readonly environment: SettingsTarget;

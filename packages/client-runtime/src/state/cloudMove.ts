@@ -58,6 +58,28 @@ export interface CloudMoveUi {
   readonly failed: (title: string, detail: string) => void;
 }
 
+export type SubagentClouds = ReadonlyMap<EnvironmentId, CloudMove>;
+
+/**
+ * Whether subagents of these computers run in a cloud: on needs the setting and a link. Null when
+ * the computers differ.
+ */
+export function subagentsRunInCloud(
+  clouds: SubagentClouds,
+  computers: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly subagentsInCloud: boolean;
+  }>,
+): boolean | null {
+  const values = new Set(
+    computers.map(
+      ({ environmentId, subagentsInCloud }) =>
+        subagentsInCloud && clouds.get(environmentId)?.kind !== "connect",
+    ),
+  );
+  return values.size === 1 ? [...values][0]! : null;
+}
+
 const sameCloudMove = (left: CloudMove | null, right: CloudMove | null) =>
   left === right ||
   (left !== null &&
@@ -133,22 +155,99 @@ export function createCloudMoves<R, E>(input: {
     }).pipe(Atom.withLabel(`cloud-move:${environmentId}`)),
   );
 
+  /** Links the cloud to a computer, or says why it could not. */
+  const linkCloud = async (
+    environmentId: EnvironmentId,
+    cloudId: EnvironmentId,
+    m: M,
+  ): Promise<string | null> => {
+    const machine = linkableMachines({
+      environments: [...registry.get(presentationsAtom)].map(([id, presentation]) => ({
+        ...presentation,
+        environmentId: id,
+      })),
+      threadEnvironmentId: environmentId,
+      links: [],
+      connect: new Map(),
+    }).find((candidate) => candidate.environmentId === cloudId);
+    const linked =
+      machine === undefined
+        ? ({ kind: "failed", failure: "unreachable", detail: null } as const)
+        : await linkWithMintedCode({
+            machine,
+            access: handoffLinkDefaultAccess(machine),
+            mint: input.mint,
+            link: async (create: PeerLinkCreateInput) => {
+              const result = await runAtomCommand(
+                registry,
+                peerLinks.link,
+                { environmentId, input: create },
+                // The failure cause holds the request, and with it the code.
+                { reportFailure: false, reportDefect: false },
+              );
+              return result._tag === "Success"
+                ? Result.succeed(result.value)
+                : Result.fail(squashAtomCommandFailure(result));
+            },
+          });
+    return linked.kind === "failed"
+      ? (linked.detail ?? linkBatchFailureLabel(linked.failure, m))
+      : null;
+  };
+
   return {
     /**
-     * Whether the user has a cloud at all; options about it are noise without one. A computer
-     * linked to a cloud counts, also when this app is not connected to that cloud itself.
+     * The computers that can run subagents in a cloud, with that cloud. `connect` means it has to
+     * be linked first. A computer without a cloud, or on an older server, is left out.
      */
-    hasCloudAtom: Atom.make((get) =>
-      [...get(presentationsAtom)].some(
-        ([environmentId, { serverConfig }]) =>
-          serverConfig?.environment.capabilities.cloudThreads === true ||
-          (offersLinkedEnvironments(serverConfig) &&
-            AsyncResult.getOrElse(
-              get(peerLinks.names({ environmentId, input: {} })),
-              () => null,
-            )?.links.some((link) => link.cloudThreads === true) === true),
-      ),
-    ).pipe(Atom.withLabel("cloud:known")),
+    subagentCloudsAtom: Atom.make((get): SubagentClouds => {
+      const clouds = new Map<EnvironmentId, CloudMove>();
+      for (const [environmentId, { serverConfig }] of get(presentationsAtom)) {
+        if (serverConfig?.environment.capabilities.cloudSubagents !== true) continue;
+        const cloud = get(cloudMoveAtom(environmentId));
+        if (cloud !== null) clouds.set(environmentId, cloud);
+      }
+      return clouds;
+    }).pipe(Atom.withLabel("cloud:subagents")),
+    /** Before the switch goes on: links the cloud where it is not yet, when the user agrees. */
+    linkForSubagents: async (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      ui: Pick<CloudMoveUi, "resolve" | "confirm" | "failed">,
+    ): Promise<boolean> => {
+      const m = ui.resolve;
+      const presentations = registry.get(presentationsAtom);
+      const missing = environmentIds.flatMap((environmentId) => {
+        const cloud = registry.get(cloudMoveAtom(environmentId));
+        return cloud?.kind === "connect"
+          ? [
+              {
+                environmentId,
+                label: presentations.get(environmentId)?.entry.target.label ?? "",
+                cloud,
+              },
+            ]
+          : [];
+      });
+      const [first] = missing;
+      if (first === undefined) return true;
+      const cloud = first.cloud.label;
+      const agreed = await ui.confirm({
+        title: m(msg`Connect to ${{ cloud }}?`),
+        message: m(
+          msg`This links ${{ machines: missing.map(({ label }) => label).join(", ") }} to ${{ cloud }}, with full access for its agents there, so subagents can run in it.`,
+        ),
+        confirmText: m(msg("Connect")),
+      });
+      if (!agreed) return false;
+      for (const computer of missing) {
+        const failure = await linkCloud(computer.environmentId, computer.cloud.environmentId, m);
+        if (failure !== null) {
+          ui.failed(m(msg`Could not link ${{ machine: computer.label }} to ${{ cloud }}`), failure);
+          return false;
+        }
+      }
+      return true;
+    },
     cloudMoveAtom,
     /** Every environment's answer. Mounted by the app, so a menu has it when it opens. */
     cloudMovesAtom: Atom.make(
@@ -176,37 +275,9 @@ export function createCloudMoves<R, E>(input: {
           confirmText: m(msg("Connect and move")),
         });
         if (!agreed) return;
-        const machine = linkableMachines({
-          environments: [...presentations].map(([id, presentation]) => ({
-            ...presentation,
-            environmentId: id,
-          })),
-          threadEnvironmentId: environmentId,
-          links: [],
-          connect: new Map(),
-        }).find((candidate) => candidate.environmentId === move.environmentId);
-        const linked =
-          machine === undefined
-            ? ({ kind: "failed", failure: "unreachable", detail: null } as const)
-            : await linkWithMintedCode({
-                machine,
-                access: handoffLinkDefaultAccess(machine),
-                mint: input.mint,
-                link: async (create: PeerLinkCreateInput) => {
-                  const result = await runAtomCommand(
-                    registry,
-                    peerLinks.link,
-                    { environmentId, input: create },
-                    // The failure cause holds the request, and with it the code.
-                    { reportFailure: false, reportDefect: false },
-                  );
-                  return result._tag === "Success"
-                    ? Result.succeed(result.value)
-                    : Result.fail(squashAtomCommandFailure(result));
-                },
-              });
-        if (linked.kind === "failed") {
-          failed(linked.detail ?? linkBatchFailureLabel(linked.failure, m));
+        const failure = await linkCloud(environmentId, move.environmentId, m);
+        if (failure !== null) {
+          failed(failure);
           return;
         }
       }

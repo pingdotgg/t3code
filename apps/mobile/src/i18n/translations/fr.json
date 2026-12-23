@@ -3808,6 +3808,8 @@
   "6908146eb86b8d87": "Les processus en cours et les fichiers ignorés, comme node_modules et .env, ne sont pas déplacés.",
   "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
   "780a7978687dcb5c": ["Se connecter à ", ["cloud"], " ?"],
+  "37590aedb7bb7a67": ["Cela lie ", ["machines"], " à ", ["cloud"], ", avec un accès complet pour ses agents là-bas, afin que les sous-agents puissent s’y exécuter."],
+  "c13b9a0bf3c72f5a": ["Impossible de lier ", ["machine"], " à ", ["cloud"]],
   "be8c8ecf6a4254a2": ["Cela lie ", ["machine"], " à ", ["cloud"], ", avec un accès complet pour ses agents là-bas, puis déplace le fil."],
   "4faa77e9e5e70430": "Se connecter et déplacer",
   "b4761d662bed1fc9": "Impossible de créer un fork depuis la dernière réponse.",

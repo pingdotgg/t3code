@@ -3815,6 +3815,8 @@
   "6908146eb86b8d87": "Processos em execução e arquivos ignorados, como node_modules e .env, não são movidos.",
   "ad21c43bec138cbf": ["Não foi possível mover a thread para ", ["machine"]],
   "780a7978687dcb5c": ["Conectar a ", ["cloud"], "?"],
+  "37590aedb7bb7a67": ["Isto vincula ", ["machines"], " a ", ["cloud"], ", com acesso total para seus agentes lá, para que os subagentes possam ser executados nela."],
+  "c13b9a0bf3c72f5a": ["Não foi possível vincular ", ["machine"], " a ", ["cloud"]],
   "be8c8ecf6a4254a2": ["Isto vincula ", ["machine"], " a ", ["cloud"], ", com acesso total para seus agentes lá, e depois move a thread."],
   "4faa77e9e5e70430": "Conectar e mover",
   "b4761d662bed1fc9": "Não é possível criar um fork a partir da última resposta.",

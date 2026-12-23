@@ -3805,6 +3805,8 @@
   "6908146eb86b8d87": "Los procesos en ejecución y los archivos ignorados, como node_modules y .env, no se mueven.",
   "ad21c43bec138cbf": ["No se pudo mover el hilo a ", ["machine"]],
   "780a7978687dcb5c": ["¿Conectar con ", ["cloud"], "?"],
+  "37590aedb7bb7a67": ["Esto vincula ", ["machines"], " a ", ["cloud"], ", con acceso total para sus agentes allí, para que los subagentes puedan ejecutarse en ella."],
+  "c13b9a0bf3c72f5a": ["No se pudo vincular ", ["machine"], " a ", ["cloud"]],
   "be8c8ecf6a4254a2": ["Esto vincula ", ["machine"], " a ", ["cloud"], ", con acceso total para sus agentes allí, y luego mueve el hilo."],
   "4faa77e9e5e70430": "Conectar y mover",
   "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",

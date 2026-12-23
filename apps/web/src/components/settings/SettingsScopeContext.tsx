@@ -137,6 +137,28 @@ export function SettingsScopeProvider({
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 
+/** The same scope for a setting that only some of its environments have. */
+export function SettingsScopeSubset({
+  environmentIds,
+  children,
+}: {
+  environmentIds: ReadonlySet<EnvironmentId>;
+  children: ReactNode;
+}) {
+  const scope = useSettingsScope();
+  const has = (candidate: { readonly environmentId: EnvironmentId }) =>
+    environmentIds.has(candidate.environmentId);
+  const targets = scope.targets.filter(has);
+  const value = {
+    ...scope,
+    environments: scope.environments.filter(has),
+    connectedEnvironments: scope.connectedEnvironments.filter(has),
+    targets,
+    target: scope.target !== null && has(scope.target) ? scope.target : (targets[0] ?? null),
+  };
+  return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
+}
+
 export function useOptionalSettingsScope() {
   return useContext(SettingsScopeContext);
 }

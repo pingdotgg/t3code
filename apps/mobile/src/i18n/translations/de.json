@@ -3843,6 +3843,8 @@
   "6908146eb86b8d87": "Laufende Prozesse und ignorierte Dateien wie node_modules und .env bleiben zurück.",
   "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
   "780a7978687dcb5c": ["Mit ", ["cloud"], " verbinden?"],
+  "37590aedb7bb7a67": ["Dies verknüpft ", ["machines"], " mit ", ["cloud"], ", mit Vollzugriff für die Agenten dort, damit Subagenten darin laufen können."],
+  "c13b9a0bf3c72f5a": [["machine"], " konnte nicht mit ", ["cloud"], " verknüpft werden"],
   "be8c8ecf6a4254a2": ["Dies verknüpft ", ["machine"], " mit ", ["cloud"], ", mit Vollzugriff für seine Agenten dort, und verschiebt dann den Thread."],
   "4faa77e9e5e70430": "Verbinden und verschieben",
   "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",

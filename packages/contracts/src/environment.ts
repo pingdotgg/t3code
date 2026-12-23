@@ -233,6 +233,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Runs threads on machines it starts itself. Linked environments offer "Move to cloud" to it. */
   cloudThreads: Schema.optionalKey(Schema.Boolean),
+  /** Honors `subagentsInCloud`; older servers drop it, so hide the switch where it is absent. */
+  cloudSubagents: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
   mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),
   peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),

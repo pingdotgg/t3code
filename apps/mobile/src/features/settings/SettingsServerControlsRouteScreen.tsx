@@ -4,8 +4,9 @@ import { SettingsRow } from "./components/SettingsRow";
 import {
   CLOUD_SUBAGENTS_DESCRIPTION,
   CLOUD_SUBAGENTS_LABEL,
+  subagentsRunInCloud,
 } from "@t3tools/client-runtime/state/cloudMove";
-import { useHasCloud } from "../../state/cloudMove";
+import { linkCloudForSubagents, useSubagentClouds } from "../../state/cloudMove";
 import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -210,7 +211,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const hasCloud = useHasCloud();
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -431,21 +431,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
                     />
-                    {hasCloud ? (
-                      <View className="border-t border-border-subtle">
-                        <SettingsSwitchRow
-                          icon="cloud"
-                          label={m(CLOUD_SUBAGENTS_LABEL)}
-                          subtitle={managedSubtitle(
-                            "subagentsInCloud",
-                            m(CLOUD_SUBAGENTS_DESCRIPTION),
-                          )}
-                          value={uniform("subagentsInCloud")}
-                          disabled={disabledFor("subagentsInCloud")}
-                          onValueChange={(value) => write({ subagentsInCloud: value })}
-                        />
-                      </View>
-                    ) : null}
+                    <CloudSubagentsRow targets={selectedTargets} writable={writableEnvironments} />
                   </SettingsSection>
                 )}
                 <SettingsSection title={gt`Preview browser`}>
@@ -762,6 +748,64 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
 ];
 
 /** One choice list per connected machine that offers it, since each machine's own setting decides. */
+function CloudSubagentsRow({
+  targets,
+  writable,
+}: {
+  readonly targets: readonly SettingsTarget[];
+  readonly writable: ReadonlySet<EnvironmentId>;
+}) {
+  const m = useMessages();
+  const clouds = useSubagentClouds();
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "subagentsInCloud update",
+    reportFailure: true,
+  });
+  const [linking, setLinking] = useState(false);
+  const computers = targets.filter(({ environmentId }) => clouds.has(environmentId));
+  if (computers.length === 0) return null;
+  const policy = computers
+    .map(({ serverConfig }) => serverConfig.managedPolicy)
+    .find((candidate) => isManagedSettingPath(candidate, "subagentsInCloud"));
+  const change = async (value: boolean) => {
+    const environmentIds = computers.map(({ environmentId }) => environmentId);
+    if (value) {
+      setLinking(true);
+      const linked = await linkCloudForSubagents(environmentIds, m);
+      setLinking(false);
+      if (!linked) return;
+    }
+    for (const environmentId of environmentIds)
+      void updateSettings({ environmentId, input: { patch: { subagentsInCloud: value } } });
+  };
+  return (
+    <View className="border-t border-border-subtle">
+      <SettingsSwitchRow
+        icon="cloud"
+        label={m(CLOUD_SUBAGENTS_LABEL)}
+        subtitle={
+          policy === undefined
+            ? m(CLOUD_SUBAGENTS_DESCRIPTION)
+            : m(msg`Managed by ${{ organization: policy.organization }}.`)
+        }
+        value={subagentsRunInCloud(
+          clouds,
+          computers.map(({ environmentId, serverConfig }) => ({
+            environmentId,
+            subagentsInCloud: serverConfig.settings.subagentsInCloud,
+          })),
+        )}
+        disabled={
+          linking ||
+          policy !== undefined ||
+          computers.some(({ environmentId }) => !writable.has(environmentId))
+        }
+        onValueChange={(value) => void change(value)}
+      />
+    </View>
+  );
+}
+
 function AgentFeedbackSection({
   targets,
   writable,

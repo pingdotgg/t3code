@@ -4,6 +4,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   CLOUD_SUBAGENTS_DESCRIPTION,
   CLOUD_SUBAGENTS_LABEL,
+  type SubagentClouds,
+  subagentsRunInCloud,
 } from "@t3tools/client-runtime/state/cloudMove";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
@@ -16,7 +18,7 @@ import {
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { cloudMoves } from "../../state/cloudMove";
+import { cloudMoves, linkCloudForSubagents } from "../../state/cloudMove";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -77,7 +79,11 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import {
+  SettingsScopeSubset,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
@@ -2066,41 +2072,77 @@ function PromptSuggestionsRow() {
 }
 
 function CloudSubagentsSection() {
+  const { connectedEnvironments } = useSettingsScope();
+  const clouds = useAtomValue(cloudMoves.subagentCloudsAtom);
+  const gt = useGT();
+  const computers = new Set(
+    connectedEnvironments.map(({ environmentId }) => environmentId).filter((id) => clouds.has(id)),
+  );
+  if (computers.size === 0) return null;
+  return (
+    <SettingsScopeSubset environmentIds={computers}>
+      <SettingsSection title={gt`Subagents`}>
+        <CloudSubagentsRow clouds={clouds} />
+      </SettingsSection>
+    </SettingsScopeSubset>
+  );
+}
+
+function CloudSubagentsRow({ clouds }: { clouds: SubagentClouds }) {
   const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["subagentsInCloud"]);
-  const hasCloud = useAtomValue(cloudMoves.hasCloudAtom);
   const gt = useGT();
   const m = useMessages();
-  if (!hasCloud) return null;
+  const [linking, setLinking] = useState(false);
+  const inCloud = subagentsRunInCloud(
+    clouds,
+    targets.map((target) => ({
+      environmentId: target.environmentId,
+      subagentsInCloud: target.settings.subagentsInCloud,
+    })),
+  );
+  const change = async (checked: boolean) => {
+    if (checked) {
+      setLinking(true);
+      const linked = await linkCloudForSubagents(
+        targets.map(({ environmentId }) => environmentId),
+        m,
+      );
+      setLinking(false);
+      if (!linked) return;
+    }
+    updateSettings({ subagentsInCloud: checked });
+  };
   return (
-    <SettingsSection title={gt`Subagents`}>
-      <SettingsRow
-        serverScoped
-        {...setting("subagents-in-cloud")}
-        settingKeys={["subagentsInCloud"]}
-        description={m(CLOUD_SUBAGENTS_DESCRIPTION)}
-        resetAction={
-          mixed || settings.subagentsInCloud !== DEFAULT_UNIFIED_SETTINGS.subagentsInCloud ? (
-            <SettingResetButton
-              ariaLabel={gt`Reset run subagents in the cloud to default`}
-              onClick={() =>
-                updateSettings({ subagentsInCloud: DEFAULT_UNIFIED_SETTINGS.subagentsInCloud })
-              }
-            />
-          ) : null
-        }
-        control={
-          <ScopedSwitch
-            settingKeys={["subagentsInCloud"]}
-            checked={settings.subagentsInCloud}
-            onCheckedChange={(checked) => updateSettings({ subagentsInCloud: Boolean(checked) })}
-            aria-label={m(CLOUD_SUBAGENTS_LABEL)}
+    <SettingsRow
+      serverScoped
+      {...setting("subagents-in-cloud")}
+      settingKeys={["subagentsInCloud"]}
+      mixed={inCloud === null}
+      description={m(CLOUD_SUBAGENTS_DESCRIPTION)}
+      resetAction={
+        inCloud === false &&
+        settings.subagentsInCloud === DEFAULT_UNIFIED_SETTINGS.subagentsInCloud ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset run subagents in the cloud to default`}
+            onClick={() =>
+              updateSettings({ subagentsInCloud: DEFAULT_UNIFIED_SETTINGS.subagentsInCloud })
+            }
           />
-        }
-      />
-    </SettingsSection>
+        )
+      }
+      control={
+        <Switch
+          mixed={inCloud === null}
+          checked={inCloud === true}
+          disabled={linking}
+          onCheckedChange={(checked) => void change(Boolean(checked))}
+          aria-label={m(CLOUD_SUBAGENTS_LABEL)}
+        />
+      }
+    />
   );
 }
 

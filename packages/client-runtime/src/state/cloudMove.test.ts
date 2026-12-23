@@ -4,7 +4,7 @@ import * as Result from "effect/Result";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { createCloudMoves } from "./cloudMove.ts";
+import { type CloudMove, createCloudMoves, subagentsRunInCloud } from "./cloudMove.ts";
 
 const laptop = EnvironmentId.make("laptop");
 const link = (id: string, cloudThreads?: true): PeerLinkName => ({
@@ -12,13 +12,20 @@ const link = (id: string, cloudThreads?: true): PeerLinkName => ({
   label: id,
   ...(cloudThreads ? { cloudThreads } : {}),
 });
-const environment = (label: string, input: { cloud?: true; phase?: string } = {}) =>
+const environment = (
+  label: string,
+  input: { cloud?: true; phase?: string; subagents?: true } = {},
+) =>
   ({
     entry: { target: { label } },
     connection: { phase: input.phase ?? "connected" },
     serverConfig: {
       environment: {
-        capabilities: { peerLinks: true, ...(input.cloud ? { cloudThreads: true } : {}) },
+        capabilities: {
+          peerLinks: true,
+          ...(input.cloud ? { cloudThreads: true } : {}),
+          ...(input.subagents ? { cloudSubagents: true } : {}),
+        },
       },
     },
   }) as unknown as EnvironmentPresentation;
@@ -79,13 +86,40 @@ describe("what Move to cloud does", () => {
   });
 });
 
-describe("whether settings about a cloud show", () => {
+describe("running subagents in the cloud", () => {
+  const cloud = environment("My cloud", { cloud: true, subagents: true });
+  const current = environment("Laptop", { subagents: true });
   it.each([
-    ["a computer linked to a cloud this app does not know", [link("cloud", true)], {}, true],
-    ["a cloud this app knows", [], { cloud: environment("My cloud", { cloud: true }) }, true],
-    ["ordinary machines only", [link("vps")], { vps: environment("VPS") }, false],
-  ])("%s", (_name, links, others, shows) => {
-    const { registry, moves } = cloudMovesWith(links, others);
-    expect(registry.get(moves.hasCloudAtom)).toBe(shows);
+    [
+      "a computer linked to a cloud this app does not know",
+      [link("cloud", true)],
+      {},
+      current,
+      "move",
+    ],
+    ["a cloud this app knows has to be linked first", [], { cloud }, current, "connect"],
+    ["ordinary machines only", [link("vps")], { vps: environment("VPS") }, current, undefined],
+    ["a server that would drop the setting", [link("cloud", true)], {}, undefined, undefined],
+    ["the cloud itself", [link("cloud", true)], {}, cloud, undefined],
+  ])("%s", (_name, links, others, own, kind) => {
+    const { registry, moves } = cloudMovesWith(links, others, own);
+    expect(registry.get(moves.subagentCloudsAtom).get(laptop)?.kind).toBe(kind);
+  });
+
+  it("is only on where the setting is on and the cloud is linked", () => {
+    const desk = EnvironmentId.make("desk");
+    const move = (kind: "move" | "connect"): CloudMove => ({
+      kind,
+      environmentId: EnvironmentId.make("cloud"),
+      label: "Cloud",
+    });
+    const clouds = new Map([
+      [laptop, move("move")],
+      [desk, move("connect")],
+    ]);
+    const on = (environmentId: EnvironmentId) => ({ environmentId, subagentsInCloud: true });
+    expect(subagentsRunInCloud(clouds, [on(laptop)])).toBe(true);
+    expect(subagentsRunInCloud(clouds, [on(desk)])).toBe(false);
+    expect(subagentsRunInCloud(clouds, [on(laptop), on(desk)])).toBeNull();
   });
 });
