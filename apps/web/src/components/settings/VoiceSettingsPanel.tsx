@@ -1538,6 +1538,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "voice-pause-media",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1927,6 +1928,23 @@ export function VoiceSettingsPanel() {
                 </Select>
               }
             />
+            {window.desktopBridge?.mediaPlayback ? (
+              <SettingsRow
+                {...setting("voice-pause-media")}
+                title={gt`Pause media while dictating`}
+                devicePreference
+                description={gt`Pause music and videos while the microphone is on, then resume them.`}
+                control={
+                  <Switch
+                    aria-label={gt`Pause media while dictating`}
+                    checked={settings.voicePauseMedia}
+                    onCheckedChange={(checked) =>
+                      void updateClientSettings({ voicePauseMedia: checked })
+                    }
+                  />
+                }
+              />
+            ) : null}
           </AdvancedGroup>
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (

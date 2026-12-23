@@ -268,8 +268,16 @@ export class VoiceInputSession {
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
-      configureRecording: async () => undefined,
-      releaseRecording: async () => platform.cancelRecording(),
+      configureRecording: async () => {
+        if (!this.target?.readContext().clientSettings.voicePauseMedia) return;
+        // Not awaited: a slow player must not delay the microphone.
+        void window.desktopBridge?.mediaPlayback?.pause().catch(() => {});
+      },
+      releaseRecording: async () => {
+        platform.cancelRecording();
+        // Also after the setting is turned off mid-recording. Does nothing when nothing was paused.
+        void window.desktopBridge?.mediaPlayback?.resume().catch(() => {});
+      },
       deleteRecording: platform.deleteRecording,
       postProcess,
       onPostProcessingError: async (error) => {

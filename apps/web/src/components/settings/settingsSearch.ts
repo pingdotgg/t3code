@@ -715,6 +715,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
+    id: "voice-pause-media",
+    title: msg("Pause media while dictating"),
+    to: "/settings/voice",
+    desktopOnly: true,
+    searchTerms: [msg("speech voice music video audio mute spotify background playback")],
+  },
+  {
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",
