@@ -9,6 +9,8 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
+  routeHttpBaseUrl,
+  savedBearerRoute,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
@@ -331,7 +333,9 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const [urlInput, setUrlInput] = useState(displayUrl);
+  const savedRoute = savedBearerRoute(entry);
+  const savedUrl = (savedRoute && routeHttpBaseUrl(savedRoute)) ?? displayUrl;
+  const [urlInput, setUrlInput] = useState(savedUrl);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -484,7 +488,7 @@ export function ConnectionEnvironmentRow(props: {
             <FormField
               label="URL"
               placeholder="192.168.1.100:8080"
-              defaultValue={displayUrl}
+              defaultValue={savedUrl}
               onChange={setUrlInput}
             />
           )}
