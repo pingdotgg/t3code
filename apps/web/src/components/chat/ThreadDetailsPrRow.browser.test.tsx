@@ -44,13 +44,30 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: {
+            capabilities: {
+              pullRequests: true,
+              issues: state.issuesSupported,
+              threadPullRequestWatch: true,
+            },
+          },
+        },
       ],
     ])) as never,
   useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
   useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
-    ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
+    ref === null
+      ? null
+      : {
+          branch: null,
+          pullRequests: state.pullRequests,
+          archivedAt: null,
+          settledAt: null,
+          settledOverride: null,
+          lineage: { relationshipToParent: null },
+        }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
@@ -314,6 +331,39 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("starts a stopped pull request watch again from the same row", async () => {
+  await using screen = await setup();
+  const link = {
+    host: "github.com",
+    repository: "owner/repo",
+    number: 1,
+    url: "https://github.com/owner/repo/pull/1",
+    source: "manual",
+    linkedAt: "2026-10-30T00:00:00.000Z",
+    snapshot: null,
+    stack: null,
+  };
+  const showLink = (pullRequest: unknown) =>
+    act(async () => {
+      state.pullRequests = [pullRequest];
+      await screen.rerender(
+        <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject} />,
+      );
+    });
+  const watchCommand = (watching: boolean) =>
+    expect.objectContaining({ input: expect.objectContaining({ number: 1, watching }) });
+
+  await showLink({ ...link, watch: { startedAt: "2026-10-30T00:00:00.000Z" } });
+  await screen.getByRole("button", { name: "Stop watching #1" }).click();
+  expect(state.perform).toHaveBeenLastCalledWith(watchCommand(false));
+
+  await showLink(link);
+  const startWatching = screen.getByRole("button", { name: /watch/i });
+  await expect.element(startWatching).toBeVisible();
+  await startWatching.click();
+  expect(state.perform).toHaveBeenLastCalledWith(watchCommand(true));
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
