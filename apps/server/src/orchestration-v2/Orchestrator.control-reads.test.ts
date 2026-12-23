@@ -2328,7 +2328,7 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
           updatedAt: now,
         },
       });
-      for (const ordinal of [1, 2]) {
+      for (const ordinal of id === providerThreadId ? [1, 2] : [3]) {
         yield* projections.apply({
           ...event,
           id: EventId.make(`event:${id}:turn:${ordinal}`),
