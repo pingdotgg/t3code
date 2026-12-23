@@ -240,7 +240,7 @@ it("cancels dictation on Escape from a control the open stash drawer does not se
   await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
 });
 
-it("leaves Escape to an open find bar unless the terminal has focus", async () => {
+it("leaves Escape to an open find bar unless the terminal has focus outside it", async () => {
   const speech = recording();
   await using screen = await render(
     <>
@@ -251,12 +251,16 @@ it("leaves Escape to an open find bar unless the terminal has focus", async () =
       <input aria-label="Thread row" />
       <div data-terminal-owner="drawer">
         <textarea aria-label="Terminal" />
+        <div role="search">
+          <input aria-label="Find in terminal" />
+        </div>
       </div>
     </>,
   );
   for (const [name, cancels] of [
     ["Thread row", 0],
     ["Terminal", 1],
+    ["Find in terminal", 1],
   ] as const) {
     const control = screen.getByLabelText(name).element() as HTMLElement;
     control.focus();

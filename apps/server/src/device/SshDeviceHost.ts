@@ -1,10 +1,10 @@
 import {
   type DeviceHostSummary,
+  type SshDeviceHostConfig,
   DevicePlatformAvailability,
   DeviceToolVersions,
   deviceToolInstallMessage,
-  type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
@@ -31,6 +31,17 @@ import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./s
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
+// A silently lost link delivers no EOF to the host, and sshd keeps a connection whose command has
+// exited until the client closes it. So the host counts 10-second ticks since the last heartbeat
+// line and, after ssh here has given up (ServerAlive*), ends its own sshd connection ($PPID).
+const TUNNEL_HEARTBEAT = Stream.tick("10 seconds").pipe(
+  Stream.map(() => "\n"),
+  Stream.encodeText,
+);
+const HOLD_TUNNEL =
+  `trap n=0 USR1; n=0; echo ${FORWARDS_HELD}; exec 3<&0 >/dev/null 2>&1; ` +
+  "(while read -r _ <&3; do kill -USR1 $$; done; kill $$) & " +
+  "while [ $n -lt 6 ]; do sleep 10; n=$((n+1)); done; kill $!; kill $PPID";
 
 /** The host bootstrap failed on a host identified as Windows. */
 export class SshWindowsHostError extends Schema.TaggedError<SshWindowsHostError>()(
@@ -291,6 +302,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       })
     | null = null;
   let connectionScope: Scope.Closeable | null = null;
+  let reconnectScope: Scope.Closeable | null = null;
   let summary: DeviceHostSummary = {
     id: config.id,
     label: config.label,
@@ -416,13 +428,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               : ["-L", `127.0.0.1:${daemonPort}:127.0.0.1:${remote.daemonPort}`]),
             config.target,
             // The server holds the only write end of this stdin, so when it exits for any
-            // reason the remote `cat` sees EOF and ssh exits once its forwarded connections
-            // close, instead of being orphaned.
+            // reason the remote command sees EOF and ssh exits once its forwarded connections
+            // close, instead of being orphaned. `exec` makes sshd, not a login shell, its parent.
+            "exec",
             "sh",
             "-c",
-            quoteRemoteArg(`echo ${FORWARDS_HELD}; exec cat >/dev/null`),
+            quoteRemoteArg(HOLD_TUNNEL),
           ],
-          { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+          { stdin: TUNNEL_HEARTBEAT, stdout: "pipe", stderr: "pipe" },
         ),
       )
       .pipe(
@@ -534,6 +547,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ? { ...next, releaseAgentSession: releaseAgentDeviceSession(http, next.agentDevice) }
       : next;
     yield* onStatus("ready");
+    reconnectScope = scope;
     // Reconnect also repairs helpers that died while SSH itself stayed connected.
     // A loaded host can miss a probe or two while still working, and reconnecting
     // then drops the forward in use, so only consecutive misses count.
@@ -565,18 +579,19 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       yield* Scope.close(scope, Exit.void);
       let delay = 1000;
       while (true) {
-        if (stopped || connectionScope !== scope) return;
+        if (stopped || reconnectScope !== scope) return;
         yield* Effect.sleep(delay);
-        const result = yield* lock
-          .withPermit(
-            Effect.suspend(() => (stopped || ready ? Effect.void : connect().pipe(Effect.asVoid))),
-          )
-          .pipe(Effect.result);
-        if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
-        if (connectionScope && connectionScope !== scope)
-          yield* Scope.close(connectionScope, Exit.void);
-        connectionScope = scope;
+        const failed = yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (stopped || ready !== null || reconnectScope !== scope) return false;
+            const result = yield* connect().pipe(Effect.asVoid, Effect.result);
+            if (result._tag === "Success") return false;
+            if (stopped || ready !== null || reconnectScope !== scope) return false;
+            yield* onStatus("failed", result.failure.message);
+            return true;
+          }),
+        );
+        if (!failed) return;
         delay = Math.min(delay * 2, 30000);
       }
     }).pipe(Effect.forkIn(parentScope));
@@ -630,6 +645,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     Effect.gen(function* () {
       stopped = true;
       ready = null;
+      reconnectScope = null;
       if (connectionScope) yield* Scope.close(connectionScope, Exit.void);
       connectionScope = null;
       if (activated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);
@@ -644,6 +660,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         if (enabled && ready?.agentDevice) return { ...ready, agentDevice: ready.agentDevice };
         if (!enabled && !ready?.agentDevice) return null;
         ready = null;
+        reconnectScope = null;
         const previousScope = connectionScope;
         connectionScope = null;
         if (previousScope) yield* Scope.close(previousScope, Exit.void);

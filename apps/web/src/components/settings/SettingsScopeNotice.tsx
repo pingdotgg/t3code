@@ -1,4 +1,5 @@
-import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
@@ -159,7 +160,12 @@ export function SettingsScopeNotice({
           </span>
           {choice.secondary ? (
             <SharedTooltipTrigger
-              render={<span className="min-w-16 flex-1 truncate text-xs text-muted-foreground" />}
+              render={
+                <span
+                  dir="ltr"
+                  className="min-w-16 flex-1 truncate text-xs text-muted-foreground"
+                />
+              }
               label={choice.secondary}
             >
               {choice.secondary}
