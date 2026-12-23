@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -12,6 +12,10 @@ import {
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
+import {
+  workspaceSelectionsIn,
+  workspaceTabNavigationState,
+} from "../layout/workspace/workspace-tab-navigation";
 
 function draftRoute(key: string, draftId: string) {
   return { key, name: "Thread", params: { draft: { draftId } } };
@@ -56,6 +60,30 @@ describe("new task flow state", () => {
     expect(readNewTaskFlowState(newTaskFlowKey(routeA)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
     expect(readNewTaskFlowState(newTaskFlowKey(routeB)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
   });
+  it("keeps an unsent draft's flow across a round trip through another tab", () => {
+    // A brand-new thread on iPad columns: its route carries no draftId, only the flow does.
+    const route = { key: "route-new", name: "Thread", params: { draft: { requestId: "r1" } } };
+    const flowKey = newTaskFlowKey(route)!;
+    const chats = { routes: [{ key: "home", name: "Home" }, route] };
+    const selections = workspaceSelectionsIn(chats.routes, {});
+    updateNewTaskFlowState(flowKey, { projectKey: "env:project", draftKey: "new-task:draft-1" });
+    pruneNewTaskFlowStates(chats);
+
+    const columns = {
+      columns: true,
+      check: { thread: () => true, pullRequest: () => true, issue: () => true },
+    };
+    const usage = workspaceTabNavigationState(chats, "usage", selections, columns);
+    pruneNewTaskFlowStates(usage);
+    const back = workspaceTabNavigationState(usage, "threads", selections, columns);
+    pruneNewTaskFlowStates(back);
+
+    expect(back.routes.map((shown) => shown.key)).toContain("route-new");
+    expect(readNewTaskFlowState(flowKey)).toMatchObject({
+      projectKey: "env:project",
+      draftKey: "new-task:draft-1",
+    });
+  });
 });
 
 describe("resolveRouteDraft", () => {
@@ -88,6 +116,12 @@ describe("resolveRouteDraft", () => {
     expect(resolveRouteDraft({ ...base, draftsLoaded: false, stamp: undefined })).toEqual({
       kind: "pending",
     });
+    // A draft this flow created is already in memory, so its project is checked before hydration.
+    const created = { ...base, flow: { ...base.flow, draftKey: base.routeDraftId } };
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false }).kind).toBe("none");
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false, projects: [] }).kind).toBe(
+      "pickProject",
+    );
     expect(resolveRouteDraft({ ...base, projects: [], stampedEnvironmentLoading: true })).toEqual({
       kind: "pending",
     });

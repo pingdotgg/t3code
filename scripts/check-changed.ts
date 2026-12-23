@@ -38,8 +38,11 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -519,8 +522,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
   const listings = new Map<string, ReadonlyArray<string>>();
-  for (const file of code) {
+  const presentCode = new Set(code);
+  const deletedSources = files.filter(
+    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  );
+  for (const file of [...code, ...deletedSources]) {
     const dir = path.dirname(file);
+    if (!presentCode.has(file) && !listings.has(dir)) {
+      // A removed source can have a surviving sibling test, but the parent
+      // may have been deleted or replaced by a non-directory in the same diff.
+      const absoluteDir = inRoot(dir);
+      if (!(yield* fs.exists(absoluteDir))) continue;
+      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
+    }
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
     listings.set(dir, entries);

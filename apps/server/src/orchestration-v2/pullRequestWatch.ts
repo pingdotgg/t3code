@@ -1,11 +1,21 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2Notification,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -42,9 +52,43 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+const runningReview = Schema.Struct({
+  status: Schema.Literal("running"),
+  has_any_findings: Schema.NullOr(Schema.Literal(false)),
+  has_unresolved_findings: Schema.NullOr(Schema.Literal(false)),
+});
+// The connector can send an all-null security review when only code review runs.
+const inactiveReview = Schema.Struct({
+  commit_sha: Schema.Null,
+  status: Schema.Null,
+  has_any_findings: Schema.Null,
+  has_unresolved_findings: Schema.Null,
+});
+const decodeCodexProgress = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      code_review: runningReview,
+      security_review: Schema.optional(Schema.Union([Schema.Null, inactiveReview, runningReview])),
+    }),
+  ),
+);
+
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
+  const login = remark.author?.login.toLowerCase().replace(/\[bot\]$/, "");
+  if (login === "chatgpt-codex-connector" && remark.kind === "issue-comment") {
+    const header = remark.body.slice(0, 2_000);
+    const state =
+      /^<!-- codex-pull-request-review-summary -->\s*<!-- codex-review-state:v1 ([^\r\n]+) -->/.exec(
+        header,
+      )?.[1];
+    return (
+      state !== undefined &&
+      header.includes("<summary><strong>Codex Review Summary</strong>: 🔄 Running</summary>") &&
+      Option.isSome(decodeCodexProgress(state))
+    );
+  }
   return (
-    remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&
+    login === "coderabbitai" &&
     /<!-- This is an auto-generated reply by CodeRabbit -->[\s\S]*?<summary>[^\p{L}<]*Actions? performed<\/summary>\s*(?:<dl>\s*<dd>\s*<br>\s*)?(?:Full review|Review) triggered\./u.test(
       remark.body.slice(0, 1_000),
     )
@@ -80,7 +124,6 @@ export function evaluatePullRequestWatch(
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
   const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
-  let approvalAnnounced = headMoved ? false : (watch.approvalAnnounced ?? false);
   // A watch with no answer (saved before the field, or since a push) waits only while the clock
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
@@ -88,7 +131,6 @@ export function evaluatePullRequestWatch(
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailedCheck);
-  const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
@@ -104,14 +146,23 @@ export function evaluatePullRequestWatch(
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
-    if (!approvalAnnounced && awaiting.length > 0) {
-      if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-      approvalAnnounced = true;
-    }
     failedChecks = failed.map((check) => check.name);
 
+    // Even the first read can find blocked CI. Runs on one head can appear in separate reads.
+    const awaitingNow = new Set<string>();
+    const newlyAwaiting: PullRequestCheck[] = [];
+    for (const check of checks) {
+      if (check.status !== "action-required") continue;
+      const key = approvalKey(check);
+      if (awaitingNow.has(key)) continue;
+      awaitingNow.add(key);
+      if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
+    }
+    if (newlyAwaiting.length > 0) {
+      changes.push({ kind: "checks-awaiting-approval", checks: newlyAwaiting });
+    }
+
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
-    const awaitingNow = [...new Set(awaiting.map(approvalKey))];
     const nameUnfinished = (name: string) => {
       const matching = checks.filter((check) => check.name === name);
       return (
@@ -136,7 +187,7 @@ export function evaluatePullRequestWatch(
       ...awaitingNow,
       ...awaitingApproval.filter(
         (key) =>
-          !awaitingNow.includes(key) &&
+          !awaitingNow.has(key) &&
           (workflowRunOf(key) === key ? !finished.has(key) : nameUnfinished(key)),
       ),
     ];
@@ -296,7 +347,6 @@ export function evaluatePullRequestWatch(
       passedChecks,
       owedChecks,
       awaitingApproval,
-      approvalAnnounced,
       remarksThrough,
       remarkIds,
       conflicting,
@@ -398,10 +448,7 @@ function snippet(body: string): string {
     .replaceAll(/\s+/g, " ")
     .trim();
   if (text.length <= SNIPPET_LENGTH) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-  return `${text.slice(0, end)}...`;
+  return `${graphemePrefix(text, SNIPPET_LENGTH - 3)}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
@@ -409,6 +456,22 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
   if (items.length > LISTED_ITEMS) lines.push(`  - and ${items.length - LISTED_ITEMS} more`);
   return lines;
 }
+
+const approvalBatch = (checks: ReadonlyArray<PullRequestCheck>) => ({
+  total: checks.length,
+  lines: checks
+    .slice(0, LISTED_ITEMS)
+    .map((check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
+});
+
+const approvalLines = (
+  batch: { readonly total: number; readonly lines: readonly string[] },
+  commit: string,
+) => [
+  `- Checks are waiting for approval or action from a maintainer${commit}:`,
+  ...batch.lines,
+  ...(batch.total > batch.lines.length ? [`  - and ${batch.total - batch.lines.length} more`] : []),
+];
 
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
@@ -426,10 +489,7 @@ function changeLines(
         ...listed(change.failing, failedCheckLine),
       ];
     case "checks-awaiting-approval":
-      return [
-        `- Checks are waiting for approval or action from a maintainer${context.commit}:`,
-        ...listed(change.checks, (check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
-      ];
+      return approvalLines(approvalBatch(change.checks), context.commit);
     case "checks-passed":
       return [
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
@@ -440,7 +500,13 @@ function changeLines(
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
-          const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
+          const verdict = remark.reviewState ?? "reviewed";
+          const said =
+            body.length > 0
+              ? `"${body}"`
+              : remark.approvalConfirmed === false
+                ? `${verdict} (not confirmed as current)`
+                : verdict;
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];
@@ -535,6 +601,61 @@ export function pullRequestWatchEndMessage(input: {
   };
 }
 
+function watchText(number: number, url: string, lines: readonly string[], exhausted = false) {
+  return [
+    `Update on pull request #${number} (${url}), which T3 Code is watching for you:`,
+    ...lines,
+    "",
+    exhausted
+      ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
+      : WATCHING_CLOSING,
+  ].join("\n");
+}
+
+export function extendQueuedApproval(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  source: Extract<OrchestrationV2Notification["source"], { kind: "monitor" }>,
+) {
+  const { pullRequest: stamp, approvalBatch: incoming } = source;
+  if (!incoming || !stamp?.headSha || source.otherPullRequests) return;
+  const link = threadPullRequestsOf(projection.thread).find((candidate) =>
+    threadPullRequestKeysEqual(candidate, stamp),
+  );
+  if (!link) return;
+  const queued = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+  );
+  for (const message of projection.messages) {
+    if (!queued.has(message.id) || !message.notification) continue;
+    const previous = message.notification.source;
+    if (
+      previous.kind !== "monitor" ||
+      previous.otherPullRequests ||
+      !previous.approvalBatch ||
+      !previous.pullRequest ||
+      previous.pullRequest.watchStartedAt !== stamp.watchStartedAt ||
+      previous.pullRequest.headSha !== stamp.headSha ||
+      !threadPullRequestKeysEqual(previous.pullRequest, stamp)
+    ) {
+      continue;
+    }
+
+    const batch = {
+      total: previous.approvalBatch.total + incoming.total,
+      lines: [...previous.approvalBatch.lines, ...incoming.lines].slice(0, LISTED_ITEMS),
+    };
+    return {
+      ...message,
+      text: watchText(
+        stamp.number,
+        link.url,
+        approvalLines(batch, ` on ${stamp.headSha.slice(0, 7)}`),
+      ),
+      notification: { ...message.notification, source: { ...previous, approvalBatch: batch } },
+    };
+  }
+}
+
 export function pullRequestWatchMessage(input: {
   readonly number: number;
   readonly url: string;
@@ -547,14 +668,12 @@ export function pullRequestWatchMessage(input: {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
   };
-  const text = [
-    `Update on pull request #${input.number} (${input.url}), which T3 Code is watching for you:`,
-    ...changes.flatMap((change) => changeLines(change, context)),
-    "",
-    exhausted
-      ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
-      : WATCHING_CLOSING,
-  ].join("\n");
+  const only = changes.length === 1 ? changes[0] : undefined;
+  const approvals =
+    only?.kind === "checks-awaiting-approval" ? approvalBatch(only.checks) : undefined;
+  const lines = approvals
+    ? approvalLines(approvals, context.commit)
+    : changes.flatMap((change) => changeLines(change, context));
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||
@@ -566,9 +685,9 @@ export function pullRequestWatchMessage(input: {
   const summary = changes.map((change) => SUMMARY[change.kind]);
   if (exhausted) summary.push("stopped watching");
   return {
-    text,
+    text: watchText(input.number, input.url, lines, exhausted),
     notification: {
-      source: { kind: "monitor" },
+      source: { kind: "monitor", ...(approvals && { approvalBatch: approvals }) },
       outcome: failed
         ? "failed"
         : changes.every((change) => change.kind === "checks-passed")
@@ -578,3 +697,11 @@ export function pullRequestWatchMessage(input: {
     },
   };
 }
+
+/**
+ * A cheap superset of active threads whose payload may hold a pull request `watch` key: in
+ * canonical JSON the key is the token `"watch"` or escapes one of its ASCII letters as `\u00XX`.
+ * Partial indexes reject json_each, so readers recheck links exactly and must spell this the same.
+ */
+export const PULL_REQUEST_WATCH_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
+  AND (instr(payload_json, '"watch"') > 0 OR instr(payload_json, char(92) || 'u00') > 0)`;
