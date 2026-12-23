@@ -1,16 +1,18 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   isOrchestrationV2WorkActive,
-  MessageId,
   type OrchestrationV2Notification,
-  type PullRequestComment,
-  type PullRequestDetail,
-  type PullRequestRef,
-  type PullRequestThreadCommentsResult,
-  type ThreadPullRequestLink,
-  type ThreadId,
-  type ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestRef,
+  PullRequestThreadCommentsResult,
+} from "@t3tools/contracts/pullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
