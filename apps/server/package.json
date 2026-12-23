@@ -39,7 +39,7 @@
     "@betteroffice/pptx": "0.7.1",
     "@betteroffice/xlsx": "0.7.1",
     "@breezystack/lamejs": "1.2.7",
-    "@cursor/sdk": "1.5.5",
+    "@cursor/sdk": "1.7.0",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",

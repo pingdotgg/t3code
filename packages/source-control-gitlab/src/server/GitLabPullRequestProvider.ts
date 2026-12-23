@@ -1,17 +1,18 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
-import * as Cache from "effect/Cache";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
   PullRequestReaction,
   PullRequestThreadComment,
   PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";
@@ -113,7 +114,13 @@ function gitLabProviderFailure(
 ): PullRequestProviderFailure {
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
-  if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "GitLabCliRateLimitError") {
+    // An endpoint's own limit must not pause the host's other reads.
+    return {
+      reason: "rate-limited",
+      ...(error.endpointOnly === true ? { rateLimitResource: "endpoint" } : {}),
+    };
+  }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (
     error._tag === "GitLabCliCommandError" &&
@@ -144,7 +151,13 @@ export const make = Effect.gen(function* () {
   const mergeRequestDetails = yield* Cache.makeWith(
     (key: string) => {
       const [cwd, repository, number, host] = JSON.parse(key) as [string, string, number, string];
-      return cli.getMergeRequestDetail({ cwd, repository, number, host });
+      return cli.getMergeRequestDetail({
+        cwd,
+        repository,
+        number,
+        host,
+        settleMergeability: true,
+      });
     },
     {
       capacity: READ_CACHE_CAPACITY,
@@ -279,6 +292,65 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const projectMergeKey = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) => JSON.stringify([input.cwd, input.repository, input.host]);
+
+  const projectMerge = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) => Cache.get(projectMergeCapabilities, projectMergeKey(input));
+
+  const mergeTrainsOn = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) =>
+    recoverRead(
+      projectMerge(input).pipe(Effect.map((caps) => caps.mergeTrainsEnabled === true)),
+      false,
+    );
+
+  const withMergeTrain = <
+    T extends {
+      readonly state: string;
+      readonly baseBranch: string;
+      readonly autoMergeEnabled?: boolean;
+    },
+  >(
+    input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly repository: string;
+      readonly number: number;
+    },
+    mergeRequest: T,
+    mergeTrainsEnabled?: boolean,
+  ) =>
+    mergeRequest.state !== "open" || mergeRequest.autoMergeEnabled !== true
+      ? Effect.succeed(mergeRequest)
+      : (mergeTrainsEnabled === undefined
+          ? mergeTrainsOn(input)
+          : Effect.succeed(mergeTrainsEnabled)
+        ).pipe(
+          Effect.flatMap((enabled) =>
+            enabled
+              ? recoverRead(
+                  cli.getMergeTrainEntry({ ...input, targetBranch: mergeRequest.baseBranch }),
+                  undefined,
+                )
+              : Effect.undefined,
+          ),
+          Effect.map((mergeQueue) =>
+            mergeQueue === undefined
+              ? mergeRequest
+              : { ...mergeRequest, autoMergeEnabled: true, mergeQueue },
+          ),
+        );
+
   // REST omits line counts; the CLI recovers optional stats failures per batch.
   const mergeRequestWithStats = (
     input: {
@@ -397,21 +469,22 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       ).pipe(
-        Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)),
+        Effect.flatMap(([mergeRequest, states]) =>
+          withMergeTrain(input, withListState(mergeRequest, states)),
+        ),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 
     getChangeRequest: (input) =>
-      Effect.all(
-        [
-          mergeRequestWithStats(input, mergeRequestDetail(input)),
-          Cache.get(
-            projectMergeCapabilities,
-            JSON.stringify([input.cwd, input.repository, input.host]),
+      Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {
+        concurrency: 2,
+      }).pipe(
+        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
+          Effect.map(
+            withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
+            (enriched) => [enriched, mergeCapabilities] as const,
           ),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+        ),
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => ({
           ...mergeRequest,
@@ -652,20 +725,43 @@ export const make = Effect.gen(function* () {
     ),
 
     runAction: writing((input) =>
-      cli
-        .runMergeRequestAction({
+      Effect.gen(function* () {
+        const mergeTrainsEnabled =
+          input.action === "merge"
+            ? yield* Cache.invalidate(projectMergeCapabilities, projectMergeKey(input)).pipe(
+                Effect.andThen(projectMerge(input)),
+                Effect.map((caps) => caps.mergeTrainsEnabled === true),
+              )
+            : false;
+        const summary = yield* cli.runMergeRequestAction({
           cwd: input.cwd,
           host: input.host,
           repository: input.repository,
           number: input.number,
           action: input.action,
+          ...(mergeTrainsEnabled ? { mergeTrainsEnabled: true } : {}),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
           ...(input.expectedHeadSha === undefined
             ? {}
             : { expectedHeadSha: input.expectedHeadSha }),
-        })
-        .pipe(Effect.mapError(fail("runAction"))),
+        });
+        if (summary !== undefined || !mergeTrainsEnabled) return summary;
+        const mr = yield* cli.getMergeRequestDetail({ ...input, maintainerEdits: false }).pipe(
+          Effect.flatMap((detail) =>
+            withMergeTrain(input, detail, true).pipe(Effect.orElseSucceed(() => detail)),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (mr === undefined) return;
+        const {
+          additions: _additions,
+          deletions: _deletions,
+          changedFiles: _changedFiles,
+          ...rest
+        } = mr;
+        return rest;
+      }).pipe(Effect.mapError(fail("runAction"))),
     ),
 
     updateChangeRequest: writing((input) =>
