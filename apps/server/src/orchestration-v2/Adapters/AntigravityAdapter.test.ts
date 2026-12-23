@@ -3738,6 +3738,218 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a detached awaited command awaited across a long follow-up turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-long-followup-");
+      const finishTurn2 = yield* Deferred.make<void>();
+      const turn2Started = yield* Deferred.make<void>();
+      const turn2UsageSent = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(turn2Started, undefined);
+              yield* Deferred.await(finishTurn2);
+              yield* send(u.msg("Follow-up work done."));
+              yield* profile.writePlannerStep(1, { status: 3 });
+              yield* send(AGY_USAGE);
+              yield* Deferred.succeed(turn2UsageSent, undefined);
+              return undefined;
+            }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks,
+        [
+          {
+            taskId: agy.command.toolCallId,
+            kind: "command",
+            description: agy.command.title,
+            awaited: true,
+          },
+        ],
+      );
+
+      yield* TestClock.adjust("5 minutes");
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      yield* Deferred.await(turn2Started);
+      // Turn 2 stays active past the 30-minute hold while the detached command stays silent.
+      for (const step of [1, 2, 3]) {
+        yield* TestClock.adjust("10 minutes");
+        yield* agy.send(u.thought(`Follow-up step ${step}`));
+      }
+      yield* TestClock.adjust("5 minutes");
+      yield* Deferred.succeed(finishTurn2, undefined);
+      yield* Deferred.await(turn2UsageSent);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+
+      const afterTurn2 = agy.harness.eventsOf("provider_thread.updated");
+      assert.deepEqual(afterTurn2.at(-1)?.providerThread.pendingBackgroundTasks, [
+        {
+          taskId: agy.command.toolCallId,
+          kind: "command",
+          description: agy.command.title,
+          awaited: true,
+        },
+      ]);
+
+      // The hold restarts when Turn 2 settles, then idle silence still expires it.
+      const seenBeforeIdle = new Set(afterTurn2);
+      yield* TestClock.adjust("20 minutes");
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("provider_thread.updated")
+          .filter((event) => !seenBeforeIdle.has(event)),
+        [],
+      );
+      yield* TestClock.adjust("11 minutes");
+      const released = yield* agy.harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          !seenBeforeIdle.has(event) &&
+          (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+      );
+      assert.deepEqual(released.providerThread.pendingBackgroundTasks ?? [], []);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("honors NotificationTimeoutSeconds on a silent detached awaited command", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-notif-timeout-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000, NotificationTimeoutSeconds: 3600 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+      assert.lengthOf([...settledUpdates].at(-1)?.providerThread.pendingBackgroundTasks ?? [], 1);
+
+      // Still awaited past the default 30-minute hold while within NotificationTimeoutSeconds.
+      yield* TestClock.adjust("45 minutes");
+      assert.deepEqual(
+        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks,
+        [
+          {
+            taskId: agy.command.toolCallId,
+            kind: "command",
+            description: agy.command.title,
+            awaited: true,
+          },
+        ],
+      );
+
+      // Expires once silent past its declared NotificationTimeoutSeconds.
+      yield* TestClock.adjust("16 minutes");
+      const released = yield* agy.harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          !settledUpdates.has(event) &&
+          (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+      );
+      assert.deepEqual(released.providerThread.pendingBackgroundTasks ?? [], []);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("lets a follow-up turn stop and resume waiting on a detached command by id", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-detached-await-");
+      const followUps = yield* Ref.make(0);
+      const started = yield* Queue.unbounded<void>();
+      const finish = yield* Queue.unbounded<void>();
+      const usageSent = yield* Queue.unbounded<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) =>
+            Effect.gen(function* () {
+              const step = yield* Ref.updateAndGet(followUps, (n) => n + 1);
+              yield* Queue.offer(started, undefined);
+              yield* Queue.take(finish);
+              yield* send(u.msg(`Follow-up ${step} done.`));
+              yield* profile.writePlannerStep(step, { status: 3 });
+              yield* send(AGY_USAGE);
+              yield* Queue.offer(usageSent, undefined);
+              return undefined;
+            }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const awaitedCommand = {
+        taskId: agy.command.toolCallId,
+        kind: "command",
+        description: agy.command.title,
+        awaited: true,
+      } as const;
+      const setAwaited = (taskIds: ReadonlyArray<string>, awaited: boolean) =>
+        agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds,
+          awaited,
+        }).pipe(Effect.map(({ matched }) => matched));
+      const followUp = Effect.fnUntraced(function* (name: string, awaited: boolean) {
+        const turn = yield* agy.thread.startTurn(name);
+        yield* Queue.take(started);
+        // An unknown id never touches a detached command.
+        assert.deepEqual(yield* setAwaited(["stale-task-id"], awaited), []);
+        assert.deepEqual(yield* setAwaited([agy.command.toolCallId], awaited), [
+          agy.command.toolCallId,
+        ]);
+        yield* Queue.offer(finish, undefined);
+        yield* Queue.take(usageSent);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        return agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks;
+      });
+
+      assert.deepEqual((yield* followUp("stop waiting", false)) ?? [], []);
+      assert.deepEqual(yield* followUp("wait again", true), [awaitedCommand]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #60043 a command started by a wake must survive a follow-up after the wake's hold expires
   it.effect(
     "keeps agy running for a wake's command after its hold expires and a follow-up ends",
