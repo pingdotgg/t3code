@@ -2130,6 +2130,15 @@ function listenForImagePreview(
   node.addEventListener("keydown", press);
 }
 
+/** Native word selection stops at spaces, dots and hyphens, so a double-click takes a whole snippet. */
+function listenForInlineCodeSelect(node: HTMLElement) {
+  node.addEventListener("dblclick", (event) => {
+    const code = event.target instanceof Element ? event.target.closest("code") : null;
+    if (code === null || code.closest("pre") !== null || !node.contains(code)) return;
+    node.ownerDocument.getSelection()?.selectAllChildren(code);
+  });
+}
+
 /** apps/web ChatMarkdown's copy: a selection copies as the Markdown it renders, beside its HTML. */
 function listenForMarkdownCopy(node: HTMLElement) {
   node.addEventListener("copy", (event) => {
@@ -2183,6 +2192,7 @@ export const MountWordsMarkdown = Mount.make(
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, ({ items, index }) => runFork(lightbox.show({ items, index })));
         listenForMarkdownCopy(node);
+        listenForInlineCodeSelect(node);
         listenForFragmentLinks(node);
       }
       yield* Effect.addFinalizer(() => Effect.sync(() => cancelDetachedImages(node)));
@@ -2467,6 +2477,7 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "gallery", gallery: { items, index }, hosts }),
         );
         listenForMarkdownCopy(node);
+        listenForInlineCodeSelect(node);
         listenForFragmentLinks(node);
         // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
         node.addEventListener("requestedretry", (event) => {

@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectElement, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
@@ -463,3 +463,12 @@ it("renders a Codex question block that ends a reply without its delimiters, as 
   // Outside an agent's reply, as a sent message, it stays as written.
   expect(renderWordsHtml(reply, false, true)).toContain(":::question_for_user");
 });
+
+it.live("double-clicking inline code selects the whole snippet, as apps/web (#63559)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("Run `vp run check-types --filter web` first.");
+    const code = page.elementLocator(container).getByText("vp run check-types --filter web");
+    yield* Effect.promise(() => userEvent.dblClick(code));
+    expect(document.getSelection()?.toString()).toBe("vp run check-types --filter web");
+  }),
+);
