@@ -93,9 +93,24 @@ const resolveBootServiceLogPath = Effect.fn("cloud.boot_service.resolve_log_path
 });
 
 // Callers read the result, so only this known path is taken from the unit, never another it names.
-const legacyBootServiceLogPathOf = (path: Path.Path, logsDir: string, unit: string) => {
-  const legacyPath = path.join(logsDir, BOOT_SERVICE_LOG_FILE);
-  return serviceUnitLogPathOf(unit) === legacyPath ? legacyPath : undefined;
+const legacyBootServiceLogPathOf = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  logsDir: string,
+  unit: string,
+) => {
+  const unitPath = serviceUnitLogPathOf(unit);
+  if (unitPath === undefined || path.basename(unitPath) !== BOOT_SERVICE_LOG_FILE) {
+    return Effect.undefined;
+  }
+  // The unit may name a linked T3 home by its other path.
+  const canonicalPath = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  return Effect.zipWith(
+    canonicalPath(path.dirname(unitPath)),
+    canonicalPath(logsDir),
+    (unitDir, dir) => (unitDir === dir ? path.join(logsDir, BOOT_SERVICE_LOG_FILE) : undefined),
+  );
 };
 
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
@@ -388,7 +403,7 @@ export const installedBootServiceLogPath = Effect.fn("cloud.boot_service.install
     if (homeDir === "") return logPath;
     const unit = yield* fs.readFileString(launchdPlistPath(path, homeDir)).pipe(Effect.option);
     return Option.isSome(unit)
-      ? (legacyBootServiceLogPathOf(path, logsDir, unit.value) ?? logPath)
+      ? ((yield* legacyBootServiceLogPathOf(fs, path, logsDir, unit.value)) ?? logPath)
       : logPath;
   },
 );
@@ -1988,7 +2003,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         state?.activeVersion === input.cliVersion &&
         state?.update?.status !== "pending",
       unitPath,
-      logPath: legacyBootServiceLogPathOf(path, input.logsDir, thisHomeUnit) ?? logPath,
+      logPath:
+        (yield* legacyBootServiceLogPathOf(fs, path, input.logsDir, thisHomeUnit)) ?? logPath,
     };
   }).pipe(
     Effect.mapError((cause) => new BootServiceInstallError({ cause })),
