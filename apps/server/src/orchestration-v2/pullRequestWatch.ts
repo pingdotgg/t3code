@@ -137,7 +137,10 @@ export function evaluatePullRequestWatch(
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailedCheck);
   const held = checks.filter((check) => check.status === "action-required");
+  const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
   const newlyAwaiting: PullRequestCheck[] = [];
+  // What passed before a hold is not news on the first read, or when an older version told of it.
+  let passedEarlier = watch.headSha === null && held.length > 0;
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
@@ -161,8 +164,8 @@ export function evaluatePullRequestWatch(
       const key = approvalKey(check);
       if (awaitingNow.has(key)) continue;
       awaitingNow.add(key);
-      const saved = [key, workflowRunOf(key)];
-      if (!awaitingApproval.some((known) => saved.includes(known))) newlyAwaiting.push(check);
+      if (awaitingApproval.includes(workflowRunOf(key) ?? "")) passedEarlier = true;
+      else if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
     }
 
     // Reads can omit a hold. Keep a run's until its jobs show up, and a check's until it has a
@@ -202,7 +205,7 @@ export function evaluatePullRequestWatch(
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
   // workflow run, whose jobs may be required, but not for an optional job.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
-  const apart = (required.length > 0 ? checks : held)
+  const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
   const passedNow =
@@ -228,29 +231,21 @@ export function evaluatePullRequestWatch(
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
-    owedChecks = owed;
+    // A read can miss a hold, so nothing owed is dropped while one is known.
+    owedChecks = !gateFailed && told.length > 0 && awaitingApproval.length > 0 ? owedChecks : owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
-      // pending only on optional checks, so a passed gate alone is not. Checks that had already
-      // passed when a hold was told are not news. Older versions did not record which had.
+      // pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
-      const toldBeside =
-        newlyAwaiting.length > 0 ||
-        watch.awaitingApproval?.some((key) => key === workflowRunOf(key)) === true;
       const news = checksBaseline
         ? watch.checksPending === true && (required.length === 0 || settled)
-        : required.length > 0 || held.length === 0 || ranBefore || !toldBeside;
+        : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
       }
       owedChecks =
         required.length > 0
-          ? checks
-              .filter(
-                (check) =>
-                  check.required !== true && (check.status === "pending" || held.includes(check)),
-              )
-              .map((check) => check.name)
+          ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
     } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });

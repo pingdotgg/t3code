@@ -425,6 +425,20 @@ describe("evaluatePullRequestWatch", () => {
       ]);
     }
 
+    // CI can finish between reads, right after a push or as another job is held.
+    const pushed = { headSha: "bbbbbbbbbb", checks: [check("test", "success"), deploy] };
+    const preview = { ...check("preview", "action-required"), url: `${run(1)}/job/3` };
+    const both = { checks: [check("test", "success"), deploy, preview] };
+    for (const [read, holds] of [
+      [pushed, [deploy]],
+      [both, [deploy, preview]],
+    ] as const) {
+      assert.deepEqual(evaluatePullRequestWatch(alone.next, detail(read), noRemarks).changes, [
+        { kind: "checks-passed", count: 1, required: false },
+        { kind: "checks-awaiting-approval", checks: holds },
+      ]);
+    }
+
     // An optional hold, or its job after approval, leaves the required checks to pass alone.
     const required = { ...check("test", "success"), required: true };
     for (const status of ["action-required", "pending"] as const) {
@@ -434,6 +448,17 @@ describe("evaluatePullRequestWatch", () => {
       // The same required checks are not told twice when the owed check goes away.
       const gone = detail({ checks: [required, deploy] });
       assert.deepEqual(evaluatePullRequestWatch(passed.next, gone, noRemarks).changes, []);
+      // The deploy stays owed through a read that misses it.
+      const missed = evaluatePullRequestWatch(
+        passed.next,
+        detail({ checks: [required] }),
+        noRemarks,
+      );
+      const deployed = detail({ checks: [required, { ...deploy, status: "success" }] });
+      assert.deepEqual(missed.changes, []);
+      assert.deepEqual(evaluatePullRequestWatch(missed.next, deployed, noRemarks).changes, [
+        { kind: "checks-passed", count: 2, required: false },
+      ]);
     }
     const gated = detail({ checks: [required, { ...deploy, required: true }] });
     const blocked = evaluatePullRequestWatch(alone.next, gated, noRemarks);
@@ -489,7 +514,10 @@ describe("evaluatePullRequestWatch", () => {
     ]);
     const second = detail({ checks: [test, deployed, production] });
     const next = evaluatePullRequestWatch(missed.next, second, noRemarks);
-    assert.deepEqual(next.changes, [{ kind: "checks-awaiting-approval", checks: [production] }]);
+    assert.deepEqual(next.changes, [
+      { kind: "checks-passed", count: 2, required: false },
+      { kind: "checks-awaiting-approval", checks: [production] },
+    ]);
     const done = detail({ checks: [test, deployed, { ...production, status: "success" }] });
     assert.deepEqual(evaluatePullRequestWatch(next.next, done, noRemarks).changes, [
       { kind: "checks-passed", count: 3, required: false },
