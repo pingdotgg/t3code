@@ -289,6 +289,38 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("adds Ctrl+Tab to stable configs that already recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const saved: readonly KeybindingRule[] = [
+        { key: "mod+shift+[", command: "thread.previous" },
+        { key: "mod+shift+]", command: "thread.next" },
+      ];
+      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+        "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+      );
+
+      const keybindings = yield* Keybindings.Keybindings;
+      const tabRulesAfterSync = Effect.gen(function* () {
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+      });
+      assert.deepEqual(yield* tabRulesAfterSync, [
+        { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+      ]);
+
+      // Deleting them afterwards sticks.
+      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
+      assert.deepEqual(yield* tabRulesAfterSync, []);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
