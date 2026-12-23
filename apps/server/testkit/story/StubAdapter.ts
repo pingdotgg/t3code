@@ -240,6 +240,7 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+          rememberTurn(turn, startedAt);
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -252,7 +253,6 @@ export const make = (input: {
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
-          rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;

@@ -7579,6 +7579,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
     `;
 
+    // Turns still open although their run ended: it failed and the provider never confirmed the stop.
+    const endedRunTurns = (scope: Statement.Fragment) => sql`
+      SELECT turn.rowid FROM orchestration_v2_projection_provider_turns AS turn
+        INDEXED BY orchestration_v2_projection_provider_turns_live_idx
+      CROSS JOIN orchestration_v2_projection_run_attempts AS attempt
+        ON attempt.attempt_id = turn.run_attempt_id
+      CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
+      WHERE ${scope} AND turn.status IN ('starting', 'running', 'waiting')
+        AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+    `;
+
     const getRecoveryThreadIds = Effect.fn("ProjectionStore.getRecoveryThreadIds")(
       function* (
         kind: ProjectionRecoveryKind,
@@ -7774,6 +7785,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND node.run_id IS NULL
                       AND node.kind = 'root_turn'
                   )
+                UNION ALL
+                SELECT thread_id FROM orchestration_v2_projection_provider_turns
+                WHERE rowid IN (${endedRunTurns(sql`TRUE`)})
                 UNION ALL
                 -- No native subagent outlives the provider process that ran it.
                 SELECT thread_id FROM orchestration_v2_projection_subagents
@@ -8819,6 +8833,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                       )
                   )
+                  -- A turn that outlived its ended run.
+                  OR provider_turn.rowid IN (${endedRunTurns(sql`turn.thread_id = ${threadId}`)})
                   OR (
                     provider_turn.run_attempt_id IS NULL
                     AND provider_turn.node_id IN (
