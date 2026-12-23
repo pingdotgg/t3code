@@ -711,6 +711,11 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private var isClosed = false
   /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
   private let hasIndependentLists: Bool
+  private weak var primaryScrollView: UIScrollView?
+  /// Content that fits only bounces while the keyboard is up, so a drag can still dismiss it.
+  private var keyboardVisible = false {
+    didSet { primaryScrollView?.alwaysBounceVertical = keyboardVisible }
+  }
 
   init(
     root: UIViewController, title: String, searchPlaceholder: String,
@@ -787,11 +792,22 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
         : .medium()
       sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
-      // A drag in either picker list scrolls it at once; only the grabber and the bar resize.
+      // A drag in a picker list that overflows scrolls it at once; the grabber and the bar resize.
+      // With no keyboard up, a list that fits hands its drag to the sheet's detents.
       sheet.prefersScrollingExpandsWhenScrolledToEdge = !hasIndependentLists
     }
     navigation.presentationController?.delegate = self
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardDidShow),
+      name: UIResponder.keyboardDidShowNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardDidHide),
+      name: UIResponder.keyboardDidHideNotification, object: nil)
   }
+
+  @objc private func keyboardDidShow() { keyboardVisible = true }
+
+  @objc private func keyboardDidHide() { keyboardVisible = false }
 
   /// UIKit drops a sheet presented while another is still leaving, so this waits for that.
   func present() {
@@ -832,7 +848,8 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       : (scrollViews.last ?? scrollViews[0])
     root.setContentScrollView(primary, for: .top)
     root.setContentScrollView(primary, for: .bottom)
-    primary.alwaysBounceVertical = true
+    primaryScrollView = primary
+    primary.alwaysBounceVertical = keyboardVisible
     primary.keyboardDismissMode = .onDrag
     for scrollView in scrollViews where scrollView !== primary {
       scrollView.showsVerticalScrollIndicator = false

@@ -1,0 +1,56 @@
+diff --git a/Libraries/Components/ScrollView/ScrollView.js b/Libraries/Components/ScrollView/ScrollView.js
+index 5c7974f..cdb95d9 100644
+--- a/Libraries/Components/ScrollView/ScrollView.js
++++ b/Libraries/Components/ScrollView/ScrollView.js
+@@ -1345,6 +1345,7 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
+   ) => {
+     this._keyboardMetrics = e.endCoordinates;
+     this.props.onKeyboardDidShow && this.props.onKeyboardDidShow(e);
++    this._bouncesWithKeyboard() && this.forceUpdate();
+   };
+ 
+   scrollResponderKeyboardDidHide: (e: KeyboardEvent) => void = (
+@@ -1352,8 +1353,18 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
+   ) => {
+     this._keyboardMetrics = null;
+     this.props.onKeyboardDidHide && this.props.onKeyboardDidHide(e);
++    this._bouncesWithKeyboard() && this.forceUpdate();
+   };
+ 
++  // UIKit starts no drag on content that fits unless it bounces, so a drag could not dismiss the
++  // keyboard.
++  _bouncesWithKeyboard: () => boolean = () =>
++    Platform.OS === 'ios' &&
++    this.props.horizontal !== true &&
++    this.props.alwaysBounceVertical == null &&
++    (this.props.keyboardDismissMode === 'on-drag' ||
++      this.props.keyboardDismissMode === 'interactive');
++
+   /**
+    * Invoke this from an `onMomentumScrollBegin` event.
+    */
+@@ -1846,15 +1857,17 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
+       </NativeScrollContentView>
+     );
+ 
+-    const alwaysBounceHorizontal =
+-      this.props.alwaysBounceHorizontal !== undefined
+-        ? this.props.alwaysBounceHorizontal
+-        : this.props.horizontal;
++    // Content that fits only bounces to reveal a pull-to-refresh or dismiss the keyboard; longer
++    // content still bounces at its ends through `bounces`. An empty fragment is a placeholder for
++    // a refresh control, not one.
++    const alwaysBounceHorizontal = this.props.alwaysBounceHorizontal ?? false;
+ 
+     const alwaysBounceVertical =
+-      this.props.alwaysBounceVertical !== undefined
+-        ? this.props.alwaysBounceVertical
+-        : !this.props.horizontal;
++      this.props.alwaysBounceVertical ??
++      ((!this.props.horizontal &&
++        this.props.refreshControl != null &&
++        this.props.refreshControl.type !== React.Fragment) ||
++        (this._bouncesWithKeyboard() && Keyboard.isVisible()));
+ 
+     const baseStyle = horizontal ? styles.baseHorizontal : styles.baseVertical;
+ 

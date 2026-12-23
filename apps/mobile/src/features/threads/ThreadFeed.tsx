@@ -5580,6 +5580,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
               : {})}
             scrollToOverflowEnabled
+            // A short feed still pulls to load missing history; undefined keeps the keyboard default.
+            alwaysBounceVertical={historyHasMore || gapSeamsByRow.size > 0 || undefined}
             estimatedItemSize={240}
             alignItemsAtEnd
             initialScrollAtEnd
