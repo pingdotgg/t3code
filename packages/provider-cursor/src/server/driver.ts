@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
