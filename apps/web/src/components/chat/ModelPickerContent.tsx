@@ -27,7 +27,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, XIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -94,6 +94,91 @@ type ModelPickerItem = {
   isLegacy?: boolean | undefined;
   isUnavailable?: boolean | undefined;
 };
+
+const runwayName = "Model Picker";
+
+// The local sandbox only gets display fields. Keep instance IDs and selection in T3.
+function ModelRunway({
+  models,
+  initial,
+  onPick,
+  onDismiss,
+}: {
+  models: readonly ModelPickerItem[];
+  initial: number;
+  onPick: (model: ModelPickerItem) => void;
+  onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const [ready, setReady] = useState(false);
+  const port = useRef<MessagePort | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const receive = useEffectEvent((index: unknown) => {
+    if (index === "ready") {
+      setReady(true);
+      return;
+    }
+    if (typeof index === "number" && Number.isInteger(index) && models[index]) {
+      onPick(models[index]);
+    } else if (index === null) {
+      onDismiss();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native modal and its private message port alive only while this picker is mounted
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    node?.showModal();
+    return () => {
+      port.current?.close();
+      node?.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-busy={!ready}
+      aria-label={runwayName}
+      onCancel={onDismiss}
+      className="fixed inset-0 m-auto h-[min(88dvh,860px)] w-[min(94vw,720px)] overflow-hidden rounded-2xl bg-black p-0 text-white shadow-2xl backdrop:bg-black/70"
+    >
+      <iframe
+        title={runwayName}
+        className="size-full border-0"
+        sandbox="allow-scripts"
+        src="/model-runway.html#runway"
+        onLoad={(event) => {
+          const frame = event.currentTarget;
+          const channel = new MessageChannel();
+          port.current?.close();
+          port.current = channel.port1;
+          channel.port1.onmessage = (message) => receive(message.data);
+          frame.contentWindow?.postMessage(
+            {
+              type: "runway:init",
+              initial,
+              entries: models.map(({ slug, name, instanceDisplayName }) => ({
+                slug,
+                name,
+                provider: instanceDisplayName,
+              })),
+            },
+            "*",
+            [channel.port2],
+          );
+          frame.focus();
+        }}
+      />
+      <button
+        type="button"
+        className="absolute right-2 top-2 rounded-full bg-black/70 p-2 hover:bg-white/20"
+        aria-label={gt`Close`}
+        onClick={onDismiss}
+      >
+        <XIcon className="size-4" />
+      </button>
+    </dialog>
+  );
+}
 
 export function resolveModelPickerSelectedModel(input: {
   driverKind: ProviderDriverKind | undefined;
@@ -848,6 +933,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : [];
   });
 
+  const [runway, setRunway] = useState<readonly ModelPickerItem[] | null>(null);
+  const canWalk = (model: ModelPickerItem) =>
+    !model.isUnavailable &&
+    matchesLockedProvider(model) &&
+    !getModelDisabledReason?.(model.instanceId, model.slug);
+  const runwayCatalog = isSearching ? filteredModels : flatModels;
   const modelJumpModelKeys = visibleModels
     .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
     .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
@@ -973,7 +1064,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
-      <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
+      {runway ? (
+        <ModelRunway
+          models={runway}
+          initial={Math.max(
+            0,
+            runway.findIndex(
+              (m) => m.instanceId === props.activeInstanceId && m.slug === activeModelSlug,
+            ),
+          )}
+          onDismiss={() => setRunway(null)}
+          onPick={(choice) => {
+            setRunway(null);
+            const current = runwayCatalog.find(
+              (m) => m.instanceId === choice.instanceId && m.slug === choice.slug,
+            );
+            if (current && canWalk(current)) handleModelSelect(current.slug, current.instanceId);
+          }}
+        />
+      ) : (
+        <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
+      )}
       <div
         ref={pickerContentRef}
         className={cn(
@@ -1064,98 +1175,114 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
-            <ComboboxSearchInput
-              ref={searchInputRef}
-              placeholder={gt`Search models...`}
-              value={searchQuery}
-              onChange={(e) => {
-                if (!isSearching) setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
-                setSearchQuery(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                  (e as typeof e & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-                  e.stopPropagation();
-                  return;
-                }
-                if (
-                  showSidebar &&
-                  !e.altKey &&
-                  !e.ctrlKey &&
-                  !e.metaKey &&
-                  ((e.key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
-                    (e.key === "Tab" && e.shiftKey))
-                ) {
-                  const sidebar = e.currentTarget
-                    .closest("[data-model-picker-content]")
-                    ?.querySelector("[data-model-picker-sidebar]");
-                  const button =
-                    sidebar?.querySelector<HTMLButtonElement>(
-                      'button[aria-pressed="true"]:not(:disabled)',
-                    ) ?? sidebar?.querySelector<HTMLButtonElement>("button:not(:disabled)");
-                  if (button) {
+            <div className="flex shrink-0 items-center [&>label]:flex-1">
+              <ComboboxSearchInput
+                ref={searchInputRef}
+                placeholder={gt`Search models...`}
+                value={searchQuery}
+                onChange={(e) => {
+                  if (!isSearching) setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
+                  setSearchQuery(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                    (
+                      e as typeof e & { preventBaseUIHandler?: () => void }
+                    ).preventBaseUIHandler?.();
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (
+                    showSidebar &&
+                    !e.altKey &&
+                    !e.ctrlKey &&
+                    !e.metaKey &&
+                    ((e.key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
+                      (e.key === "Tab" && e.shiftKey))
+                  ) {
+                    const sidebar = e.currentTarget
+                      .closest("[data-model-picker-content]")
+                      ?.querySelector("[data-model-picker-sidebar]");
+                    const button =
+                      sidebar?.querySelector<HTMLButtonElement>(
+                        'button[aria-pressed="true"]:not(:disabled)',
+                      ) ?? sidebar?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+                    if (button) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      button.focus();
+                      return;
+                    }
+                  }
+                  if (e.key === "Escape") {
                     e.preventDefault();
                     e.stopPropagation();
-                    button.focus();
+                    onRequestClose?.();
                     return;
                   }
-                }
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onRequestClose?.();
-                  return;
-                }
-                if (
-                  props.onFocusEffort &&
-                  e.key === "ArrowRight" &&
-                  !e.altKey &&
-                  !e.ctrlKey &&
-                  !e.metaKey &&
-                  !e.shiftKey &&
-                  e.currentTarget.selectionStart === searchQuery.length
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  // The column shows the selected model's effort, so a highlighted model is picked
-                  // first; the owning popup then moves focus to that model's levels.
-                  const highlighted = highlightedModelKeyRef.current
-                    ? parseModelPickerModelKey(highlightedModelKeyRef.current)
-                    : null;
-                  const pickedNew =
-                    highlighted !== null &&
-                    highlightedModelKeyRef.current !== activeModelKey &&
-                    handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
-                  if (!pickedNew) props.onFocusEffort();
-                  return;
-                }
-                if (e.key === "Enter" && highlightedModelKeyRef.current) {
-                  (e as typeof e & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const legacyInstanceId = parseModelPickerLegacySectionKey(
-                    highlightedModelKeyRef.current,
-                  );
-                  if (legacyInstanceId) {
-                    toggleLegacySection(legacyInstanceId);
+                  if (
+                    props.onFocusEffort &&
+                    e.key === "ArrowRight" &&
+                    !e.altKey &&
+                    !e.ctrlKey &&
+                    !e.metaKey &&
+                    !e.shiftKey &&
+                    e.currentTarget.selectionStart === searchQuery.length
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    // The column shows the selected model's effort, so a highlighted model is picked
+                    // first; the owning popup then moves focus to that model's levels.
+                    const highlighted = highlightedModelKeyRef.current
+                      ? parseModelPickerModelKey(highlightedModelKeyRef.current)
+                      : null;
+                    const pickedNew =
+                      highlighted !== null &&
+                      highlightedModelKeyRef.current !== activeModelKey &&
+                      handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
+                    if (!pickedNew) props.onFocusEffort();
                     return;
                   }
-                  if (subProviderSectionByKey.has(highlightedModelKeyRef.current)) {
-                    toggleSubProviderSection(highlightedModelKeyRef.current);
+                  if (e.key === "Enter" && highlightedModelKeyRef.current) {
+                    (
+                      e as typeof e & { preventBaseUIHandler?: () => void }
+                    ).preventBaseUIHandler?.();
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const legacyInstanceId = parseModelPickerLegacySectionKey(
+                      highlightedModelKeyRef.current,
+                    );
+                    if (legacyInstanceId) {
+                      toggleLegacySection(legacyInstanceId);
+                      return;
+                    }
+                    if (subProviderSectionByKey.has(highlightedModelKeyRef.current)) {
+                      toggleSubProviderSection(highlightedModelKeyRef.current);
+                      return;
+                    }
+                    const model = parseModelPickerModelKey(highlightedModelKeyRef.current);
+                    if (model) {
+                      handleModelSelect(model.slug, model.instanceId, e.shiftKey);
+                    }
                     return;
                   }
-                  const model = parseModelPickerModelKey(highlightedModelKeyRef.current);
-                  if (model) {
-                    handleModelSelect(model.slug, model.instanceId, e.shiftKey);
-                  }
-                  return;
-                }
-                e.stopPropagation();
-              }}
-              onMouseDown={(e) => e.stopPropagation()}
-              onTouchStart={(e) => e.stopPropagation()}
-            />
+                  e.stopPropagation();
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+              />
 
+              {props.selectedModels === undefined && runwayCatalog.some(canWalk) && (
+                <button
+                  type="button"
+                  aria-label={runwayName}
+                  className="me-2 mt-1 shrink-0 rounded-md transition-transform hover:scale-110"
+                  onClick={() => setRunway(runwayCatalog.filter(canWalk))}
+                >
+                  <img alt="" className="size-6 rounded-md" src="/model-runway.png" />
+                </button>
+              )}
+            </div>
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}

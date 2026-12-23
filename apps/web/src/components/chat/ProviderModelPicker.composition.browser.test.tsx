@@ -142,3 +142,29 @@ it("locks background scroll on the owning pop-out window instead of the main win
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
 });
+
+it("keeps the original selection when the runway is dismissed", async () => {
+  await using screen = await render(<Picker />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Model Picker" }).click();
+  const dialog = page.getByRole("dialog", { name: "Model Picker" });
+  await expect.element(dialog).toHaveAttribute("aria-busy", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("original");
+});
+
+it("commits the chosen catalog entry from the runway", async () => {
+  await using screen = await render(<Picker />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Model Picker" }).click();
+  const dialog = page.getByRole("dialog", { name: "Model Picker" });
+  await expect.element(dialog).toHaveAttribute("aria-busy", "false");
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("target");
+  await expect.element(dialog).not.toBeInTheDocument();
+});
