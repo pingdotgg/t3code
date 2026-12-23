@@ -24,6 +24,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -85,6 +86,8 @@ const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const GROK_DRIVER = ProviderDriverKind.make("acp");
+
+const DAILY_CHECK = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
 interface CapturedTurn {
   readonly driver: ProviderDriverKind;
@@ -6019,6 +6022,307 @@ describe("orchestration v2 provider switching", () => {
       );
     }),
   );
+
+  // regression: #63583 the answer to a scheduled run's question went to the user's conversation
+  describe("answers to a question a scheduled fresh run asked", () => {
+    const scenario = (
+      name: string,
+      adapter: Partial<Parameters<typeof makeTestAdapter>[0]>,
+      steps: (tools: {
+        readonly send: (
+          text: string,
+          extra?: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>>,
+        ) => Effect.Effect<void>;
+        readonly answer: Effect.Effect<void>;
+        readonly settle: Effect.Effect<
+          void,
+          never,
+          EventSink.EventSinkV2 | Orchestrator.OrchestratorV2
+        >;
+        readonly turnText: (ordinal: number) => Effect.Effect<string>;
+        readonly sessions: Effect.Effect<ReadonlyArray<ProviderThreadId | null>>;
+        readonly runIds: Effect.Effect<ReadonlyArray<RunId>>;
+      }) => Effect.Effect<void, never, EventSink.EventSinkV2 | Orchestrator.OrchestratorV2>,
+    ) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace(`scheduled-answer-${name}`);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            nativeThreadGeneration: yield* Ref.make(0),
+            ...adapter,
+          }),
+        ]);
+        const threadId = ThreadId.make(`thread:scheduled-answer:${name}`);
+        const requestId = RuntimeRequestId.make(`request:scheduled-answer:${name}`);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const runs = orchestrator
+            .getThreadProjection(threadId)
+            .pipe(
+              Effect.map((projection) =>
+                projection.runs.toSorted((left, right) => left.ordinal - right.ordinal),
+              ),
+            );
+          let sent = 0;
+          const send = (
+            text: string,
+            extra?: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>>,
+          ) =>
+            Effect.suspend(() => {
+              sent += 1;
+              return orchestrator.dispatch({
+                type: "message.dispatch",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make(`command:scheduled-answer:${name}:${sent}`),
+                threadId,
+                messageId: MessageId.make(`message:scheduled-answer:${name}:${sent}`),
+                text,
+                attachments: [],
+                modelSelection: CLAUDE_MODEL_SELECTION,
+                dispatchMode: { type: "queue_after_active" },
+                ...extra,
+              });
+            }).pipe(Effect.asVoid, Effect.orDie);
+          const settle = worker
+            .drain()
+            .pipe(Effect.andThen(waitForIdle(threadId)), Effect.asVoid, Effect.orDie);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:scheduled-answer:${name}:create`),
+            threadId,
+            projectId: ProjectId.make(`project:scheduled-answer:${name}`),
+            title: "Conversation with a daily check",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* send("plan the release");
+          yield* settle;
+          yield* send("check the branches", DAILY_CHECK);
+          yield* settle;
+          const asking = (yield* runs)[1]!;
+          const askedAt = yield* DateTime.now;
+          const nodeId = NodeId.make(`node:scheduled-answer:${name}`);
+          const event = { threadId, runId: asking.id, nodeId, occurredAt: askedAt };
+          yield* eventSink.write({
+            events: [
+              {
+                ...event,
+                id: EventId.make(`event:scheduled-answer:${name}:node`),
+                type: "node.updated",
+                payload: {
+                  id: nodeId,
+                  threadId,
+                  runId: asking.id,
+                  parentNodeId: asking.rootNodeId,
+                  rootNodeId: asking.rootNodeId!,
+                  kind: "user_input_request",
+                  status: "waiting",
+                  countsForRun: false,
+                  providerThreadId: asking.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  runtimeRequestId: requestId,
+                  checkpointScopeId: null,
+                  startedAt: askedAt,
+                  completedAt: null,
+                },
+              },
+              {
+                ...event,
+                id: EventId.make(`event:scheduled-answer:${name}:request`),
+                type: "runtime-request.updated",
+                payload: {
+                  id: requestId,
+                  nodeId,
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: { type: "message" },
+                  createdAt: askedAt,
+                  resolvedAt: null,
+                },
+              },
+              {
+                ...event,
+                id: EventId.make(`event:scheduled-answer:${name}:item`),
+                type: "turn-item.updated",
+                payload: {
+                  id: TurnItemId.make(`item:scheduled-answer:${name}`),
+                  type: "user_input_request",
+                  threadId,
+                  runId: asking.id,
+                  nodeId,
+                  providerThreadId: asking.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 250,
+                  status: "waiting",
+                  title: null,
+                  startedAt: askedAt,
+                  completedAt: null,
+                  updatedAt: askedAt,
+                  requestId,
+                  responseMode: "message",
+                  questions: [
+                    { id: "q", header: "Clean up", question: "Delete these?", options: [] },
+                  ],
+                },
+              },
+            ],
+          });
+          yield* steps({
+            send,
+            settle,
+            answer: orchestrator
+              .dispatch({
+                type: "runtime-request.respond",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make(`command:scheduled-answer:${name}:answer`),
+                threadId,
+                requestId,
+                answers: { q: "Yes" },
+              })
+              .pipe(Effect.asVoid, Effect.orDie),
+            turnText: (ordinal) =>
+              Ref.get(capturedTurns).pipe(Effect.map((turns) => turns[ordinal - 1]!.text)),
+            sessions: runs.pipe(
+              Effect.map((all) => all.map((run) => run.providerThreadId)),
+              Effect.orDie,
+            ),
+            runIds: runs.pipe(
+              Effect.map((all) => all.map((run) => run.id)),
+              Effect.orDie,
+            ),
+          });
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: `scheduled-answer-${name}`,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      });
+
+    it.live("continue the session that asked", () =>
+      scenario("idle", {}, ({ answer, sessions, settle, turnText }) =>
+        Effect.gen(function* () {
+          yield* answer;
+          yield* settle;
+          const [conversation, asked, answered] = yield* sessions;
+          assert.equal(answered, asked);
+          assert.notEqual(answered, conversation);
+          assert.match(yield* turnText(3), /Delete these\?\nYes$/);
+        }),
+      ),
+    );
+
+    it.live("do not quote a later scheduled run", () =>
+      scenario(
+        "rerun",
+        { responseByRunOrdinal: { 3: "REPORT_2" } },
+        ({ answer, send, sessions, settle, turnText }) =>
+          Effect.gen(function* () {
+            yield* send("check the branches", DAILY_CHECK);
+            yield* settle;
+            yield* answer;
+            yield* settle;
+            const [, asked, , answered] = yield* sessions;
+            assert.equal(answered, asked);
+            assert.match(yield* turnText(4), /Delete these\?\nYes$/);
+            assert.notInclude(yield* turnText(4), "REPORT_2");
+          }),
+      ),
+    );
+
+    it.live("wait for a conversation turn to end, and their reply is quoted afterwards", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* scenario(
+          "busy",
+          {
+            holdRunOrdinal: 3,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            responseByRunOrdinal: { 4: "Deleted A. Delete B too?" },
+          },
+          ({ answer, send, sessions, settle, turnText }) =>
+            Effect.gen(function* () {
+              const worker = yield* Effect.forkChild(
+                send("keep planning").pipe(Effect.andThen(settle)),
+              );
+              yield* Deferred.await(started);
+              yield* answer;
+              yield* Deferred.succeed(release, undefined);
+              yield* Fiber.join(worker);
+              yield* settle;
+              assert.match(yield* turnText(4), /Delete these\?\nYes$/);
+              yield* send("yes");
+              yield* settle;
+              const [conversation, asked, planned, answered, confirmed] = yield* sessions;
+              assert.deepEqual([planned, answered, confirmed], [conversation, asked, conversation]);
+              assert.match(
+                yield* turnText(5),
+                /Deleted A\. Delete B too\?[\s\S]*User message:\nyes$/,
+              );
+            }),
+        );
+      }),
+    );
+
+    it.live("stay on the session that asked when a stopped answer turn resumes", () =>
+      scenario(
+        "resume",
+        {
+          interruptedRunOrdinals: new Set([3]),
+          promptDroppedRunOrdinals: new Set([3]),
+        },
+        ({ answer, runIds, send, sessions, settle, turnText }) =>
+          Effect.gen(function* () {
+            yield* answer;
+            yield* settle;
+            yield* send("Continue where you left off.", {
+              manualContinuationOfRunId: (yield* runIds)[2]!,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* settle;
+            const [, asked, , resumed] = yield* sessions;
+            assert.equal(resumed, asked);
+            assert.match(yield* turnText(4), /Delete these\?\nYes$/);
+          }),
+      ),
+    );
+  });
 
   // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session;
   // a user who chatted in the launch session before the schedule went fresh keeps that session.
