@@ -787,7 +787,7 @@ async function startOnlineDatabaseBackup(
   // SQLite keeps -wal beside the resolved file, not beside a symlink to it.
   let dbPath = pending.dbPath;
   const mainCopy = databaseBackupFile(stagingDir, "");
-  let originalSize: number;
+  let snapshotSize: number;
   const release = () => {
     try {
       snapshot?.close();
@@ -808,7 +808,11 @@ async function startOnlineDatabaseBackup(
       "[service-launcher] Backing up the database before the update. The server keeps running until the copy finishes.\n",
     );
     if (clone) await checkpointUpToSnapshot(NodeSqlite.DatabaseSync, dbPath, signal);
-    originalSize = (await NodeFSP.stat(dbPath)).size;
+    // A checkpoint mid-copy can truncate the file to the snapshot's page count when a vacuum shrank it.
+    const pages = snapshot
+      .prepare("SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size")
+      .get();
+    snapshotSize = Math.min((await NodeFSP.stat(dbPath)).size, Number(pages?.bytes));
     // The space check only covers a clone, so a failed one must not become a full copy here.
     await copyWithoutOpening(dbPath, mainCopy, signal, clone ? ["--reflink=always"] : []);
     await syncFile(mainCopy);
@@ -830,7 +834,7 @@ async function startOnlineDatabaseBackup(
       await syncFile(walCopy);
       release();
       // The WAL can supply both page one and the latest event even if older pages are missing.
-      if ((await NodeFSP.stat(mainCopy)).size < originalSize) {
+      if ((await NodeFSP.stat(mainCopy)).size < snapshotSize) {
         throw new Error("The database copy is shorter than the original.");
       }
       const live = databaseHead(dbPath);

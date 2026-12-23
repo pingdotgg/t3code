@@ -1,12 +1,13 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  SecretReference,
   secretRequestPageUrl,
-  type OrchestrationV2TurnItem,
-  type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/secretRequest";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   formatComposerContextHref,
@@ -290,6 +291,64 @@ export function secretRequestReference(
   return Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;
+}
+
+/** Whether a setting on this environment can name a secret provider reference instead of a value. */
+export const supportsSecretReferences = (
+  config: Pick<ServerConfig, "featureFlags" | "secretReferences"> | null | undefined,
+): boolean => config?.featureFlags?.secretProviders === true && config.secretReferences === true;
+
+/** Sources a secret setting can pick; a saved reference whose provider is gone keeps its own entry. */
+export function settingSecretSources(
+  config: Pick<ServerConfig, "featureFlags" | "secretReferences" | "settings"> | null | undefined,
+  saved: string | SecretReference | undefined,
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestSource> {
+  const sources =
+    config && supportsSecretReferences(config)
+      ? configuredSecretSources(config.settings.secretProviders, resolve)
+      : [];
+  if (!isSecretReference(saved) || sources.some((source) => source.id === saved.provider)) {
+    return sources;
+  }
+  return [
+    ...sources,
+    {
+      id: saved.provider,
+      label: saved.provider,
+      isReference: () => true,
+      referencePlaceholder: "",
+      invalidReferenceMessage: resolve(msg("Enter a valid secret reference.")),
+    },
+  ];
+}
+
+/** A secret setting's form. A stored value never fills it: the client does not have one. */
+export interface SecretSettingDraft {
+  /** Null types the value in directly. */
+  readonly sourceId: SecretProviderId | null;
+  readonly text: string;
+}
+
+export const secretSettingDraft = (
+  saved: string | SecretReference | undefined,
+): SecretSettingDraft =>
+  isSecretReference(saved)
+    ? { sourceId: saved.provider, text: saved.reference }
+    : { sourceId: null, text: "" };
+
+/** Nothing was typed, so a stored value stays. Only spaces count as nothing. */
+export const isBlankSecretDraft = (draft: SecretSettingDraft): boolean =>
+  draft.sourceId === null && draft.text.trim() === "";
+
+/** What the draft saves, or undefined when its text is not the picked source's syntax. */
+export function secretSettingDraftValue(
+  draft: SecretSettingDraft,
+  sources: ReadonlyArray<SecretRequestSource>,
+): string | SecretReference | undefined {
+  if (draft.sourceId === null) return draft.text;
+  const source = sources.find((candidate) => candidate.id === draft.sourceId);
+  return source && secretRequestReference(source, draft.text);
 }
 
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
