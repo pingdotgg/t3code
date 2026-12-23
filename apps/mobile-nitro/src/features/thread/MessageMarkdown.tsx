@@ -9,7 +9,10 @@ import type {
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import {
+  formatFilePathForClipboard,
+  relativeFilePathForCopy,
+} from "@t3tools/client-runtime/media-actions";
 import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
@@ -268,10 +271,17 @@ function startReplyFileLookup(
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
+  return (
+    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
+    threadProjectRoot(threadRef)
+  );
+}
+
+/** The project's own folder, which a worktree thread does not run in. */
+function threadProjectRoot(threadRef: ScopedThreadRef): string | null {
   const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
     .thread.projectId;
   return (
-    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
@@ -556,7 +566,7 @@ function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): str
   }
 }
 
-/** The path a file link names from the thread's workspace, as its menu copies it. */
+/** The path a file link names from the thread's workspace. */
 function fileLinkPaths(
   target: MessageLinkTarget,
   directory: string | null,
@@ -569,6 +579,18 @@ function fileLinkPaths(
     workspaceRoot,
     homeDirectory,
   );
+}
+
+/** Only for copying: Open diff and opening use `relativePath`, the thread's own folder's. */
+function relativePathToCopy(
+  paths: ReturnType<typeof fileLinkPaths>,
+  workspaceRoot: string | null,
+  projectRoot: string | null,
+): string | null {
+  if (paths === null) return null;
+  if (paths.relativePath !== null || paths.fullPath === null) return paths.relativePath;
+  const relativePath = relativeFilePathForCopy(paths.fullPath, workspaceRoot, projectRoot);
+  return relativePath === "." ? null : relativePath;
 }
 
 /**
@@ -614,6 +636,7 @@ function threadLinkMenusJson(
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
+  const projectRoot = threadProjectRoot(threadRef);
   const menus = [];
   for (const [url, kindUrl] of urls) {
     const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
@@ -622,6 +645,7 @@ function threadLinkMenusJson(
       target,
       paths && {
         ...paths,
+        relativePath: relativePathToCopy(paths, workspaceRoot, projectRoot),
         changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
       },
     );
@@ -691,9 +715,11 @@ function runLinkMenuAction(
       const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
       const linkPaths = fileLinkPaths(target, directory, workspaceRoot, homeDirectory);
       const copy = (paths: typeof linkPaths) => {
-        // A file outside the workspace has no relative path, so its full path is copied.
         const path =
-          id === "copy-full-path" ? paths?.fullPath : (paths?.relativePath ?? paths?.fullPath);
+          id === "copy-full-path"
+            ? paths?.fullPath
+            : (relativePathToCopy(paths, workspaceRoot, threadProjectRoot(threadRef)) ??
+              paths?.fullPath);
         if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
       };
       const lookup = startReplyFileLookup(threadRef, reply, target.path, directory, workspaceRoot);

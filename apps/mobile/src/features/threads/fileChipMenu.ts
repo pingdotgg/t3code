@@ -1,4 +1,7 @@
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import {
+  formatFilePathForClipboard,
+  relativeFilePathForCopy,
+} from "@t3tools/client-runtime/media-actions";
 import { fileBasename } from "@t3tools/shared/path";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
@@ -18,13 +21,27 @@ import {
 export interface FileChipTarget {
   readonly fullPath?: string;
   readonly relativePath?: string;
+  /** For copying a worktree thread's link to its original project; diffs use `relativePath`. */
+  readonly projectRelativePath?: string;
+}
+
+export function projectRelativePathForCopy(
+  path: string,
+  workspaceRoot: string | null | undefined,
+  projectRoot: string | null | undefined,
+): string | null {
+  const relativePath = relativeFilePathForCopy(path, workspaceRoot, projectRoot);
+  return relativePath === "." ? null : relativePath;
 }
 
 export function fileChipClipboardPath(
   target: FileChipTarget,
   action: "copy-full-path" | "copy-relative-path",
 ): string | undefined {
-  const path = action === "copy-full-path" ? target.fullPath : target.relativePath;
+  const path =
+    action === "copy-full-path"
+      ? target.fullPath
+      : (target.relativePath ?? target.projectRelativePath);
   return path === undefined ? undefined : formatFilePathForClipboard(path, target.fullPath);
 }
 
@@ -32,6 +49,7 @@ export function resolveFileChipTarget(
   href: string,
   workspaceRoot: string | null | undefined,
   homeDirectory?: string,
+  projectRoot?: string | null,
 ): FileChipTarget | null {
   const presentation = resolveMarkdownLinkPresentation(href);
   if (presentation.kind !== "file") return null;
@@ -44,9 +62,13 @@ export function resolveFileChipTarget(
       ? resolveWorkspaceFilePath(workspaceRoot, relativePath)
       : undefined;
   if (!fullPath && !relativePath) return null;
+  const projectRelativePath = relativePath
+    ? null
+    : projectRelativePathForCopy(path, workspaceRoot, projectRoot);
   return {
     ...(fullPath ? { fullPath } : {}),
     ...(relativePath ? { relativePath } : {}),
+    ...(projectRelativePath ? { projectRelativePath } : {}),
   };
 }
 
@@ -85,7 +107,7 @@ export function fileChipMenu(
     actions: [
       ...(canOpenInDiff ? [{ id: "open-in-diff", title: resolve(msg("Open diff")) }] : []),
       ...(target.fullPath ? [{ id: "copy-full-path", title: resolve(msg("Copy full path")) }] : []),
-      ...(target.relativePath
+      ...((target.relativePath ?? target.projectRelativePath)
         ? [{ id: "copy-relative-path", title: resolve(msg("Copy relative path")) }]
         : []),
       { id: "open-file", title: resolve(msg("Open in file viewer")) },

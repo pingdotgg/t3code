@@ -21,7 +21,6 @@ describe("resolveFileChipTarget", () => {
       "/repo/docs/Guide.md:12",
       "/worktrees/feature",
       undefined,
-      // @ts-expect-error the project root is not an input yet
       "/repo",
     )!;
     expect(fileChipMenu(target).actions).toContainEqual({
