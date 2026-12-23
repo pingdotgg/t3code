@@ -35,6 +35,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const threadId = ThreadId.make("thread:finalization");
 const runId = RunId.make("run:finalization");
@@ -213,8 +214,9 @@ it.effect(
     return Effect.gen(function* () {
       yield* seedCheckpointScope;
       const service = yield* RunFinalization.RunFinalizationService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
       const finalize = yield* service
-        .finalize({ threadId, runId, scopeId })
+        .finalize({ threadId, runId, scopeId }, threads.dispatch)
         .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
       yield* TestClock.adjust("1 minute");
       assert.isTrue(
@@ -347,9 +349,10 @@ it.effect("moves only the project-folder thread whose turn ended to the checked-
     });
 
     const observer = yield* RunFinalization.RunFinalizationObserver;
+    const threads = yield* ThreadManagement.ThreadManagementService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const branchesAfterTurn = Effect.gen(function* () {
-      yield* observer.refresh({ cwd: "/repo", threadId: ended.id, runId });
+      yield* observer.refresh({ cwd: "/repo", threadId: ended.id, runId }, threads.dispatch);
       const shells = yield* Effect.forEach([ended.id, sibling.id], projections.getThreadShell);
       return shells.map((shell) => shell?.branch);
     });

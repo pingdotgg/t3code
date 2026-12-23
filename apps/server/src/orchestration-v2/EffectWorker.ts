@@ -627,11 +627,14 @@ export const layerExecutor: Layer.Layer<
               );
           case "checkpoint.capture":
             return runFinalization
-              .finalize({
-                threadId: effect.threadId,
-                runId: effect.request.runId,
-                scopeId: effect.request.scopeId,
-              })
+              .finalize(
+                {
+                  threadId: effect.threadId,
+                  runId: effect.request.runId,
+                  scopeId: effect.request.scopeId,
+                },
+                threads.dispatch,
+              )
               .pipe(
                 // Completion bookkeeping must survive a missed live run update, including capture retries.
                 Effect.andThen(

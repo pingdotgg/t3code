@@ -23,9 +23,13 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ThreadManagement from "./ThreadManagementService.ts";
+import type * as ThreadManagement from "./ThreadManagementService.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
+
+// Passed in by the caller: thread management is built on the observer below, so neither the
+// layer nor a runtime import can depend on it.
+type DispatchThreadCommand = ThreadManagement.ThreadManagementService["Service"]["dispatch"];
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -45,12 +49,14 @@ export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizat
 
 export class RunFinalizationObserver extends Context.Reference<{
   readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
-  /** Needs thread management per call: that service is built on this observer. */
-  readonly refresh: (input: {
-    readonly cwd: string;
-    readonly threadId: ThreadId;
-    readonly runId: RunId;
-  }) => Effect.Effect<void, RunFinalizationRefreshError, ThreadManagement.ThreadManagementService>;
+  readonly refresh: (
+    input: {
+      readonly cwd: string;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    },
+    dispatch: DispatchThreadCommand,
+  ) => Effect.Effect<void, RunFinalizationRefreshError>;
   /** Local status of the tracked repositories a run checkpointed. Returns before it finishes. */
   readonly refreshRepositories: (input: {
     readonly threadId: ThreadId;
@@ -67,11 +73,14 @@ export class RunFinalizationObserver extends Context.Reference<{
 export class RunFinalizationService extends Context.Service<
   RunFinalizationService,
   {
-    readonly finalize: (input: {
-      readonly threadId: ThreadId;
-      readonly runId: RunId;
-      readonly scopeId: CheckpointScopeId;
-    }) => Effect.Effect<void, RunFinalizationError>;
+    readonly finalize: (
+      input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly scopeId: CheckpointScopeId;
+      },
+      dispatch: DispatchThreadCommand,
+    ) => Effect.Effect<void, RunFinalizationError>;
   }
 >()("t3/orchestration-v2/RunFinalizationService") {}
 
@@ -79,12 +88,11 @@ const make = Effect.gen(function* () {
   const checkpointCapture = yield* CheckpointCapture.CheckpointCaptureServiceV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const observer = yield* RunFinalizationObserver;
-  const threads = yield* ThreadManagement.ThreadManagementService;
   const refreshes = yield* FiberSet.make<void>();
 
   const finalize: RunFinalizationService["Service"]["finalize"] = Effect.fn(
     "RunFinalizationService.finalize",
-  )(function* (input) {
+  )(function* (input, dispatch) {
     yield* checkpointCapture
       .execute(input)
       .pipe(
@@ -103,7 +111,7 @@ const make = Effect.gen(function* () {
     if (cwd !== undefined) {
       // The refresh only updates the display, so the thread's next turn must not wait for it.
       // Never replaced by a newer one: back-to-back turns would interrupt each before it publishes.
-      yield* observer.refresh({ cwd, threadId: input.threadId, runId: input.runId }).pipe(
+      yield* observer.refresh({ cwd, threadId: input.threadId, runId: input.runId }, dispatch).pipe(
         Effect.catchTags({
           RunFinalizationRefreshError: (cause) =>
             Effect.logWarning("Failed to refresh workspace after checkpoint capture", {
@@ -111,7 +119,6 @@ const make = Effect.gen(function* () {
               cause,
             }),
         }),
-        Effect.provideService(ThreadManagement.ThreadManagementService, threads),
         FiberSet.run(refreshes),
       );
     }
@@ -177,12 +184,16 @@ export const layerObserver = Layer.effect(
     // Only the thread whose turn ended follows the checkout; others in the folder keep the branch
     // they worked on. Worktree threads follow WorktreeBranchSync.
     const adoptProjectFolderBranch = Effect.fn("RunFinalizationService.adoptProjectFolderBranch")(
-      function* (thread: OrchestrationV2ThreadShell, branch: string | null, cwd: string) {
+      function* (
+        thread: OrchestrationV2ThreadShell,
+        branch: string | null,
+        cwd: string,
+        dispatch: DispatchThreadCommand,
+      ) {
         if (thread.branch === null || thread.worktreePath !== null) return false;
         const project = yield* projects.getById(thread.projectId);
         if (Option.isNone(project) || project.value.workspaceRoot !== cwd) return false;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        yield* threads.dispatch({
+        yield* dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(yield* randomUuidV4),
           threadId: thread.id,
@@ -228,7 +239,7 @@ export const layerObserver = Layer.effect(
         repositoryBatches.set(fiber, batch);
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
-        function* ({ cwd, threadId, runId }) {
+        function* ({ cwd, threadId, runId }, dispatch) {
           const [, local] = yield* Effect.all(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
@@ -250,7 +261,7 @@ export const layerObserver = Layer.effect(
           if (!refreshesFor(thread.branch)) {
             // Ending on the default branch keeps the thread's branch, so a merged PR still settles it.
             if (!refreshesFor(local.refName)) return;
-            if (!(yield* adoptProjectFolderBranch(thread, local.refName, cwd))) return;
+            if (!(yield* adoptProjectFolderBranch(thread, local.refName, cwd, dispatch))) return;
           }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
