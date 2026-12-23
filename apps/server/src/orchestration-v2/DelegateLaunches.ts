@@ -857,15 +857,16 @@ const make = Effect.gen(function* () {
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
           const launch = account.launches.get(attemptId);
+          const now = yield* Clock.currentTimeMillis;
           if (
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
+            quotaDeadline(account.quota) > now ||
             modelBlocked(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;
-          const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&
