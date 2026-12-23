@@ -18,6 +18,7 @@ import {
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
   decodeGitLabMergeRequestJson,
@@ -77,10 +78,14 @@ export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLim
     ...gitLabCliExecutionErrorContext,
     /** One endpoint's own limit, such as search; the host still answers other requests. */
     endpointOnly: Schema.optional(Schema.Boolean),
+    /** Set when a background read was put off, unsent, until this time to leave quota for others. */
+    deferredUntil: Schema.optional(Schema.Number),
   },
 ) {
   get detail(): string {
-    return "GitLab API rate limit exceeded.";
+    return this.deferredUntil === undefined
+      ? "GitLab API rate limit exceeded."
+      : `Background GitLab reads are paused to save API quota. ${SourceControlRateLimit.retryHint(this.deferredUntil)}`;
   }
 
   override get message(): string {

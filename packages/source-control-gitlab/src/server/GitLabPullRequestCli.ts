@@ -41,6 +41,7 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import * as GitLabQuota from "./gitLabQuota.ts";
 import {
   AWARD_EMOJI_GRAPHQL_QUERY,
   PIPELINE_STAGES_GRAPHQL_QUERY,
@@ -1116,6 +1117,7 @@ function actionArgs(
 /** @public */
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
+  const quota = yield* GitLabQuota.make;
   const digest = yield* Digest.Digest;
 
   const api = (input: {
@@ -1127,8 +1129,8 @@ export const make = Effect.gen(function* () {
     readonly headers?: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly timeoutMs?: number;
-  }) =>
-    gitlab.execute({
+  }) => {
+    const request = {
       cwd: input.cwd,
       host: input.host,
       args: [
@@ -1144,7 +1146,11 @@ export const make = Effect.gen(function* () {
       ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    });
+    };
+    return Effect.flatMap(GitLabQuota.Paced, (paced) =>
+      paced ? quota.paced(gitlab.execute, request) : gitlab.execute(request),
+    );
+  };
 
   const listPage = (input: {
     readonly cwd: string;

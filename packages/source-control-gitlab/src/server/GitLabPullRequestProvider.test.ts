@@ -7,16 +7,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
 
-/** Summary reads wait a moment to share a batch. */
-const afterBatchWindow = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+/** Background summary reads wait a moment to share a batch. */
+const inBackground = <A, E, R>(read: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const fiber = yield* Effect.forkChild(read);
+    const fiber = yield* Effect.forkChild(
+      read.pipe(Effect.provideService(SourceControlRateLimit.Background, true)),
+    );
     yield* TestClock.adjust("10 millis");
     return yield* Fiber.join(fiber);
   });
@@ -108,8 +111,7 @@ it.effect.each(["merge"] as const)(
         deletions: 1,
       });
       assert.isDefined(provider.getChangeRequestSummary);
-      const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
-      expect(summary.additions).toBe(2);
+      expect((yield* provider.getChangeRequestSummary(reference)).additions).toBe(2);
       assert.isDefined(provider.listChangeRequestStats);
       expect(
         yield* provider.listChangeRequestStats({ ...reference, changeRequests: [reference] }),
@@ -126,7 +128,7 @@ it.effect.each(["merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 17 : 15).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 15 : 13).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
@@ -949,7 +951,6 @@ describe("review decisions", () => {
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
           supportsGraphqlList: () => Effect.succeed(false),
-          getMergeRequestSummaries: () => Effect.succeed(new Map()),
           listMergeRequests: () =>
             Effect.succeed({
               items: [item, { ...item, number: 8 }],
@@ -989,7 +990,7 @@ describe("review decisions", () => {
         });
         const listed = yield* provider.listChangeRequests(listing);
         assert.isDefined(provider.getChangeRequestSummary);
-        const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
+        const summary = yield* provider.getChangeRequestSummary(reference);
 
         expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
           "approved",
@@ -1082,7 +1083,7 @@ describe("review decisions", () => {
       const provider = yield* providerWith(() => Effect.fail(error));
       const listed = yield* provider.listChangeRequests(listing);
       assert.isDefined(provider.getChangeRequestSummary);
-      const summary = yield* afterBatchWindow(provider.getChangeRequestSummary(reference));
+      const summary = yield* provider.getChangeRequestSummary(reference);
 
       expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
         undefined,
@@ -1147,7 +1148,7 @@ it.effect(
       const read = provider.getChangeRequestSummary;
       assert.isDefined(read);
 
-      const summaries = yield* afterBatchWindow(
+      const summaries = yield* inBackground(
         Effect.forEach(
           [1, 2],
           (number) => read({ cwd: "/repo", repository: "acme/web", host: "gitlab.com", number }),
@@ -1173,4 +1174,95 @@ it.effect(
         "projects/acme%2Fweb/merge_requests?iids[]=1&iids[]=2&state=all&per_page=100",
       ]);
     }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+it.effect("puts off background summaries across projects before a panel's quota is gone", () =>
+  Effect.gen(function* () {
+    let remaining = 40;
+    let sent = 0;
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provide(
+        Layer.mock(GitLabCli.GitLabCli)({
+          execute: (input) =>
+            Effect.sync(() => {
+              sent += 1;
+              remaining -= 1;
+              const path = input.args[1] ?? "";
+              const body =
+                path === "graphql"
+                  ? {
+                      data: {
+                        project: {
+                          mergeRequests: {
+                            nodes: [
+                              {
+                                iid: "1",
+                                diffStatsSummary: { additions: 1, deletions: 0, fileCount: 1 },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    }
+                  : [
+                      {
+                        iid: 1,
+                        title: "Merge request 1",
+                        web_url: "https://gitlab.com/acme/web/-/merge_requests/1",
+                        source_branch: "feature",
+                        target_branch: "main",
+                        merge_status: "can_be_merged",
+                        created_at: "2026-07-01T00:00:00Z",
+                        updated_at: "2026-07-02T00:00:00Z",
+                      },
+                    ];
+              const headers = [
+                "HTTP/2.0 200 OK",
+                "Date: Thu, 01 Jan 2026 00:00:00 GMT\r",
+                "Ratelimit-Limit: 100\r",
+                `Ratelimit-Remaining: ${remaining}\r`,
+                `Ratelimit-Reset: ${Date.parse("2026-01-01T00:00:30Z") / 1_000}\r`,
+                "\r",
+              ].join("\n");
+              const stdout = input.args.includes("--include")
+                ? `${headers}\n${JSON.stringify(body)}`
+                : JSON.stringify(body);
+              return TestSourceControlHost.processOutput(stdout);
+            }),
+        }),
+      ),
+    );
+    const provider = yield* make.pipe(
+      Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+    );
+    const read = provider.getChangeRequestSummary;
+    assert.isDefined(read);
+    const sweep = inBackground(
+      Effect.forEach(
+        Array.from({ length: 18 }, (_, index) => index),
+        (index) =>
+          Effect.result(
+            read({ cwd: `/${index}`, repository: `acme/${index}`, host: "gitlab.com", number: 1 }),
+          ),
+        { concurrency: "unbounded" },
+      ),
+    );
+
+    const results = yield* sweep;
+    expect(remaining).toBeGreaterThanOrEqual(23);
+    expect(results.filter(({ _tag }) => _tag === "Success").length).toBeGreaterThan(0);
+    const deferred = results.find((result) => result._tag === "Failure");
+    // `rateLimitResource` keeps the deferral from pausing the host's other reads.
+    expect(deferred).toMatchObject({
+      failure: { reason: "rate-limited", rateLimitResource: "background" },
+    });
+
+    // Another background read waits for the reset without a request.
+    const before = sent;
+    yield* sweep;
+    expect(sent).toBe(before);
+    yield* TestClock.adjust("30 seconds");
+    remaining = 100;
+    expect((yield* sweep).every(({ _tag }) => _tag === "Success")).toBe(true);
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );

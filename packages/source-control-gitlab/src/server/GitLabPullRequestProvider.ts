@@ -17,11 +17,13 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
+import * as GitLabQuota from "./gitLabQuota.ts";
 import type {
   GitLabDiffRefs,
   GitLabMergeRequestDetail,
   GitLabMergeRequestListState,
 } from "./gitLabMergeRequestJson.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
@@ -136,6 +138,14 @@ function gitLabProviderFailure(
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
   if (error._tag === "GitLabCliRateLimitError") {
+    // Nothing was refused, so reads someone is waiting for must not pause too.
+    if (error.deferredUntil !== undefined) {
+      return {
+        reason: "rate-limited",
+        rateLimitResource: "background",
+        retryAt: error.deferredUntil,
+      };
+    }
     // An endpoint's own limit must not pause the host's other reads.
     return {
       reason: "rate-limited",
@@ -302,14 +312,17 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // The rows were already read, so even a rate limit only leaves their states unknown.
+  // The rows were already read, so even a rate limit only leaves their states unknown. A deferred
+  // read is asked again soon, so it fails instead of losing the states already known.
   const listStates = (input: Parameters<typeof cli.getListStates>[0]) =>
     cli.getListStates(input).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("GitLab merge request approval and pipeline read failed", {
-          repository: input.repository,
-          reason: error._tag,
-        }).pipe(Effect.as<ReadonlyMap<number, GitLabMergeRequestListState>>(new Map())),
+      Effect.catchIf(
+        (error) => error._tag !== "GitLabCliRateLimitError" || error.deferredUntil === undefined,
+        (error) =>
+          Effect.logWarning("GitLab merge request approval and pipeline read failed", {
+            repository: input.repository,
+            reason: error._tag,
+          }).pipe(Effect.as<ReadonlyMap<number, GitLabMergeRequestListState>>(new Map())),
       ),
     );
 
@@ -398,6 +411,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Background reads only: the window and the follow-up reads are waits a person should not have.
   // `cwd` is in the key because glab picks the account from the checkout.
   const summaryResolver = RequestResolver.makeGrouped<SummaryRequest, string>({
     key: ({ request }) => JSON.stringify([request.cwd, request.host, request.repository]),
@@ -517,14 +531,20 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestSummary: (input) =>
-      Effect.request(new SummaryRequest(input), summaryResolver).pipe(
-        Effect.filterOrElse(
-          (summary) => summary !== undefined,
-          () => readSummaryAlone(input),
+      Effect.flatMap(SourceControlRateLimit.Background, (background) =>
+        (background
+          ? Effect.request(new SummaryRequest(input), summaryResolver).pipe(
+              Effect.filterOrElse(
+                (summary) => summary !== undefined,
+                () => readSummaryAlone(input),
+              ),
+            )
+          : readSummaryAlone(input)
+        ).pipe(
+          Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
+          Effect.provideService(GitLabQuota.Paced, background),
         ),
-        Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
-        Effect.mapError(fail("getChangeRequestSummary")),
-      ),
+      ).pipe(Effect.mapError(fail("getChangeRequestSummary"))),
 
     getChangeRequest: (input) =>
       Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {

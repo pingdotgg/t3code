@@ -850,8 +850,12 @@ export const make = Effect.gen(function* () {
         return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
           Effect.flatMap((batches) => {
             const { width, reads } = batches ? pools.batched : pools.unbatched;
+            // Requested reads first, then the longest unread, so when a host's quota runs out
+            // mid-sweep the next sweep starts with what this one put off.
+            const readOrder = ([key]: (typeof hostGroups)[number]) =>
+              requested.has(key) ? -1 : (lastSyncedAt.get(key) ?? 0);
             return Effect.forEach(
-              hostGroups,
+              hostGroups.toSorted((left, right) => readOrder(left) - readOrder(right)),
               ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
               {
                 concurrency: width,

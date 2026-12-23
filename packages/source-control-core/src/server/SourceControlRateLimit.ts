@@ -28,6 +28,12 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/** Reads nobody is waiting for, such as the sync sweep's, which may be put off to save quota. */
+export const Background = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/Background",
+  { defaultValue: () => false },
+);
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
