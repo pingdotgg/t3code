@@ -43,9 +43,9 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { ArgumentRows } from "./ArgumentRows";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -248,15 +248,20 @@ function McpServerForm({
                   onChange={(event) => update({ command: event.target.value })}
                 />
               </Field>
-              <Field label={<T>Arguments, one per line</T>}>
-                <Textarea
-                  dir="ltr"
-                  value={draft.args}
-                  rows={3}
-                  spellCheck={false}
-                  onChange={(event) => update({ args: event.target.value })}
-                />
-              </Field>
+              <ArgumentRows rows={draft.args} onChange={(args) => update({ args })}>
+                {({ title, description, addButton, list }) => (
+                  <div className="grid gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label render={<span />} className="grow basis-0">
+                        {title}
+                      </Label>
+                      {addButton}
+                    </div>
+                    {list}
+                    <p className="text-xs text-muted-foreground">{description}</p>
+                  </div>
+                )}
+              </ArgumentRows>
             </>
           )}
           <div className="grid gap-2">

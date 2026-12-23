@@ -335,7 +335,7 @@ export function FieldRow(props: {
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
-  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
   /** Masks the text, with an eye to show it. */
   readonly secret?: boolean;
@@ -345,6 +345,8 @@ export function FieldRow(props: {
   readonly autoFocus?: boolean;
   /** Adds a remove button at the end of a row without a label, for one of a list of values. */
   readonly onRemove?: () => void;
+  /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
+  readonly takesEdit?: (previous: string, next: string) => boolean;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
@@ -378,11 +380,14 @@ export function FieldRow(props: {
         defaultValue={props.defaultValue}
         placeholder={placeholder}
         multiline={multiline}
+        verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
         {...(disabled || props.verbatim === true
           ? {
               onBeforeTextChange: (edit) =>
-                disabled ? edit.text : plainTypedText(edit.text, edit.proposedText),
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+                  ? edit.text
+                  : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
