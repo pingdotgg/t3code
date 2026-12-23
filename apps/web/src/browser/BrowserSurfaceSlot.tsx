@@ -1,6 +1,13 @@
+import { T } from "gt-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { Button } from "../components/ui/button";
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { useOwnerWindow } from "../lib/ownerWindow";
+import { useReturnToMainWindow } from "../threadPopoutActions";
+
+import { connectBrowserSurfaceFocus } from "./browserSurfaceFocus";
 import {
   acquireBrowserSurface,
   browserSurfaceElementId,
@@ -8,7 +15,7 @@ import {
 } from "./browserSurfaceStore";
 import { observeResize } from "../lib/observeResize";
 
-export function BrowserSurfaceSlot(props: {
+interface BrowserSurfaceSlotProps {
   readonly tabId: string;
   readonly visible: boolean;
   readonly cornerRadius?: number;
@@ -18,7 +25,40 @@ export function BrowserSurfaceSlot(props: {
   readonly fitSourceContent?: boolean;
   /** Page overlays (find bar, agent cursor) that must paint above the webview. */
   readonly children?: ReactNode;
-}) {
+}
+
+/**
+ * Where a desktop-hosted browser page shows. The page is a webview in the main window, and
+ * Electron destroys a webview that moves to another document, so a thread pop-out offers the
+ * way back to it instead. Only that explicit action moves the thread.
+ */
+export function BrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
+  return useOwnerWindow() === window ? (
+    <MainWindowBrowserSurfaceSlot {...props} />
+  ) : (
+    <BrowserInMainWindow className={props.className} />
+  );
+}
+
+function BrowserInMainWindow({ className }: { readonly className?: string | undefined }) {
+  const returnToMainWindow = useReturnToMainWindow();
+  return (
+    <Empty className={className}>
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>This browser tab is in the main window</T>
+        </EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" variant="outline" onClick={() => returnToMainWindow?.()}>
+          <T>Return to main window to view browser</T>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
     visible,
@@ -88,8 +128,13 @@ export function BrowserSurfaceSlot(props: {
     const stopObserving = observeResize(observed, update);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
+    // A sheet slides in with a transform, which moves the slot without resizing anything.
+    sheet?.addEventListener("transitionend", update);
+    const disconnectFocus = connectBrowserSurfaceFocus(element, tabId);
     return () => {
       stopObserving();
+      disconnectFocus();
+      sheet?.removeEventListener("transitionend", update);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
       if (updateRef.current === update) updateRef.current = null;
@@ -115,6 +160,7 @@ export function BrowserSurfaceSlot(props: {
         ref={attachSurface}
         className={className}
         data-browser-surface-slot={tabId}
+        data-browser-surface-visible={visible ? "" : undefined}
         // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
         // accessibility tree; the webview cannot move into the sheet without losing its guest.
         aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}

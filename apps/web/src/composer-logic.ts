@@ -1,23 +1,20 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
-import type {
-  AssistantCitation,
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
-import {
-  detectComposerPullRequestTrigger,
-  isCurrencyAmountQuery,
-  isPathWord,
-} from "@t3tools/shared/composerTrigger";
+import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
+import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,
@@ -25,16 +22,13 @@ import {
   type ShortcutMatchContext,
 } from "./keybindings";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export {
+  detectComposerTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+} from "@t3tools/shared/composerTrigger";
+export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
-
-export interface ComposerTrigger {
-  kind: ComposerTriggerKind;
-  query: string;
-  rangeStart: number;
-  rangeEnd: number;
-}
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
@@ -54,14 +48,26 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
 }
 
-export function composerRequiresModifier(
-  sendShortcut: ClientSettings["sendShortcut"] | undefined,
-  prompt: string,
-) {
-  return (
-    sendShortcut === "mod-enter" ||
-    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
-  );
+/**
+ * What else a send-and-next chord means in the same thread. A key bound only to send-and-next
+ * means nothing else and always leaves.
+ */
+export function sendAndNextChordMeanings(
+  input: Parameters<typeof composerSubmissionIntentForKey>[0],
+): { readonly sendsQueuedMessage: boolean; readonly followsUp: boolean } {
+  const sendsQueuedMessage =
+    resolveShortcutCommand(input.event, input.keybindings, {
+      ...(input.platform === undefined ? {} : { platform: input.platform }),
+      // The queued row resolves the chord it shows with this same context. Left out, editableFocus
+      // would be read from the focused composer.
+      context: { terminalFocus: false, editableFocus: false },
+    }) === "thread.steerQueuedMessage";
+  return {
+    sendsQueuedMessage,
+    followsUp:
+      sendsQueuedMessage ||
+      composerSubmissionIntentForKey({ ...input, isRunning: true }) === "alternate",
+  };
 }
 
 export function composerSubmissionIntentForKey(input: {
@@ -71,6 +77,8 @@ export function composerSubmissionIntentForKey(input: {
   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
   isDraftThread: boolean;
   isRunning?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
@@ -80,7 +88,9 @@ export function composerSubmissionIntentForKey(input: {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
-  const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
+  // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
+  const isSoftwareKeyboardEnter =
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
@@ -130,18 +140,6 @@ function clampCursor(text: string, cursor: number): number {
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
 }
 
-function isWhitespace(char: string): boolean {
-  return /\s/.test(char);
-}
-
-function tokenStartForCursor(text: string, cursor: number): number {
-  let index = cursor - 1;
-  while (index >= 0 && !isWhitespace(text[index] ?? "")) {
-    index -= 1;
-  }
-  return index + 1;
-}
-
 export function expandCollapsedComposerCursor(
   text: string,
   cursorInput: number,
@@ -158,20 +156,7 @@ export function expandCollapsedComposerCursor(
   let expandedCursor = 0;
 
   for (const segment of segments) {
-    if (
-      segment.type === "mention" ||
-      segment.type === "citation" ||
-      segment.type === "context-reference"
-    ) {
-      const expandedLength = segment.source.length;
-      if (remaining <= 1) {
-        return expandedCursor + (remaining === 0 ? 0 : expandedLength);
-      }
-      remaining -= 1;
-      expandedCursor += expandedLength;
-      continue;
-    }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type !== "text") {
       const expandedLength = segment.source.length;
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
@@ -229,10 +214,11 @@ export function collapseExpandedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  contextReferences?: ReadonlyArray<ComposerContextReferenceOccurrence>,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, contextReferences);
   if (segments.length === 0) {
     return expandedCursor;
   }
@@ -241,23 +227,7 @@ export function collapseExpandedComposerCursor(
   let collapsedCursor = 0;
 
   for (const segment of segments) {
-    if (
-      segment.type === "mention" ||
-      segment.type === "citation" ||
-      segment.type === "context-reference"
-    ) {
-      const expandedLength = segment.source.length;
-      if (remaining === 0) {
-        return collapsedCursor;
-      }
-      if (remaining <= expandedLength) {
-        return collapsedCursor + 1;
-      }
-      remaining -= expandedLength;
-      collapsedCursor += 1;
-      continue;
-    }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type !== "text") {
       const expandedLength = segment.source.length;
       if (remaining === 0) {
         return collapsedCursor;
@@ -281,43 +251,6 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
-export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
-  const cursor = clampCursor(text, cursorInput);
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
-}
-
 export function pastedPathQueryLength(
   lineBefore: string,
   pasted: string,
@@ -338,9 +271,7 @@ export function composerStateAtPromptEnd(
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
     cursor,
-    trigger: literalText
-      ? null
-      : detectComposerTrigger(text, expandCollapsedComposerCursor(text, cursor)),
+    trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
 }
 

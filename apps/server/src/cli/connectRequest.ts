@@ -1,12 +1,11 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { hostRequestCode } from "@t3tools/shared/hostRequest";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -14,6 +13,9 @@ import * as BootService from "../cloud/bootService.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
+import * as ServerConfig from "../config.ts";
+import { isServerOwnershipHeld } from "../serverOwnership.ts";
+import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags } from "./config.ts";
 import { acquireRelayClientForLink, requireConnectAllowed, runCloudCommand } from "./connect.ts";
 import { resolveHostCliHint } from "./invocation.ts";
@@ -41,8 +43,6 @@ export const hostRequestFlags = {
 const fail = (message: string) =>
   Effect.fail(new CliError.UserError({ cause: "host-request", userMessage: message }));
 
-const layerSigningKey = EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer));
-
 const codeOf = (record: HostEnrollment.LocalHostRequest) =>
   hostRequestCode({ requestId: record.requestId, hostKeyThumbprint: record.hostKeyThumbprint });
 
@@ -67,6 +67,7 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
   baseDir: Option.Option<string>,
 ) {
   const serveCommand = yield* resolveHostCliHint("serve", baseDir);
+  const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   return yield* (yield* BootService.BootService).status.pipe(
     Effect.flatMap((service) =>
       service.supported
@@ -82,8 +83,14 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
           ),
     ),
     Effect.catch((error) =>
-      Effect.succeed(
-        `Background service not ready: ${error.message} Start \`${serveCommand}\` to finish linking.`,
+      // `t3 doctor` holds the ownership lock too, but only a server publishes a runtime record.
+      readPersistedServerRuntimeState(serverRuntimeStatePath).pipe(
+        Effect.map((record) =>
+          Option.isSome(record) && isServerOwnershipHeld(serverRuntimeStatePath)
+            ? "T3 Code is running here. Keep it running so it can link after approval."
+            : `Start \`${serveCommand}\` to finish linking.`,
+        ),
+        Effect.map((nextStep) => `Background service not ready: ${error.message} ${nextStep}`),
       ),
     ),
   );
@@ -119,7 +126,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     address,
     reported: yield* HostEnrollment.hostReported(packageJson.version),
   }).pipe(
-    Effect.provide(layerSigningKey),
+    Effect.provide(EnvironmentKeys.layer),
     Effect.catchTags({
       HostEnrollmentRefusedError: (error) => fail(error.message),
       HostEnrollmentUnavailableError: (error) => fail(error.message),
@@ -218,7 +225,7 @@ const requestCancelCommand = Command.make("cancel", {
         let next = record;
         if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
           const status = yield* HostEnrollment.cancelHostRequest(record).pipe(
-            Effect.provide(layerSigningKey),
+            Effect.provide(EnvironmentKeys.layer),
             Effect.map((view) => view.status),
             Effect.catchTags({
               HostEnrollmentRefusedError: (error) =>

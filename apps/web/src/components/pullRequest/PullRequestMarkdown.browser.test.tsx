@@ -1,5 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { type AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -53,6 +54,29 @@ it.each(["gitlab"])("%s joins a single newline", async (host) => {
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
 
+it("keeps issue and PR paths out of the viewer's workspace", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("local");
+  await using screen = await render(
+    <PullRequestMarkdown
+      text={[
+        "Check `~/.agents/skills` and `~/.cursor/skills`, then /tmp/example.ts.",
+        "[local](src/main.ts) and [online](https://example.com/docs)",
+        "![screenshot](./shot.png)",
+      ].join("\n\n")}
+      cwd="/repo"
+      environmentId={environmentId}
+      threadRef={{ environmentId, threadId: ThreadId.make("review") }}
+    />,
+  );
+  await expect.element(screen.getByRole("link", { name: "online" })).toBeInTheDocument();
+  expect(screen.container.textContent).toContain(
+    "Check ~/.agents/skills and ~/.cursor/skills, then /tmp/example.ts.",
+  );
+  expect(screen.container.querySelectorAll("a")).toHaveLength(1);
+  expect(requested.some((resource) => resource?._tag === "media-file")).toBe(false);
+});
+
 it("loads the body's host media in the pull request's repository, not the checkout's", async () => {
   setup();
   const image = "https://github.com/user-attachments/assets/7195f963-51a9-4331-be74-3e06be760422";
@@ -77,4 +101,11 @@ it("loads the body's host media in the pull request's repository, not the checko
       ]),
     ),
   );
+});
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
 });

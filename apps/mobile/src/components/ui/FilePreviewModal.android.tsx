@@ -2,13 +2,14 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react";
+import { createContext, useContext, useEffect, useEffectEvent } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
   FilePreviewImages,
@@ -38,6 +39,14 @@ function PdfDocumentPreview(props: {
   const media = useMediaActions(props.source.actionsSource, props.onRequestClose, {
     onAttachFile: props.onAttachFile,
   });
+  const remote =
+    props.source.actionsSource && "resource" in props.source.actionsSource
+      ? props.source.actionsSource
+      : null;
+  const refreshAssetUrl = useRefreshAssetUrl(
+    remote?.environmentId ?? null,
+    remote?.resource ?? null,
+  );
   const save = media.actions.find((action) => action.id === "save");
   const addToChat = media.actions.find((action) => action.id === "add-to-chat");
   return (
@@ -79,7 +88,17 @@ function PdfDocumentPreview(props: {
               : []),
           ]}
         />
-        <PdfPreview uri={props.source.uri} />
+        <PdfPreview
+          uri={props.source.uri}
+          {...(remote
+            ? {
+                refreshUri: async () => {
+                  const url = await refreshAssetUrl();
+                  return url ? url + (props.source.srcFragment ?? "") : null;
+                },
+              }
+            : {})}
+        />
       </View>
     </Modal>
   );
@@ -148,9 +167,7 @@ type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly onRequestClose: () => void;
 };
 
-const ImagePreviewContext = createContext<
-  (ImagePreviewProps & { readonly getSaveImageSignal: () => AbortSignal }) | null
->(null);
+const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 
 // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
 function ImagePreviewHeader(header: { readonly imageIndex: number }) {
@@ -163,7 +180,7 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
-    getSaveImageSignal: props.getSaveImageSignal,
+    keepSavingAfterClose: true,
     onAttachFile: props.onAttachFile,
   });
   return (
@@ -189,23 +206,8 @@ function imageViewingProps(source: FilePreviewImages) {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const saveController = useRef<AbortController | null>(null);
-  const getSaveImageSignal = () => {
-    if (saveController.current === null) {
-      saveController.current = new AbortController();
-    }
-    return saveController.current.signal;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
-  useEffect(
-    () => () => {
-      saveController.current?.abort();
-      saveController.current = null;
-    },
-    [],
-  );
   return (
-    <ImagePreviewContext value={{ ...props, getSaveImageSignal }}>
+    <ImagePreviewContext value={props}>
       <ImageViewing
         {...imageViewingProps(props.source)}
         visible

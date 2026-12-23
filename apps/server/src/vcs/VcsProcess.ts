@@ -3,32 +3,35 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   type VcsError,
   type VcsProcessErrorContext,
-  VcsProcessExitError,
   type VcsProcessExitFailureKind,
+  VcsProcessExitError,
   VcsProcessMissingExitCodeError,
   VcsProcessOutputLimitError,
   VcsProcessOutputReadError,
   VcsProcessSpawnError,
   VcsProcessStdinWriteError,
   VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 export interface VcsProcessInput {
   readonly operation: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly shell?: ProcessRunner.ProcessRunInput["shell"];
   readonly cwd: string;
   readonly spawnCwd?: string;
   readonly stdin?: string;
@@ -77,6 +80,16 @@ export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Backgrou
   defaultValue: () => false,
 });
 
+/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
+export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
+  defaultValue: () => false,
+});
+
+/** CheckpointStore admits one preparation at a time and its Git commands run serially. */
+export const CheckpointPreparation = Context.Reference<boolean>("t3/vcs/CheckpointPreparation", {
+  defaultValue: () => false,
+});
+
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
@@ -116,17 +129,26 @@ const gitMetricOperations = new Set([
  * then update every spelling because Node may keep any one.
  * Leave invalid counts untouched so Git reports them.
  */
-export const gitConfigEnv = (
+const gitConfigEntriesEnv = (
   env: NodeJS.ProcessEnv,
-  key: string,
-  value: string,
+  entries: ReadonlyArray<readonly [string, string]>,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const countKeys = Object.keys(env).filter((name) =>
-    platform === "win32" ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT",
-  );
-  const countKey = countKeys.at(-1) ?? "GIT_CONFIG_COUNT";
-  const inherited = env[countKey];
+  if (entries.length === 0) return {};
+  const isWin = platform === "win32";
+  let countKey: string | undefined;
+  let extraCountKeys: string[] | undefined;
+  for (const name in env) {
+    if (isWin ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT") {
+      if (countKey !== undefined) {
+        extraCountKeys ??= [countKey];
+        extraCountKeys.push(name);
+      }
+      countKey = name;
+    }
+  }
+  const resolvedCountKey = countKey ?? "GIT_CONFIG_COUNT";
+  const inherited = countKey === undefined ? undefined : env[countKey];
   if (
     inherited !== undefined &&
     inherited !== "" &&
@@ -136,12 +158,29 @@ export const gitConfigEnv = (
     return {};
   }
   const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
-  return {
-    ...Object.fromEntries([...countKeys, countKey].map((name) => [name, String(count + 1)])),
-    [`GIT_CONFIG_KEY_${count}`]: key,
-    [`GIT_CONFIG_VALUE_${count}`]: value,
-  };
+  const nextCount = String(count + entries.length);
+  const result: NodeJS.ProcessEnv = {};
+  if (extraCountKeys !== undefined) {
+    for (const name of extraCountKeys) {
+      result[name] = nextCount;
+    }
+  } else {
+    result[resolvedCountKey] = nextCount;
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const [key, value] = entries[i]!;
+    result[`GIT_CONFIG_KEY_${count + i}`] = key;
+    result[`GIT_CONFIG_VALUE_${count + i}`] = value;
+  }
+  return result;
 };
+
+export const gitConfigEnv = (
+  env: NodeJS.ProcessEnv,
+  key: string,
+  value: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => gitConfigEntriesEnv(env, [[key, value]], platform);
 
 /**
  * A project can contain a fake bare repository whose config runs commands such as `core.fsmonitor`.
@@ -156,14 +195,29 @@ const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
+  // A fetch checks the HEAD of every worktree, and up to Git 2.43 it fails at one that is still
+  // being made. Git before 2.41 ignores this setting.
+  ["fetch.hideRefs", "worktrees"],
 ] as const;
 
-export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
-  const added: NodeJS.ProcessEnv = {};
-  for (const [key, value] of SERVER_GIT_CONFIG) {
-    Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
-  }
-  return added;
+export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
+
+/**
+ * Stops Git's repository discovery at the T3 home, so No project folders under it never resolve
+ * to a repository around it (say, after `git init ~`). Inherited ceilings still apply.
+ */
+export const ceilingDirectoriesEnv = (
+  env: NodeJS.ProcessEnv,
+  ceiling: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const inherited = env.GIT_CEILING_DIRECTORIES;
+  return {
+    GIT_CEILING_DIRECTORIES: inherited
+      ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
+      : ceiling,
+  };
 };
 
 const REPOSITORY_SELECTORS = new Set([
@@ -182,12 +236,16 @@ const REPOSITORY_SELECTORS = new Set([
 export const unsetInheritedRepositoryEnv = (
   inherited: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.keys(inherited)
-      .filter((name) => REPOSITORY_SELECTORS.has(platform === "win32" ? name.toUpperCase() : name))
-      .map((name) => [name, undefined]),
-  );
+): NodeJS.ProcessEnv => {
+  const isWin = platform === "win32";
+  const result: NodeJS.ProcessEnv = {};
+  for (const name in inherited) {
+    if (REPOSITORY_SELECTORS.has(isWin ? name.toUpperCase() : name)) {
+      result[name] = undefined;
+    }
+  }
+  return result;
+};
 
 const classifyNonZeroExit = (
   stderr: string,
@@ -239,9 +297,16 @@ const canRetryFullFsync = (stderr: string) =>
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
+  // Optional only so bare VcsProcess test harnesses build; the server always provides it.
+  const baseDir = Option.map(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    (config) => config.baseDir,
+  );
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  // Providers also run git directly, outside the Git driver's two background slots.
+  const backgroundGitProcesses = yield* Semaphore.make(2);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
@@ -261,6 +326,7 @@ export const make = Effect.gen(function* () {
       .run({
         command: input.command,
         args: input.args,
+        ...(input.shell !== undefined ? { shell: input.shell } : {}),
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
@@ -273,8 +339,16 @@ export const make = Effect.gen(function* () {
           // Failures are read by English patterns; without LANG, macOS Git follows the system language.
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+          // glab can wait on gitlab.com for updates even on --version. Older releases
+          // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+          ...(input.command === "glab"
+            ? { CHECK_UPDATE: "false", GLAB_CHECK_UPDATE: "false" }
+            : {}),
           ...input.env,
           ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...(input.command === "git" && Option.isSome(baseDir)
+            ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
+            : {}),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
@@ -411,6 +485,10 @@ export const make = Effect.gen(function* () {
   });
 
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
+    // Even a background slot can block submit through a queued PR sweep's shared repository probe.
+    if (input.command === "git" && (yield* CheckpointPreparation)) {
+      return yield* runUnbounded(input);
+    }
     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
     if (
       input.command === "git" &&
@@ -439,6 +517,8 @@ export const make = Effect.gen(function* () {
           ? runUnbounded(input)
           : nonGitProcesses.withPermits(1)(bounded);
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
+    if (input.command === "git" && (yield* BackgroundGitWork))
+      return yield* backgroundGitProcesses.withPermit(keyed);
     // Taken first, so a background call still waiting holds no keyed permit another call needs.
     return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
   });

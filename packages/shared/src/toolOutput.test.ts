@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
+  homeWidgetIdFromToolItem,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -20,6 +22,8 @@ describe("compactDynamicToolOutput", () => {
       [{ type: "text", text: json }],
       { content: [{ text: { text: json } }], isError: false },
       json,
+      ` \t\n${json}`,
+      JSON.stringify(json),
     ]) {
       expect(compactDynamicToolOutput(value)).toEqual(metadata);
     }
@@ -49,6 +53,13 @@ describe("compactDynamicToolOutput", () => {
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
   });
 
+  it("keeps a saved widget's id through the server's compaction and the client's", () => {
+    const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
+    const toolName = "mcp__t3-code__t3_widget_set";
+    const wire = compactDynamicToolOutput({ content }, toolName);
+    expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
+  });
+
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {
     for (const failure of [
       { isError: true },
@@ -72,6 +83,7 @@ describe("compactDynamicToolOutput", () => {
     for (const content of [
       "x".repeat(1_000_000),
       oversizedJson,
+      [{ text: "a".repeat(16_370) }, { text: JSON.stringify({ threadId: "hidden" }) }],
       Array.from({ length: 33 }, () => ({ text: JSON.stringify({ threadId: "hidden" }) })),
       { content: { content: { content: { content: { threadId: "too-deep" } } } } },
     ]) {
@@ -98,6 +110,8 @@ describe("toolOutputIndicatesFailure", () => {
       "A parameter cannot be found that matches parameter name",
       "<exited with exit code 2>",
       "Exited with exit code 1",
+      "Command exited with code 1.",
+      "exit with code 2",
       "exit code: 127",
       "clean exit first, then ExIt CoDe: 3",
     ])
@@ -109,6 +123,9 @@ describe("toolOutputIndicatesFailure", () => {
       "Done",
       "exit code: 0",
       "Exited with exit code 0",
+      "Command exited with code 0.",
+      "exit with code\n2\n",
+      "243:  // A backend started while another server holds this home's lock can only exit with code 78.",
       "cannot find path",
       "is not recognized",
       "exit",
@@ -117,6 +134,14 @@ describe("toolOutputIndicatesFailure", () => {
     ]) {
       expect(toolOutputIndicatesFailure(text)).toBe(false);
     }
+  });
+});
+
+describe("commandIndicatesFailure", () => {
+  it("reads a failure at the end of long output without an exit code", () => {
+    const log = "compiling module\n".repeat(4_000);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
   });
 });
 

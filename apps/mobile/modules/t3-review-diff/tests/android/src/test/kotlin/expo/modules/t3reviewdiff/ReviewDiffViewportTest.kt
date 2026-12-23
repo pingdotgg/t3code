@@ -217,17 +217,24 @@ class ReviewDiffViewportTest {
 
   private class ManualDecoder : AbstractExecutorService() {
     private val work = ArrayDeque<Runnable>()
+
     override fun execute(command: Runnable) {
       work.addLast(command)
     }
+
     fun completeNext() {
       work.removeFirst().run()
       shadowOf(Looper.getMainLooper()).idle()
     }
+
     override fun shutdown() = Unit
+
     override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+
     override fun isShutdown() = false
+
     override fun isTerminated() = false
+
     override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
   }
 }
