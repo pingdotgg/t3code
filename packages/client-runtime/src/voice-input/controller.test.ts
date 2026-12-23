@@ -82,6 +82,14 @@ function createHarness(
   };
 }
 
+// A dictation stop waits on a timer for speech still in transit; tests that do not drive it
+// let it run at once.
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setTimerTickMode("nextTimerAsync");
+  return () => void vi.useRealTimers();
+});
+
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
@@ -97,9 +105,12 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
-    await harness.controller.stop();
+    vi.setTimerTickMode("manual");
+    const stopping = harness.controller.stop();
     // An attachment goes to the model as recorded, so nothing after the stop may join it.
-    expect(harness.recorder.stop).toHaveBeenCalledWith({ keepSpeechTail: false });
+    expect(harness.recorder.stop).toHaveBeenCalledOnce();
+    vi.setTimerTickMode("nextTimerAsync");
+    await stopping;
     expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
       durationMillis: 1234,
       signal: expect.any(AbortSignal),
@@ -214,12 +225,32 @@ describe("environment voice input", () => {
       events.push("flush");
     });
     await harness.controller.start();
-    await harness.controller.stop();
-    expect(harness.recorder.stop).toHaveBeenCalledWith({ keepSpeechTail: true });
+    vi.setTimerTickMode("manual");
+    const stopping = harness.controller.stop();
+    expect(harness.controller.currentState.phase).toBe("transcribing");
+    // Words spoken just before the stop are still on their way to the recorder.
+    await vi.advanceTimersByTimeAsync(399);
+    expect(events).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
     expect(events).toEqual(["flush", "finish"]);
     expect(harness.commits).toEqual([
       { text: "hello new text", selection: { start: 14, end: 14 } },
     ]);
+
+    // Timers can pause in the background, and a cancel must close the microphone now.
+    await harness.controller.start();
+    const backgrounded = harness.controller.stop();
+    void harness.controller.appMovedToBackground();
+    await backgrounded;
+    expect(events).toEqual(["flush", "finish", "flush", "finish"]);
+    await harness.controller.start();
+    const cancelled = harness.controller.stop();
+    harness.controller.cancel();
+    await cancelled;
+    expect(events).toEqual(["flush", "finish", "flush", "finish", "flush"]);
+    expect(harness.commits).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("commits the raw transcript once when cleanup is skipped", async () => {

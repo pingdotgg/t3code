@@ -33,16 +33,29 @@ it("retains pre-roll, onset and offline/streaming tails without duplicating edge
   }
 });
 
-it("keeps a last syllable whose onset the zero-padded flush frame would cancel", () => {
+it("keeps a last syllable that quiet recorded after the stop would filter out", () => {
   for (const nativeStreaming of [false, true]) {
-    const audio = make({ nativeStreaming });
-    const pcm = frames(40).subarray(0, 39 * frame + 100);
-    audio.append(pcm);
-    audio.score(
-      0,
-      Array.from({ length: 40 }, (_, i) => (i === 38 ? 0.9 : 0)),
-    );
-    expect(audio.take(true).flatMap((chunk) => [...chunk])).toEqual([...pcm.subarray(24 * frame)]);
+    for (const quiet of [0, 5, 13]) {
+      const audio = make({ nativeStreaming });
+      const total = 80 + quiet;
+      // The last frame is partial, so the flush scores it zero-padded.
+      const pcm = frames(total + 1).subarray(0, total * frame + 100);
+      const chunks: Float32Array[] = [];
+      for (let i = 0; i < total; i++) {
+        audio.append(pcm.subarray(i * frame, (i + 1) * frame));
+        audio.score(i, [i < 10 || i === 79 ? 0.9 : 0]);
+        chunks.push(...audio.take());
+      }
+      audio.append(pcm.subarray(total * frame));
+      audio.score(total, [0]);
+      chunks.push(...audio.take(true));
+      const retained = chunks.flatMap((chunk) => [...chunk]);
+      expect(retained).toEqual([
+        ...pcm.subarray(0, (10 + (nativeStreaming ? 52 : 15)) * frame),
+        // Streaming has already let go of pre-roll older than its 15 frame hold-back.
+        ...pcm.subarray((nativeStreaming ? Math.max(64, total - 15) : 64) * frame),
+      ]);
+    }
   }
 });
 

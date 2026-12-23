@@ -6,13 +6,6 @@ declare class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
 
-// Speech from just before Stop is still in the device and OS input buffers. "stop-after-speech"
-// keeps capturing until this much quiet has been heard, so a pause before Stop costs nothing.
-const TAIL_QUIET_SECONDS = 0.15;
-const TAIL_LIMIT_SECONDS = 0.4;
-// About -40 dBFS: above a processed microphone's noise floor, below quiet speech.
-const QUIET_MEAN_SQUARE = 0.01 * 0.01;
-
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly resampler = new PcmResampler(sampleRate);
   // 100 ms at 16 kHz: a shorter chunk reaches the recognizer sooner.
@@ -21,8 +14,6 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private length = 0;
   private recording = false;
   private flushed = false;
-  private quietSamples = Number.POSITIVE_INFINITY;
-  private tailSamples: number | undefined;
   private levelSamples = 0;
   private levelEnergy = 0;
   private level = 0;
@@ -37,29 +28,18 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
-      if (data !== "stop" && data !== "stop-after-speech") return;
-      if (
-        data === "stop-after-speech" &&
-        this.recording &&
-        !this.meterOnly &&
-        this.quietSamples < TAIL_QUIET_SECONDS * sampleRate
-      )
-        this.tailSamples = TAIL_LIMIT_SECONDS * sampleRate;
-      else this.stop();
+      if (data === "stop") {
+        this.recording = false;
+        if (!this.meterOnly && !this.flushed) {
+          const tail = this.resampler.flush();
+          if (tail.length > 0) this.append(tail, tail.length);
+        }
+        this.flushed = true;
+        if (this.length) this.publish();
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+        this.port.postMessage("stopped");
+      }
     };
-  }
-
-  private stop() {
-    this.recording = false;
-    this.tailSamples = undefined;
-    if (!this.meterOnly && !this.flushed) {
-      const tail = this.resampler.flush();
-      if (tail.length > 0) this.append(tail, tail.length);
-    }
-    this.flushed = true;
-    if (this.length) this.publish();
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-    this.port.postMessage("stopped");
   }
 
   private publish() {
@@ -84,10 +64,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     if (!this.recording) return true;
     const channels = inputs[0];
     const firstChannel = channels?.[0];
-    if (!firstChannel) {
-      if (this.tailSamples !== undefined) this.stop();
-      return true;
-    }
+    if (!firstChannel) return true;
     const frames = firstChannel.length;
     let mono: Float32Array;
     if (channels.length === 1) {
@@ -102,11 +79,9 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         for (let i = 0; i < frames; i++) mono[i]! += channel[i]! * scale;
       }
     }
-    let energy = 0;
     // Metering must not wait for the transcription chunks.
     for (let i = 0; i < frames; i++) {
       const sample = mono[i]!;
-      energy += sample * sample;
       this.levelEnergy += sample * sample;
       this.levelSamples++;
       if (this.levelSamples >= this.levelInterval) {
@@ -121,12 +96,6 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       }
     }
     if (!this.meterOnly) this.resampler.pushInto(mono, this.emitChunk);
-    this.quietSamples = energy < QUIET_MEAN_SQUARE * frames ? this.quietSamples + frames : 0;
-    if (this.tailSamples !== undefined) {
-      this.tailSamples -= frames;
-      if (this.tailSamples <= 0 || this.quietSamples >= TAIL_QUIET_SECONDS * sampleRate)
-        this.stop();
-    }
     return true;
   }
 }

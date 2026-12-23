@@ -105,11 +105,7 @@ export interface VoiceRecorder {
   readonly uri: string | null;
   prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
   record(): void;
-  /**
-   * `keepSpeechTail` lets a recorder that hears input late finish the words spoken just before
-   * the stop. A recorder may ignore it.
-   */
-  stop(options?: { readonly keepSpeechTail?: boolean }): Promise<void>;
+  stop(): Promise<void>;
 }
 
 export type VoiceRecordingHandler = (
@@ -388,6 +384,13 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   };
 }
 
+/**
+ * Words spoken just before a stop are still in the device, OS and app input buffers (longest on
+ * Bluetooth), and stopping the recorder discards them. Quiet already heard says nothing about
+ * what is in transit, so the delay has to be covered in full.
+ */
+const SPEECH_IN_TRANSIT_MS = 400;
+
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export class VoiceInputController {
@@ -406,6 +409,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private endSpeechInTransit: (() => void) | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -606,6 +610,8 @@ export class VoiceInputController {
   }
 
   appMovedToBackground(): Promise<void> | void {
+    // Timers can pause in the background, which would leave the microphone open until return.
+    this.endSpeechInTransit?.();
     return this.interruptRecording(
       this.state.phase === "preparing"
         ? translatableMessage(msg("Voice input stopped when the app moved to the background."))
@@ -671,8 +677,8 @@ export class VoiceInputController {
         } catch {}
       }
       // An attached recording is sent as it is, so it ends where the user ended it.
-      if (!alreadyStopped)
-        await this.dependencies.recorder.stop({ keepSpeechTail: !this.recordingHandler });
+      if (!alreadyStopped && !this.recordingHandler) await this.recordSpeechInTransit();
+      if (!alreadyStopped) await this.dependencies.recorder.stop();
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
@@ -815,6 +821,26 @@ export class VoiceInputController {
     } finally {
       this.finishing = false;
       await this.releaseResources(pendingRelease);
+    }
+  }
+
+  private async recordSpeechInTransit(): Promise<void> {
+    const signal = this.transcriptionAbortController?.signal;
+    if (!signal || signal.aborted) return;
+    let end = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    // oxlint-disable-next-line effecttsgo/global-timers -- The controller is a plain class, outside an Effect runtime.
+    const timeout = setTimeout(end, SPEECH_IN_TRANSIT_MS);
+    this.endSpeechInTransit = end;
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      await waiting;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", end);
+      this.endSpeechInTransit = null;
     }
   }
 

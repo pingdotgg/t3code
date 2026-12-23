@@ -65,6 +65,12 @@ function createSession(
 
 describe("global voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
+  // A dictation stop waits on a timer for speech still in transit.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setTimerTickMode("nextTimerAsync");
+    return () => void vi.useRealTimers();
+  });
 
   it.each(["complete"])(
     "protects recording from inline playback and releases its session after %s",
@@ -440,7 +446,7 @@ describe("global voice input", () => {
   );
 
   it("holds the screen awake and meters only while recording", async () => {
-    vi.useFakeTimers();
+    vi.setTimerTickMode("manual");
     try {
       let sample: VoiceRecordingSample = { durationMillis: 0, metering: -100 };
       const { session, keepAwake, releaseKeepAwake, publishAudioLevels } = createSession({
@@ -462,7 +468,9 @@ describe("global voice input", () => {
       expect(session.getSnapshot().elapsedSeconds).toBe(2);
       expect(publishAudioLevels).toHaveBeenLastCalledWith(expect.arrayContaining([1]));
 
-      await session.controller.stop();
+      const stopping = session.controller.stop();
+      await vi.advanceTimersByTimeAsync(400);
+      await stopping;
       expect(releaseKeepAwake).toHaveBeenCalledTimes(1);
       const publishedLevels = publishAudioLevels.mock.calls.length;
       const publishedSnapshots = snapshots.length;

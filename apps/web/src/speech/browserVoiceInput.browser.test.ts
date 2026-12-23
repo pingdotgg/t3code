@@ -50,8 +50,7 @@ function capture() {
             receive = handler;
           },
           postMessage(message: string) {
-            if (message === "stop" || message === "stop-after-speech")
-              receive?.({ data: "stopped" });
+            if (message === "stop") receive?.({ data: "stopped" });
           },
           close() {},
         };
