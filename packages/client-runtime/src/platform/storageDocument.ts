@@ -38,6 +38,8 @@ export const ConnectionCatalogDocument = Schema.Struct({
   ),
   // Environments removed on this device. T3 Connect does not add these back by itself.
   removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  // Dropped because T3 Connect stopped listing them. Their data stays for a relink until sign-out.
+  unlistedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
   pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -113,8 +115,9 @@ export function catalogRoutes(
 
 /**
  * Records owned by a dropped route go with it; the environment keeps its
- * position in the catalog. An empty list leaves the environment's other records
- * in place; use `removeConnectionFromCatalog` to forget the environment.
+ * position in the catalog. An empty list marks the environment unlisted and
+ * leaves its other records in place; use `removeConnectionFromCatalog` to forget
+ * the environment.
  */
 export function setRoutesInCatalog(
   document: ConnectionCatalogDocument,
@@ -139,8 +142,15 @@ export function setRoutesInCatalog(
       : document.lastConnectedRoutes.filter(
           (entry) => entry.environmentId !== environmentId || keptRouteIds.has(entry.routeId),
         );
+  const unlisted = document.unlistedEnvironmentIds;
+  const isUnlisted = unlisted?.includes(environmentId) === true;
   return {
     ...removeRouteMetadata(document, dropped),
+    ...(routes.length === 0 && !isUnlisted
+      ? { unlistedEnvironmentIds: [...(unlisted ?? []), environmentId] }
+      : routes.length > 0 && isUnlisted
+        ? { unlistedEnvironmentIds: unlisted?.filter((id) => id !== environmentId) }
+        : {}),
     targets: [...others.slice(0, insertAt), ...routes, ...others.slice(insertAt)],
     ...(lastConnectedRoutes === undefined ? {} : { lastConnectedRoutes }),
   };
@@ -187,9 +197,11 @@ export function removeConnectionFromCatalog(
   environmentId: EnvironmentId,
   options?: { readonly preservePin?: boolean },
 ): ConnectionCatalogDocument {
-  const next = setRoutesInCatalog(document, environmentId, []);
+  const { unlistedEnvironmentIds, ...next } = setRoutesInCatalog(document, environmentId, []);
+  const unlisted = (unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId);
   return {
     ...next,
+    ...(unlisted.length === 0 ? {} : { unlistedEnvironmentIds: unlisted }),
     removedEnvironmentIds: [
       ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
       environmentId,

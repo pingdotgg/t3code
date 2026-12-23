@@ -1,4 +1,5 @@
 import { EnvironmentRegistry, removedWithRelay } from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -38,18 +39,18 @@ export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntim
   execute: Effect.fn("removeCloudEnvironments")(function* (accountId: string | null) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const entries = yield* SubscriptionRef.get(registry.entries);
-    const environmentIds = new Set(
-      [...entries.values()].filter(removedWithRelay).map((entry) => entry.target.environmentId),
-    );
+    const storage = yield* Persistence.ConnectionTargetStore;
+    // Hosts the account stopped listing keep their drafts until this sign-out.
+    const unlisted = (yield* storage.listUnlisted).filter((id) => !entries.has(id));
+    const environmentIds = new Set([
+      ...[...entries.values()].filter(removedWithRelay).map((entry) => entry.target.environmentId),
+      ...unlisted,
+    ]);
     // Backup failure must retain local file owners so a later sign-in can retry.
     yield* Effect.tryPromise({
       // Resolve draft owners against every environment, not just the removed ones.
       try: () =>
-        archiveCloudComposerDrafts(
-          accountId,
-          environmentIds,
-          [...entries.values()].map((entry) => entry.target.environmentId),
-        ),
+        archiveCloudComposerDrafts(accountId, environmentIds, [...entries.keys(), ...unlisted]),
       catch: (cause) =>
         new CloudDraftArchiveError({
           environmentCount: environmentIds.size,

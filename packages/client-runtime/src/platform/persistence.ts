@@ -60,6 +60,8 @@ export class ConnectionTargetStore extends Context.Service<
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     /** Environments removed on this device and not registered again since. */
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** Environments T3 Connect stopped listing, whose drafts and settings wait for a relink. */
+    readonly listUnlisted: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listLastConnectedRoutes: Effect.Effect<
       ReadonlyMap<EnvironmentId, string>,
@@ -81,7 +83,7 @@ export class ConnectionRegistrationStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * Empty `routes` drop a host its T3 Connect account no longer lists; unlike `remove`, its pin
-     * and Off stay, and no removal is recorded.
+     * and Off stay, and it is recorded as unlisted instead of removed.
      */
     readonly setRoutes: (
       environmentId: EnvironmentId,

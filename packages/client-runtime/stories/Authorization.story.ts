@@ -314,6 +314,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Story.Relay.refreshDiscovery(),
       Story.settle(12),
       Connection.expectEntry(oldIdentity, { enabled: false, pinned: true }),
+
+      Story.do("the relay lists the host but rejects its link", (state) => {
+        state.relay.linkHost(state.host(oldIdentity)).linkRejected = true;
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.settle(12),
+      Auth.expectRegistryState({ absent: [oldIdentity], removedTombstonesEmpty: true }),
+
+      Story.Relay.signOut(),
+      Connection.expectStorage(oldIdentity, { ownedDataCleared: true, disabled: false }),
+      Auth.expectRegistryState({ removedTombstonesEmpty: true }),
+      Story.Relay.signIn("account-2"),
+      Story.Relay.linkHost(oldIdentity),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitConnected(oldIdentity, { minGeneration: 1 }),
     );
   });
 

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -5,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { RelayConnectionRegistration } from "./catalog.ts";
+import { type ConnectionCatalogEntry, RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
 
@@ -126,8 +127,8 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists and drops the T3 Connect route
- * of saved ones it stopped listing. Each state carries the relay generation captured when its
- * refresh started, so a listing queued across sign-out changes nothing.
+ * of saved ones it stopped listing or linking. Each state carries the relay generation captured
+ * when its refresh started, so a listing queued across sign-out changes nothing.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
@@ -151,26 +152,41 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           const generation = current.relayGeneration;
           if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
-          // Only as a listing arrives: status updates repeat it after it may be out of date.
-          for (const [environmentId, entry] of newlyListed ? saved : []) {
-            if (current.environments.has(environmentId)) continue;
+          const dropRelayRoute = (environmentId: EnvironmentId, entry: ConnectionCatalogEntry) => {
             const relay = connectionRoutes(entry).find(
               (route) => route.target._tag === "RelayConnectionTarget",
             );
-            if (relay === undefined) continue;
-            yield* registry
+            if (relay === undefined) return Effect.void;
+            return registry
               .removeRoute(environmentId, connectionRouteId(relay.target), { unlisted: generation })
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not drop an environment T3 Connect no longer lists.", {
+                  Effect.logWarning("Could not drop an environment T3 Connect no longer links.", {
                     environmentId,
                     error,
                   }),
                 ),
               );
+          };
+          // Only as a listing arrives: status updates repeat it after it may be out of date.
+          for (const [environmentId, entry] of newlyListed ? saved : []) {
+            if (!current.environments.has(environmentId)) {
+              yield* dropRelayRoute(environmentId, entry);
+            }
           }
-          for (const { environment, availability, status } of current.environments.values()) {
+          for (const {
+            environment,
+            availability,
+            status,
+            error,
+          } of current.environments.values()) {
             const environmentId = environment.environmentId;
+            // The list can still name a host whose link the relay itself says is gone.
+            if (Option.getOrUndefined(error)?.failureCause === "not_linked") {
+              const entry = saved.get(environmentId);
+              if (entry !== undefined) yield* dropRelayRoute(environmentId, entry);
+              continue;
+            }
             // A machine saved over another route gets no T3 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;

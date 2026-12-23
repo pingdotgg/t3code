@@ -147,6 +147,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError(targetError("list-targets")),
       ),
+      listUnlisted: catalog.read.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
+        Effect.mapError(targetError("list-targets")),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError(targetError("list-pinned-targets")),
@@ -163,10 +167,10 @@ export const layer = Layer.effectContext(
             .update((document) => {
               const { environmentId } = registration.target;
               const next = registerConnectionInCatalog(document, registration, routes);
-              // A host T3 Connect stopped listing has no target but keeps its id, and so its chats.
+              // An unlisted host keeps its pairing, or its absence, and so its queued chats.
               if (
                 document.targets.some((target) => target.environmentId === environmentId) ||
-                document.outboxPairings?.some((pair) => pair.environmentId === environmentId)
+                document.unlistedEnvironmentIds?.includes(environmentId) === true
               )
                 return next;
               return {
@@ -292,10 +296,11 @@ export const layer = Layer.effectContext(
     });
 
     const pairings = catalog.read.pipe(
-      Effect.map(({ targets, outboxPairings }) => {
+      Effect.map(({ targets, outboxPairings, unlistedEnvironmentIds }) => {
         // A pre-upgrade pairing and its chats both have no id.
         const ids = new Map<EnvironmentId, string | null>();
         for (const target of targets) ids.set(target.environmentId, null);
+        for (const environmentId of unlistedEnvironmentIds ?? []) ids.set(environmentId, null);
         for (const pair of outboxPairings ?? []) ids.set(pair.environmentId, pair.id);
         return ids;
       }),

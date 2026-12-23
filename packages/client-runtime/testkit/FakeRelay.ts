@@ -79,6 +79,8 @@ export interface LinkedRelayEnvironment {
   status: "online" | "offline";
   checkedAt: string;
   descriptor: ExecutionEnvironmentDescriptor | undefined;
+  /** Still listed, but `/status` and `/connect` answer that its link is gone. */
+  linkRejected?: boolean;
   /** Optional override returned on `/connect` (e.g. testing mismatched environmentId). */
   connectEnvironmentIdOverride?: EnvironmentId | undefined;
   /** Optional fault returned on `/connect`. */
@@ -246,7 +248,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const environmentId = EnvironmentId.make(decodeURIComponent(statusMatch[1]));
         statusCalls.push({ environmentId });
         const env = environments.get(environmentId);
-        if (env === undefined) {
+        if (env === undefined || env.linkRejected === true) {
           return Response.json(
             {
               _tag: "RelayEnvironmentConnectNotAuthorizedError",
@@ -272,7 +274,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const environmentId = EnvironmentId.make(decodeURIComponent(connectMatch[1]));
         connectCalls.push({ environmentId, count: connectCalls.length + 1 });
         const env = environments.get(environmentId);
-        if (env === undefined) {
+        if (env === undefined || env.linkRejected === true) {
           return Response.json(
             {
               _tag: "RelayEnvironmentConnectNotAuthorizedError",

@@ -221,6 +221,13 @@ describe("ConnectionCatalogDocument", () => {
       removedEnvironmentIds: [ENVIRONMENT_ID],
     });
     expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
+
+    const unlisted = setRoutesInCatalog(registered, ENVIRONMENT_ID, []);
+    expect(unlisted.unlistedEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+    expect(registerConnectionInCatalog(unlisted, registration).unlistedEnvironmentIds).toEqual([]);
+    expect(removeConnectionFromCatalog(unlisted, ENVIRONMENT_ID)).not.toHaveProperty(
+      "unlistedEnvironmentIds",
+    );
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

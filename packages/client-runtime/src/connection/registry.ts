@@ -146,8 +146,8 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Removing an environment's last route removes the environment, the same as
      * `remove`. `unlisted` is the `relayGeneration` of a T3 Connect listing that lacks the
-     * environment: the host may be linked again, so drafts, the pin and Off stay for then, and no
-     * removal is recorded. It does nothing once a later sign-out ended that listing.
+     * environment: the host may be linked again, so drafts, the pin and Off stay until then or a
+     * sign-out, and no removal is recorded. It does nothing once a sign-out ended that listing.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
@@ -262,6 +262,7 @@ export const make = Effect.gen(function* () {
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const persistedTargets = yield* storage.list;
+  // After startup, kept only for environments the account stopped listing.
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
@@ -726,8 +727,7 @@ export const make = Effect.gen(function* () {
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         // An environment the account stopped listing kept its Off choice.
-        const disabled =
-          previous === undefined && (yield* storage.listDisabled).includes(environmentId);
+        const disabled = previous === undefined && disabledEnvironmentIds.has(environmentId);
         let entry: ConnectionCatalogEntry = {
           ...registered,
           ...(pinned ? { pinned: true } : {}),
@@ -858,6 +858,9 @@ export const make = Effect.gen(function* () {
                     next.delete(target.environmentId);
                     return next;
                   }),
+                ),
+                Effect.tap(() =>
+                  Effect.sync(() => disabledEnvironmentIds.delete(target.environmentId)),
                 ),
                 Effect.as(true),
                 Effect.catch((error) =>
@@ -1044,6 +1047,8 @@ export const make = Effect.gen(function* () {
     yield* mayReturn
       ? registrations.setRoutes(environmentId, [])
       : registrations.remove(environmentId);
+    if (mayReturn && !entry.enabled) disabledEnvironmentIds.add(environmentId);
+    else disabledEnvironmentIds.delete(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1262,6 +1267,21 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  /** Sign-out ends the wait for a relink, so the next account inherits no drafts or queued work. */
+  const forgetUnlistedLocked = Effect.fn("EnvironmentRegistry.forgetUnlistedLocked")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if ((yield* SubscriptionRef.get(entries)).has(environmentId)) return;
+    yield* ownedDataCleanup.clear(environmentId);
+    yield* registrations.remove(environmentId);
+    disabledEnvironmentIds.delete(environmentId);
+    yield* Ref.update(pinnedEnvironmentIds, (current) => {
+      const next = new Set(current);
+      next.delete(environmentId);
+      return next;
+    });
+  });
+
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
@@ -1288,6 +1308,11 @@ export const make = Effect.gen(function* () {
           concurrency: "unbounded",
           discard: true,
         },
+      );
+      yield* Effect.forEach(
+        yield* storage.listUnlisted,
+        (environmentId) => withLeaseLock(environmentId, forgetUnlistedLocked(environmentId)),
+        { concurrency: "unbounded", discard: true },
       );
       // The next sign-in adds every account environment again, removed ones included.
       if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
