@@ -312,10 +312,23 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-// The login may be another account now. Starts resume slowly in case it is out of quota too.
-function dropHoldsBefore(account: Account, signedInAt: number, now: number) {
-  let dropped = account.quota !== undefined && account.quota.at < signedInAt;
-  if (dropped) delete account.quota;
+// The login may be another account now. Wait briefly if its own usage reading can still come, then
+// resume slowly in case it is out of quota too.
+function dropHoldsBefore(
+  account: Account,
+  { usageLimits }: ServerProvider,
+  signedInAt: number,
+  now: number,
+) {
+  let dropped = false;
+  if (account.quota && account.quota.at <= signedInAt) {
+    if (usageLimits?.windows.length === 0) dropped = delete account.quota;
+    else if (account.quota.at < signedInAt) {
+      const probeUntil = now + OBSERVATION_MS;
+      account.quota = { auth: undefined, at: signedInAt, reset: 0, probeUntil };
+      dropped = true;
+    }
+  }
   for (const [id, { at }] of account.modelResets) {
     if (at < signedInAt) dropped = account.modelResets.delete(id);
   }
@@ -634,6 +647,10 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
+          for (const { key, provider, signedInAt } of sources.values()) {
+            const account = accounts.get(key);
+            if (account) dropHoldsBefore(account, provider, signedInAt, now);
+          }
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -650,11 +667,6 @@ const make = Effect.gen(function* () {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
-          }
-          // Last, so a reading that shows the new login is full has already renewed its hold.
-          for (const { key, signedInAt } of sources.values()) {
-            const account = accounts.get(key);
-            if (account) dropHoldsBefore(account, signedInAt, now);
           }
           yield* signal;
         }),
@@ -914,14 +926,14 @@ const make = Effect.gen(function* () {
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
-      const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const signedInAt = sources.get(instanceId)?.signedInAt ?? 0;
+      const known = sources.get(instanceId);
       // A late refusal of the previous login.
-      if (at < signedInAt) return yield* signal;
+      if (known && at < known.signedInAt) return yield* signal;
+      const source = known ?? (yield* accountKey(instanceId));
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
-      dropHoldsBefore(account, signedInAt, now);
+      if (known) dropHoldsBefore(account, known.provider, known.signedInAt, now);
       for (const report of current ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
