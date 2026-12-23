@@ -248,6 +248,8 @@ const withoutTreeDataPayloads = (tree: string) =>
 // The broker waits 15s for the host; a snapshot, retry included, answers well before.
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_ANSWER_MS = 1_000;
+const CATCH_UP_FRAMES = 30;
+const CATCH_UP_LIMIT_MS = 2_000;
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
@@ -294,10 +296,10 @@ const VALUE_TOO_LONG = "A password field holds a value too long to hide, so no s
 const frameSessions = new WeakMap<Frame, Promise<CDPSession>>();
 
 /** Returns undefined on failure or frame timeout. */
-const answered = <A>(promise: Promise<A>) => {
+const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), FRAME_ANSWER_MS);
+    timer = setTimeout(() => resolve(undefined), limitMs);
   });
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 };
@@ -646,23 +648,45 @@ export const captureViewport = async (
   }
 };
 
-export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
+/**
+ * Resolves once the page has drawn `frames` frames and every finite animation has ended. One that
+ * the page pauses never ends, so the script stops waiting for it.
+ */
+const settle = (cdp: CDPSession, frames = 2) =>
+  cdp.send("Runtime.evaluate", {
+    expression: `(async () => {
+      const paint = async (frames) => {
+        while (frames-- > 0) await new Promise(requestAnimationFrame);
+      };
+      await paint(${frames});
+      const ended = Promise.allSettled(document.getAnimations()
+        .filter(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map(animation => animation.finished));
+      await Promise.race([ended, new Promise(resolve => setTimeout(resolve, ${CATCH_UP_LIMIT_MS}))]);
+      await paint(2);
+    })()`,
+    awaitPromise: true,
+  });
+
+/**
+ * Gives a page that paints again half a second for what it put off: animations, observers, frame
+ * callbacks, and what many pages fetch once they are visible. An agent then sees what a page that
+ * never stopped shows.
+ */
+export const catchUp = (page: Page, cdp: CDPSession) =>
   answered(
-    cdp
-      .send("Runtime.evaluate", {
-        // Capture the destination of finite transitions, not their initially transparent frame.
-        expression: `(async () => {
-          const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          await paint();
-          await Promise.allSettled(document.getAnimations()
-            .filter(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity)
-            .map(animation => animation.finished));
-          await paint();
-        })()`,
-        awaitPromise: true,
-      })
-      .then(() => captureViewport(cdp, { format: "jpeg", quality })),
+    settle(cdp, CATCH_UP_FRAMES).catch(async () => {
+      // The page reloaded, as Vite's do after a server restart. Playwright hears of that after `cdp`.
+      await settle(cdp);
+      await page.waitForLoadState();
+      await settle(cdp);
+    }),
+    CATCH_UP_LIMIT_MS,
   );
+
+// Shows the destination of finite transitions, not their initially transparent frame.
+export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
+  answered(settle(cdp).then(() => captureViewport(cdp, { format: "jpeg", quality })));
 
 const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
@@ -1011,16 +1035,17 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   const active = host.getRootNode().activeElement;
   if (active == null || !(active === host || host.contains(active))) return null;
   if (textControl) return active;
+  const caretScope = target ?? host;
   const doc = host.ownerDocument;
   const selection = doc?.defaultView?.getSelection?.();
   if (
     selection &&
     doc?.createRange &&
     (selection.rangeCount === 0 ||
-      !(selection.anchorNode && host.contains(selection.anchorNode as FocusCandidate)))
+      !(selection.anchorNode && caretScope.contains(selection.anchorNode as FocusCandidate)))
   ) {
     const range = doc.createRange();
-    range.selectNodeContents(target ?? host);
+    range.selectNodeContents(caretScope);
     range.collapse(false);
     selection.removeAllRanges();
     selection.addRange(range);
@@ -1340,8 +1365,9 @@ export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
 ): Promise<PreviewAutomationSelectResult> => {
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input)!;
-  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1352,7 +1378,7 @@ export const select = async (
           )
         : null,
     undefined,
-    { timeout },
+    { timeout: remaining() },
   );
   if (options === null)
     throw new ServerBrowserOperationError({
@@ -1375,7 +1401,7 @@ export const select = async (
       resolved.length === choices.length
         ? resolved
         : choices.map((choice, index) => choice?.value ?? input.values[index]!),
-      { timeout },
+      { timeout: remaining() },
     ),
   };
 };
@@ -1409,17 +1435,29 @@ export const setInputFiles = async (page: Page, input: PreviewAutomationUploadIn
   return true;
 };
 
-export const press = async (page: Page, input: PreviewAutomationPressInput) => {
-  const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
+export const press = async (
+  page: Page,
+  input: PreviewAutomationPressInput,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+) => {
+  const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
     const frame = await focusedChildFrame(page, remaining);
     if (frame !== null) await focusFrameChain(page, frame, remaining);
   }
+  if (Date.now() >= deadline) {
+    const reason = "The page did not say in time where the focus is, so the key was not pressed.";
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationTimeoutError",
+      message: reason,
+      detail: { reason },
+    });
+  }
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
-export const scroll = async (page: Page, input: PreviewAutomationScrollInput) => {
+export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
   const locator = targetLocator(page, input);
   if (locator === null) {
@@ -1427,7 +1465,7 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, { timeout });
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
@@ -1492,9 +1530,12 @@ export const evaluate = async (
   void evaluation.catch(constVoid);
   const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
   if (result.exceptionDetails) {
+    const { exception, text } = result.exceptionDetails;
+    // A thrown string, boolean or null has a value but no description.
+    const thrown = exception && "value" in exception ? `${text} ${exception.value}` : text;
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
-      message: result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
+      message: exception?.description ?? thrown,
     });
   }
   const value =
