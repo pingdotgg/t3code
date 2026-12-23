@@ -17,6 +17,7 @@ import { getClientSettings } from "../../hooks/useSettings";
 import { resolveShortcutCommand } from "../../keybindings";
 import { lazyPanel } from "../../lib/lazyPanel";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { isMacPlatform } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -82,7 +83,12 @@ function passFindToCode(
   if (viewer?.contains(target) || nativeEvent.defaultPrevented) return;
   const context = { previewFocus: true };
   if (resolveShortcutCommand(nativeEvent, keybindings, { context }) !== "preview.find") return;
-  if (!code.dispatchEvent(new KeyboardEvent("keydown", nativeEvent))) nativeEvent.preventDefault();
+  // The code answers only its own Find key. The marker keeps app shortcuts on that key from it.
+  const mod = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
+  const find = { key: "f", [mod]: true, cancelable: true, composed: true };
+  viewer?.setAttribute("data-keybinding-capture", "");
+  if (!code.dispatchEvent(new KeyboardEvent("keydown", find))) nativeEvent.preventDefault();
+  viewer?.removeAttribute("data-keybinding-capture");
 }
 
 /** Opens a file link where the user chose: in a dialog over the chat, or in the side panel. */
