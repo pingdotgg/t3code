@@ -84,6 +84,7 @@ function shouldOpenPullRequestExternally(
 export function useOpenChangeRequestLink(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
+  projectId?: ProjectId,
 ): (
   event: Pick<
     MouseEvent<HTMLElement>,
@@ -113,6 +114,9 @@ export function useOpenChangeRequestLink(
       const target = pullRequestLinkPanelTarget({
         url: targetUrl,
         environmentId: resolvedThreadRef?.environmentId ?? targetEnvironmentId,
+        projectId:
+          projectId ??
+          (resolvedThreadRef ? readThreadShell(resolvedThreadRef)?.projectId : undefined),
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
