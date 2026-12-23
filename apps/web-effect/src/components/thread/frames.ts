@@ -20,7 +20,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
-  readHtmlRenderContentHeight,
+  readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
@@ -62,6 +62,11 @@ import {
   htmlRenderShortcuts,
   isHtmlRenderShortcut,
 } from "./htmlRenderShortcuts.ts";
+import {
+  rememberedRenderHeight,
+  rememberRenderHeight,
+  renderHeightKey,
+} from "./htmlRenderHeights.ts";
 import { buttonClass } from "../../ui/Button.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
@@ -134,6 +139,8 @@ export const MountHtmlRender = Mount.makeStream(
       containScroll: Schema.optional(Schema.Boolean),
       /** The full-screen viewer's page: it takes focus and hands back the Escapes it leaves alone. */
       fullscreen: Schema.optional(Schema.Boolean),
+      /** The thread's machine; an inline page there remembers the height it measured at its width. */
+      environmentId: Schema.optional(Schema.String),
     },
   },
   (node: HTMLElement, initial, changes) =>
@@ -150,7 +157,15 @@ export const MountHtmlRender = Mount.makeStream(
         const fullscreen = initial.fullscreen === true;
         // A thread pop-out draws this into another window, whose frames post to that window.
         const view = node.ownerDocument.defaultView ?? window;
-        node.style.height = `${initial.height}px`;
+        const environmentId = fullscreen ? undefined : initial.environmentId;
+        const heightKey = (width: number) =>
+          environmentId === undefined
+            ? undefined
+            : renderHeightKey(environmentId, initial.attachmentId, width);
+        const openingKey = heightKey(node.getBoundingClientRect().width);
+        const remembered =
+          openingKey === undefined ? undefined : rememberedRenderHeight(openingKey);
+        node.style.height = `${remembered ?? initial.height}px`;
         const url =
           initial.src.length > 0
             ? Option.some(initial.src)
@@ -201,9 +216,12 @@ export const MountHtmlRender = Mount.makeStream(
         const followHeight = htmlRenderHeightFollower();
         const onMessage = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow) return;
-          const height = readHtmlRenderContentHeight(event.data);
-          if (height !== undefined) {
-            node.style.height = `${followHeight(height, event.timeStamp)}px`;
+          const size = readHtmlRenderContentSize(event.data);
+          if (size !== undefined) {
+            // Older published pages only send a height.
+            const key = heightKey(size.width ?? node.getBoundingClientRect().width);
+            if (key !== undefined) rememberRenderHeight(key, size.height);
+            node.style.height = `${followHeight(size.height, event.timeStamp)}px`;
             return;
           }
           if (view.document.activeElement !== frame) return;

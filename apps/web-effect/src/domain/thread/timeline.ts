@@ -156,7 +156,7 @@ import {
   type FileReadExcerpt,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
-import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
+import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFitHeight } from "@t3tools/shared/htmlRender";
 import {
   compactDynamicToolOutput,
   homeWidgetIdFromToolItem,
@@ -3496,7 +3496,7 @@ export function projectThreadSnapshot(
               foldId: null,
               attachmentId: htmlRender.attachmentId,
               title: htmlRender.title,
-              height: htmlRenderFrameHeight(htmlRender, HTML_RENDER_COLUMN_WIDTH),
+              height: htmlRenderFitHeight(htmlRender, HTML_RENDER_COLUMN_WIDTH),
             }),
           );
           continue;

@@ -114,6 +114,8 @@ export const HtmlRenderFrame = Html.component({
     title: Schema.String,
     height: Schema.Number,
     theme: Theme,
+    /** The thread's machine, under which the page's measured heights are remembered. */
+    environmentId: Schema.optional(Schema.String),
   }),
   // The viewer's URL is fetched and short-lived, so history never brings it back.
   model: Schema.Struct({ expandedSrc: Schema.NullOr(Schema.String), zoom: Schema.Number }),
@@ -174,6 +176,7 @@ export const HtmlRenderFrame = Html.component({
             title: props.title,
             height: props.height,
             theme: props.theme,
+            ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
           }).pipe(Mount.map(() => Component.noop)),
         ),
         h.div

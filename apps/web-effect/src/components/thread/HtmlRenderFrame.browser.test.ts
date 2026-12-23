@@ -1,0 +1,76 @@
+import { Component, Mount } from "effect/ui";
+import { BrowserHost, Html } from "effect/ui/html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { expect as expectElement } from "vite-plus/test";
+
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import * as ThreadApi from "../../services/ThreadApi.ts";
+import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { MountHtmlRender } from "./frames.ts";
+
+// The bootstrap's size report: the page measured 640px tall at its frame's width.
+const measuredPage = `<script>parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 640, width: innerWidth } }, "*")</script>`;
+
+const Host = Html.component({
+  name: "HtmlRenderHeightHost",
+  props: Schema.Struct({}),
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.div.class("w-[600px]").onMount(
+      MountHtmlRender({
+        src: "",
+        locale: "",
+        attachmentId: "render-1",
+        title: "Report",
+        height: 120,
+        theme: "light",
+        environmentId: "local",
+      }).pipe(Mount.map(() => Component.noop)),
+    ),
+});
+
+// A real frame can't reach the fake server's origin, so the page is minted as a data URL.
+const appLayer = (page: string) =>
+  Layer.effect(
+    ThreadApi.ThreadApi,
+    Effect.map(Effect.service(ThreadApi.ThreadApi), (api) =>
+      ThreadApi.ThreadApi.of({
+        ...api,
+        assetUrl: () => Effect.succeed(`data:text/html,${encodeURIComponent(page)}`),
+      }),
+    ),
+  ).pipe(Layer.merge(ImageLightbox.layer), Layer.provideMerge(makeBrowserApp()));
+
+const mountRender = (page: string) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    const services = yield* Layer.build(appLayer(page));
+    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(Effect.provide(services));
+    return () => container.firstElementChild?.getBoundingClientRect().height;
+  });
+
+it.live(
+  "an inline page reopens at the height it measured for its width, as apps/web (#63670)",
+  () =>
+    Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const height = yield* mountRender(measuredPage);
+          yield* Effect.promise(() => expectElement.poll(height, { timeout: 10_000 }).toBe(640));
+        }),
+      );
+      // Its page has not reported yet, and never will.
+      const height = yield* mountRender("<p>Report</p>");
+      expect(height()).toBe(640);
+    }),
+);
