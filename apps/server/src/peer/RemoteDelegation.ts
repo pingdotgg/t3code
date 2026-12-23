@@ -678,6 +678,14 @@ const make = Effect.gen(function* () {
           "Pass `placementProfile` or `target.model`, not both: a profile picks the model, a target pins one.",
       });
     }
+    // A launch there takes a profile without options, so they would be lost.
+    if (placed === undefined && placementProfile !== undefined && target.options !== undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "Pass `placementProfile` or `target.options`, not both, for a task on another machine: options cannot go with a profile there. Leave the options out, or leave the profile out and pass `target.providerInstanceId` and `target.model` with them.",
+      });
+    }
     const runs =
       placed?.runs ??
       (placementProfile === undefined
