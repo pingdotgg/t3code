@@ -116,7 +116,7 @@ export function ThreadHandoffCard({
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  const { panes } = useWorkspacePaneState();
+  const { fileInspector, fileInspectorPreferredVisible } = useWorkspacePaneState();
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
@@ -127,7 +127,10 @@ export function ThreadHandoffCard({
       const to = scopeThreadRef(moved.environmentId, moved.threadId);
       void continueThreadBrowserTabs(from, to);
       // A target opens the pane, so one the user has hidden stays behind.
-      const shown = panes.auxiliaryPaneVisible ? sidePanel : { ...sidePanel, target: null };
+      const shown =
+        fileInspector.supported && fileInspectorPreferredVisible
+          ? sidePanel
+          : { ...sidePanel, target: null };
       const { mode, target } = movedSidePanel(shown, to);
       navigation.dispatch(
         StackActions.replace("Thread", {
