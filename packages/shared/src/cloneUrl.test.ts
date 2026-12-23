@@ -45,18 +45,22 @@ describe("withoutRemoteUrlCredentials", () => {
 });
 
 describe("cloneUrlForProtocol", () => {
-  it.each(["git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"])(
-    "uses Azure's HTTPS host and repository path for %s",
-    (url) => {
-      expect(cloneUrlForProtocol(url, "https")).toBe(
-        "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
-      );
-    },
-  );
+  it.each([
+    "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+    "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo/",
+  ])("uses Azure's HTTPS host and repository path for %s", (url) => {
+    expect(cloneUrlForProtocol(url, "https")).toBe(
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+    );
+  });
 
   it.each([
     [
       "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+      "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+    ],
+    [
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo/",
       "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
     ],
     [

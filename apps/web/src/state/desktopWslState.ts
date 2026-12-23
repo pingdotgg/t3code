@@ -1,8 +1,9 @@
 import { revalidateOnMount } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopBridge, DesktopWslState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopWslState } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";

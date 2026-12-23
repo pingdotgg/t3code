@@ -6,18 +6,19 @@ import {
   CheckpointScopeId,
   EventId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Subagent,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -583,6 +584,8 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
         makeThread(otherId, NOW, {
           projectId: ProjectId.make("restore-project"),
           worktreePath: otherWorktree,
+          // Archived threads keep their checkouts, so their folders still count.
+          archivedAt: NOW,
         }),
       ),
     );
@@ -601,6 +604,79 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
       ),
     );
     assert.isFalse(yield* check);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("builds full thread shells only for threads in the restored worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-shells-" }),
+    );
+    const worktreePath = path.join(parent, "restored");
+    yield* fileSystem.makeDirectory(worktreePath);
+    const parentId = ThreadId.make("restore-shells-parent");
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:shells:side-chat",
+        makeThread(ThreadId.make("restore-shells-side-chat"), NOW, {
+          projectId: ProjectId.make("restore-project"),
+          worktreePath,
+          lineage: {
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            rootThreadId: parentId,
+            sideChat: true,
+          },
+        }),
+      ),
+    );
+    for (const [index, archived] of [false, false, true].entries()) {
+      yield* projections.apply(
+        threadCreatedEvent(
+          `seed:shells:other:${index}`,
+          makeThread(ThreadId.make(`restore-shells-other-${index}`), NOW, {
+            projectId: ProjectId.make("restore-project"),
+            worktreePath: path.join(parent, `other-${index}`),
+            archivedAt: archived ? NOW : null,
+          }),
+        ),
+      );
+    }
+    let shellsBuilt = 0;
+    const isolated = yield* isCheckpointRestoreIsolated(
+      { id: parentId, worktreePath },
+      { cwd: worktreePath },
+      null,
+      {
+        fileSystem,
+        path,
+        projects: yield* ProjectStore.ProjectStoreV2,
+        projections: {
+          ...projections,
+          getShellSnapshot: (options) =>
+            projections.getShellSnapshot(options).pipe(
+              Effect.tap((snapshot) =>
+                Effect.sync(() => {
+                  shellsBuilt += snapshot.threads.length + snapshot.archivedThreads.length;
+                }),
+              ),
+            ),
+          getRestoreIsolationThreads: (threadId, peerPath) =>
+            projections.getRestoreIsolationThreads(threadId, peerPath).pipe(
+              Effect.tap(({ peers }) =>
+                Effect.sync(() => {
+                  shellsBuilt += peers.length;
+                }),
+              ),
+            ),
+        },
+      },
+    );
+    assert.isTrue(isolated);
+    assert.equal(shellsBuilt, 1, "full shells built for threads outside the restored worktree");
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 

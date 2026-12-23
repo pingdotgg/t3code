@@ -1,4 +1,4 @@
-import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts";
+import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 
 export interface FileTreeNode {
   readonly path: string;

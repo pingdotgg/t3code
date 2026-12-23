@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -256,11 +256,12 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
       Effect.map((afterSequence) =>
         Stream.concat(
           Stream.succeed(undefined),
-          events
-            .streamApplicationEvents({ afterSequence })
-            .pipe(
-              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
-            ),
+          // Filter before the live buffer so streaming message updates are never queued or sized.
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            project: ({ sequence }) => ({ sequence }),
+          }),
         ),
       ),
     ),

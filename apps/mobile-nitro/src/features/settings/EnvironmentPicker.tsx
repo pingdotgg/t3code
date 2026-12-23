@@ -4,8 +4,12 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import {
+  isSettingsConfigPending,
+  isSettingsScopeConfigPending,
+} from "@t3tools/client-runtime/state/shared-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
@@ -14,9 +18,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { ChoiceRow } from "./controls.tsx";
 import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
@@ -43,6 +45,10 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
 
+export const settingsConfigPendingAtom = Atom.make((get): boolean =>
+  isSettingsConfigPending(get(environmentPresentations.presentationsAtom).values()),
+).pipe(Atom.withLabel("nitro:settings-config-pending"));
+
 /** `null` means every connected environment is selected (multi-environment scope). */
 const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(null).pipe(
   Atom.keepAlive,
@@ -53,11 +59,6 @@ const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(
 const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:settings-project-key"),
-);
-
-const chosenEnvironmentAtom = Atom.make<EnvironmentId | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:settings-environment"),
 );
 
 export function selectSettingsProject(projectKey: string | null): void {
@@ -81,7 +82,6 @@ export function toggleSettingsScopeEnvironment(
     Array.from(presentations.values(), (presentation) => presentation.entry.target),
   );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
-  appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }
 
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
@@ -119,6 +119,16 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
+  const scopeConfigPending = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) =>
+      isSettingsScopeConfigPending(presentations, {
+        selectedIds,
+        selectedProjectKey,
+        projectGroups,
+      }),
+  );
+
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -132,6 +142,7 @@ export function useSettingsScopeFilter() {
   return {
     availableTargets,
     selectedTargets,
+    scopeConfigPending,
     selectedIds,
     projectGroups,
     selectableProjectGroups,
@@ -141,17 +152,6 @@ export function useSettingsScopeFilter() {
     toggleEnvironment: (environmentId: EnvironmentId) =>
       toggleSettingsScopeEnvironment(environmentId, availableTargets),
   };
-}
-
-/** The environment single-target pages edit: the one picked last, else the first connected. */
-export function useSettingsTarget(): {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly target: SettingsTarget | null;
-} {
-  const targets = useAtomValue(settingsTargetsAtom);
-  const chosen = useAtomValue(chosenEnvironmentAtom);
-  const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
-  return { targets, target };
 }
 
 /**
@@ -251,25 +251,4 @@ export function useSettingsEnvironmentMenu(): {
             },
           },
   };
-}
-
-/** Lists the connected environments when there is more than one to pick from. */
-export function EnvironmentPicker(props: {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly selected: SettingsTarget | null;
-}) {
-  const m = useMessages();
-  if (props.targets.length < 2) return null;
-  return (
-    <GroupedSection title={m(msg("Environment"))}>
-      {props.targets.map((target) => (
-        <ChoiceRow
-          key={target.environmentId}
-          title={target.label}
-          selected={target.environmentId === props.selected?.environmentId}
-          onPress={() => appAtomRegistry.set(chosenEnvironmentAtom, target.environmentId)}
-        />
-      ))}
-    </GroupedSection>
-  );
 }

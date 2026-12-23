@@ -1,11 +1,12 @@
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { Button } from "../../components/ui/Button";
 import {
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeSetup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -35,6 +36,7 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
   const now = useVisibleElapsedClock(running && Number.isFinite(start) ? start : null);
@@ -42,7 +44,7 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-      {running ? formatLiveDuration(duration, m) : formatDuration(Math.max(0, duration), m)}
+      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
     </Text>
   );
 }

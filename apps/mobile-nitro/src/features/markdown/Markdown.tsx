@@ -14,9 +14,8 @@ import {
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
-  markdownWithHtmlImages,
-  markdownWithMultilineFileLinks,
-  markdownWithNativeAutolinks,
+  markdownWithoutFileLinks,
+  preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -69,13 +68,18 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
-  const markdown = markdownWithHtmlImages(text);
-  // Only the iOS renderer parses with md4c; Android's links these URLs itself.
-  return markdownWithMultilineFileLinks(
-    Platform.OS === "ios" ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+// Only the iOS renderer parses with md4c; Android's links bare URLs itself.
+function preparedForRenderer(
+  text: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+) {
+  if (variant === "forge") {
+    return { preparedText: markdownWithoutFileLinks(text, Platform.OS === "ios"), fileLinks: "" };
+  }
+  const preparedText = preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  return { preparedText, fileLinks: markdownLinksJson(preparedText, fileLinkColor(theme)) };
 }
 
 let prewarmHost: T3MarkdownView | null = null;
@@ -86,29 +90,34 @@ export function prewarmMarkdown(
   theme: Theme,
   m: MessageResolver,
   options?: {
+    readonly variant?: MarkdownStyleVariant;
     readonly splitImages?: boolean;
     readonly width?: number;
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
+  const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
-  const windowsDrivePaths = options?.windowsDrivePaths;
-  const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
-  const fileColor = fileLinkColor(theme);
-  const width = options?.width ?? 0;
-  if (options?.splitImages) {
-    const parts = markdownParts(text);
-    for (const part of parts) {
+  const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
+  const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
+  const prewarm = (source: string) => {
+    const { preparedText, fileLinks } = preparedForRenderer(
+      source,
+      theme,
+      variant,
+      windowsDrivePaths,
+    );
+    host.prewarm(preparedText, styleJson, fileLinks, width);
+  };
+  if (splitImages) {
+    for (const part of markdownParts(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = preparedMarkdown(part.text, windowsDrivePaths);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarm(part.text);
     }
     return;
   }
-  const prepared = preparedMarkdown(text, windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarm(text);
 }
 
 export type { MarkdownImage };
@@ -246,11 +255,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = preparedMarkdown(props.text, props.windowsDrivePaths);
-  const linksJson = joinLinksJson(
-    props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+  const { preparedText, fileLinks } = preparedForRenderer(
+    props.text,
+    theme,
+    props.variant,
+    props.windowsDrivePaths,
   );
+  const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
     citationGroup,
     citationIndex = 0,
