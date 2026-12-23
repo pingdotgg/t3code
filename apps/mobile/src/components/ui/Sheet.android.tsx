@@ -14,9 +14,10 @@ export type { SheetProps } from "./Sheet.types";
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
-  const [isOpen, setIsOpen] = useState(true);
+  const [kept, setKept] = useState(true);
+  const isOpen = kept && props.open !== false;
   const { confirm, page } = props;
-  const close = props.dismissDisabled ? undefined : () => setIsOpen(false);
+  const close = props.dismissDisabled ? undefined : () => setKept(false);
   return (
     <FormSheet
       isOpen={isOpen}
@@ -26,6 +27,7 @@ export function Sheet(props: SheetProps) {
       preventNativeDismiss={props.dismissDisabled || page !== undefined}
       onNativeDismissPrevented={page?.onBack}
       nativeContainerStyle={containerStyle}
+      onDidAppear={props.onShown}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
     >

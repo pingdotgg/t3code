@@ -1,13 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -37,9 +39,9 @@ const modelConfig = {
 
 function makeModelRuntime(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [modelConfig],
+  failure?: EffectAcpErrors.AcpError,
 ) {
   const selections: string[] = [];
-  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -50,6 +52,7 @@ function makeModelRuntime(
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
+    if (failure) return yield* failure;
     return { configOptions };
   });
   return {
@@ -319,24 +322,38 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
-  it.effect.each(["gemini-removed"])(
-    "rejects unavailable or non-native model ID %s without selecting a fallback",
-    (model) =>
-      Effect.gen(function* () {
-        const { runtime, selections } = makeModelRuntime();
-        const error = yield* applyAntigravityAcpModelSelection({
-          runtime,
-          model,
-          mapError: (cause) => cause,
-        }).pipe(Effect.flip);
+  it.effect("lets the agent decide on a model the live session does not list", () =>
+    Effect.gen(function* () {
+      // The agent reports an accepted model as current without adding it to the session's list.
+      const { runtime, selections } = makeModelRuntime([
+        { ...modelConfig, currentValue: "gemini-added-later" },
+      ]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-added-later",
+        mapError: (cause) => cause,
+      });
 
-        expect(error).toMatchObject({
-          _tag: "AcpRequestError",
-          code: -32602,
-          errorMessage: expect.stringContaining(`'${model}' is unavailable`),
-        });
-        expect(selections).toEqual([]);
-      }),
+      expect(model).toBe("gemini-added-later");
+      expect(selections).toEqual(["model=gemini-added-later (unlisted)"]);
+    }),
+  );
+
+  it.effect("reports the agent's refusal of an unlisted model without selecting a fallback", () =>
+    Effect.gen(function* () {
+      const refusal = EffectAcpErrors.AcpRequestError.invalidParams(
+        "Unknown model ID: gemini-removed",
+      );
+      const { runtime, selections } = makeModelRuntime([modelConfig], refusal);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-removed",
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+
+      expect(error).toBe(refusal);
+      expect(selections).toEqual(["model=gemini-removed (unlisted)"]);
+    }),
   );
 });
 
