@@ -589,8 +589,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect.each(
       // Windows refuses to rename over a file that a save has open.
       HostProcess.Platform.defaultValue() === "win32"
-        ? ["edited in place"]
-        : ["edited in place", "replaced by a rename"],
+        ? ["edited before the write", "edited after the write"]
+        : ["edited before the write", "edited after the write", "replaced by a rename"],
     )("keeps an agent's text when the file is %s during a save", (how) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -599,6 +599,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         const file = path.join(cwd, "notes.md");
         yield* writeTextFile(cwd, "notes.md", "original");
+        const agentText = "agent finished editing";
 
         // The service writes through node:fs/promises, whose ESM exports follow this object.
         const fsPromises: typeof import("node:fs/promises") = NodeModule.createRequire(
@@ -611,16 +612,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* Effect.promise(() => probe.close());
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            if (how === "edited in place") {
+            if (how === "edited before the write") {
               handles.read = async function (this: typeof probe, ...args: Array<never>) {
                 const result = await Reflect.apply(read, this, args);
                 // The whole text was read to compare it, so the save goes on to write.
-                if (result.bytesRead === "original".length) await writeFile(file, "agent");
+                if (result.bytesRead === "original".length) await writeFile(file, agentText);
                 return result;
               } as typeof read;
             } else {
               fsPromises.writeFile = async (...args) => {
-                await writeFile(`${file}.new`, "agent");
+                if (how === "edited after the write") {
+                  await writeFile(...args);
+                  return writeFile(file, agentText);
+                }
+                await writeFile(`${file}.new`, agentText);
                 await rename(`${file}.new`, file);
                 await writeFile(...args);
               };
@@ -643,8 +648,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             ifRevisions: [fileContentRevision("original")],
           })
           .pipe(Effect.result);
-        expect(yield* fileSystem.readFileString(file)).toBe("agent");
-        expect(save).toMatchObject({ failure: { _tag: "WorkspaceFileChangedError" } });
+        expect(yield* fileSystem.readFileString(file)).toBe(agentText);
+        // An edit after the write replaced a draft that was saved, so there is nothing to ask.
+        expect(save).toMatchObject(
+          how === "edited after the write"
+            ? { _tag: "Success" }
+            : { failure: { _tag: "WorkspaceFileChangedError" } },
+        );
       }),
     );
 

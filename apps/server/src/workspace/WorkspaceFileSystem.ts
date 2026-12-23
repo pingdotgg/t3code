@@ -785,16 +785,18 @@ export const make = Effect.gen(function* () {
       const contents =
         hasBom && !input.contents.startsWith(UTF8_BOM) ? UTF8_BOM + input.contents : input.contents;
       yield* attempt("write-file", async () => {
+        // Emptied first: cutting the file after the write could cut text written there meanwhile.
+        await opened.truncate(0);
         await NodeFSP.writeFile(opened, contents);
-        await opened.truncate(Buffer.byteLength(contents));
         // An interrupted write goes on in the OS, so the lock is kept until it is done.
       }).pipe(Effect.uninterruptible);
-      const after = yield* statTarget;
+      // Closed here, not only on release: network drives can report a failed write this late.
+      const [after] = yield* Effect.all([statTarget, attempt("close", () => opened.close())], {
+        concurrency: "unbounded",
+      });
       if (after === null || after.dev !== stat.dev || after.ino !== stat.ino) {
         return yield* new WorkspaceFileChangedError(fileContext);
       }
-      // Network drives can report a failed write only here.
-      yield* attempt("close", () => opened.close());
     }).pipe(Effect.ensuring(release));
     return { relativePath: target.relativePath };
   });
