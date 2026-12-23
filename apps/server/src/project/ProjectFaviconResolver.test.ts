@@ -11,10 +11,9 @@ import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
-import { discoverFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
-import { oncePerProject, readProjectFile } from "./projectFileReads.ts";
+import { readProjectFile } from "./projectFileReads.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const layerTest = Layer.empty.pipe(
@@ -148,18 +147,14 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         const lookups = yield* Effect.gen(function* () {
           const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-          // A project's folder scan reads the same t3.json as its icon lookup.
-          yield* Effect.forEach(
-            roots,
-            (root) =>
-              Effect.all([resolver.resolvePath(root), discoverFolders(root)], { concurrency: 2 }),
-            { concurrency: "unbounded" },
-          );
+          yield* Effect.forEach(roots, (root) => resolver.resolvePath(root), {
+            concurrency: "unbounded",
+          });
         }).pipe(
           Effect.provide(
             ProjectFaviconResolver.layer.pipe(
               Layer.provide([WorkspacePaths.layer, T3ProjectFileLoader.layer]),
-              Layer.provideMerge(layerStalledFiles),
+              Layer.provide(layerStalledFiles),
             ),
             { local: true },
           ),
@@ -212,7 +207,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           yield* Deferred.await(bothBlocked);
           const icon = yield* resolver.resolvePath(healthy);
           expect(icon).toBe(path.join(healthy, "public", "brand.svg"));
-          const bytes = yield* readProjectFile(fs.readFileString(icon!), oncePerProject(healthy));
+          const bytes = yield* readProjectFile(healthy, fs.readFileString(icon!));
           expect(bytes).toBe("<svg>brand</svg>");
           yield* Deferred.succeed(answered, undefined);
           yield* Fiber.join(blocked);

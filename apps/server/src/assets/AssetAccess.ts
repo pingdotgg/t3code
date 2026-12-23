@@ -52,7 +52,7 @@ import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import { oncePerProject, readProjectFile } from "../project/projectFileReads.ts";
+import { readProjectFile } from "../project/projectFileReads.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -295,7 +295,7 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     return { kind: "file", path: filePath } satisfies ResolvedAsset;
   }
   const fileSystem = yield* FileSystem.FileSystem;
-  const bytes = yield* readProjectFile(fileSystem.readFile(filePath)).pipe(
+  const bytes = yield* readProjectFile(filePath, fileSystem.readFile(filePath)).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to read project icon image.", { filePath, cause }),
     ),
@@ -879,8 +879,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
         const faviconBytes = yield* readProjectFile(
+          workspaceRoot,
           fileSystem.readFile(canonicalFaviconPath),
-          oncePerProject(workspaceRoot),
         ).pipe(
           Effect.mapError(
             (cause) =>

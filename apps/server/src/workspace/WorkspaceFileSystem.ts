@@ -30,7 +30,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { readProjectFile } from "../project/projectFileReads.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -223,9 +222,7 @@ export const make = Effect.gen(function* () {
   const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
     Effect.uninterruptibleMask((restore) =>
       restore(readLanes.take(1)).pipe(
-        Effect.andThen(
-          Effect.forkDetach(Effect.ensuring(readProjectFile(read), readLanes.release(1))),
-        ),
+        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
         Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));

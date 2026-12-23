@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The service launcher starts before the CLI runtime.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
@@ -59,6 +60,16 @@ if (
     try {
       NodeFS.writeFileSync("/proc/self/comm", "t3");
     } catch {}
+  }
+
+  // A file open can hold a libuv thread until someone answers a macOS privacy prompt, and the
+  // default 4 are too few to keep one free. Windows has no prompts and commits 8 MiB per thread.
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
+  if (process.platform !== "win32" && process.env.UV_THREADPOOL_SIZE === undefined) {
+    process.env.UV_THREADPOOL_SIZE = "8";
+    // libuv reads the size once, on first use. Use it now so child processes don't inherit it.
+    NodeCrypto.randomBytes(1, () => {});
+    delete process.env.UV_THREADPOOL_SIZE;
   }
 
   // Logs go to stdout and stderr, which may be a closed desktop launcher pipe or a log file on

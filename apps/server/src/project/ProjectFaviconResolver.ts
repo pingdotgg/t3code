@@ -17,7 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { oncePerProject, readProjectFile } from "./projectFileReads.ts";
+import { readProjectFile } from "./projectFileReads.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
@@ -542,11 +542,11 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
     const source = yield* optionOnMissing(
       readProjectFile(
+        projectCwd,
         fileSystem.open(absolutePath, { flag: "r" }).pipe(
           Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
           Effect.scoped,
         ),
-        oncePerProject(projectCwd),
       ),
     ).pipe(
       Effect.mapError(
@@ -616,10 +616,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* readProjectFile(
-      projectFileLoader.load(projectCwd),
-      oncePerProject(projectCwd),
-    );
+    const projectFile = yield* readProjectFile(projectCwd, projectFileLoader.load(projectCwd));
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
         projectCwd,

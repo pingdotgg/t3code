@@ -30,7 +30,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { oncePerProject, readProjectFile } from "../project/projectFileReads.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
@@ -86,17 +85,10 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
-// A folder macOS privacy protection guards holds a thread for about 5 s per call. Scans take at
-// most 2 of the threads project reads share, leaving one to icon lookups.
+// Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection
+// guards holds one for about 5 s per call, so at most 2 probes run at once, leaving the rest free.
 const probePermits = Semaphore.makeUnsafe(2);
-const probe = <A, E>(read: Effect.Effect<A, E>) =>
-  readProjectFile(read, probePermits.withPermits(1));
-// For the reads of the root where a blocked project stops. The project comes first, so one
-// waiting on its own blocked file holds no probe.
-const probeRoot =
-  (root: string) =>
-  <A, E>(read: Effect.Effect<A, E>) =>
-    readProjectFile(read, (effect) => oncePerProject(root)(probePermits.withPermits(1)(effect)));
+const probe = probePermits.withPermits(1);
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => graphemePrefix(name.trim(), FOLDER_NAME_MAX).trimEnd();
@@ -171,9 +163,9 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
 };
 
 // Only a regular file is read: a FIFO with no writer would block the read forever.
-const readRegularFile = Effect.fnUntraced(function* (filePath: string, run: typeof probe = probe) {
+const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-  return yield* run(
+  return yield* probe(
     fileSystem.stat(filePath).pipe(
       Effect.filterOrFail((info) => info.type === "File"),
       Effect.flatMap(() => fileSystem.readFileString(filePath)),
@@ -271,8 +263,8 @@ const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredS
   });
 
   // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
-  const readEntries = (folder: string, run: typeof probe = probe) =>
-    run(
+  const readEntries = (folder: string) =>
+    probe(
       fileSystem
         .readDirectoryEntries(folder)
         .pipe(
@@ -337,7 +329,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const entries = yield* readEntries(root, probeRoot(root)).pipe(
+  const entries = yield* readEntries(root).pipe(
     Effect.mapError(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
@@ -501,7 +493,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   const ignored = (
     parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME), probeRoot(root)).pipe(
+      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
         Effect.orElseSucceed(() => ""),
       ),
     )?.ignoreRepositories ?? []
