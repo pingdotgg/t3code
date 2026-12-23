@@ -153,6 +153,20 @@ export function restoreFocusOnThreadEnter(
   const isTerminalElement = (element: Element) =>
     element.closest("[data-terminal-owner]") !== null ||
     Array.from(focusTargets).some((target) => target.element?.contains(element));
+  const activePanelSurface = () => {
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    return panel.isOpen
+      ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
+      : undefined;
+  };
+  const isActiveSideChat = (sideChatId: string | undefined) => {
+    const surface = activePanelSurface();
+    return (
+      surface?.kind === "thread" &&
+      surface.threadId === sideChatId &&
+      !isThreadPoppedOut(scopeThreadRef(threadRef.environmentId, surface.threadId))
+    );
+  };
   const remember = () => {
     const element = content.root.ownerDocument.activeElement;
     if (!element) return;
@@ -160,13 +174,12 @@ export function restoreFocusOnThreadEnter(
     if (terminal) {
       if (scopedThreadKey(terminal.threadRef) === threadKey)
         lastThreadFocus.set(threadKey, { terminalId: terminal.terminalId });
-    } else if (
-      content.root.contains(element) &&
-      element.closest('[data-workspace-area="composer"]')
-    ) {
+    } else if (element.closest('[data-workspace-area="composer"]')) {
       const sideChatId =
         element.closest<HTMLElement>("[data-side-chat-pane]")?.dataset.sideChatPane;
-      lastThreadFocus.set(threadKey, { sideChatId });
+      // Narrow windows draw the panel in a sheet outside the root.
+      if (content.root.contains(element) || isActiveSideChat(sideChatId))
+        lastThreadFocus.set(threadKey, { sideChatId });
     }
   };
   const onFocusIn = () => {
@@ -208,17 +221,10 @@ export function restoreFocusOnThreadEnter(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
-    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-    const activeSurface = panel.isOpen
-      ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
-      : null;
+    const activeSurface = activePanelSurface();
     if (previous && "sideChatId" in previous) {
       content.focusComposer(
-        activeSurface?.kind === "thread" &&
-          activeSurface.threadId === previous.sideChatId &&
-          !isThreadPoppedOut(scopeThreadRef(threadRef.environmentId, activeSurface.threadId))
-          ? previous.sideChatId
-          : undefined,
+        isActiveSideChat(previous.sideChatId) ? previous.sideChatId : undefined,
       );
     } else if (
       previous &&

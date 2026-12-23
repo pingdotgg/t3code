@@ -25,7 +25,7 @@ export function useFocusComposerOnThreadOpen(
         if (sideChatId && root.ownerDocument === document) {
           if (window.matchMedia("(pointer: coarse)").matches) return;
           const selector = `[data-side-chat-pane="${CSS.escape(sideChatId)}"] [data-workspace-area="composer"] [contenteditable="true"]`;
-          const editor = root.querySelector<HTMLElement>(selector);
+          const editor = document.querySelector<HTMLElement>(selector);
           if (editor && canReturnFocusTo(editor)) {
             editor.focus({ preventScroll: true });
             if (document.activeElement === editor) return;
