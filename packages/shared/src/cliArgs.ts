@@ -14,12 +14,13 @@ export interface ParseCliArgsOptions {
 // Inside double quotes `\\` is normally an escaped backslash. Windows UNC
 // (`\\server\share`), extended-length (`\\?\C:\`), and device (`\\.\COM1`)
 // values start with two literal backslashes. Require a non-empty segment after
-// the separator so escaped text such as `\\server\"` or `\\?\` is unchanged.
-const quotedWindowsPathPrefix = /^\\\\[^\\\s"']+\\[^\\\s"']/u;
+// the separator, and not an escape, so text such as `\\d+\$` or `\\?\` is unchanged.
+const quotedWindowsPathPrefix = /^\\\\[^\\\s"']+\\[^\\\s"'$`]/u;
 
 function startsQuotedWindowsPath(input: string, index: number, current: string): boolean {
   if (input[index + 1] !== "\\") return false;
-  if (current !== "" && !current.endsWith("=")) return false;
+  // An equals sign after whitespace is prose, not `--flag=` or `key=`.
+  if (current !== "" && !/^\S+=$/u.test(current)) return false;
   return quotedWindowsPathPrefix.test(input.slice(index));
 }
 

@@ -66,6 +66,20 @@ describe("tokenizeCliArgs", () => {
       String.raw`\server\Shared Folder`,
     ]);
   });
+
+  it("unescapes backslashes in quoted Windows text that is not a path", () => {
+    const flag = "--append-system-prompt";
+    for (const [quoted, value] of [
+      [
+        String.raw`"Use regex=\\d+\$ for trailing digits"`,
+        String.raw`Use regex=\d+$ for trailing digits`,
+      ],
+      [String.raw`"Use regex=\\d+\w"`, String.raw`Use regex=\d+\w`],
+      [String.raw`"\\d+\$"`, String.raw`\d+$`],
+    ]) {
+      expect(tokenizeCliArgs(`${flag} ${quoted}`, "win32")).toEqual([flag, value]);
+    }
+  });
 });
 
 describe("parseCliArgs", () => {
