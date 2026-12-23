@@ -224,11 +224,13 @@ export function ServerUpdatesAction({
       const available = eligible.filter(
         (target) => !pendingUpdateEnvironmentIds.has(target.environmentId),
       );
-      const desktopTargets = available.filter(
-        (target) =>
-          target.selfUpdate === "desktop-managed" &&
-          readUpdatesDenial(target.environmentId, messages) === undefined,
+      const denied = available.filter(
+        (target) => readUpdatesDenial(target.environmentId, messages) !== undefined,
       );
+      const allowed = available.filter((target) => !denied.includes(target));
+      // Report refusals first: a server the prompt doesn't name must not update after it.
+      await Promise.all(denied.map((target) => update(target)));
+      const desktopTargets = allowed.filter((target) => target.selfUpdate === "desktop-managed");
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
@@ -237,7 +239,7 @@ export function ServerUpdatesAction({
           )) ?? true;
         if (!confirmed) return;
       }
-      await Promise.all(available.map((target) => update(target)));
+      await Promise.all(allowed.map((target) => update(target)));
     });
     pending.current = false;
     setIsPending(false);
