@@ -15,6 +15,7 @@ import {
   newProviderOptions,
   type NewProviderProblem,
   newProviderSecret,
+  newProviderAwaitsSignIn,
   newProviderSignIn,
   newProviderView,
   type NewProviderView,
@@ -46,6 +47,7 @@ import {
 } from "./addProviderEditor.ts";
 import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
@@ -190,6 +192,7 @@ function EnvironmentChoices({ view, form, saving, change }: StepProps) {
           <ChoiceRow
             key={environment.environmentId}
             title={environment.label}
+            icon={MACHINE_SYMBOLS[environment.machine]}
             {...(note === null ? {} : { description: m(note) })}
             dimmed={blocked !== null}
             selected={saved || picked}
@@ -493,7 +496,9 @@ export function AddProviderSignInScreen() {
             </GroupedSection>
           );
         }),
-        <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>,
+        newProviderAwaitsSignIn(added, sent) ? (
+          <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>
+        ) : null,
       ]}
     </SheetPage>
   );

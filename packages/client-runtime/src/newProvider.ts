@@ -829,6 +829,16 @@ export function newProviderView(
   };
 }
 
+/** Whether an account that was just added can still be signed in to, now or later. */
+export const newProviderAwaitsSignIn = (
+  added: ReadonlyArray<Pick<ProvidersEnvironment, "providers">>,
+  sent: SentProvider,
+): boolean =>
+  added.some((environment) => {
+    const step = newProviderSignIn(environment, sent);
+    return step.kind === "account" && step.provider.auth.status !== "authenticated";
+  });
+
 export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
 
 /** An environment's row while choosing: why it can't be picked, or that the program is missing. */
