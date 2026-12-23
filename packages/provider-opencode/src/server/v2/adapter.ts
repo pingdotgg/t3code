@@ -1117,10 +1117,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const requestTurn = (sessionId: string) => {
       const state = ownerOf(sessionId);
       if (state === undefined) return undefined;
-      const background = callsAbove(sessionId).findLast((call) => call.background);
-      if (background !== undefined) {
-        return isOrchestrationV2WorkActive(background.status)
-          ? { state, turn: background.turn }
+      const background = callsAbove(sessionId).filter((call) => call.background);
+      const outermost = background.at(-1);
+      if (outermost !== undefined) {
+        // A nested background subagent outlives the one that launched it.
+        return background.some((call) => isOrchestrationV2WorkActive(call.status))
+          ? { state, turn: outermost.turn }
           : undefined;
       }
       return state.active === undefined ? undefined : { state, turn: state.active };
@@ -2673,7 +2675,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const background = callsAbove(entry.sessionId).some((call) => call.background);
         if (
           entry.sessionId === state.sessionId ||
-          (entry.turn === turn && (endsBackground || !background))
+          (endsBackground ? entry.state === state : entry.turn === turn && !background)
         ) {
           yield* settleRequest(entry, "cancelled");
         }
@@ -2692,9 +2694,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           terminal.status === "completed" ? "completed" : "interrupted",
         );
       }
-      for (const call of Array.from(state.calls.values())) {
-        if (call.turn !== turn) continue;
-        if (call.background && !endsBackground) continue;
+      for (const call of endsBackground ? runningCalls(state) : Array.from(state.calls.values())) {
+        if (!endsBackground && (call.turn !== turn || call.background)) continue;
         yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
       }
       if (state.subagent !== undefined) {

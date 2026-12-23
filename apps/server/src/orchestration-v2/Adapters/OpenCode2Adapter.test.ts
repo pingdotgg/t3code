@@ -1748,6 +1748,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
           ...req("session.move", { sessionID: SESSION, directory: target }),
+          ...launchedAndRunning,
+          ev("form.created", { form: { ...colorForm, sessionID: CHILD } }),
+          execOk(),
+          ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
           ...req(
             "session.prompt",
             { sessionID: SESSION, text: "<any>" },
@@ -1766,11 +1770,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         existingProviderThread: baseProviderThread(yield* DateTime.now),
         runtimePolicy: policy("full-access", target),
       });
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal(h.subagents()[0]?.status, "running");
       yield* thread.startTurn("hi").pipe(Effect.ignore);
-      assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
-        status: "failed",
+      assert.deepInclude(yield* h.awaitEventOf("turn.terminal", (e) => e.status === "failed"), {
         threadDisposition: "broken",
       });
+      assert.equal(h.subagents()[0]?.status, "failed");
+      assert.deepEqual(
+        h.requests().map((request) => request.status),
+        ["cancelled"],
+      );
       const again = yield* thread.startTurn("hi").pipe(Effect.flip);
       assert.equal(again._tag, "ProviderAdapterProtocolError");
       assert.include(again.message, "not registered");
@@ -2561,6 +2571,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         yield* turn.respond({ requestId: r.id, decision: "cancel" });
       }),
+  );
+
+  it.effect("shows a nested background child's question after its launcher failed", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: DEEP };
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
+        returnedRunning("call-deep", DEEP, CHILD),
+        execStart(DEEP),
+        execOk(),
+        execFail({ type: "provider", message: "failed" }, CHILD),
+        ev("form.created", { form }),
+      ]);
+      yield* thread.startTurn("hi");
+      assert.equal((yield* harness.awaitRequest()).nativeRequestRef?.nativeId, form.id);
+      assert.deepEqual(
+        harness.subagents().map((s) => [s.title, s.status]),
+        [
+          ["Sleep", "failed"],
+          ["Deep", "running"],
+        ],
+      );
+    }),
   );
 
   it.effect.each(["completed-gap", "streaming-delta"] as const)(
