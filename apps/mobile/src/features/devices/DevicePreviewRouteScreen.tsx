@@ -5,15 +5,17 @@ import {
   deviceToolVersionLabels,
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
+  mayBeOwnDevice,
 } from "@t3tools/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -388,17 +390,43 @@ function DeviceOptionsMenu({ items }: { readonly items: ReadonlyArray<AppBarMenu
   );
 }
 
-function OpenDevicePreview({
-  environmentId,
-  preview,
-  streamRef,
-  onInputConnected,
-}: {
+interface OpenDevicePreviewProps {
   readonly environmentId: EnvironmentId;
   readonly preview: ThreadDevicePreview;
   readonly streamRef: RefObject<DeviceStreamRef | null>;
   readonly onInputConnected: (connected: boolean) => Promise<void>;
-}) {
+}
+
+function OpenDevicePreview(props: OpenDevicePreviewProps) {
+  const { session, device } = props.preview;
+  const gt = useGT();
+  // Leaving the screen or the app unmounts this, so a mirrored own screen never restarts by itself.
+  const [confirmed, setConfirmed] = useState(false);
+  const ownDevice = mayBeOwnDevice(Platform.OS === "android" ? Device.modelName : null, {
+    platform: session.platform,
+    id: session.deviceId,
+    name: device?.name,
+    physical: device?.physical,
+  });
+  if (!ownDevice || confirmed) return <DevicePreviewStream {...props} />;
+  return (
+    <View className="flex-1 items-center justify-center gap-4 px-6">
+      <AppText className="text-center text-sm text-foreground-muted">
+        {gt`This looks like the device you're using. Mirroring it here can stop T3 Code from responding to touches.`}
+      </AppText>
+      <View className="items-center">
+        <Button label={gt`Mirror anyway`} tone="secondary" onPress={() => setConfirmed(true)} />
+      </View>
+    </View>
+  );
+}
+
+function DevicePreviewStream({
+  environmentId,
+  preview,
+  streamRef,
+  onInputConnected,
+}: OpenDevicePreviewProps) {
   const { session } = preview;
   const { themeVariables } = useAppearancePreferences();
   const gt = useGT();

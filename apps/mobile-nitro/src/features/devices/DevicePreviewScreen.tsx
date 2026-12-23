@@ -3,6 +3,7 @@ import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
+  mayBeOwnDevice,
 } from "@t3tools/client-runtime/state/device";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -397,17 +399,64 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   );
 }
 
-function OpenDevicePreview({
-  environmentId,
-  preview,
-  streamRef,
-  onInputConnected,
-}: {
+interface OpenDevicePreviewProps {
   readonly environmentId: EnvironmentId;
   readonly preview: ThreadDevicePreview;
   readonly streamRef: RefObject<DeviceStreamRef | null>;
   readonly onInputConnected: (connected: boolean) => void;
-}) {
+}
+
+function OpenDevicePreview(props: OpenDevicePreviewProps) {
+  const { session, device } = props.preview;
+  const theme = useTheme();
+  const m = useMessages();
+  const [ownModel] = useState(() =>
+    Platform.OS === "android" ? t3Platform().getAppBuild().deviceName : null,
+  );
+  // Leaving the screen or the app unmounts this, so a mirrored own screen never restarts by itself.
+  const [confirmed, setConfirmed] = useState(false);
+  const ownDevice = mayBeOwnDevice(ownModel, {
+    platform: session.platform,
+    id: session.deviceId,
+    name: device?.name,
+    physical: device?.physical,
+  });
+  if (!ownDevice || confirmed) return <DevicePreviewStream {...props} />;
+  return (
+    <View
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 16,
+        paddingLeft: 24,
+        paddingRight: 24,
+      }}
+    >
+      <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+        {m(
+          msg(
+            "This looks like the device you're using. Mirroring it here can stop T3 Code from responding to touches.",
+          ),
+        )}
+      </Text>
+      <View layout={{ alignItems: "center" }}>
+        <Button
+          label={m(msg("Mirror anyway"))}
+          tone="secondary"
+          onPress={() => setConfirmed(true)}
+        />
+      </View>
+    </View>
+  );
+}
+
+function DevicePreviewStream({
+  environmentId,
+  preview,
+  streamRef,
+  onInputConnected,
+}: OpenDevicePreviewProps) {
   const { session, serveSimOnly } = preview;
   const theme = useTheme();
   const m = useMessages();

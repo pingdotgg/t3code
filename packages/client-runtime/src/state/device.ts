@@ -1,4 +1,4 @@
-import { type DeviceToolVersions, WS_METHODS } from "@t3tools/contracts";
+import { type DevicePlatform, type DeviceToolVersions, WS_METHODS } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -94,6 +94,30 @@ export function createDeviceEnvironmentAtoms<R, E>(
       concurrency,
     }),
   };
+}
+
+/**
+ * Whether streaming `device` could mirror the Android device this client runs on into itself.
+ * `ownModel` is Android's `Build.MODEL`, null off Android. No client can read its adb serial, so
+ * another device of the same model matches too, and any emulator matches any other.
+ */
+export function mayBeOwnDevice(
+  ownModel: string | null,
+  device: {
+    readonly platform: DevicePlatform;
+    readonly id: string;
+    /** Name and kind are missing while the host does not list the device. */
+    readonly name?: string | undefined;
+    readonly physical?: boolean | undefined;
+  },
+) {
+  const model = ownModel?.trim();
+  if (!model || device.platform !== "android") return false;
+  const physical = device.physical ?? !device.id.startsWith("emulator-");
+  if (model.startsWith("sdk_") || model.startsWith("Android SDK built for ")) return !physical;
+  if (!physical) return false;
+  // Hosts name a phone by its model, usually after the manufacturer.
+  return device.name === undefined || device.name === model || device.name.endsWith(` ${model}`);
 }
 
 export function deviceToolVersionLabels(

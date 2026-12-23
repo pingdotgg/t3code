@@ -7,7 +7,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
-import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
+import { mayBeOwnDevice } from "@t3tools/client-runtime/state/device";
+import { ownAndroidModelAtom, renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
@@ -89,6 +90,7 @@ export function DeviceStreamView(props: {
   readonly deviceId: string;
   readonly deviceName?: string;
   readonly deviceDescription?: string;
+  readonly physical?: boolean | undefined;
   readonly visible: boolean;
   readonly hostId: string;
   readonly allowPhoneView?: boolean;
@@ -118,8 +120,21 @@ export function DeviceStreamView(props: {
   const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
+  const ownModel = useAtomValue(ownAndroidModelAtom);
+  const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
+  const [mirrorConfirmedKey, setMirrorConfirmedKey] = useState<string | null>(null);
+  const ownDevice =
+    AsyncResult.isSuccess(ownModel) &&
+    mirrorConfirmedKey !== deviceKey &&
+    mayBeOwnDevice(ownModel.value, {
+      platform: props.platform,
+      id: props.deviceId,
+      name: props.deviceName,
+      physical: props.physical,
+    });
+  const ownDeviceNotice = gt`This looks like the device you're using. Mirroring it here can stop T3 Code from responding to touches.`;
   const session = useAtomValue(
-    access && props.visible
+    access && props.visible && AsyncResult.isSuccess(ownModel) && !ownDevice
       ? deviceStreamSessionAtom({
           resolve,
           environmentId: props.environmentId,
@@ -138,9 +153,7 @@ export function DeviceStreamView(props: {
     session?.state ?? IDLE_DEVICE_STREAM_STATE;
   const inputState = session?.state.input ?? IDLE_DEVICE_STREAM_STATE.input;
   const phoneUnavailable = session?.state.phoneUnavailable ?? false;
-  const foldAngle = useAtomValue(
-    androidFoldViewAtom(deviceScreenKey(props.environmentId, props.hostId, props.deviceId)),
-  ).angle;
+  const foldAngle = useAtomValue(androidFoldViewAtom(deviceKey)).angle;
   const attachMjpegImage = (image: HTMLImageElement | null) => {
     if (!client || !image) return;
     client.setMjpegImage(image);
@@ -287,7 +300,7 @@ export function DeviceStreamView(props: {
                   enabled={status === "streaming"}
                   screenWidth={screen?.width}
                   screenHeight={screen?.height}
-                  deviceKey={deviceScreenKey(props.environmentId, props.hostId, props.deviceId)}
+                  deviceKey={deviceKey}
                   renewAccess={() => renewDeviceHubAccess(props.environmentId, props.hostId)}
                 />
               ) : showPhone && isDuo && screen?.supportsHingeAngle ? (
@@ -497,16 +510,38 @@ export function DeviceStreamView(props: {
             </span>
           </div>
         ) : null}
-        {status !== "streaming" && !retainingCanvasFrame ? (
-          <div className="absolute inset-0">
+        {ownDevice && !props.renderControls ? (
+          // The floating player is too small for the button; opening it in the panel shows that.
+          <div
+            role="alert"
+            className="scrollbar-gutter-both absolute inset-0 flex overflow-y-auto bg-background p-2 text-center text-xs text-muted-foreground"
+          >
+            <p className="m-auto">{ownDeviceNotice}</p>
+          </div>
+        ) : status !== "streaming" && !retainingCanvasFrame ? (
+          <div className={cn("absolute inset-0", ownDevice && controlsInset && "right-14")}>
             <DeviceLoadingView
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
-              error={status === "error"}
+              message={
+                ownDevice
+                  ? ownDeviceNotice
+                  : status === "error"
+                    ? (detail ?? gt`Stream failed.`)
+                    : gt`Connecting video…`
+              }
+              error={ownDevice || status === "error"}
             >
-              {status === "error" ? (
+              {ownDevice ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setMirrorConfirmedKey(deviceKey)}
+                >
+                  <T>Mirror anyway</T>
+                </Button>
+              ) : status === "error" ? (
                 <Button
                   size="sm"
                   variant="outline"

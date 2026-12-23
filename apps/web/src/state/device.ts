@@ -36,6 +36,29 @@ const EMPTY_DEVICE_STATE: DeviceServiceState = {
   revision: 0,
 };
 
+interface NavigatorUserAgentData {
+  readonly platform: string;
+  readonly getHighEntropyValues: (
+    hints: ReadonlyArray<string>,
+  ) => Promise<{ readonly model?: string }>;
+}
+
+/** The model of the Android device this browser runs on, or null elsewhere and when it is hidden. */
+export const ownAndroidModelAtom = Atom.make(
+  Effect.suspend(() => {
+    const { userAgentData } = navigator as Navigator & {
+      userAgentData?: NavigatorUserAgentData;
+    };
+    if (userAgentData?.platform !== "Android") return Effect.succeed(null);
+    return Effect.promise(() =>
+      userAgentData.getHighEntropyValues(["model"]).then(
+        ({ model }) => model ?? null,
+        () => null,
+      ),
+    );
+  }),
+).pipe(Atom.keepAlive, Atom.withLabel("own-android-model"));
+
 export function readLoadedDeviceState(environmentId: EnvironmentId): DeviceServiceState | null {
   const atom = deviceEnvironment.state({ environmentId, input: {} });
   if (!appAtomRegistry.getNodes().has(atom)) return null;
