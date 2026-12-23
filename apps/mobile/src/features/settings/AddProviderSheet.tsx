@@ -407,7 +407,7 @@ function ProviderDetails(props: {
       : undefined,
   ].filter((note) => note !== undefined);
   return (
-    <SheetFormScrollView ref={scroller.attach}>
+    <SheetFormScrollView ref={(next) => scroller.attach(next)}>
       {several && (fixed || environmentProblem !== undefined) ? (
         <EnvironmentChoices view={view} form={form} onChange={onChange} />
       ) : null}
