@@ -344,8 +344,13 @@ export function DeviceStreamView(props: {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           const key = surfaceShortcutKey(event);
           if (event.metaKey && key !== "r") return;
+          // serve-sim streams take only physical keys, so Ctrl+V goes to the device there.
+          const acceptsText = props.platform === "android" && !props.serveSimOnly;
           // Let browser paste chords fire the paste event.
-          if ((event.ctrlKey && key === "v") || (event.shiftKey && event.key === "Insert")) {
+          if (
+            (acceptsText && event.ctrlKey && key === "v") ||
+            (event.shiftKey && event.key === "Insert")
+          ) {
             return;
           }
           event.preventDefault();
