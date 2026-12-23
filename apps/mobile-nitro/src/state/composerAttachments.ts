@@ -19,6 +19,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
   m4aRecordingName,
@@ -50,7 +51,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
-import { discardAttachmentFiles, htmlPreviewCopyPath } from "./attachmentCache.ts";
+import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -819,18 +820,35 @@ async function importPastedText(
   return true;
 }
 
+const HTML_PREVIEW_COPIES = "attachment-previews/draft-html";
+
 /** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
-async function draftPreviewPath(attachment: DraftAttachment): Promise<string> {
-  const copy = Platform.OS === "ios" ? htmlPreviewCopyPath(attachment) : null;
-  if (copy === null) return attachment.path;
-  try {
-    const html = decodeUndeclaredUtf8Html(await t3Platform().readCacheFileBytes(attachment.path));
-    if (html === null) return attachment.path;
-    await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
-    return copy;
-  } catch {
-    return attachment.path;
+async function draftPreviewPaths(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<Array<string>> {
+  const isHtml = (attachment: DraftAttachment) => filePreviewKind(attachment) === "html";
+  if (Platform.OS !== "ios" || !attachments.some(isHtml)) {
+    return attachments.map((attachment) => attachment.path);
   }
+  // Quick Look reports no dismissal, so the copies stay until the next HTML preview.
+  await t3Platform()
+    .removeCacheFiles(HTML_PREVIEW_COPIES)
+    .catch(() => undefined);
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      if (!isHtml(attachment)) return attachment.path;
+      try {
+        const bytes = await t3Platform().readCacheFileBytes(attachment.path);
+        const html = decodeUndeclaredUtf8Html(bytes);
+        if (html === null) return attachment.path;
+        const copy = `${HTML_PREVIEW_COPIES}/${attachment.id}.html`;
+        await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
+        return copy;
+      } catch {
+        return attachment.path;
+      }
+    }),
+  );
 }
 
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
@@ -838,7 +856,7 @@ export async function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
 ): Promise<void> {
-  const paths = await Promise.all(attachments.map(draftPreviewPath));
+  const paths = await draftPreviewPaths(attachments);
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
     paths,

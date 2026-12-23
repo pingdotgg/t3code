@@ -36,7 +36,14 @@ export async function readFilePreviewSize(
   }
 }
 
-const HTML_ENCODING_DECLARATION = /<(?:meta\b[^>]*\bcharset|\?xml\b[^>]*\bencoding)\s*=/i;
+function declaresHtmlEncoding(html: string): boolean {
+  // Each match consumes its whole tag: one pattern for tag and attribute rescans the page from
+  // every unclosed `<meta`.
+  for (const [tag] of html.matchAll(/<(?:meta|\?xml)\b[^>]*/gi)) {
+    if ((tag[1] === "?" ? /\bencoding\s*=/i : /\bcharset\s*=/i).test(tag)) return true;
+  }
+  return false;
+}
 
 /**
  * The text of a UTF-8 page that declares no encoding, which browsers read as Windows-1252. Null for
@@ -47,7 +54,7 @@ export function decodeUndeclaredUtf8Html(
 ): string | null {
   try {
     const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return HTML_ENCODING_DECLARATION.test(html) ? null : html;
+    return declaresHtmlEncoding(html) ? null : html;
   } catch {
     return null;
   }
