@@ -44,7 +44,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: >-
-            ${{ !contains(fromJSON('["", ".", "evals"]'), inputs.package)
+            ${{ !contains(fromJSON('["", ".", "./", "evals", "./evals", "evals/", "./evals/"]'), inputs.package)
             && format('--filter={{./{0}}}... --filter=@t3tools/shared... --filter=@t3tools/monorepo', inputs.package)
             || '' }}
 
