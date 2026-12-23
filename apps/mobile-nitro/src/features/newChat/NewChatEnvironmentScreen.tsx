@@ -99,7 +99,7 @@ function EnvironmentRow(props: {
                   cornerRadius: 3,
                 }}
               />
-              <Text fontSize={12} color={theme.muted} numberOfLines={2} layout={{ flexShrink: 1 }}>
+              <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flexShrink: 1 }}>
                 {status}
               </Text>
             </View>

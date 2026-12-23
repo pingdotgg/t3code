@@ -98,9 +98,7 @@ function EnvironmentPickerRow(props: {
             </Text>
             <View className="flex-row items-center gap-1.5">
               <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
-              <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
-                {status}
-              </Text>
+              <Text className="shrink text-xs text-foreground-muted">{status}</Text>
             </View>
           </View>
           {props.selected ? (
