@@ -380,6 +380,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setGroup: rowAction(sent.setGroup),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**

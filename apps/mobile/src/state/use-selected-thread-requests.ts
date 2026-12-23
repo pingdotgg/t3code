@@ -151,7 +151,7 @@ function pruneResolvedRequestDrafts(
 }
 
 /**
- * Stop cancels an open question and a provider timeout expires it; neither sent
+ * A question closed by Stop, a provider timeout or a dismissal never sent
  * its typed answers or attachments, so they move to the thread's own draft before pruning.
  */
 function returnUnsentAnswersToThreadDraft(
@@ -515,13 +515,6 @@ export function useSelectedThreadRequests() {
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
-    if (result._tag === "Success") {
-      collectAnsweredRequestDrafts(
-        selectedThreadShell.environmentId,
-        selectedThreadShell.id,
-        activePendingUserInput.requestId,
-      );
-    }
     return result;
   };
 
