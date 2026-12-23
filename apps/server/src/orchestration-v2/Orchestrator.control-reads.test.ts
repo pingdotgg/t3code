@@ -3632,6 +3632,12 @@ it.effect("control and workspace commands do not read finished runs or answered 
           '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
 
     yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("runtime-mode-control-guards"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    yield* orchestrator.dispatch({
       type: "thread.tool-overrides.set",
       commandId: CommandId.make("tool-overrides-control-guards"),
       threadId,
@@ -3639,12 +3645,6 @@ it.effect("control and workspace commands do not read finished runs or answered 
     });
     assert.deepEqual((yield* projections.getThread(threadId)).toolOverrides, {
       mcpServers: { github: true },
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.runtime-mode.set",
-      commandId: CommandId.make("runtime-mode-control-guards"),
-      threadId,
-      runtimeMode: "approval-required",
     });
     yield* orchestrator.dispatch({
       type: "thread.model-selection.set",
