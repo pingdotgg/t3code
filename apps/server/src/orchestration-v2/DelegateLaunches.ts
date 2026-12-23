@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -33,6 +34,14 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// A start can wait out a short quota hold. A longer one refuses the start so the
+// run reports the limit instead of staying in "starting" until the reset.
+const MAX_HOLD_WAIT_MS = 5 * 60_000;
+
+export class DelegateLaunchHeld extends Schema.TaggedError<DelegateLaunchHeld>()(
+  "DelegateLaunchHeld",
+  { resetAt: Schema.String },
+) {}
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -157,7 +166,7 @@ interface Job {
   readonly arrival: number;
   parentTurn: number;
   grantOrder?: number;
-  ready: Deferred.Deferred<void>;
+  ready: Deferred.Deferred<void, DelegateLaunchHeld>;
 }
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
@@ -285,12 +294,15 @@ interface Account {
   >;
 }
 
-// OpenCode routes provider/model names to separate upstream credentials.
-// Its Console usage snapshot cannot lift another provider's deadline.
+// A gateway routes `account/model` names, and OpenCode `provider/model` names, to
+// separate upstream credentials. One route's limit cannot hold or lift another's.
 function launchKey(binding: string, model: string | undefined) {
-  if (!binding.startsWith("opencode:") || !model?.includes("/")) return binding;
-  const upstream = model.slice(0, model.indexOf("/"));
-  return upstream === "opencode" ? binding : `${binding}\0${upstream}`;
+  const slash = model?.indexOf("/") ?? -1;
+  if (slash <= 0) return binding;
+  const upstream = model!.slice(0, slash);
+  return upstream === "opencode" && binding.startsWith("opencode:")
+    ? binding
+    : `${binding}\0${upstream}`;
 }
 
 function openCodePools(instanceId: ProviderInstanceId, window: ServerProviderUsageWindow) {
@@ -312,19 +324,45 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
-  );
+function modelReset({ modelResets }: Account, model: string | undefined) {
+  let reset = 0;
+  if (!model) return reset;
+  for (const [id, hold] of modelResets) {
+    const window = hold.model;
+    if (
+      id === model ||
+      (typeof window === "object" &&
+        (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
+    )
+      reset = Math.max(reset, hold.reset);
+  }
+  return reset;
+}
+
+const modelBlocked = (account: Account, model: string | undefined) =>
+  account.modelResets.size > 0 && modelReset(account, model) > 0;
+
+const spanTime = (at: number | undefined) =>
+  at ? DateTime.formatIso(DateTime.makeUnsafe(at)) : null;
+
+function holdAttributes(key: string, account: Account, model: string | undefined) {
+  const { pressure, quota } = account;
+  return {
+    "delegate_launches.key": key.replaceAll("\0", "|"),
+    "delegate_launches.model": model ?? null,
+    "delegate_launches.quota_reset": spanTime(quota?.reset),
+    "delegate_launches.quota_probe_until": spanTime(quota?.probeUntil),
+    "delegate_launches.quota_candidate_until": spanTime(quota?.candidateUntil),
+    "delegate_launches.model_reset": spanTime(modelReset(account, model)),
+    "delegate_launches.pressure": pressure.phase,
+    "delegate_launches.pressure_limit": pressure.phase === "healthy" ? null : pressure.limit,
+    "delegate_launches.pressure_next_at":
+      pressure.phase === "healthy" ? null : spanTime(pressure.nextAt),
+    "delegate_launches.pressure_blocked_until":
+      pressure.phase === "healthy" ? null : spanTime(pressure.blockedUntil),
+    "delegate_launches.pending": account.pending.size,
+    "delegate_launches.launches": account.launches.size,
+  };
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -361,8 +399,11 @@ export class DelegateLaunches extends Context.Service<
       model?: string,
       checkout?: string,
     ) => Effect.Effect<
-      { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
-      EffectOutboxError,
+      {
+        valid: Effect.Effect<boolean>;
+        retry: Effect.Effect<void, EffectOutboxError | DelegateLaunchHeld>;
+      },
+      EffectOutboxError | DelegateLaunchHeld,
       Scope.Scope
     >;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
@@ -399,7 +440,7 @@ const make = Effect.gen(function* () {
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
-  const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
+  const resolveAccountKey = Effect.fnUntraced(function* (
     id: ProviderInstanceId,
     cached?: ServerProvider,
   ) {
@@ -449,6 +490,18 @@ const make = Effect.gen(function* () {
     }
     knownAccounts.set(instance, key);
     return { key, provider };
+  });
+  const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
+    id: ProviderInstanceId,
+    cached?: ServerProvider,
+  ) {
+    const resolved = yield* resolveAccountKey(id, cached);
+    yield* Effect.annotateCurrentSpan({
+      "delegate_launches.key": resolved.key.replaceAll("\0", "|"),
+      "delegate_launches.auth_status": resolved.provider?.auth.status ?? null,
+      "delegate_launches.auth_type": resolved.provider?.auth.type ?? null,
+    });
+    return resolved;
   });
   const accountFor = (key: string) => {
     const existing = accounts.get(key);
@@ -620,6 +673,11 @@ const make = Effect.gen(function* () {
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
           for (const [key, reports] of latest) {
+            // A gateway's allowance report cannot speak for one route, but its login can.
+            if (!key.startsWith("opencode:"))
+              for (const [pool, routed] of accounts)
+                if (pool.startsWith(`${key}\0`))
+                  for (const report of reports) updateLogin(routed, report);
             const account = accounts.get(key);
             if (!account) continue;
             for (const report of reports) updateLogin(account, report);
@@ -677,6 +735,12 @@ const make = Effect.gen(function* () {
           account.modelResets.delete(model);
           limit(account, now);
         }
+      }
+      for (const job of pending) {
+        const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, job.model));
+        if (reset <= now + MAX_HOLD_WAIT_MS) continue;
+        pending.delete(job);
+        yield* Deferred.fail(job.ready, new DelegateLaunchHeld({ resetAt: spanTime(reset) ?? "" }));
       }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
@@ -750,14 +814,18 @@ const make = Effect.gen(function* () {
       const blocked: [ProviderInstanceId, string | null][] = [];
       for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
         const { key } = yield* accountKey(instanceId);
-        const account = accounts.get(key);
-        if (driverKind !== "opencode") {
-          if (quotaDeadline(account?.quota) > now) {
-            blocked.push([instanceId, null]);
-            continue;
-          }
-          if (!account?.modelResets.size) continue;
+        if (driverKind !== "opencode" && quotaDeadline(accounts.get(key)?.quota) > now) {
+          blocked.push([instanceId, null]);
+          continue;
         }
+        const held = accounts
+          .entries()
+          .some(
+            ([pool, account]) =>
+              (pool === key || pool.startsWith(`${key}\0`)) &&
+              (quotaDeadline(account.quota) > now || account.modelResets.size > 0),
+          );
+        if (!held) continue;
         // A delegate's run keeps the model name its parent typed, which can be an alias.
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
@@ -770,7 +838,7 @@ const make = Effect.gen(function* () {
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
-        const ready = yield* Deferred.make<void>();
+        const ready = yield* Deferred.make<void, DelegateLaunchHeld>();
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -804,6 +872,9 @@ const make = Effect.gen(function* () {
               yield* signal;
             }),
         );
+        yield* Effect.annotateCurrentSpan(
+          holdAttributes(launchKey(key, model), job.account, model),
+        );
         const wait = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
@@ -818,7 +889,7 @@ const make = Effect.gen(function* () {
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
-          job.ready = Deferred.makeUnsafe<void>();
+          job.ready = Deferred.makeUnsafe<void, DelegateLaunchHeld>();
           job.account.pending.add(job);
           yield* wait;
         });
@@ -898,7 +969,7 @@ const make = Effect.gen(function* () {
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
-      for (const report of current ?? []) updateLogin(account, report);
+      for (const report of current ?? latest.get(source.key) ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);

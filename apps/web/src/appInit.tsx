@@ -69,6 +69,11 @@ import { environmentShell } from "./state/shell";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
+import {
+  startAutoPlacementMigration,
+  startAutoPlacementRebalance,
+} from "./lib/autoPlacementMigration";
+import { startAutoPlacementServerCopy } from "./lib/autoPlacementServers";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import {
   environmentThreadShells,
@@ -312,6 +317,9 @@ export function startAppServices(): AppRouter {
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
+  startAutoPlacementMigration();
+  startAutoPlacementRebalance();
+  startAutoPlacementServerCopy();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

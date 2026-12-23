@@ -1186,10 +1186,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing continuation hides its copy only while
-  // the destination is live and either removed it this generation or reads its family without
-  // it. Otherwise the copy stays listed, so the conversation stays reachable.
+  // A listed continuation is left to `movedThreadCopyKeys`. Shells leave out older settled
+  // threads, so an unlisted one hides its copy only while the destination is live and removed it
+  // this generation, or its family read lacks it or has it settled (the copy never settles, so it
+  // would sit among active threads). Otherwise the copy stays so the conversation stays reachable.
   const continuationGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
@@ -1200,7 +1200,9 @@ export function createEnvironmentThreadShellAtoms(input: {
       return (
         !family.waiting &&
         AsyncResult.isSuccess(family) &&
-        !family.value.threads.some((thread) => thread.id === threadId)
+        !family.value.threads.some(
+          (thread) => thread.id === threadId && thread.settledOverride !== "settled",
+        )
       );
     });
   });

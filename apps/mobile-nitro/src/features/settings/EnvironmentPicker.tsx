@@ -8,6 +8,7 @@ import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { hasPlacementRuleAccounts } from "@t3tools/client-runtime/state/placement-rules";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -170,6 +171,7 @@ export function useSettingsEnvironmentMenu(): {
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
   readonly hasToolsSettings: boolean;
+  readonly hasPlacementRules: boolean;
 } {
   const m = useMessages();
   const {
@@ -234,6 +236,10 @@ export function useSettingsEnvironmentMenu(): {
       (target) =>
         hasToolsSettings(target.serverConfig.settings) ||
         mcpFailures.some((entry) => entry.environmentId === target.environmentId),
+    ),
+    // Rules are for the accounts profiles list, and profiles are set up on web.
+    hasPlacementRules: selectedTargets.some((target) =>
+      hasPlacementRuleAccounts(target.serverConfig.settings),
     ),
     hasAgentFeedback:
       selectedProjectKey === null &&

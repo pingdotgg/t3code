@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  isThreadMoveMessage,
   threadMoveMessageId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -169,6 +170,37 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+      // It still records the move, after the history, as the entry clients draw as the move.
+      const idle = (yield* projections.getThreadProjection(again.threadId)).messages;
+      assert.equal(idle.length, history.length + 1);
+      const entry = idle.at(-1)!;
+      assert.isTrue(isThreadMoveMessage(entry));
+      assert.isNull(entry.runId);
+      assert.deepEqual(entry.linkedSender, {
+        environmentId: source.environmentId,
+        threadId: source.threadId,
+        title: request.title,
+      });
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a thread Auto placed stays Auto-placed where it lands; a pinned one stays pinned", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      const auto = yield* imports.importThread({ ...request, autoPlaced: true });
+      assert.isTrue((yield* projections.getThreadProjection(auto.threadId)).thread.autoPlaced);
+      assert.isTrue((yield* projections.getThreadShell(auto.threadId))?.autoPlaced);
+
+      const pinned = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-pinned" },
+      });
+      assert.isUndefined((yield* projections.getThreadShell(pinned.threadId))?.autoPlaced);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

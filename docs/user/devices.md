@@ -21,11 +21,15 @@ Devices run on the environment's server machine (or an SSH/Simlock device host):
 
 Restart the environment server after installing SDK tools or changing `PATH` / `SERVE_EMU_FFMPEG`.
 
+On macOS, Android Emulators render with the Mac's GPU (`-gpu host`). To use another mode, set it in `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS` on the device host, such as `-gpu swiftshader_indirect`.
+
 ## Agents and devices
 
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
 
 When an agent opens a device, it floats over chat by default (disable **Settings → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
+
+Devices a thread opens stay running while the thread is open, so you can inspect what the agent left on screen. When you settle, archive, or delete the thread, T3 Code shuts down the simulators and emulators that thread started on this machine or an SSH device host, unless another thread still has them open. Simlock and Expo devices keep their own rules. Devices that were already running when the thread opened them stay on.
 
 ## Remote connections
 
