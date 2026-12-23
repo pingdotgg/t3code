@@ -13,15 +13,58 @@ type ShellMember = Pick<
   readonly group?: { readonly id: string } | null | undefined;
 };
 
+export function settledGroupMember(
+  row: ShellMember &
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "projectId"
+      | "delegatedFrom"
+      | "handoff"
+      | "tags"
+      | "unsettledAt"
+      | "activeOrderKey"
+      | "activeOrderAt"
+    > & {
+      readonly groupOrigin?: OrchestrationV2ThreadShell["groupOrigin"];
+      readonly latestRunRequestedAt?: DateTime.Utc | null | undefined;
+      readonly latestRunCompletedAt?: DateTime.Utc | null | undefined;
+    },
+): SettledGroupMember | undefined {
+  if (!row.group || row.delegatedFrom || !isListedThreadLineage(row.lineage)) return undefined;
+  return {
+    groupId: row.group.id,
+    ...(row.handoff?.state === "departed" && {
+      continuesAs: { environmentId: row.handoff.environmentId, threadId: row.handoff.threadId },
+    }),
+    ...(row.tags?.length && { tags: row.tags }),
+    projectId: row.projectId,
+    ...(row.groupOrigin && { groupOrigin: row.groupOrigin }),
+    ...(row.latestRunRequestedAt && {
+      requestedAt: DateTime.toEpochMillis(row.latestRunRequestedAt),
+    }),
+    ...(row.latestRunCompletedAt && {
+      completedAt: DateTime.toEpochMillis(row.latestRunCompletedAt),
+    }),
+    id: row.id,
+    createdAt: DateTime.toEpochMillis(row.createdAt),
+    ...(row.unsettledAt && { unsettledAt: DateTime.toEpochMillis(row.unsettledAt) }),
+    ...(row.activeOrderKey != null && { activeOrderKey: row.activeOrderKey }),
+    ...(row.activeOrderAt && { activeOrderAt: DateTime.toEpochMillis(row.activeOrderAt) }),
+  };
+}
+
 // The first two local members define the origin and formation time even if settled.
 // Snapshot trimming and live membership changes must agree on which rows those are.
-export function shellGroupAnchors<T extends ShellMember>(rows: readonly T[]) {
+export function shellGroupAnchors<T extends ShellMember>(
+  rows: readonly T[],
+  compact?: ReadonlyMap<T["id"], SettledGroupMember>,
+) {
   const groups = new Map<string, { first: T; second?: T; unsettled: boolean }>();
   const earlier = (a: T, b: T) =>
     (DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt) ||
       a.id.localeCompare(b.id)) < 0;
   for (const row of rows) {
-    if (!row.group || !isListedThreadLineage(row.lineage)) continue;
+    if (!row.group || compact?.has(row.id) || !isListedThreadLineage(row.lineage)) continue;
     const group = groups.get(row.group.id);
     const unsettled = row.settledOverride !== "settled";
     if (!group) {

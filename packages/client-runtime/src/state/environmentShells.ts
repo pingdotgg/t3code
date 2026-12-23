@@ -7,9 +7,15 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type SettledGroupMember,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { groupReturnAt, needsGroupOrigin, shellGroupAnchors } from "@t3tools/shared/threadSort";
+import {
+  groupReturnAt,
+  needsGroupOrigin,
+  settledGroupMember,
+  shellGroupAnchors,
+} from "@t3tools/shared/threadSort";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -36,6 +42,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { sameData } from "./sameData.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import {
   type EnvironmentRpcInput,
@@ -170,14 +177,17 @@ function preserveSnapshotOrigins(
   };
 }
 
-const compactMemberIds = new WeakMap<readonly { readonly id: ThreadId }[], ReadonlySet<ThreadId>>();
-function hasCompactMember(rows: readonly { readonly id: ThreadId }[], id: ThreadId) {
-  let ids = compactMemberIds.get(rows);
-  if (!ids) {
-    ids = new Set(rows.map((row) => row.id));
-    compactMemberIds.set(rows, ids);
+const compactIndexes = new WeakMap<
+  readonly SettledGroupMember[],
+  ReadonlyMap<ThreadId, SettledGroupMember>
+>();
+function compactIndex(rows: readonly SettledGroupMember[]) {
+  let index = compactIndexes.get(rows);
+  if (!index) {
+    index = new Map(rows.map((row) => [row.id, row]));
+    compactIndexes.set(rows, index);
   }
-  return ids.has(id);
+  return index;
 }
 
 function reconcileGroupOrigins(
@@ -188,25 +198,37 @@ function reconcileGroupOrigins(
 ) {
   const omitted = previous.olderSettled?.groupIds;
   // A hidden member can leave its group without the delta naming its old group.
-  const compact = previous.olderSettled?.groupMembers;
-  if (
-    compact?.length &&
-    deltas.some((delta) => {
+  const members = previous.olderSettled?.groupMembers;
+  const compact = members && compactIndex(members);
+  if (compact?.size) {
+    const touched = new Set<ThreadId>();
+    for (const delta of deltas) {
       if (delta.sequence <= previous.snapshotSequence || delta.sequence > next.snapshotSequence)
-        return false;
-      if (delta.kind === "thread.updated") return hasCompactMember(compact, delta.thread.id);
-      if (delta.kind === "thread.removed") return hasCompactMember(compact, delta.threadId);
-      return (
-        delta.kind === "thread.patched" &&
-        (delta.patch.group !== undefined ||
-          delta.patch.tags !== undefined ||
-          delta.patch.handoff !== undefined ||
-          delta.location !== "active") &&
-        hasCompactMember(compact, delta.threadId)
-      );
-    })
-  )
-    return null;
+        continue;
+      if (delta.kind === "thread.removed" && compact.has(delta.threadId)) return null;
+      if (delta.kind !== "thread.updated" && delta.kind !== "thread.patched") continue;
+      const id = delta.kind === "thread.updated" ? delta.thread.id : delta.threadId;
+      if (!compact.has(id)) continue;
+      if (delta.location !== "active") return null;
+      touched.add(id);
+    }
+    if (touched.size) {
+      for (const row of next.threads) {
+        if (!touched.delete(row.id)) continue;
+        const old = compact.get(row.id);
+        const member = settledGroupMember(row);
+        // Full deltas can omit the snapshot-only origin.
+        if (
+          row.settledOverride !== "settled" ||
+          !member ||
+          !sameData(old, { groupOrigin: old?.groupOrigin, ...member })
+        )
+          return null;
+        if (!touched.size) break;
+      }
+      if (touched.size) return null;
+    }
+  }
   // Older snapshots identify omitted groups without naming their members.
   if (
     compact === undefined &&
@@ -235,11 +257,10 @@ function reconcileGroupOrigins(
           delta.patch.settledOverride !== undefined)),
   );
   if (!mayChangeGroup) return next;
-  // A membership or settlement change can move a gap between two different
-  // active rows. Only a snapshot sees the members hidden inside that gap.
+  // Loading a compact row changes neither membership nor the visible anchor pair.
   if (omitted === null || omitted?.length) {
     const paged = (row: OrchestrationV2ThreadShell) =>
-      row.group && (omitted === null || omitted.includes(row.group.id));
+      row.group && !compact?.has(row.id) && (omitted === null || omitted.includes(row.group.id));
     const remaining = new Map(previous.threads.filter(paged).map((row) => [row.id, row]));
     for (const row of next.threads) {
       if (!paged(row)) continue;
@@ -255,9 +276,9 @@ function reconcileGroupOrigins(
     }
     if (remaining.size) return null;
   }
-  const before = shellGroupAnchors(previous.threads);
+  const before = shellGroupAnchors(previous.threads, compact);
   const recovered = new Map<ThreadId, OrchestrationV2ThreadShell>();
-  for (const [id, { first, second, unsettled }] of shellGroupAnchors(next.threads)) {
+  for (const [id, { first, second, unsettled }] of shellGroupAnchors(next.threads, compact)) {
     // Settled groups can anchor active siblings on another host. Only a partial
     // settled group lacks a reliable pair here. Its membership changes reload above.
     const paged = omitted === null || omitted?.includes(id);

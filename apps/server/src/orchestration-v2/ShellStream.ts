@@ -1,4 +1,8 @@
-import { retainGroupOrigin, shellGroupAnchors } from "@t3tools/shared/threadSort";
+import {
+  retainGroupOrigin,
+  settledGroupMember,
+  shellGroupAnchors,
+} from "@t3tools/shared/threadSort";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -265,28 +269,10 @@ const MAX_OLDER_GROUP_IDS = 32;
 
 // Keep one extra ID to distinguish overflow from an exact fit.
 function noteOmission(groups: Set<string>, members: SettledGroupMember[], row: ShellTrimRow) {
-  if (!row.group || row.delegatedFrom || !isListedThreadLineage(row.lineage)) return;
-  if (groups.size <= MAX_OLDER_GROUP_IDS) groups.add(row.group.id);
-  members.push({
-    groupId: row.group.id,
-    ...(row.handoff?.state === "departed" && {
-      continuesAs: { environmentId: row.handoff.environmentId, threadId: row.handoff.threadId },
-    }),
-    ...(row.tags?.length && { tags: row.tags }),
-    projectId: row.projectId,
-    ...(row.groupOrigin && { groupOrigin: row.groupOrigin }),
-    ...(row.latestRunRequestedAt && {
-      requestedAt: DateTime.toEpochMillis(row.latestRunRequestedAt),
-    }),
-    ...(row.latestRunCompletedAt && {
-      completedAt: DateTime.toEpochMillis(row.latestRunCompletedAt),
-    }),
-    id: row.id,
-    createdAt: DateTime.toEpochMillis(row.createdAt),
-    ...(row.unsettledAt && { unsettledAt: DateTime.toEpochMillis(row.unsettledAt) }),
-    ...(row.activeOrderKey != null && { activeOrderKey: row.activeOrderKey }),
-    ...(row.activeOrderAt && { activeOrderAt: DateTime.toEpochMillis(row.activeOrderAt) }),
-  });
+  const member = settledGroupMember(row);
+  if (!member) return;
+  if (groups.size <= MAX_OLDER_GROUP_IDS) groups.add(member.groupId);
+  members.push(member);
 }
 
 /** With fewer than 25 settled, the oldest one is the cut, so nothing is older. */
