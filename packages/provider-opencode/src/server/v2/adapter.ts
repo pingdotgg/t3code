@@ -2915,47 +2915,50 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    const isLeftoverChild = Effect.fnUntraced(function* (sessionId: string) {
+    // The thread a child was left from when that thread was loaded.
+    const leftoverOwner = Effect.fnUntraced(function* (sessionId: string) {
       let current = sessionId;
       let created: DateTime.Utc | undefined;
       while (ownerOf(current) === undefined) {
         const info: Session.Info = yield* client.session.get({
           sessionID: Session.ID.make(current),
         });
-        if (info.parentID === undefined) return false;
+        if (info.parentID === undefined) return undefined;
         current = info.parentID;
         created = info.time.created;
       }
       const owner = ownerOf(current);
-      const loadedAt = owner?.loadedAt;
-      return (
-        created !== undefined &&
-        owner !== undefined &&
-        loadedAt !== undefined &&
-        // Another provider session that loaded the thread since may be showing the request.
-        latestLoads.get(owner.sessionId) === loadedAt &&
-        DateTime.isLessThan(created, loadedAt)
-      );
+      return created !== undefined &&
+        owner?.loadedAt !== undefined &&
+        DateTime.isLessThan(created, owner.loadedAt)
+        ? owner
+        : undefined;
     }, Effect.timeout(INVENTORY_TIMEOUT));
 
     // Nobody can answer a child left from before its thread was loaded, unless the parent took it
     // back meanwhile or another app shares the server.
     const releaseRequest = Effect.fnUntraced(
-      function* (asked: AskedRequest) {
+      function* (asked: AskedRequest, loading?: ThreadState) {
         if (connection.external) return;
         const request = asked.type === "permission" ? asked.request : asked.form;
         const sessionId = request.sessionID;
-        if (!(yield* isLeftoverChild(sessionId)) || ownerOf(sessionId) !== undefined) return;
+        const owner = yield* leftoverOwner(sessionId);
+        if (owner === undefined || (loading !== undefined && owner !== loading)) return;
+        // Another provider session that loaded the thread since may be showing the request.
+        const answerable = () =>
+          ownerOf(sessionId) !== undefined || latestLoads.get(owner.sessionId) !== owner.loadedAt;
+        if (answerable()) return;
         if (asked.type === "permission") {
           yield* noteDecline(sessionId, asked.request);
-          if (ownerOf(sessionId) !== undefined) return;
+          if (answerable()) return;
         }
         yield* stopStaleRequest(sessionId, { type: asked.type, id: request.id }, true);
       },
       Effect.ignore({ log: true }),
     );
 
-    const releaseLeftoverChildren = Effect.gen(function* () {
+    // Only the loading thread's: for others these reads can be ahead of the event that hands a child back.
+    const releaseLeftoverChildren = Effect.fnUntraced(function* (state: ThreadState) {
       if (connection.external) return;
       const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
       yield* Effect.forEach(
@@ -2969,15 +2972,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .list({ sessionID })
             .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
           for (const request of Option.getOrElse(permissions, () => [])) {
-            yield* releaseRequest({ type: "permission", request });
+            yield* releaseRequest({ type: "permission", request }, state);
           }
           for (const form of Option.getOrElse(forms, () => [])) {
-            yield* releaseRequest({ type: "form", form });
+            yield* releaseRequest({ type: "form", form }, state);
           }
         }),
         { concurrency: 4, discard: true },
       );
-    }).pipe(Effect.ignore({ log: true }));
+    });
 
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
@@ -5705,7 +5708,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             latestLoads.set(sessionId, state.loadedAt);
             yield* stopLeftoverRequests(state);
             // Bounds the load, not the work: a slow server finishes answering after it.
-            yield* releaseLeftoverChildren.pipe(
+            yield* releaseLeftoverChildren(state).pipe(
               Effect.forkIn(sessionScope),
               Effect.flatMap(Fiber.join),
               Effect.timeout(INVENTORY_TIMEOUT),
