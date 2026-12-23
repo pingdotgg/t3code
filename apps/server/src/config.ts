@@ -226,16 +226,11 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
     yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
   }
 
-  const sweptAtomicWrites = yield* Effect.forEach(
-    new Set([derivedPaths.stateDir, derivedPaths.providerStatusCacheDir]),
-    sweepStaleAtomicWriteDirectories,
-    { concurrency: "unbounded" },
-  );
-  const deletedAtomicWrites = sweptAtomicWrites.reduce((sum, result) => sum + result.deleted, 0);
-  if (deletedAtomicWrites > 0) {
-    yield* Effect.logInfo("Removed abandoned atomic-write directories.", {
-      deleted: deletedAtomicWrites,
-    });
+  for (const directory of [derivedPaths.stateDir, derivedPaths.providerStatusCacheDir]) {
+    const { deleted } = yield* sweepStaleAtomicWriteDirectories(directory);
+    if (deleted > 0) {
+      yield* Effect.logInfo("Removed abandoned atomic-write folders.", { directory, deleted });
+    }
   }
 });
 

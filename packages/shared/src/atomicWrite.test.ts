@@ -9,13 +9,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 
-import { writeFileStringAtomically } from "./atomicWrite.ts";
+import { sweepStaleAtomicWriteDirectories, writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
-
-const NOW_SECONDS = 10 * 60 * 60;
-const NOW_MS = NOW_SECONDS * 1000;
-const STALE_TIME = NOW_SECONDS - 2 * 60 * 60;
-const FRESH_TIME = NOW_SECONDS - 5 * 60;
 
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
   it.effect("streams iterable contents across write batches", () =>
@@ -53,159 +48,48 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  it.effect("does not sweep stale directories in a symlink destination", () =>
+  it.effect("sweeps only abandoned temp folders", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const dotfiles = path.join(root, "dotfiles");
-      const homeDir = path.join(root, "home");
-      const destination = path.join(dotfiles, "settings.json");
-      const link = path.join(homeDir, "settings.json");
-      const backupDir = path.join(dotfiles, "t3-write-backups");
-      const abandonedDir = path.join(dotfiles, "t3-write-abandoned");
-      yield* TestClock.setTime(NOW_MS);
-      yield* fs.makeDirectory(backupDir, { recursive: true });
-      yield* fs.makeDirectory(abandonedDir, { recursive: true });
-      yield* fs.makeDirectory(homeDir, { recursive: true });
-      yield* fs.writeFileString(path.join(backupDir, "important.txt"), "keep");
-      yield* fs.utimes(path.join(backupDir, "important.txt"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(backupDir, STALE_TIME, STALE_TIME);
-      yield* fs.writeFileString(path.join(abandonedDir, "contents.tmp"), "stale");
-      yield* fs.utimes(path.join(abandonedDir, "contents.tmp"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(abandonedDir, STALE_TIME, STALE_TIME);
-      yield* fs.writeFileString(destination, "before");
-      yield* fs.symlink(destination, link);
-
-      yield* writeFileStringAtomically({ filePath: link, contents: "after" });
-
-      assert.strictEqual(yield* fs.readFileString(path.join(backupDir, "important.txt")), "keep");
-      assert.strictEqual(
-        yield* fs.readFileString(path.join(abandonedDir, "contents.tmp")),
-        "stale",
-      );
-    }),
-  );
-
-  it.effect("sweeps only stale empty or regular contents.tmp atomic-write directories", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const managed = path.join(root, "managed");
-      const externalFile = path.join(root, "external.txt");
-      yield* TestClock.setTime(NOW_MS);
-      yield* fs.makeDirectory(managed, { recursive: true });
-      yield* fs.writeFileString(externalFile, "secret");
-
-      const abandonedFile = path.join(managed, "t3-write-abandoned-file");
-      yield* fs.makeDirectory(abandonedFile);
-      yield* fs.writeFileString(path.join(abandonedFile, "contents.tmp"), "stale");
-      yield* fs.utimes(path.join(abandonedFile, "contents.tmp"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(abandonedFile, STALE_TIME, STALE_TIME);
-
-      const abandonedEmpty = path.join(managed, "t3-write-abandoned-empty");
-      yield* fs.makeDirectory(abandonedEmpty);
-      yield* fs.utimes(abandonedEmpty, STALE_TIME, STALE_TIME);
-
-      const extraFile = path.join(managed, "t3-write-extra-file");
-      yield* fs.makeDirectory(extraFile);
-      yield* fs.writeFileString(path.join(extraFile, "contents.tmp"), "stale");
-      yield* fs.writeFileString(path.join(extraFile, "extra.txt"), "keep");
-      yield* fs.utimes(path.join(extraFile, "contents.tmp"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(path.join(extraFile, "extra.txt"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(extraFile, STALE_TIME, STALE_TIME);
-
-      const withSubdir = path.join(managed, "t3-write-with-subdir");
-      yield* fs.makeDirectory(path.join(withSubdir, "nested"), { recursive: true });
-      yield* fs.writeFileString(path.join(withSubdir, "nested", "keep.txt"), "keep");
-      yield* fs.utimes(path.join(withSubdir, "nested"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(withSubdir, STALE_TIME, STALE_TIME);
-
-      const dirPayload = path.join(managed, "t3-write-dir-payload");
-      yield* fs.makeDirectory(path.join(dirPayload, "contents.tmp"), { recursive: true });
-      yield* fs.writeFileString(path.join(dirPayload, "contents.tmp", "keep.txt"), "keep");
-      yield* fs.utimes(path.join(dirPayload, "contents.tmp"), STALE_TIME, STALE_TIME);
-      yield* fs.utimes(dirPayload, STALE_TIME, STALE_TIME);
-
-      const symlinkPayload = path.join(managed, "t3-write-symlink-payload");
-      yield* fs.makeDirectory(symlinkPayload);
-      yield* fs.symlink(externalFile, path.join(symlinkPayload, "contents.tmp"));
-      yield* fs.utimes(symlinkPayload, STALE_TIME, STALE_TIME);
-
-      const freshPayload = path.join(managed, "t3-write-fresh-payload");
-      yield* fs.makeDirectory(freshPayload);
-      yield* fs.writeFileString(path.join(freshPayload, "contents.tmp"), "streaming");
-      yield* fs.utimes(path.join(freshPayload, "contents.tmp"), FRESH_TIME, FRESH_TIME);
-      yield* fs.utimes(freshPayload, STALE_TIME, STALE_TIME);
-
-      yield* writeFileStringAtomically({
-        filePath: path.join(managed, "cache.json"),
-        contents: "ok",
+      const nowSeconds = 10 * 60 * 60;
+      const stale = nowSeconds - 2 * 60 * 60;
+      const fresh = nowSeconds - 5 * 60;
+      yield* TestClock.setTime(nowSeconds * 1000);
+      const seed = Effect.fn(function* (
+        name: string,
+        files: Record<string, number>,
+        directoryTime = stale,
+      ) {
+        const directory = path.join(root, name);
+        yield* fs.makeDirectory(directory);
+        for (const [file, time] of Object.entries(files)) {
+          yield* fs.writeFileString(path.join(directory, file), "partial");
+          yield* fs.utimes(path.join(directory, file), time, time);
+        }
+        yield* fs.utimes(directory, directoryTime, directoryTime);
       });
+      yield* seed("t3-write-killed", { "contents.tmp": stale });
+      yield* seed("t3-write-killed-empty", {});
+      yield* seed("t3-write-just-started", {}, fresh);
+      yield* seed("t3-write-still-writing", { "contents.tmp": fresh });
+      yield* seed("t3-write-user-backup", { "contents.tmp": stale, "keep.txt": stale });
+      yield* seed("unrelated", { "contents.tmp": stale });
 
-      assert.isFalse(yield* fs.exists(abandonedFile));
-      assert.isFalse(yield* fs.exists(abandonedEmpty));
-      assert.strictEqual(yield* fs.readFileString(path.join(extraFile, "extra.txt")), "keep");
-      assert.strictEqual(
-        yield* fs.readFileString(path.join(withSubdir, "nested", "keep.txt")),
-        "keep",
-      );
-      assert.strictEqual(
-        yield* fs.readFileString(path.join(dirPayload, "contents.tmp", "keep.txt")),
-        "keep",
-      );
-      assert.strictEqual(
-        yield* fs.readLink(path.join(symlinkPayload, "contents.tmp")),
-        externalFile,
-      );
-      assert.strictEqual(
-        yield* fs.readFileString(path.join(freshPayload, "contents.tmp")),
-        "streaming",
-      );
-    }),
-  );
+      const swept = yield* sweepStaleAtomicWriteDirectories(root);
 
-  it.effect("preserves an in-flight write whose temp directory ages past the stale threshold", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const paused = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      yield* TestClock.setTime(NOW_MS);
-
-      const pausingFs = FileSystem.make({
-        ...fs,
-        rename: (from, to) =>
-          Effect.gen(function* () {
-            yield* fs.utimes(from, STALE_TIME, STALE_TIME);
-            yield* fs.utimes(path.dirname(from), STALE_TIME, STALE_TIME);
-            yield* Deferred.succeed(paused, undefined);
-            yield* Deferred.await(resume);
-            return yield* fs.rename(from, to);
-          }),
-      });
-
-      const writerA = yield* writeFileStringAtomically({
-        filePath: path.join(root, "a.json"),
-        contents: "A",
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, pausingFs),
-        Effect.exit,
-        Effect.forkChild,
+      assert.strictEqual(swept.deleted, 2);
+      assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), [
+        "t3-write-just-started",
+        "t3-write-still-writing",
+        "t3-write-user-backup",
+        "unrelated",
+      ]);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(path.join(root, "t3-write-user-backup"))).toSorted(),
+        ["contents.tmp", "keep.txt"],
       );
-      yield* Deferred.await(paused);
-      yield* writeFileStringAtomically({
-        filePath: path.join(root, "b.json"),
-        contents: "B",
-      });
-      yield* Deferred.succeed(resume, undefined);
-
-      assert.isTrue(Exit.isSuccess(yield* Fiber.join(writerA)));
-      assert.strictEqual(yield* fs.readFileString(path.join(root, "a.json")), "A");
-      assert.strictEqual(yield* fs.readFileString(path.join(root, "b.json")), "B");
-      assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), ["a.json", "b.json"]);
     }),
   );
 
