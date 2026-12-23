@@ -20,8 +20,12 @@ export default Effect.gen(function* () {
   const pageSize = 500;
   let afterMessageId = "";
   while (true) {
-    const rows = yield* sql<{ readonly message_id: string; readonly text: string }>`
-      SELECT message_id, json_extract(payload_json, '$.text') AS text
+    const rows = yield* sql<{
+      readonly message_id: string;
+      readonly role: string;
+      readonly text: string;
+    }>`
+      SELECT message_id, role, json_extract(payload_json, '$.text') AS text
       FROM orchestration_v2_projection_messages
       WHERE message_id > ${afterMessageId}
         AND payload_json LIKE '%t3-citation://%'
@@ -30,7 +34,7 @@ export default Effect.gen(function* () {
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
-      const searchText = readableSearchText(row.text);
+      const searchText = readableSearchText(row.text, row.role);
       if (searchText === null) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_messages

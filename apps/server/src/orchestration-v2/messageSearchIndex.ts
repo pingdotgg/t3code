@@ -1,6 +1,10 @@
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
+import {
+  markdownLinkDestinationScanner,
+  maskMultilineCodeSpans,
+  visitMarkdownLines,
+} from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -100,7 +104,6 @@ type HtmlAnchorTag =
       readonly kind: "open";
       readonly end: number;
       readonly bare: boolean;
-      readonly selfClosing: boolean;
       readonly multiline: boolean;
     };
 
@@ -164,10 +167,10 @@ const scanHtmlAnchorTag = (text: string, start: number): HtmlAnchorTag | null =>
     if (pos === -1 || pos >= text.length) return null;
     const ch = text[pos]!;
     if (ch === ">") {
-      return { kind: "open", end: pos + 1, bare: !hasAttributes, selfClosing: false, multiline };
+      return { kind: "open", end: pos + 1, bare: !hasAttributes, multiline };
     }
     if (ch === "/" && text[pos + 1] === ">") {
-      return { kind: "open", end: pos + 2, bare: !hasAttributes, selfClosing: true, multiline };
+      return { kind: "open", end: pos + 2, bare: !hasAttributes, multiline };
     }
     if (pos === wsStart || !HTML_ATTR_NAME_START.test(ch)) return null;
     pos += 1;
@@ -210,6 +213,7 @@ const scanHtmlAnchorTag = (text: string, start: number): HtmlAnchorTag | null =>
           vch === "\r" ||
           vch === '"' ||
           vch === "'" ||
+          vch === "=" ||
           vch === "<" ||
           vch === ">" ||
           vch === "`"
@@ -262,6 +266,10 @@ const decodeSearchText = (base: string, parseRawHtml = false) => {
       if (code) literals.set(start, { end: start + line.length });
     });
   }
+  const htmlSource =
+    parseRawHtml && base.includes("`") && /[\r\n]/.test(base)
+      ? maskMultilineCodeSpans(base.replace(/\r(?!\n)/g, "\n"))
+      : base;
 
   // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
   // code stay literal and decoded brackets never become link syntax.
@@ -360,21 +368,20 @@ const decodeSearchText = (base: string, parseRawHtml = false) => {
       i = openEnd;
       continue;
     }
-    if (parseRawHtml && ch === "<") {
+    if (parseRawHtml && htmlSource[i] === "<") {
       const tag = scanHtmlAnchorTag(base, i);
       if (tag !== null) {
         flushRaw(i);
         if (tag.kind === "open") {
-          if (!tag.selfClosing) {
-            if (tag.bare) {
-              const nested = htmlAnchors.at(-1) === null;
-              htmlAnchors.push({ tokenIndex: tokens.length, nested });
-              tokens.push(base.slice(i, tag.end));
-            } else {
-              const outer = htmlAnchors.lastIndexOf(null);
-              if (outer >= 0) htmlAnchors.splice(outer);
-              htmlAnchors.push(null);
-            }
+          if (tag.bare) {
+            const nested = htmlAnchors.at(-1) === null;
+            htmlAnchors.push({ tokenIndex: tokens.length, nested });
+            tokens.push(base.slice(i, tag.end));
+          } else {
+            const outer = htmlAnchors.lastIndexOf(null);
+            if (outer >= 0) htmlAnchors.splice(outer);
+            htmlAnchors.push(null);
+            changed = true;
           }
         } else {
           const anchor = htmlAnchors.pop();
@@ -382,6 +389,7 @@ const decodeSearchText = (base: string, parseRawHtml = false) => {
             tokens[anchor.tokenIndex] = "";
             if (anchor.nested) htmlAnchors.pop();
           }
+          changed = true;
         }
         if (tag.multiline) {
           stack.length = 0;
