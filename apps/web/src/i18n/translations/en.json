@@ -2273,7 +2273,6 @@
   "5794512fbf5eb6cb": "Could not write DPoP key.",
   "0ff7a0eced461faa": "Could not generate DPoP proof key.",
   "ff794e5813a2d13e": "Could not export DPoP private key.",
-  "b2f37d684858e49f": "Could not export DPoP public key.",
   "eb2c6bd744940fda": "Generated DPoP public key is invalid.",
   "a707480bc6b4d1ff": "Could not import DPoP private key.",
   "71ef516a6e88d519": "Could not load DPoP proof key.",

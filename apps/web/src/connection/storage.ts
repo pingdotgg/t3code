@@ -51,11 +51,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
+import { proofKeyCopyPending, putProofKeyCopy } from "../cloud/dpop";
+import { CATALOG_STORE_NAME, CONNECTION_DATABASE_NAME } from "./databaseNames";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
-const DATABASE_NAME = "t3code:connection-runtime";
+const DATABASE_NAME = CONNECTION_DATABASE_NAME;
 const DATABASE_VERSION = 5;
-const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
@@ -323,7 +324,11 @@ function writeDatabaseValueOnConnection(
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
-      const transaction = database.transaction(storeName, "readwrite");
+      const copyProofKey = proofKeyCopyPending(database);
+      const transaction = database.transaction(
+        copyProofKey ? [storeName, CATALOG_STORE_NAME] : storeName,
+        "readwrite",
+      );
       // Commit failures can fire abort without error; every failed write fires abort.
       transaction.addEventListener("abort", () => {
         resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
@@ -332,6 +337,7 @@ function writeDatabaseValueOnConnection(
         resume(Effect.void);
       });
       transaction.objectStore(storeName).put(value, key);
+      if (copyProofKey) putProofKeyCopy(transaction.objectStore(CATALOG_STORE_NAME));
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }

@@ -8,6 +8,12 @@ export const DpopPublicJwk = Schema.Struct({
 });
 export type DpopPublicJwk = typeof DpopPublicJwk.Type;
 
+export const DpopPrivateJwk = Schema.Struct({
+  ...DpopPublicJwk.fields,
+  d: Schema.String.check(Schema.isNonEmpty()),
+});
+export type DpopPrivateJwk = typeof DpopPrivateJwk.Type;
+
 export function normalizeDpopHtu(url: string): string | null {
   try {
     const parsed = new URL(url);

@@ -2525,7 +2525,6 @@
   "5794512fbf5eb6cb": "Kunde inte skriva DPoP-nyckeln.",
   "0ff7a0eced461faa": "Kunde inte generera DPoP-bevisnyckeln.",
   "ff794e5813a2d13e": "Kunde inte exportera den privata DPoP-nyckeln.",
-  "b2f37d684858e49f": "Kunde inte exportera den publika DPoP-nyckeln.",
   "eb2c6bd744940fda": "Den genererade publika DPoP-nyckeln är ogiltig.",
   "a707480bc6b4d1ff": "Kunde inte importera den privata DPoP-nyckeln.",
   "71ef516a6e88d519": "Kunde inte läsa in DPoP-bevisnyckeln.",

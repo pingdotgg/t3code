@@ -2869,7 +2869,6 @@
   "5794512fbf5eb6cb": "Der DPoP-Schlüssel konnte nicht geschrieben werden.",
   "0ff7a0eced461faa": "Der DPoP-Nachweisschlüssel konnte nicht erzeugt werden.",
   "ff794e5813a2d13e": "Der private DPoP-Schlüssel konnte nicht exportiert werden.",
-  "b2f37d684858e49f": "Der öffentliche DPoP-Schlüssel konnte nicht exportiert werden.",
   "eb2c6bd744940fda": "Der erzeugte öffentliche DPoP-Schlüssel ist ungültig.",
   "a707480bc6b4d1ff": "Der private DPoP-Schlüssel konnte nicht importiert werden.",
   "71ef516a6e88d519": "Der DPoP-Nachweisschlüssel konnte nicht geladen werden.",

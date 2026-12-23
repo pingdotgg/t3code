@@ -1202,6 +1202,17 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  /**
+   * The DPoP proof key saved beside the connection catalog, created on first call. Null when the
+   * OS cannot protect one. Optional: a custom frontend can run in an older desktop shell.
+   */
+  loadOrCreateDpopKey?: () => Promise<{
+    readonly kty: "EC";
+    readonly crv: "P-256";
+    readonly x: string;
+    readonly y: string;
+    readonly d: string;
+  } | null>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

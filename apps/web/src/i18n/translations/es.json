@@ -2755,7 +2755,6 @@
   "5794512fbf5eb6cb": "No se pudo escribir la clave DPoP.",
   "0ff7a0eced461faa": "No se pudo generar la clave de prueba DPoP.",
   "ff794e5813a2d13e": "No se pudo exportar la clave privada DPoP.",
-  "b2f37d684858e49f": "No se pudo exportar la clave pública DPoP.",
   "eb2c6bd744940fda": "La clave pública DPoP generada no es válida.",
   "a707480bc6b4d1ff": "No se pudo importar la clave privada DPoP.",
   "71ef516a6e88d519": "No se pudo cargar la clave de prueba DPoP.",
