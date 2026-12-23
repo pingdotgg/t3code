@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -7,7 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useEffect, useState } from "react";
 
 import type { DraftId } from "../../composerDraftStore";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -115,20 +115,27 @@ export function openFileLinkFromChat(
   });
 }
 
+function didUserOpenRightPanel(
+  state: ReturnType<typeof useRightPanelStore.getState>,
+  previous: ReturnType<typeof useRightPanelStore.getState>,
+  threadKey: string,
+): boolean {
+  const changed = (
+    field: "byThreadKey" | "userActionRevisionByThreadKey" | "closeRevisionByThreadKey",
+  ) => state[field][threadKey] !== previous[field][threadKey];
+  return (
+    Boolean(state.byThreadKey[threadKey]?.isOpen) &&
+    changed("byThreadKey") &&
+    changed("userActionRevisionByThreadKey") &&
+    !changed("closeRevisionByThreadKey")
+  );
+}
+
 // Anything the dialog's content opens in the side panel (a folder, a diff, a browser tab) would
 // land behind the dialog, so the dialog gives way to it.
 useRightPanelStore.subscribe((state, previous) => {
   const threadKey = appAtomRegistry.get(filePreviewDialogAtom)?.threadKey;
-  if (threadKey === undefined) return;
-  const changed = (
-    field: "byThreadKey" | "userActionRevisionByThreadKey" | "closeRevisionByThreadKey",
-  ) => state[field][threadKey] !== previous[field][threadKey];
-  if (
-    state.byThreadKey[threadKey]?.isOpen &&
-    changed("byThreadKey") &&
-    changed("userActionRevisionByThreadKey") &&
-    !changed("closeRevisionByThreadKey")
-  ) {
+  if (threadKey !== undefined && didUserOpenRightPanel(state, previous, threadKey)) {
     closeThreadOverlay(filePreviewDialogAtom);
   }
 });
@@ -147,7 +154,8 @@ export function FilePreviewDialogHost(props: {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
   readonly workspaceMutationId: string | null;
 }) {
-  const { threadRef, workspaceRoot, projectName } = props;
+  const { threadRef, workspaceRoot, projectName, panelOnThreadPage } = props;
+  const { environmentId, threadId } = threadRef;
   const file = useThreadOverlay(filePreviewDialogAtom, scopedThreadKey(threadRef));
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;
@@ -158,14 +166,22 @@ export function FilePreviewDialogHost(props: {
     if (open) setOpener(readOpener(doc));
   }
   const navigate = useNavigate();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to panel opens for an embedded thread whose side panel lives on its full page
+  useEffect(() => {
+    if (!panelOnThreadPage) return;
+    const targetRef = scopeThreadRef(environmentId, threadId);
+    const targetKey = scopedThreadKey(targetRef);
+    return useRightPanelStore.subscribe((state, previous) => {
+      if (didUserOpenRightPanel(state, previous, targetKey)) {
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(targetRef),
+        });
+      }
+    });
+  }, [environmentId, navigate, panelOnThreadPage, threadId]);
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-    if (props.panelOnThreadPage) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
-    }
   };
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
