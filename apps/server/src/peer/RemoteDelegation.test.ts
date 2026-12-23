@@ -2275,6 +2275,138 @@ it.effect("a follow-up is still a task when an old run of its parent cannot be r
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.live("a message the user sends in a finished task's thread there wakes the parent too", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({ startRemote: true });
+      const delegated = yield* delegateToBox(a);
+      const remoteThreadId = delegated.remoteChild.threadId;
+      yield* a.orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:create:box-user-follow-up"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: remoteThreadId,
+        projectId: boxProject,
+        title: "Suite on the box",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      /** Ends `run` on the box's thread with `text` as its reply. */
+      const endRun = Effect.fnUntraced(function* (run: OrchestrationV2Run, text: string) {
+        const now = yield* DateTime.now;
+        const base = { threadId: remoteThreadId, runId: run.id, occurredAt: now };
+        yield* a.sink.write({
+          commandId: CommandId.make(`command:seed:end:${run.id}`),
+          events: [
+            {
+              ...base,
+              id: EventId.make(`event:seed-reply:${run.id}`),
+              type: "turn-item.updated",
+              payload: {
+                id: TurnItemId.make(`item:reply:${run.id}`),
+                threadId: remoteThreadId,
+                runId: run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: run.ordinal * 1_000,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "assistant_message",
+                messageId: MessageId.make(`message:reply:${run.id}`),
+                text,
+                streaming: false,
+              },
+            },
+            {
+              ...base,
+              id: EventId.make(`event:seed-end:${run.id}`),
+              type: "run.updated",
+              providerInstanceId: instanceId,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      });
+      const requestedAt = yield* DateTime.now;
+      yield* endRun(
+        {
+          id: boxRunId,
+          threadId: remoteThreadId,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:box-task"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt,
+          startedAt: requestedAt,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+        "Blocked: no simulator.",
+      );
+      yield* Ref.set(thread.real, a.threads);
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "completed" });
+
+      const messageId = MessageId.make("message:box-user-follow-up");
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:send:box-user-follow-up"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: remoteThreadId,
+        messageId,
+        text: "The simulator is installed now. Continue.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      yield* endRun(
+        runs.find((run) => run.userMessageId === messageId)!,
+        "The build passes.",
+      );
+
+      const followUp = yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.id !== delegated.taskId &&
+              stored.event.payload.result !== null,
+          ),
+          Stream.runHead,
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.flatten),
+        );
+      expect(Option.getOrUndefined(followUp)?.event.payload).toMatchObject({
+        status: "completed",
+        result: "The build passes.",
+        completionWake: "always",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** A finished task there, then one follow-up that starts its run and, unless told not to, one queued behind it. */
 const followUpsBehindEachOther = Effect.fnUntraced(function* (
   queueBehind = true,
