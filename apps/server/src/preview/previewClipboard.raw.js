@@ -2,11 +2,12 @@
   let keying = false;
   // One entry per copy or cut key, oldest first, so a later key cannot overwrite an unread copy.
   const copies = [];
-  // The same Ctrl or Cmd + C or X that editingCommand sends as copy or cut.
+  // The same Ctrl or Cmd + C or X that previewEditingCommand sends as copy or cut.
   addEventListener(
     "keydown",
     (event) => {
-      if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
+      if (!event.isTrusted || event.altKey || event.shiftKey || event.ctrlKey === event.metaKey)
+        return;
       const key = event.key.toLowerCase();
       if (key !== "c" && key !== "x") return;
       keying = true;

@@ -7,7 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -27,8 +27,7 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
 );
 
-// Only a surface the user is looking at retries a failed lookup; one-shot readers such as
-// picture-in-picture see the failure at once.
+// Only a surface the user is looking at retries a failed lookup.
 const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const access = previewStreamAccessAtom(environmentId);
@@ -41,32 +40,22 @@ const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentI
   }),
 );
 
+const noStreamAccess = Atom.make(AsyncResult.initial<DeviceHubAccess>());
+
 export function usePreviewStreamAccess(
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
   options?: { readonly retry: boolean },
 ): DeviceHubAccess | null {
   const result = useAtomValue(
-    options?.retry
-      ? retryingPreviewStreamAccessAtom(environmentId)
-      : previewStreamAccessAtom(environmentId),
+    environmentId === null
+      ? noStreamAccess
+      : options?.retry
+        ? retryingPreviewStreamAccessAtom(environmentId)
+        : previewStreamAccessAtom(environmentId),
   );
   return AsyncResult.isSuccess(result) ? result.value : null;
 }
 
 export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(previewStreamAccessAtom(environmentId));
-}
-
-export function readPreviewStreamAccess(
-  environmentId: EnvironmentId,
-  refresh: boolean,
-): Promise<DeviceHubAccess | null> {
-  const atom = previewStreamAccessAtom(environmentId);
-  if (refresh) appAtomRegistry.refresh(atom);
-  return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
-      Effect.timeout("10 seconds"),
-      Effect.orElseSucceed(() => null),
-    ),
-  );
 }

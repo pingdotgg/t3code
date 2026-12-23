@@ -555,6 +555,9 @@ export function createPreviewFramePainter(
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
         }
+        // Desktop pop-out frames are PNGs that keep the page's transparent base.
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(bitmap, 0, 0);
         bitmap.close();
         onPainted?.();

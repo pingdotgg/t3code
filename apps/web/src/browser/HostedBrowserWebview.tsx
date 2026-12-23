@@ -22,6 +22,7 @@ import {
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { useBrowserPopout } from "./browserPopoutStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -151,7 +152,8 @@ export function HostedBrowserWebview(props: {
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
-  const shown = active || pictureInPicture;
+  const popout = useBrowserPopout(runtimeTabId);
+  const shown = active || pictureInPicture || Boolean(popout);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
@@ -252,7 +254,7 @@ export function HostedBrowserWebview(props: {
   const content = presentation.content;
   const windowSize = useViewportSize();
   // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
-  const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
+  const watchedSize = active || viewport._tag !== "fill" ? null : viewerSize;
   const { width: hiddenWidth, height: hiddenHeight } = watchedSize
     ? {
         width: (watchedSize.width / zoomFactor) * layoutZoomFactor,
@@ -378,7 +380,8 @@ export function HostedBrowserWebview(props: {
     else void previewBridge?.goForward(runtimeTabId);
   };
 
-  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
+  // Keep compositing during the handoff from the mini-player until the first pop-out frame.
+  const renderingActive = shown || backgroundActivity || recordingActive;
   // Electron clips a guest's native surface at the window edge, so a hidden guest draws scaled to fit.
   const fitScale =
     active && lastRect

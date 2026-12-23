@@ -38,7 +38,6 @@ export interface PreviewMoreMenuActions {
   readonly clearCookies: () => void;
   readonly clearCache: () => void;
   readonly openDevTools?: () => void;
-  readonly toggleNativePictureInPicture?: () => void;
   readonly find?: () => void;
 }
 
@@ -49,16 +48,21 @@ interface Props {
   colorScheme: DesktopPreviewColorScheme;
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
-  nativePictureInPicture: boolean;
+  poppedOut: boolean;
+  reloadDisabled: boolean;
+  onWatchVideo?: (() => void) | undefined;
+  onToggleWindow: () => void;
   profileName: string | undefined;
   findShortcutLabel?: string | null;
   move?: { readonly label: string; readonly onMove: () => void };
 }
 
-const MenuTriggerButton = () => {
+const MenuTriggerButton = ({ poppedOut }: { poppedOut: boolean }) => {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
+      side={poppedOut ? "left" : "top"}
+      collisionAvoidance={poppedOut ? { align: "none" } : undefined}
       render={
         <MenuTrigger
           render={
@@ -84,7 +88,10 @@ export function PreviewMoreMenu({
   colorScheme,
   deviceToolbarVisible,
   onToggleDeviceToolbar,
-  nativePictureInPicture,
+  poppedOut,
+  reloadDisabled,
+  onWatchVideo,
+  onToggleWindow,
   profileName,
   findShortcutLabel,
   move,
@@ -95,7 +102,7 @@ export function PreviewMoreMenu({
   const disabled = !enabled;
   return (
     <Menu>
-      <MenuTriggerButton />
+      <MenuTriggerButton poppedOut={poppedOut} />
       <MenuPopup align="end" sideOffset={6}>
         {actions.find ? (
           <MenuItem onClick={actions.find} disabled={disabled}>
@@ -103,7 +110,7 @@ export function PreviewMoreMenu({
             {findShortcutLabel ? <MenuShortcut>{findShortcutLabel}</MenuShortcut> : null}
           </MenuItem>
         ) : null}
-        <MenuItem onClick={actions.hardReload} disabled={disabled}>
+        <MenuItem onClick={actions.hardReload} disabled={disabled || reloadDisabled}>
           <T>Hard reload</T>
         </MenuItem>
         {actions.openDevTools ? (
@@ -111,13 +118,10 @@ export function PreviewMoreMenu({
             <T>Open DevTools</T>
           </MenuItem>
         ) : null}
-        {actions.toggleNativePictureInPicture ? (
-          <MenuItem onClick={actions.toggleNativePictureInPicture} disabled={disabled}>
-            {nativePictureInPicture
-              ? gt`Close separate preview window`
-              : gt`Open separate preview window`}
-          </MenuItem>
-        ) : null}
+        <MenuItem onClick={onToggleWindow} disabled={!poppedOut && disabled}>
+          {poppedOut ? gt`Close separate preview window` : gt`Open separate preview window`}
+        </MenuItem>
+        {onWatchVideo ? <MenuItem onClick={onWatchVideo}>{gt`Picture in picture`}</MenuItem> : null}
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
         <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
           {deviceToolbarVisible ? gt`Hide device toolbar` : gt`Show device toolbar`}

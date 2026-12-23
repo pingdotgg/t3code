@@ -100,7 +100,14 @@ export function PreviewChromeRow({
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
       >
-        <div className="flex items-center gap-0.5" role="group" aria-label={gt`Navigation`}>
+        <div
+          className={cn(
+            "flex items-center gap-0.5",
+            inputFocused && "max-[360px]:in-data-[preview-panel-mode=popout]:hidden",
+          )}
+          role="group"
+          aria-label={gt`Navigation`}
+        >
           <SharedTooltipTrigger
             render={
               <Button
