@@ -81,14 +81,19 @@ describe("ResetCreditCoordinator", () => {
 
   it.effect("re-probes after a reset until the limits are fresh, then gives up", () =>
     Effect.gen(function* () {
-      const stale = { usageLimits: { checkedAt: "t0", windows: [] } };
+      const limits = (checkedAt: string, usedPercent: number) => ({
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent }],
+        },
+      });
+      const stale = limits("t0", 80);
       const run = (freshFrom: number) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
-            Effect.map((n) =>
-              n >= freshFrom ? { usageLimits: { checkedAt: `t${n}`, windows: [] } } : stale,
-            ),
+            // The first read fails and republishes; later ones succeed with the old usage.
+            Effect.map((n) => (n === 1 ? stale : limits(`t${n}`, n >= freshFrom ? 0 : 80))),
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
