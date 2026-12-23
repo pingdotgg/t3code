@@ -1,15 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import {
+  partitionUsageAccessPrompts,
+  resolveEffectiveUsageAccessDefaults,
+  usageAccessPromptKey,
+} from "@t3tools/client-runtime/state/usage-access";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import {
   normalizeUsagePagePreferences,
-  selectedUsageEnvironmentSet,
+  resolveUsageEnvironmentSelection,
   serializeUsageEnvironmentSelection,
   toggleUsageEnvironment,
   type UsagePagePreferences,
   type UsagePageWindowDays,
 } from "@t3tools/client-runtime/usage-preferences";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  withProviderUsageAccess,
+  type EnvironmentId,
+  type UsageProviderKind,
+} from "@t3tools/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -35,6 +45,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -45,8 +56,10 @@ import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -147,12 +160,24 @@ export function UsageScreen() {
   const window = windowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
   const savedEnvironmentIds = savedUsagePreferences.selectedEnvironmentIds ?? null;
-  const selectedEnvironmentIds = useMemo(
-    () => selectedUsageEnvironmentSet(savedEnvironmentIds),
-    [savedEnvironmentIds],
+  const catalogReady = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.isReady,
   );
-  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
-    () => new Set(),
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const selectedEnvironmentIds = useMemo(
+    () =>
+      resolveUsageEnvironmentSelection(
+        savedEnvironmentIds,
+        [...presentations.keys()].map((environmentId) => ({ environmentId })),
+        catalogReady,
+      ),
+    [savedEnvironmentIds, presentations, catalogReady],
+  );
+  const savedHiddenProviders = savedUsagePreferences.hiddenProviders;
+  const hiddenProviders = useMemo<ReadonlySet<UsageProviderKind>>(
+    () => new Set(savedHiddenProviders ?? []),
+    [savedHiddenProviders],
   );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
@@ -160,6 +185,75 @@ export function UsageScreen() {
     hiddenProviders,
     !showingLimits,
   );
+  const accessPrompts = selectedEnvironments.flatMap((environment) =>
+    environment.accessRequests.map((request) => ({
+      ...request,
+      environmentId: environment.environmentId,
+    })),
+  );
+  const effectiveUsageAccessDefaults = useMemo(
+    () =>
+      resolveEffectiveUsageAccessDefaults(
+        savedUsagePreferences.usageAccessDefaults,
+        [...presentations.values()].map((presentation) => presentation.serverConfig),
+      ),
+    [savedUsagePreferences.usageAccessDefaults, presentations],
+  );
+  const inFlightAccessRef = useRef(new Set<string>());
+  const [skippedAccessKeys, setSkippedAccessKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const { autoApply: autoApplyAccess } = partitionUsageAccessPrompts(
+    accessPrompts,
+    effectiveUsageAccessDefaults,
+    skippedAccessKeys,
+  );
+  const autoApplyAccessKey = autoApplyAccess
+    .map((prompt) => `${usageAccessPromptKey(prompt)}:${prompt.access}`)
+    .join("\n");
+  const applyPendingUsageAccess = useEffectEvent(() => {
+    for (const item of autoApplyAccess) {
+      const key = usageAccessPromptKey(item);
+      if (inFlightAccessRef.current.has(key)) continue;
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(item.environmentId));
+      if (config === null) continue;
+      inFlightAccessRef.current.add(key);
+      void runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.mutateProviderInstance,
+        {
+          environmentId: item.environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: item.instanceId,
+              instance: withProviderUsageAccess(
+                config.settings.providerInstances[item.instanceId],
+                item.driver,
+                item.access,
+              ),
+            },
+          },
+        },
+        { reportFailure: false },
+      ).then((result) => {
+        inFlightAccessRef.current.delete(key);
+        const failed = result._tag === "Failure" && !isAtomCommandInterrupted(result);
+        const dropped =
+          result._tag === "Success" &&
+          result.value.providerInstances[item.instanceId]?.usageAccess !== item.access;
+        if (!failed && !dropped) return;
+        setSkippedAccessKeys((current) => {
+          if (current.has(key)) return current;
+          const next = new Set(current);
+          next.add(key);
+          return next;
+        });
+      });
+    }
+  });
+  useEffect(() => {
+    if (autoApplyAccessKey.length > 0) applyPendingUsageAccess();
+  }, [autoApplyAccessKey]);
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
   const sourceMessages = showingLimits
@@ -238,7 +332,11 @@ export function UsageScreen() {
           ? null
           : serializeUsageEnvironmentSelection(
               toggleUsageEnvironment(
-                selectedUsageEnvironmentSet(current.selectedEnvironmentIds),
+                resolveUsageEnvironmentSelection(
+                  current.selectedEnvironmentIds,
+                  environments,
+                  catalogReady,
+                ),
                 environments,
                 id,
               ),
@@ -277,7 +375,12 @@ export function UsageScreen() {
     select: (id: string) => {
       const provider = PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
       if (id !== "provider:all" && !provider) return false;
-      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
+      updateUsagePreferences((current) => ({
+        ...current,
+        hiddenProviders: [
+          ...toggleUsageProvider(new Set(current.hiddenProviders ?? []), provider ?? null),
+        ],
+      }));
       return true;
     },
   };

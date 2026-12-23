@@ -701,6 +701,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "No se pudo renombrar el proyecto",
   "a2412ead2d9184c9": "No se pudo archivar el hilo",
   "aaf8d3347f250eb2": "No se pudo eliminar el hilo",
   "909243eceb30cb0f": "No se pudo resolver el hilo",
@@ -11851,6 +11852,8 @@
   "0a024541e6199e37": ["No se pudo actualizar \"", ["project"], "\""],
   "fef3136e5ce500e1": ["Esta conexión no puede cambiar proyectos en ", ["environment"], "."],
   "df6cb24194da05fb": "Esta conexión no puede cambiar proyectos en este entorno.",
+  "3fd9a8f0dd6408a5": "Renombrar",
+  "72ad65a6d6934a9f": "El título del proyecto no puede estar vacío.",
   "ece74a6a5db59887": ["No se pudo quitar \"", ["project"], "\""],
   "631cdfb02e12bd33": "Desarchivar proyecto",
   "ae211d5b43d0bd29": "Oculta el proyecto en los selectores de proyectos. Se conservan los hilos y archivos.",
@@ -13352,6 +13355,7 @@
   "e383e5fef833243b": "Cambiar nombre del grupo",
   "016a8894ec3445da": "Desagrupar hilos",
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
+  "8e43dfa23e2c7bbe": "Renombrar proyecto",
   "f5deed8066f7edd5": "Mover al grupo",
   "56b266bf0bdd0a1c": "Añadir al grupo",
   "f5abe37d221769d7": "Nuevo grupo…",

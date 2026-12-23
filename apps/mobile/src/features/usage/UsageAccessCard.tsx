@@ -1,6 +1,14 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import {
+  recordUsageAccessDefaults,
+  usageAccessPromptKey,
+  usageAccessReadsLabel,
+} from "@t3tools/client-runtime/state/usage-access";
+import {
+  DEFAULT_USAGE_PAGE_PREFERENCES,
+  normalizeUsagePagePreferences,
+} from "@t3tools/client-runtime/usage-preferences";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -24,6 +32,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -34,8 +43,6 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
   readonly environmentLabel: string;
 }
 
-const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
-
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
@@ -44,6 +51,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     reportFailure: false,
     reportDefect: false,
   });
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
@@ -59,12 +67,17 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       setError(gt`Could not save usage access`);
       return;
     }
+    const answers = prompts.map((prompt) => ({
+      driver: prompt.driver,
+      access: (allowSelected && !declined.has(usageAccessPromptKey(prompt))
+        ? "allowed"
+        : "denied") as ProviderUsageAccess,
+    }));
     setSaving(true);
     setError(null);
     const results = await Promise.all(
       prompts.map((prompt, index) => {
-        const access: ProviderUsageAccess =
-          allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
+        const access = answers[index]!.access;
         const config = configs[index];
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
@@ -94,7 +107,21 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`Could not save usage access`,
       );
+      return;
     }
+    void savePreferences({
+      transform: (current) => {
+        const base = current.usagePagePreferences ?? DEFAULT_USAGE_PAGE_PREFERENCES;
+        const usageAccessDefaults = recordUsageAccessDefaults(base.usageAccessDefaults, answers);
+        if (usageAccessDefaults === undefined) return {};
+        return {
+          usagePagePreferences: normalizeUsagePagePreferences({
+            ...base,
+            usageAccessDefaults,
+          }),
+        };
+      },
+    });
   };
 
   return (
@@ -109,7 +136,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           footer={gt`You can change this for each agent in web or desktop Settings → Providers.`}
         >
           {prompts.map((prompt) => {
-            const key = promptKey(prompt);
+            const key = usageAccessPromptKey(prompt);
             const snapshot = providersByEnvironment
               .get(prompt.environmentId)
               ?.find((provider) => provider.instanceId === prompt.instanceId);
@@ -157,7 +184,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
             tone="primary"
             fullWidth
             loading={saving}
-            disabled={prompts.every((prompt) => declined.has(promptKey(prompt)))}
+            disabled={prompts.every((prompt) => declined.has(usageAccessPromptKey(prompt)))}
             onPress={() => void answer(true)}
           />
           <Button

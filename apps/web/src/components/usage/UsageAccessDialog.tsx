@@ -6,19 +6,26 @@ import {
   withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import {
+  partitionUsageAccessPrompts,
+  recordUsageAccessDefaults,
+  resolveEffectiveUsageAccessDefaults,
+  usageAccessPromptKey,
+  usageAccessReadsLabel,
+} from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { updateUsagePagePreferences } from "./usagePagePreferences";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/button";
@@ -42,8 +49,6 @@ export interface UsageAccessPrompt {
   readonly driver: ProviderDriverKind;
 }
 
-const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
-
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
 function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
   const gt = useGT();
@@ -56,8 +61,8 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
   const toggle = (prompt: UsageAccessPrompt, checked: boolean) =>
     setDeclined((current) => {
       const next = new Set(current);
-      if (checked) next.delete(promptKey(prompt));
-      else next.add(promptKey(prompt));
+      if (checked) next.delete(usageAccessPromptKey(prompt));
+      else next.add(usageAccessPromptKey(prompt));
       return next;
     });
 
@@ -70,11 +75,16 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       toastManager.add({ type: "error", title: gt`Could not save usage access` });
       return;
     }
+    const answers = prompts.map((prompt) => ({
+      driver: prompt.driver,
+      access: (allowSelected && !declined.has(usageAccessPromptKey(prompt))
+        ? "allowed"
+        : "denied") as ProviderUsageAccess,
+    }));
     setSaving(true);
     const results = await Promise.all(
       prompts.map((prompt, index) => {
-        const access: ProviderUsageAccess =
-          allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
+        const access = answers[index]!.access;
         const config = configs[index];
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
@@ -106,6 +116,10 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       });
       return;
     }
+    updateUsagePagePreferences((current) => {
+      const usageAccessDefaults = recordUsageAccessDefaults(current.usageAccessDefaults, answers);
+      return usageAccessDefaults === undefined ? current : { ...current, usageAccessDefaults };
+    });
     onAnswered();
   };
 
@@ -114,8 +128,77 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     toggle,
     saving,
     answer,
-    noneSelected: prompts.every((prompt) => declined.has(promptKey(prompt))),
+    noneSelected: prompts.every((prompt) => declined.has(usageAccessPromptKey(prompt))),
   };
+}
+
+export function useAutoApplyUsageAccess(
+  prompts: readonly UsageAccessPrompt[],
+  storedDefaults: Readonly<Record<string, ProviderUsageAccess>> | undefined,
+): readonly UsageAccessPrompt[] {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const effectiveDefaults = resolveEffectiveUsageAccessDefaults(
+    storedDefaults,
+    [...presentations.values()].map((presentation) => presentation.serverConfig),
+  );
+  const inFlightRef = useRef(new Set<string>());
+  const [skippedKeys, setSkippedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const { autoApply, manual } = partitionUsageAccessPrompts(
+    prompts,
+    effectiveDefaults,
+    skippedKeys,
+  );
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
+    reportFailure: false,
+  });
+  const autoApplyKey = autoApply
+    .map((prompt) => `${usageAccessPromptKey(prompt)}:${prompt.access}`)
+    .join("\n");
+
+  const applyPending = useEffectEvent(() => {
+    for (const item of autoApply) {
+      const key = usageAccessPromptKey(item);
+      if (inFlightRef.current.has(key)) continue;
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(item.environmentId));
+      if (config === null) continue;
+      inFlightRef.current.add(key);
+      void mutateProviderInstance({
+        environmentId: item.environmentId,
+        input: {
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: item.instanceId,
+            instance: withProviderUsageAccess(
+              config.settings.providerInstances[item.instanceId],
+              item.driver,
+              item.access,
+            ),
+          },
+        },
+      }).then((result) => {
+        inFlightRef.current.delete(key);
+        const failed = result._tag === "Failure" && !isAtomCommandInterrupted(result);
+        const dropped =
+          result._tag === "Success" &&
+          result.value.providerInstances[item.instanceId]?.usageAccess !== item.access;
+        if (!failed && !dropped) return;
+        setSkippedKeys((current) => {
+          if (current.has(key)) return current;
+          const next = new Set(current);
+          next.add(key);
+          return next;
+        });
+      });
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies remembered per-driver usage access choices to newly connected environments
+  useEffect(() => {
+    if (autoApplyKey.length > 0) applyPending();
+  }, [autoApplyKey]);
+
+  return manual;
 }
 
 type UsageAccessChoices = ReturnType<typeof useUsageAccessChoices>;
@@ -128,7 +211,7 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
       ?.serverConfig?.providers.find((provider) => provider.instanceId === prompt.instanceId);
     return {
       prompt,
-      key: promptKey(prompt),
+      key: usageAccessPromptKey(prompt),
       accentColor: snapshot?.accentColor,
       label: resolveProviderInstanceDisplayName(
         snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },

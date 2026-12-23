@@ -1,17 +1,22 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type { ContextMenuSource, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ContextMenuSource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import type { SandboxSleepStateSnapshot } from "../../state/sandbox";
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState } from "react";
+import { memo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { readEnvironmentScope } from "../../state/session";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -43,6 +48,47 @@ export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
 }
 
+function ProjectRenameInput(props: {
+  title: string;
+  onTitleChange: (title: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+}) {
+  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  const settledRef = useRef(false);
+  const gt = useGT();
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCommit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCancel();
+    }
+  };
+  return (
+    <input
+      autoFocus
+      value={props.title}
+      dir="auto"
+      aria-label={gt`Project name`}
+      onChange={(event) => props.onTitleChange(event.target.value)}
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={handleKeyDown}
+      onBlur={() => {
+        if (!settledRef.current) props.onCommit();
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className="min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+    />
+  );
+}
+
 /**
  * A project folder in the boring sidebar. It reads like a shelf header: a trailing
  * count and chevron, with the count only while closed and a status dot whenever hidden
@@ -59,6 +105,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  isRenaming: boolean;
+  renamingTitle: string;
+  onStartRename: (group: SidebarProjectSnapshot) => void;
+  onRenameTitleChange: (title: string) => void;
+  onCommitRename: (group: SidebarProjectSnapshot, title: string) => void;
+  onCancelRename: () => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -106,6 +158,32 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
+  if (props.isRenaming) {
+    return (
+      <li
+        data-testid="sidebar-project-folder"
+        className="group/project-folder relative mt-2 list-none first:mt-0"
+      >
+        <div
+          data-sidebar-row={rowId}
+          data-project-folder={group.projectKey}
+          className="flex h-8 w-full items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset)"
+        >
+          <ProjectFavicon
+            project={group}
+            fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
+            className="pointer-events-none size-4 shrink-0"
+          />
+          <ProjectRenameInput
+            title={props.renamingTitle}
+            onTitleChange={props.onRenameTitleChange}
+            onCommit={() => props.onCommitRename(group, props.renamingTitle)}
+            onCancel={props.onCancelRename}
+          />
+        </div>
+      </li>
+    );
+  }
   return (
     <li
       data-testid="sidebar-project-folder"
@@ -117,6 +195,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-project-folder={group.projectKey}
         aria-expanded={!collapsed}
         draggable={!!props.onDragProject}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || event.key !== "F2") return;
+          if (
+            !group.memberProjects.every((member) =>
+              readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+            )
+          ) {
+            return;
+          }
+          event.preventDefault();
+          props.onStartRename(group);
+        }}
         onDragStart={(event) => {
           event.dataTransfer.setData(PROJECT_DRAG_TYPE, "");
           event.dataTransfer.effectAllowed = "move";

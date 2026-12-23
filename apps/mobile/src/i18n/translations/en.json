@@ -693,6 +693,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Could not rename project",
   "a2412ead2d9184c9": "Could not archive thread",
   "aaf8d3347f250eb2": "Could not delete thread",
   "909243eceb30cb0f": "Could not settle thread",
@@ -11655,6 +11656,8 @@
   "0a024541e6199e37": ["Failed to update \"", ["project"], "\""],
   "fef3136e5ce500e1": ["This connection cannot change projects in ", ["environment"], "."],
   "df6cb24194da05fb": "This connection cannot change projects in this environment.",
+  "3fd9a8f0dd6408a5": "Rename",
+  "72ad65a6d6934a9f": "Project title cannot be empty.",
   "ece74a6a5db59887": ["Failed to remove \"", ["project"], "\""],
   "631cdfb02e12bd33": "Unarchive project",
   "ae211d5b43d0bd29": "Hides the project from project pickers. Threads and files are kept.",
@@ -13135,6 +13138,7 @@
   "e383e5fef833243b": "Rename group",
   "016a8894ec3445da": "Ungroup threads",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "8e43dfa23e2c7bbe": "Rename project",
   "f5deed8066f7edd5": "Move to group",
   "56b266bf0bdd0a1c": "Add to group",
   "f5abe37d221769d7": "New group…",

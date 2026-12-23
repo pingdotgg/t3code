@@ -81,6 +81,7 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  PencilIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -147,6 +148,7 @@ import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { openRenameProjectDialog } from "./RenameProjectDialog";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
@@ -2221,6 +2223,24 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
+  if (
+    contextualProjectGroup &&
+    contextualProjectGroup.memberProjects.every((member) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    )
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:project-rename",
+      searchTerms: ["rename", "project", "name", "title"],
+      title: gt`Rename project`,
+      description: contextualProjectGroup.displayName,
+      icon: <PencilIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openRenameProjectDialog(contextualProjectGroup);
+      },
+    });
+  }
   if (contextualProjectGroup) {
     actionItems.push({
       kind: "action",
@@ -2229,6 +2249,7 @@ function OpenCommandPaletteDialog(props: {
         "project",
         "settings",
         "name",
+        "rename",
         "icon",
         "scripts",
         "model",

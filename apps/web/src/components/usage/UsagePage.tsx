@@ -40,6 +40,7 @@ import {
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
@@ -85,7 +86,11 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import {
+  UsageAccessQuestion,
+  useAutoApplyUsageAccess,
+  type UsageAccessPrompt,
+} from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -112,7 +117,7 @@ import {
   rankProvidersByMetric,
 } from "./usageProviders";
 import {
-  selectedUsageEnvironmentSet,
+  resolveUsageEnvironmentSelection,
   serializeUsageEnvironmentSelection,
   toggleUsageEnvironment,
   type UsagePageBreakdown,
@@ -231,7 +236,16 @@ export function UsagePage() {
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const selectedEnvironmentIds = selectedUsageEnvironmentSet(preferences.selectedEnvironmentIds);
+  const catalogReady = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.isReady,
+  );
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const selectedEnvironmentIds = resolveUsageEnvironmentSelection(
+    preferences.selectedEnvironmentIds,
+    [...presentations.keys()].map((environmentId) => ({ environmentId })),
+    catalogReady,
+  );
   const setSelectedEnvironmentIds = (ids: ReadonlySet<EnvironmentId> | null) => {
     updateUsagePagePreferences({
       selectedEnvironmentIds: serializeUsageEnvironmentSelection(ids),
@@ -253,7 +267,6 @@ export function UsagePage() {
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -268,6 +281,10 @@ export function UsagePage() {
       instanceId: request.instanceId,
       driver: request.driver,
     })),
+  );
+  const manualAccessPrompts = useAutoApplyUsageAccess(
+    accessPrompts,
+    preferences.usageAccessDefaults,
   );
 
   const canReadDiagnostics = selectedEnvironments.some(
@@ -559,8 +576,8 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
-            {accessPrompts.length > 0 ? (
-              <UsageAccessQuestion prompts={accessPrompts} />
+            {manualAccessPrompts.length > 0 ? (
+              <UsageAccessQuestion prompts={manualAccessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0

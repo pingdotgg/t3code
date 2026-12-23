@@ -127,6 +127,7 @@ import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
   getSidebarProjectSettingsKey,
+  type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
@@ -140,7 +141,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { useProjectGroupUpdate, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
@@ -304,6 +305,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { projectGroupTitleNeedsUpdate } from "./settings/ProjectSettingsPanel.logic";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -462,6 +464,7 @@ interface SidebarThreadPartitionInput {
 
 const EMPTY_ORDER_KEYS: ReadonlyMap<string, string | null> = new Map();
 const EMPTY_REORDERABLE_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_PROJECT_MEMBERS: readonly SidebarProjectGroupMember[] = [];
 
 function deriveSidebarReorderKeys(input: {
   readonly enabled: boolean;
@@ -1237,6 +1240,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null;
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
+  const [renamingProjectKey, setRenamingProjectKey] = useState<string | null>(null);
+  const [renamingProjectTitle, setRenamingProjectTitle] = useState("");
+  const { updateProjectGroup } = useProjectGroupUpdate();
+  const renamingProjectGroup =
+    renamingProjectKey === null
+      ? null
+      : (projectGroups.find((group) => group.projectKey === renamingProjectKey) ?? null);
+  const renamingProjectEditableIds = useEnvironmentsWithScope(
+    renamingProjectGroup?.memberProjects ?? EMPTY_PROJECT_MEMBERS,
+    AuthOrchestrationOperateScope,
+  );
+  const canKeepRenamingProject =
+    renamingProjectGroup !== null &&
+    renamingProjectGroup.memberProjects.every((member) =>
+      renamingProjectEditableIds.has(member.environmentId),
+    );
+  if (renamingProjectKey !== null && !canKeepRenamingProject) {
+    setRenamingProjectKey(null);
+  }
+  const activeRenamingProjectKey = canKeepRenamingProject ? renamingProjectKey : null;
   const settlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
@@ -1449,6 +1472,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const canRenameProject = (group: SidebarProjectSnapshot) =>
+    group.memberProjects.every((member) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    );
+  const startProjectRename = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (!canRenameProject(group)) return;
+    setRenamingProjectKey(group.projectKey);
+    setRenamingProjectTitle(group.displayName);
+  });
+  const cancelProjectRename = useStableCallback(() => setRenamingProjectKey(null));
+  const commitProjectRename = useStableCallback((group: SidebarProjectSnapshot, title: string) => {
+    const trimmed = title.trim();
+    setRenamingProjectKey(null);
+    if (!trimmed) {
+      toastManager.add({ type: "warning", title: gt`Project title cannot be empty` });
+      return;
+    }
+    if (!projectGroupTitleNeedsUpdate(group.memberProjects, trimmed, true)) return;
+    void updateProjectGroup(group.memberProjects, { title: trimmed }, gt`Failed to rename project`);
+  });
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1470,6 +1513,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
+              ...(canRenameProject(group)
+                ? [{ id: "rename", label: gt`Rename project`, icon: "pencil" }]
+                : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
             ],
             position,
@@ -1487,6 +1533,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "rename":
+            startProjectRename(group);
             return;
           case "project-settings":
             openProjectSettings(group);
@@ -4354,6 +4403,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              isRenaming={activeRenamingProjectKey === folder.group.projectKey}
+                              renamingTitle={
+                                activeRenamingProjectKey === folder.group.projectKey
+                                  ? renamingProjectTitle
+                                  : ""
+                              }
+                              onStartRename={startProjectRename}
+                              onRenameTitleChange={setRenamingProjectTitle}
+                              onCommitRename={commitProjectRename}
+                              onCancelRename={cancelProjectRename}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

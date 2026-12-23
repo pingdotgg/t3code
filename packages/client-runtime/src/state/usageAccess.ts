@@ -1,6 +1,10 @@
 import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
+  type EnvironmentId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ProviderUsageAccess,
   type ServerConfig,
   type SessionGrantInput,
   type UsageAccessRequest,
@@ -86,4 +90,85 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
     default:
       return resolve(msg("Session history"));
   }
+}
+
+export function usageAccessPromptKey(prompt: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}): string {
+  return `${prompt.environmentId}\0${prompt.instanceId}`;
+}
+
+export function recordUsageAccessDefaults(
+  current: Readonly<Record<string, ProviderUsageAccess>> | undefined,
+  answers: ReadonlyArray<{
+    readonly driver: ProviderDriverKind;
+    readonly access: ProviderUsageAccess;
+  }>,
+): Record<ProviderDriverKind, ProviderUsageAccess> | undefined {
+  const byDriver = new Map<ProviderDriverKind, Set<ProviderUsageAccess>>();
+  for (const answer of answers) {
+    const existing = byDriver.get(answer.driver);
+    if (existing) existing.add(answer.access);
+    else byDriver.set(answer.driver, new Set([answer.access]));
+  }
+  const next: Record<string, ProviderUsageAccess> = { ...current };
+  for (const [driver, choices] of byDriver) {
+    if (choices.size !== 1) continue;
+    next[driver] = choices.values().next().value!;
+  }
+  return Object.keys(next).length > 0
+    ? (next as Record<ProviderDriverKind, ProviderUsageAccess>)
+    : undefined;
+}
+
+export function resolveEffectiveUsageAccessDefaults(
+  storedDefaults: Readonly<Record<string, ProviderUsageAccess>> | undefined,
+  configs: Iterable<Pick<ServerConfig, "settings"> | null | undefined>,
+): Readonly<Record<string, ProviderUsageAccess>> {
+  const resolved: Record<string, ProviderUsageAccess> = { ...storedDefaults };
+  const observed = new Map<string, Set<ProviderUsageAccess>>();
+  for (const config of configs) {
+    if (!config) continue;
+    for (const instance of Object.values(config.settings.providerInstances)) {
+      if (instance.usageAccess !== "allowed" && instance.usageAccess !== "denied") continue;
+      const existing = observed.get(instance.driver);
+      if (existing) existing.add(instance.usageAccess);
+      else observed.set(instance.driver, new Set([instance.usageAccess]));
+    }
+  }
+  for (const [driver, choices] of observed) {
+    if (Object.hasOwn(resolved, driver) || choices.size !== 1) continue;
+    resolved[driver] = choices.values().next().value!;
+  }
+  return resolved;
+}
+
+export function partitionUsageAccessPrompts<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ProviderDriverKind;
+  },
+>(
+  prompts: readonly T[],
+  defaults: Readonly<Record<string, ProviderUsageAccess>>,
+  skippedKeys: ReadonlySet<string>,
+): {
+  readonly autoApply: ReadonlyArray<T & { readonly access: ProviderUsageAccess }>;
+  readonly manual: ReadonlyArray<T>;
+} {
+  const autoApply: Array<T & { readonly access: ProviderUsageAccess }> = [];
+  const manual: T[] = [];
+  for (const prompt of prompts) {
+    const key = usageAccessPromptKey(prompt);
+    if (skippedKeys.has(key)) continue;
+    const defaultAccess = defaults[prompt.driver];
+    if (defaultAccess !== undefined) {
+      autoApply.push({ ...prompt, access: defaultAccess });
+    } else {
+      manual.push(prompt);
+    }
+  }
+  return { autoApply, manual };
 }

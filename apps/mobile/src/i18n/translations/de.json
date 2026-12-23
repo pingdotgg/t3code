@@ -715,6 +715,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Projekt konnte nicht umbenannt werden",
   "a2412ead2d9184c9": "Thread konnte nicht archiviert werden",
   "aaf8d3347f250eb2": "Thread konnte nicht gelöscht werden",
   "909243eceb30cb0f": "Thread konnte nicht erledigt werden",
@@ -11862,6 +11863,8 @@
   "0a024541e6199e37": ["„", ["project"], "“ konnte nicht aktualisiert werden"],
   "fef3136e5ce500e1": ["Diese Verbindung kann keine Projekte in ", ["environment"], " ändern."],
   "df6cb24194da05fb": "Diese Verbindung kann in dieser Umgebung keine Projekte ändern.",
+  "3fd9a8f0dd6408a5": "Umbenennen",
+  "72ad65a6d6934a9f": "Projekttitel darf nicht leer sein.",
   "ece74a6a5db59887": ["„", ["project"], "“ konnte nicht entfernt werden"],
   "631cdfb02e12bd33": "Projekt wiederherstellen",
   "ae211d5b43d0bd29": "Blendet das Projekt in der Projektauswahl aus. Threads und Dateien bleiben erhalten.",
@@ -13384,6 +13387,7 @@
   "e383e5fef833243b": "Gruppe umbenennen",
   "016a8894ec3445da": "Gruppierung aufheben",
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
+  "8e43dfa23e2c7bbe": "Projekt umbenennen",
   "f5deed8066f7edd5": "In Gruppe verschieben",
   "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
   "f5abe37d221769d7": "Neue Gruppe…",

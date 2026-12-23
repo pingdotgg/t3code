@@ -85,7 +85,10 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { buildHomeProjectScopes } from "../home/homeThreadList";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { canRenameProjectScope, renameProjectScope } from "../threads/projectGroupActions";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -99,6 +102,7 @@ const ROW_MIN_HEIGHT = 50;
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
+  renameProject: "pencil",
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
@@ -245,6 +249,8 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -441,6 +447,32 @@ export function CommandPalette(props: {
       ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
       : null;
     if (activeProject) {
+      const activeScope = buildHomeProjectScopes(
+        {
+          projects,
+          environmentId: null,
+          projectGroupingMode: sidebarProjectGroupingMode,
+        },
+        m,
+      ).find((scope) =>
+        scope.projects.some(
+          (project) =>
+            project.environmentId === activeProject.environmentId &&
+            project.id === activeProject.id,
+        ),
+      );
+      const renameProjects = activeScope?.projects ?? [activeProject];
+      const renameTitle = activeScope?.title ?? activeProject.title;
+      if (canRenameProjectScope(renameProjects)) {
+        actions.unshift({
+          key: "renameProject",
+          kind: "action",
+          title: gt`Rename project`,
+          detail: renameTitle,
+          searchTerms: ["rename", "project", "name", "title"],
+          run: () => renameProjectScope({ title: renameTitle, projects: renameProjects }, m),
+        });
+      }
       actions.unshift({
         key: "newThread",
         kind: "action",
@@ -600,6 +632,8 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    m,
+    sidebarProjectGroupingMode,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

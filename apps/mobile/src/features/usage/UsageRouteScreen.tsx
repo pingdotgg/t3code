@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_USAGE_PAGE_PREFERENCES,
   normalizeUsagePagePreferences,
-  selectedUsageEnvironmentSet,
+  resolveUsageEnvironmentSelection,
   serializeUsageEnvironmentSelection,
   toggleUsageEnvironment,
   type UsagePagePreferences,
@@ -12,9 +12,19 @@ import { AsyncResult } from "effect/reactivity";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  USAGE_CONTRACT_VERSION,
+  withProviderUsageAccess,
+  type UsageProviderKind,
+} from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import {
+  partitionUsageAccessPrompts,
+  resolveEffectiveUsageAccessDefaults,
+  usageAccessPromptKey,
+} from "@t3tools/client-runtime/state/usage-access";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -48,7 +58,7 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { use, useMemo, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -64,7 +74,11 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { environmentCatalog } from "../../connection/catalog";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -201,12 +215,24 @@ function UsageScreen(props: {
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const savedEnvironmentIds = savedUsagePreferences.selectedEnvironmentIds ?? null;
-  const selectedEnvironmentIds = useMemo(
-    () => selectedUsageEnvironmentSet(savedEnvironmentIds),
-    [savedEnvironmentIds],
+  const catalogReady = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.isReady,
   );
-  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
-    () => new Set(),
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const selectedEnvironmentIds = useMemo(
+    () =>
+      resolveUsageEnvironmentSelection(
+        savedEnvironmentIds,
+        [...presentations.keys()].map((environmentId) => ({ environmentId })),
+        catalogReady,
+      ),
+    [savedEnvironmentIds, presentations, catalogReady],
+  );
+  const savedHiddenProviders = savedUsagePreferences.hiddenProviders;
+  const hiddenProviders = useMemo<ReadonlySet<UsageProviderKind>>(
+    () => new Set(savedHiddenProviders ?? []),
+    [savedHiddenProviders],
   );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
@@ -233,6 +259,69 @@ function UsageScreen(props: {
       environmentLabel: environment.label,
     })),
   );
+  const effectiveUsageAccessDefaults = useMemo(
+    () =>
+      resolveEffectiveUsageAccessDefaults(
+        savedUsagePreferences.usageAccessDefaults,
+        [...presentations.values()].map((presentation) => presentation.serverConfig),
+      ),
+    [savedUsagePreferences.usageAccessDefaults, presentations],
+  );
+  const inFlightAccessRef = useRef(new Set<string>());
+  const [skippedAccessKeys, setSkippedAccessKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const { autoApply: autoApplyAccess, manual: manualAccessPrompts } = partitionUsageAccessPrompts(
+    accessPrompts,
+    effectiveUsageAccessDefaults,
+    skippedAccessKeys,
+  );
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const autoApplyAccessKey = autoApplyAccess
+    .map((prompt) => `${usageAccessPromptKey(prompt)}:${prompt.access}`)
+    .join("\n");
+  const applyPendingUsageAccess = useEffectEvent(() => {
+    for (const item of autoApplyAccess) {
+      const key = usageAccessPromptKey(item);
+      if (inFlightAccessRef.current.has(key)) continue;
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(item.environmentId));
+      if (config === null) continue;
+      inFlightAccessRef.current.add(key);
+      void mutateProviderInstance({
+        environmentId: item.environmentId,
+        input: {
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: item.instanceId,
+            instance: withProviderUsageAccess(
+              config.settings.providerInstances[item.instanceId],
+              item.driver,
+              item.access,
+            ),
+          },
+        },
+      }).then((result) => {
+        inFlightAccessRef.current.delete(key);
+        const failed = result._tag === "Failure" && !isAtomCommandInterrupted(result);
+        const dropped =
+          result._tag === "Success" &&
+          result.value.providerInstances[item.instanceId]?.usageAccess !== item.access;
+        if (!failed && !dropped) return;
+        setSkippedAccessKeys((current) => {
+          if (current.has(key)) return current;
+          const next = new Set(current);
+          next.add(key);
+          return next;
+        });
+      });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies remembered per-driver usage access choices to newly connected environments
+  useEffect(() => {
+    if (autoApplyAccessKey.length > 0) applyPendingUsageAccess();
+  }, [autoApplyAccessKey]);
 
   const days = enumerateDays(window.sinceDay, window.untilDay);
   const chartDays =
@@ -305,7 +394,13 @@ function UsageScreen(props: {
       id: `provider:${provider ?? "all"}`,
       title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
-      onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
+      onPress: () =>
+        updateUsagePreferences((current) => ({
+          ...current,
+          hiddenProviders: [
+            ...toggleUsageProvider(new Set(current.hiddenProviders ?? []), provider),
+          ],
+        })),
     })),
   };
   const filterMenu = {
@@ -333,7 +428,11 @@ function UsageScreen(props: {
             ...current,
             selectedEnvironmentIds: serializeUsageEnvironmentSelection(
               toggleUsageEnvironment(
-                selectedUsageEnvironmentSet(current.selectedEnvironmentIds),
+                resolveUsageEnvironmentSelection(
+                  current.selectedEnvironmentIds,
+                  environments,
+                  catalogReady,
+                ),
                 environments,
                 environment.environmentId,
               ),
@@ -404,8 +503,8 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
-              {accessPrompts.length > 0 ? (
-                <UsageAccessCard prompts={accessPrompts} />
+              {manualAccessPrompts.length > 0 ? (
+                <UsageAccessCard prompts={manualAccessPrompts} />
               ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}

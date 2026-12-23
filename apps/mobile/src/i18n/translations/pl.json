@@ -773,6 +773,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Nie udało się zmienić nazwy projektu",
   "a2412ead2d9184c9": "Nie udało się zarchiwizować wątku",
   "aaf8d3347f250eb2": "Nie udało się usunąć wątku",
   "909243eceb30cb0f": "Nie udało się dokończyć wątku",
@@ -12854,6 +12855,8 @@
   "0a024541e6199e37": ["Nie udało się zaktualizować „", ["project"], "”"],
   "fef3136e5ce500e1": ["To połączenie nie może zmieniać projektów w ", ["environment"], "."],
   "df6cb24194da05fb": "To połączenie nie może zmieniać projektów w tym środowisku.",
+  "3fd9a8f0dd6408a5": "Zmień nazwę",
+  "72ad65a6d6934a9f": "Tytuł projektu nie może być pusty.",
   "ece74a6a5db59887": ["Nie udało się usunąć „", ["project"], "”"],
   "631cdfb02e12bd33": "Odarchiwizuj projekt",
   "ae211d5b43d0bd29": "Ukrywa projekt w listach wyboru projektów. Wątki i pliki są zachowywane.",
@@ -14411,6 +14414,7 @@
   "e383e5fef833243b": "Zmień nazwę grupy",
   "016a8894ec3445da": "Rozgrupuj wątki",
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
+  "8e43dfa23e2c7bbe": "Zmień nazwę projektu",
   "f5deed8066f7edd5": "Przenieś do grupy",
   "56b266bf0bdd0a1c": "Dodaj do grupy",
   "f5abe37d221769d7": "Nowa grupa…",

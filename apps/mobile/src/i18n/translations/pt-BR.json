@@ -701,6 +701,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Não foi possível renomear o projeto",
   "a2412ead2d9184c9": "Não foi possível arquivar a thread",
   "aaf8d3347f250eb2": "Não foi possível excluir a thread",
   "909243eceb30cb0f": "Não foi possível concluir a thread",
@@ -11834,6 +11835,8 @@
   "0a024541e6199e37": ["Falha ao atualizar \"", ["project"], "\""],
   "fef3136e5ce500e1": ["Esta conexão não pode alterar projetos em ", ["environment"], "."],
   "df6cb24194da05fb": "Esta conexão não pode alterar projetos neste ambiente.",
+  "3fd9a8f0dd6408a5": "Renomear",
+  "72ad65a6d6934a9f": "O título do projeto não pode ficar vazio.",
   "ece74a6a5db59887": ["Falha ao remover \"", ["project"], "\""],
   "631cdfb02e12bd33": "Desarquivar projeto",
   "ae211d5b43d0bd29": "Oculta o projeto nos seletores de projeto. As threads e os arquivos são mantidos.",
@@ -13344,6 +13347,7 @@
   "e383e5fef833243b": "Renomear grupo",
   "016a8894ec3445da": "Desagrupar threads",
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
+  "8e43dfa23e2c7bbe": "Renomear projeto",
   "f5deed8066f7edd5": "Mover para o grupo",
   "56b266bf0bdd0a1c": "Adicionar ao grupo",
   "f5abe37d221769d7": "Novo grupo…",

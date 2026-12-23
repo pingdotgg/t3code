@@ -68,7 +68,9 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { recordUsageAccessDefaults } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
+import { updateUsagePagePreferences } from "../usage/usagePagePreferences";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -1006,8 +1008,16 @@ export function ProviderInstanceCard({
   const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
     (presentation) => presentation.driverKind === instance.driver,
   );
-  const updateUsageAccess = (allowed: boolean) =>
-    onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
+  const updateUsageAccess = (allowed: boolean) => {
+    const access = allowed ? "allowed" : "denied";
+    onUpdate({ ...instance, usageAccess: access });
+    updateUsagePagePreferences((current) => {
+      const usageAccessDefaults = recordUsageAccessDefaults(current.usageAccessDefaults, [
+        { driver: instance.driver, access },
+      ]);
+      return usageAccessDefaults === undefined ? current : { ...current, usageAccessDefaults };
+    });
+  };
 
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);

@@ -67,6 +67,7 @@ interface ChatHeaderProps {
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
+  onRenameProject?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
 
@@ -92,6 +93,7 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
+  onRenameProject,
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
@@ -243,18 +245,28 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
-    if (!isServerThread && onOpenProjectSettings === undefined) return;
+    if (!isServerThread && onOpenProjectSettings === undefined && onRenameProject === undefined) {
+      return;
+    }
     event.preventDefault();
     if (!isServerThread) {
       const api = readLocalApi();
       if (!api) return;
       void api.contextMenu
         .show(
-          [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }],
+          [
+            ...(onRenameProject
+              ? [{ id: "rename-project", label: gt`Rename project`, icon: "pencil" }]
+              : []),
+            ...(onOpenProjectSettings
+              ? [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }]
+              : []),
+          ],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
         )
         .then((action) => {
+          if (action === "rename-project") onRenameProject?.();
           if (action === "project-settings") onOpenProjectSettings?.();
         });
       return;

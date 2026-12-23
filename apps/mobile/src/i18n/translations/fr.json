@@ -708,6 +708,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Impossible de renommer le projet",
   "a2412ead2d9184c9": "Impossible d’archiver le fil",
   "aaf8d3347f250eb2": "Impossible de supprimer le fil",
   "909243eceb30cb0f": "Impossible de clore le fil",
@@ -11901,6 +11902,8 @@
     "."
   ],
   "df6cb24194da05fb": "Cette connexion ne peut pas modifier les projets de cet environnement.",
+  "3fd9a8f0dd6408a5": "Renommer",
+  "72ad65a6d6934a9f": "Le titre du projet ne peut pas être vide.",
   "ece74a6a5db59887": ["Échec de la suppression de « ", ["project"], " »"],
   "631cdfb02e12bd33": "Désarchiver le projet",
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
@@ -13397,6 +13400,7 @@
   "e383e5fef833243b": "Renommer le groupe",
   "016a8894ec3445da": "Dissocier les fils",
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
+  "8e43dfa23e2c7bbe": "Renommer le projet",
   "f5deed8066f7edd5": "Déplacer vers le groupe",
   "56b266bf0bdd0a1c": "Ajouter au groupe",
   "f5abe37d221769d7": "Nouveau groupe…",

@@ -16,6 +16,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { recordUsageAccessDefaults } from "@t3tools/client-runtime/state/usage-access";
+import { updateUsagePagePreferences } from "../usage/usagePagePreferences";
 import {
   AgentSessionSource,
   AuthProvidersManageScope,
@@ -954,20 +956,35 @@ function FindProjectsSection({
   const find = async () => {
     onFind();
     if (!includeUsage || !serverConfig) return;
+    const pending = (providers ?? []).flatMap((provider) => {
+      if (!provider.enabled || !isImportSource(provider.driver)) return [];
+      const instance = serverConfig.settings.providerInstances[provider.instanceId];
+      if (instance?.usageAccess !== undefined) return [];
+      return [{ provider, instance }];
+    });
     const results = await Promise.all(
-      (providers ?? []).flatMap((provider) => {
-        if (!provider.enabled || !isImportSource(provider.driver)) return [];
-        const instance = serverConfig.settings.providerInstances[provider.instanceId];
-        if (instance?.usageAccess !== undefined) return [];
-        return [
-          persistProviderInstance({
-            operation: "upsert",
-            instanceId: provider.instanceId,
-            instance: withProviderUsageAccess(instance, provider.driver, "allowed"),
-          }),
-        ];
-      }),
+      pending.map(({ provider, instance }) =>
+        persistProviderInstance({
+          operation: "upsert",
+          instanceId: provider.instanceId,
+          instance: withProviderUsageAccess(instance, provider.driver, "allowed"),
+        }),
+      ),
     );
+    const savedAnswers = pending.flatMap(({ provider }, index) =>
+      results[index]?._tag === "Success"
+        ? [{ driver: provider.driver, access: "allowed" as const }]
+        : [],
+    );
+    if (savedAnswers.length > 0) {
+      updateUsagePagePreferences((current) => {
+        const usageAccessDefaults = recordUsageAccessDefaults(
+          current.usageAccessDefaults,
+          savedAnswers,
+        );
+        return usageAccessDefaults === undefined ? current : { ...current, usageAccessDefaults };
+      });
+    }
     // Discovery goes ahead either way; Usage asks again for any agent that did not save.
     if (results.some((result) => result._tag === "Failure" && !isAtomCommandInterrupted(result))) {
       toastManager.add({ type: "error", title: gt`Could not save usage access` });

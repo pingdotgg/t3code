@@ -1,4 +1,10 @@
-import { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderUsageAccess,
+  UsageProviderKind,
+  isProviderDriverKind,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -12,6 +18,7 @@ export const UsagePagePreferences = Schema.Struct({
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
   selectedEnvironmentIds: Schema.optional(Schema.NullOr(Schema.Array(EnvironmentId))),
   breakdown: Schema.optional(UsagePageBreakdown),
+  usageAccessDefaults: Schema.optional(Schema.Record(ProviderDriverKind, ProviderUsageAccess)),
 });
 export type UsagePagePreferences = typeof UsagePagePreferences.Type;
 export type UsagePageWindowDays = typeof UsagePageWindowDays.Type;
@@ -26,7 +33,23 @@ const isUsagePageMetric = Schema.is(UsagePageMetric);
 const isUsagePageWindowDays = Schema.is(UsagePageWindowDays);
 const isUsageProviderKind = Schema.is(UsageProviderKind);
 const isUsagePageBreakdown = Schema.is(UsagePageBreakdown);
+const isProviderUsageAccess = Schema.is(ProviderUsageAccess);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+
+function normalizeUsageAccessDefaults(
+  raw: Readonly<Record<string, unknown>> | undefined,
+): Record<ProviderDriverKind, ProviderUsageAccess> | undefined {
+  if (raw === undefined) return undefined;
+  const normalized: Record<string, ProviderUsageAccess> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (isProviderDriverKind(key) && isProviderUsageAccess(value)) {
+      normalized[key] = value;
+    }
+  }
+  return Object.keys(normalized).length > 0
+    ? (normalized as Record<ProviderDriverKind, ProviderUsageAccess>)
+    : undefined;
+}
 
 export function normalizeUsagePagePreferences(
   preferences: UsagePagePreferences,
@@ -43,12 +66,14 @@ export function normalizeUsagePagePreferences(
     preferences.breakdown !== undefined && preferences.breakdown !== "model"
       ? preferences.breakdown
       : undefined;
+  const usageAccessDefaults = normalizeUsageAccessDefaults(preferences.usageAccessDefaults);
   return {
     metric: preferences.metric,
     windowDays: preferences.windowDays,
     ...(hiddenProviders !== undefined ? { hiddenProviders } : {}),
     ...(selectedEnvironmentIds !== undefined ? { selectedEnvironmentIds } : {}),
     ...(breakdown !== undefined ? { breakdown } : {}),
+    ...(usageAccessDefaults !== undefined ? { usageAccessDefaults } : {}),
   };
 }
 
@@ -84,12 +109,19 @@ export function decodeUsagePagePreferences(raw: unknown): UsagePagePreferences {
   }
 
   const breakdown = isUsagePageBreakdown(record.breakdown) ? record.breakdown : undefined;
+  const usageAccessDefaults =
+    typeof record.usageAccessDefaults === "object" &&
+    record.usageAccessDefaults !== null &&
+    !Array.isArray(record.usageAccessDefaults)
+      ? normalizeUsageAccessDefaults(record.usageAccessDefaults as Record<string, unknown>)
+      : undefined;
   return normalizeUsagePagePreferences({
     metric,
     windowDays,
     ...(hiddenProviders !== undefined ? { hiddenProviders } : {}),
     ...(selectedEnvironmentIds !== undefined ? { selectedEnvironmentIds } : {}),
     ...(breakdown !== undefined ? { breakdown } : {}),
+    ...(usageAccessDefaults !== undefined ? { usageAccessDefaults } : {}),
   });
 }
 
@@ -105,6 +137,20 @@ export function selectedUsageEnvironmentSet(
   selectedEnvironmentIds: readonly EnvironmentId[] | null | undefined,
 ): ReadonlySet<EnvironmentId> | null {
   return selectedEnvironmentIds == null ? null : new Set(selectedEnvironmentIds);
+}
+
+export function resolveUsageEnvironmentSelection(
+  selectedEnvironmentIds: readonly EnvironmentId[] | null | undefined,
+  environments: readonly { readonly environmentId: EnvironmentId }[],
+  catalogReady = true,
+): ReadonlySet<EnvironmentId> | null {
+  const selected = selectedUsageEnvironmentSet(selectedEnvironmentIds);
+  if (selected === null || selected.size === 0 || !catalogReady || environments.length === 0) {
+    return selected;
+  }
+  return environments.some((environment) => selected.has(environment.environmentId))
+    ? selected
+    : null;
 }
 
 export function serializeUsageEnvironmentSelection(

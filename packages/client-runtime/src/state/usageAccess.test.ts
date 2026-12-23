@@ -1,12 +1,20 @@
 import {
   AuthOrchestrationReadScope,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  partitionUsageAccessPrompts,
+  recordUsageAccessDefaults,
+  resolveEffectiveUsageAccessDefaults,
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+  usageAccessPromptKey,
+} from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(
@@ -93,5 +101,70 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([custom]);
+  });
+});
+
+describe("usage access defaults", () => {
+  const codex = ProviderDriverKind.make("codex");
+  const claude = ProviderDriverKind.make("claudeAgent");
+  const pi = ProviderDriverKind.make("pi");
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const configWith = (
+    providerInstances: Record<string, { driver: string; usageAccess?: "allowed" | "denied" }>,
+  ) => ({ settings: { providerInstances } }) as unknown as ServerConfig;
+
+  it("records unanimous answers per driver and leaves mixed answers untouched", () => {
+    expect(recordUsageAccessDefaults(undefined, [])).toBeUndefined();
+    expect(
+      recordUsageAccessDefaults({ [pi]: "denied" }, [
+        { driver: codex, access: "allowed" },
+        { driver: codex, access: "allowed" },
+        { driver: claude, access: "allowed" },
+        { driver: claude, access: "denied" },
+      ]),
+    ).toEqual({
+      [pi]: "denied",
+      [codex]: "allowed",
+    });
+  });
+
+  it("prefers stored defaults and infers only unanimous answers from connected configs", () => {
+    expect(resolveEffectiveUsageAccessDefaults(undefined, [])).toEqual({});
+    expect(
+      resolveEffectiveUsageAccessDefaults({ [codex]: "denied" }, [
+        null,
+        configWith({
+          codex: { driver: "codex", usageAccess: "allowed" },
+          claudeAgent: { driver: "claudeAgent", usageAccess: "allowed" },
+          pi: { driver: "pi", usageAccess: "allowed" },
+        }),
+        configWith({
+          claudeAgent: { driver: "claudeAgent", usageAccess: "allowed" },
+          pi: { driver: "pi", usageAccess: "denied" },
+        }),
+      ]),
+    ).toEqual({
+      [codex]: "denied",
+      [claude]: "allowed",
+    });
+  });
+
+  it("partitions prompts into auto-apply, manual, and skipped sets", () => {
+    const prompts = [
+      { environmentId: envA, instanceId: ProviderInstanceId.make("codex"), driver: codex },
+      { environmentId: envA, instanceId: ProviderInstanceId.make("claudeAgent"), driver: claude },
+      { environmentId: envB, instanceId: ProviderInstanceId.make("codex"), driver: codex },
+    ];
+    expect(
+      partitionUsageAccessPrompts(
+        prompts,
+        { [codex]: "allowed" },
+        new Set([usageAccessPromptKey(prompts[2]!)]),
+      ),
+    ).toEqual({
+      autoApply: [{ ...prompts[0]!, access: "allowed" }],
+      manual: [prompts[1]!],
+    });
   });
 });

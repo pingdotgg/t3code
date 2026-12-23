@@ -397,6 +397,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { openRenameProjectDialogByKey } from "./RenameProjectDialog";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -1594,6 +1595,11 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const handleOpenDraftProjectSettingsStable = useStableCallback(handleOpenDraftProjectSettings);
+  const handleRenameDraftProject = () => {
+    if (!activeDraftLogicalProjectKey) return;
+    openRenameProjectDialogByKey(activeDraftLogicalProjectKey);
+  };
+  const handleRenameDraftProjectStable = useStableCallback(handleRenameDraftProject);
   const activeEnvironmentBootstrapComplete = useEnvironmentShellHasSnapshot(
     activeThread?.environmentId ?? null,
   );
@@ -4775,7 +4781,12 @@ export default function ChatView(props: ChatViewProps) {
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
               {...(activeDraftLogicalProjectKey
-                ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
+                ? {
+                    onOpenProjectSettings: handleOpenDraftProjectSettingsStable,
+                    ...(canOperateThread
+                      ? { onRenameProject: handleRenameDraftProjectStable }
+                      : {}),
+                  }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />

@@ -39,6 +39,7 @@ const prompt = (driver: string): UsageAccessPrompt => ({
 });
 
 it("says what each agent's access reads and saves only the agents left on", async () => {
+  window.localStorage.removeItem("t3code:usage-page-preferences:v1");
   state.config = Atom.make({ settings: { providerInstances: {} } });
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   await using screen = await render(
@@ -60,4 +61,12 @@ it("says what each agent's access reads and saves only the agents left on", asyn
     { driver: "claudeAgent", usageAccess: "allowed" },
     { driver: "codex", usageAccess: "denied" },
   ]);
+  expect(
+    JSON.parse(window.localStorage.getItem("t3code:usage-page-preferences:v1") ?? "{}"),
+  ).toMatchObject({
+    usageAccessDefaults: {
+      claudeAgent: "allowed",
+      codex: "denied",
+    },
+  });
 });

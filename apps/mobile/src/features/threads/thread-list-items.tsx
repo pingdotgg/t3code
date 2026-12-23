@@ -136,6 +136,7 @@ import {
   renameThreadGroup,
   ungroupThreadGroup,
 } from "./threadGroupActions";
+import { canRenameProjectScope, renameProjectScope } from "./projectGroupActions";
 import {
   resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
@@ -598,6 +599,8 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
+const PROJECT_FOLDER_MENU_ACTION_IDS = { rename: "project:rename" } as const;
+
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
@@ -610,11 +613,30 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { scope, targetProject, onNewThreadInProject } = props;
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const canRename = canRenameProjectScope(scope.projects);
+  const folderMenuActions: MenuAction[] = [
+    {
+      id: PROJECT_FOLDER_MENU_ACTION_IDS.rename,
+      title: gt`Rename project`,
+      image: "pencil",
+      attributes: { disabled: !canRename },
+    },
+  ];
+  const onFolderMenuAction = ({
+    nativeEvent,
+  }: {
+    readonly nativeEvent: { readonly event: string };
+  }) => {
+    if (nativeEvent.event === PROJECT_FOLDER_MENU_ACTION_IDS.rename) {
+      renameProjectScope({ title: scope.title, projects: scope.projects }, m);
+    }
+  };
   const folderLabel =
     props.dot === "attention"
       ? gt`${{ project: scope.title }}, needs you`
@@ -627,42 +649,50 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
             : scope.title;
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
-      <Pressable
+      <Menu
         accessibilityLabel={folderLabel}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
-        disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        actions={folderMenuActions}
+        style={{ minWidth: 0, flex: 1 }}
+        onPressAction={onFolderMenuAction}
+        shouldOpenOnLongPress
       >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          fallbackProjects={groupIconFallbacks(scope.projects, project)}
-        />
-        <Text
-          className={cn(
-            "min-w-0 flex-1 text-base font-t3-medium",
-            sidebarPane ? "text-drawer-foreground" : "text-foreground",
-          )}
-          numberOfLines={1}
+        <Pressable
+          accessibilityLabel={folderLabel}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+          className="min-h-10 flex-row items-center gap-2 pr-2"
+          disabled={props.disabled}
+          onPress={() => props.onToggle(scope.key)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
-          {scope.title}
-        </Text>
-        {props.dot ? (
-          <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
-        ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
-          <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
-            {props.hiddenCount}
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={20}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            fallbackProjects={groupIconFallbacks(scope.projects, project)}
+          />
+          <Text
+            className={cn(
+              "min-w-0 flex-1 text-base font-t3-medium",
+              sidebarPane ? "text-drawer-foreground" : "text-foreground",
+            )}
+            numberOfLines={1}
+          >
+            {scope.title}
           </Text>
-        ) : null}
-      </Pressable>
+          {props.dot ? (
+            <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
+          ) : null}
+          {props.collapsed && props.hiddenCount > 0 ? (
+            <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
+              {props.hiddenCount}
+            </Text>
+          ) : null}
+        </Pressable>
+      </Menu>
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}

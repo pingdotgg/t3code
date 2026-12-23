@@ -700,6 +700,7 @@
       }
     ]
   ],
+  "25a6e99b787f296b": "Kunde inte byta namn på projektet",
   "a2412ead2d9184c9": "Kunde inte arkivera tråden",
   "aaf8d3347f250eb2": "Kunde inte ta bort tråden",
   "909243eceb30cb0f": "Kunde inte markera tråden som klar",
@@ -11741,6 +11742,8 @@
   "0a024541e6199e37": ["Kunde inte uppdatera ”", ["project"], "”"],
   "fef3136e5ce500e1": ["Den här anslutningen kan inte ändra projekt i ", ["environment"], "."],
   "df6cb24194da05fb": "Den här anslutningen kan inte ändra projekt i den här miljön.",
+  "3fd9a8f0dd6408a5": "Byt namn",
+  "72ad65a6d6934a9f": "Projekttiteln får inte vara tom.",
   "ece74a6a5db59887": ["Kunde inte ta bort ”", ["project"], "”"],
   "631cdfb02e12bd33": "Avarkivera projekt",
   "ae211d5b43d0bd29": "Döljer projektet i projektväljare. Trådar och filer behålls.",
@@ -13229,6 +13232,7 @@
   "e383e5fef833243b": "Byt namn på grupp",
   "016a8894ec3445da": "Dela upp gruppen",
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
+  "8e43dfa23e2c7bbe": "Byt namn på projekt",
   "f5deed8066f7edd5": "Flytta till grupp",
   "56b266bf0bdd0a1c": "Lägg till i grupp",
   "f5abe37d221769d7": "Ny grupp…",
