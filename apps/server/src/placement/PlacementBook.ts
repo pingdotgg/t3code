@@ -60,8 +60,8 @@ export interface PendingReset {
   nextReadAt: number;
   /** A credit was used, here or elsewhere, so this wait uses no other. */
   used: boolean;
-  /** When a reset used here applied, and when the spent windows would have reset. */
-  applied: { readonly at: number; readonly resets: ReadonlyArray<number> } | null;
+  /** When the spent windows would have reset without the credit used here. */
+  resets: ReadonlyArray<number>;
 }
 
 interface Sample {
@@ -93,12 +93,12 @@ export interface PlacementBook {
   /** When a reading last ended a refusal early; the sweep must not record an older one again. */
   readonly limitReleasedAtByAccount: Map<string, number>;
   /**
-   * Accounts a banked reset refilled, by `placementAccountKey`: when, when the usage showed it, and
+   * Accounts a banked reset refilled, by `placementAccountKey`: the latest confirmation and
    * the cooldown ends a peer that has not read it yet still reports.
    */
   readonly refilledAccounts: Map<
     string,
-    { readonly at: number; readonly shownAt: number; readonly staleEnds: ReadonlyArray<number> }
+    { readonly at: number; readonly staleEnds: ReadonlyArray<number> }
   >;
   /** Accounts waiting for a banked reset, by `placementAccountKey`. */
   readonly pendingResets: Map<string, PendingReset>;
@@ -349,7 +349,6 @@ export function recordPlacementRefill(
   selections: Iterable<ModelSelection>,
   refill: {
     readonly at: number;
-    readonly shownAt: number;
     readonly resets: ReadonlyArray<number>;
   },
 ) {
@@ -357,16 +356,16 @@ export function recordPlacementRefill(
   const staleEnds = [...refill.resets];
   for (const other of selections) {
     if (placementAccountKey(other) !== account) continue;
-    releasePlacementLimit(book, other, refill.shownAt);
+    releasePlacementLimit(book, other, refill.at);
     for (const peer of book.peerCooldownsBySource.values()) {
       const cooldown = peer.byAccount.get(placementCooldownKey(other));
       if (cooldown !== undefined) staleEnds.push(cooldown.until);
     }
   }
-  book.refilledAccounts.set(account, { at: refill.at, shownAt: refill.shownAt, staleEnds });
+  book.refilledAccounts.set(account, { at: refill.at, staleEnds });
 }
 
-/** A run already under way at a banked reset can still be refused by the limit it cleared. */
+/** A turn started before the refill showed up can still report the old limit a little later. */
 const REFILL_LAG_MS = 15_000;
 
 /** Whether the limit a run met there was cleared by a banked reset since. */
@@ -379,7 +378,7 @@ export function placementRefilledSince(
   if (refill === undefined) return false;
   return (
     run.failedAt <= refill.at ||
-    (run.requestedAt < refill.at && run.failedAt <= refill.shownAt + REFILL_LAG_MS)
+    (run.requestedAt < refill.at && run.failedAt <= refill.at + REFILL_LAG_MS)
   );
 }
 

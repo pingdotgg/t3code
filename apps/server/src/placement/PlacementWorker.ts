@@ -389,6 +389,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const restartRefusalReason = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
     nowMs: number,
+    allowBackgroundCommand: boolean,
   ) {
     if (!isRestartableDelegate(thread)) return "thread is not a restartable delegate";
     if (isLive(thread)) return "thread is already running";
@@ -412,7 +413,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) {
       return "thread is snoozed";
     }
-    if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) {
+    if (
+      thread.pendingBackgroundTasks?.some(
+        (task) => !allowBackgroundCommand || task.kind !== "command" || task.needsUserAction,
+      )
+    ) {
       return "thread has pending background work";
     }
     const parentId = thread.lineage.parentThreadId;
@@ -755,10 +760,22 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       // Once its reset passed, whether a run resumes was settled then.
       return Number.isFinite(reset) ? reset > nowMs : nowMs - failedAt <= LIMIT_FAILURE_WINDOW_MS;
     }
-    if (heldLaunch(thread)) return nowMs - failedAt <= LIMIT_FAILURE_WINDOW_MS;
-    if (!stoppedAtMinimum(thread) || nowMs - failedAt < SWEEP_EVERY_MS) return false;
+    const account = placementAccountKey(thread.modelSelection);
+    const rule = settings.placementRules[account];
+    if (!stoppedAtMinimum(thread)) {
+      if (nowMs - failedAt > LIMIT_FAILURE_WINDOW_MS) return false;
+      if (heldLaunch(thread)) return true;
+      // A peer may have used the last credit before this host saw the refusal, even before startup.
+      if (!rule?.useBankedResets || book.refilledAccounts.has(account)) return false;
+      const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
+      return (
+        reading?.resetCredits?.availableCount === 0 &&
+        reading.checkedAt > failedAt &&
+        reading.windows.length > 0
+      );
+    }
+    if (nowMs - failedAt < SWEEP_EVERY_MS) return false;
     // An unread account ranks as free, so only a reading or a rule without a minimum counts.
-    const rule = settings.placementRules[placementAccountKey(thread.modelSelection)];
     const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
     return (
       (rule?.minSessionPercent === undefined && rule?.minWeeklyPercent === undefined) ||
@@ -824,7 +841,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           before: readingAt(nowMs),
           nextReadAt: nowMs,
           used: false,
-          applied: null,
+          resets: [],
         };
         pendingResets.set(account, known);
       }
@@ -843,10 +860,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           pending.before = now ?? pending.before;
           return false;
         }
-        recordPlacementRefill(book, selection, selections, {
-          ...(pending.applied ?? { at, resets: [] }),
-          shownAt: at,
-        });
+        recordPlacementRefill(book, selection, selections, { at, resets: pending.resets });
         finish(at, true);
         return true;
       };
@@ -889,8 +903,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         const at = yield* currentTime;
         // Any other outcome can also mean that another machine was faster; the usage tells.
         if (outcome === "reset" || outcome === "alreadyRedeemed") {
-          pending.applied = { at, resets };
-          recordPlacementRefill(book, selection, selections, { at, shownAt: at, resets });
+          pending.resets = resets;
+          recordPlacementRefill(book, selection, selections, { at, resets });
         }
         settled(at);
       });
@@ -930,8 +944,25 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (decision === null) return false;
     const lifted = limitLifted(thread, settings, providers, nowMs);
     const waits = waitsForBankedReset(thread, nowMs);
+    const resumesHere =
+      lifted &&
+      decision.ranked.some(
+        (entry) =>
+          sameEntry(entry.selection, thread.modelSelection) && placementAcceptsNewWork(entry),
+      );
+    const keepsShell =
+      (waits || resumesHere) &&
+      providers.some(
+        (provider) =>
+          provider.instanceId === thread.modelSelection.instanceId &&
+          provider.driver === "claudeAgent",
+      );
     const refusalOf = (candidate: OrchestrationV2ThreadShell) =>
-      restartRefusalReason(lifted || waits ? withoutRecoverySnooze(candidate) : candidate, nowMs);
+      restartRefusalReason(
+        lifted || waits ? withoutRecoverySnooze(candidate) : candidate,
+        nowMs,
+        keepsShell,
+      );
     if ((yield* refusalOf(thread)) !== null) return false;
     // It neither moves nor reports back as failed.
     if (waits) return true;
