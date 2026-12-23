@@ -919,6 +919,23 @@ export function useComposerSend(input: ComposerSendInput) {
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedContext(promptForSend, [...composerThreadContexts, ...composerTargetContexts]))
       return;
+    if (
+      multipleModelSelections !== null &&
+      composerTargetContexts.some((record) => record.kind === "browser-tab")
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Multiple models can't use an attached browser tab")),
+          description: m(
+            msg(
+              "Each model starts its own thread, which can't reach this draft's browser tabs. Remove the tab, then send it again.",
+            ),
+          ),
+        }),
+      );
+      return;
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {

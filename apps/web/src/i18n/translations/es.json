@@ -5625,6 +5625,8 @@
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",
   "98ff6ffef110f33d": "Elige los modelos y una rama base",
   "7c4076aaba473d60": "Varios modelos necesitan un hilo nuevo en un proyecto Git. Cada uno tiene su propio worktree.",
+  "ec06530ece4f5498": "Varios modelos no pueden usar una pestaña del navegador adjunta",
+  "d40d288f24514794": "Cada modelo inicia su propio hilo, que no puede acceder a las pestañas del navegador de este borrador. Quita la pestaña y vuelve a enviarlo.",
   "84c79b5ed7054100": "Mensaje en cola no actualizado",
   "e18c29458a24c692": "Un mensaje en cola no puede pasar a un chat lateral. Quita /side o /btw para guardarlo.",
   "592397da9be96acd": "Inicia primero un hilo de Codex",

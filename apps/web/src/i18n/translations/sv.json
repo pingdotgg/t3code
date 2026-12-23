@@ -5384,6 +5384,8 @@
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",
   "98ff6ffef110f33d": "Välj modeller och en basgren",
   "7c4076aaba473d60": "Flera modeller kräver en ny tråd i ett Git-projekt. Var och en får sin egen worktree.",
+  "ec06530ece4f5498": "Flera modeller kan inte använda en bifogad webbläsarflik",
+  "d40d288f24514794": "Varje modell startar en egen tråd, som inte kan komma åt det här utkastets webbläsarflikar. Ta bort fliken och skicka sedan igen.",
   "84c79b5ed7054100": "Det köade meddelandet uppdaterades inte",
   "e18c29458a24c692": "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort /side eller /btw för att spara det.",
   "592397da9be96acd": "Starta en Codex-tråd först",

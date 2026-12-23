@@ -6142,6 +6142,8 @@
   "1bd98f59414358a4": "Zaktualizuj ten serwer przed uruchomieniem wielu modeli.",
   "98ff6ffef110f33d": "Wybierz modele i gałąź bazową",
   "7c4076aaba473d60": "Wiele modeli wymaga nowego wątku w projekcie Git. Każdy dostanie własny worktree.",
+  "ec06530ece4f5498": "Wiele modeli nie może użyć załączonej karty przeglądarki",
+  "d40d288f24514794": "Każdy model rozpoczyna własny wątek, który nie ma dostępu do kart przeglądarki tego szkicu. Usuń kartę, a potem wyślij ponownie.",
   "84c79b5ed7054100": "Wiadomość w kolejce nie została zaktualizowana",
   "e18c29458a24c692": "Wiadomość w kolejce nie może przejść do czatu bocznego. Usuń /side lub /btw, aby ją zapisać.",
   "592397da9be96acd": "Najpierw uruchom wątek Codex",

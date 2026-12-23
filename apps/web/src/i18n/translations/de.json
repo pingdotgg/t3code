@@ -5803,6 +5803,8 @@
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",
   "98ff6ffef110f33d": "Modelle und einen Basis-Branch wählen",
   "7c4076aaba473d60": "Mehrere Modelle brauchen einen neuen Thread in einem Git-Projekt. Jedes erhält einen eigenen Worktree.",
+  "ec06530ece4f5498": "Mehrere Modelle können keinen angehängten Browser-Tab verwenden",
+  "d40d288f24514794": "Jedes Modell startet einen eigenen Thread, der nicht auf die Browser-Tabs dieses Entwurfs zugreifen kann. Entferne den Tab und sende dann erneut.",
   "84c79b5ed7054100": "Nachricht in der Warteschlange nicht aktualisiert",
   "e18c29458a24c692": "Eine eingereihte Nachricht kann nicht in einen Nebenchat verschoben werden. Entferne /side oder /btw, um sie zu speichern.",
   "592397da9be96acd": "Starte zuerst einen Codex-Thread",
