@@ -1450,6 +1450,7 @@ const make = Effect.gen(function* () {
       Stream.map((view): CommandOutput => ({
         text: view.output.text,
         truncated: view.output.truncated,
+        ...(view.savedOutputPath === undefined ? {} : { savedOutputPath: view.savedOutputPath }),
         running: view.running,
       })),
     );

@@ -53,6 +53,7 @@ import { HighlightShellCommand, type ShellToken } from "../../queries/HighlightS
 import { ChildThreadInput } from "../../queries/LiveChildThreadInputs.ts";
 import { LiveBackgroundWork } from "../../queries/LiveBackgroundWork.ts";
 import { LiveCommandOutput } from "../../queries/LiveCommandOutput.ts";
+import { CommandOutputNotice } from "./commandOutputNotice.ts";
 import { LiveRunStop } from "../../queries/LiveRunStop.ts";
 import { LiveThreadGoal } from "../../queries/LiveThreadGoal.ts";
 import { LiveThreadSyncPhase } from "../../queries/LiveThreadSyncPhase.ts";
@@ -260,7 +261,8 @@ export const CommandOutputPanel = Html.component({
       const output = Option.getOrNull(AsyncResult.value(h.queries.output));
       const error = Option.getOrNull(AsyncResult.error(h.queries.output));
       const text = output?.text ?? "";
-      if (text.length === 0) {
+      const saved = output?.savedOutputPath;
+      if (text.length === 0 && saved === undefined) {
         if (error !== null) {
           return h.div
             .class("text-destructive")
@@ -288,9 +290,13 @@ export const CommandOutputPanel = Html.component({
               : h.span.style(terminalSpanStyle(span.style)).children(span.text),
           ),
         );
-      if (h.props.resizable !== true) return scroller;
+      const notice = saved === undefined ? null : CommandOutputNotice(h, m, saved);
+      if (h.props.resizable !== true) {
+        return notice === null ? scroller : h.div.class("contents").children(scroller, notice);
+      }
       return h.div.class("contents").children(
         scroller,
+        notice,
         h.div
           .attr("role", "separator")
           .attr("aria-orientation", "horizontal")

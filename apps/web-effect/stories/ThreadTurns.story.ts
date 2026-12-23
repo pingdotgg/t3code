@@ -406,3 +406,41 @@ it.effect(
       assert.isNull(share());
     }).pipe(Effect.provide(guestApp)),
 );
+
+it.effect(
+  "a command the provider kept only a preview of says so and copies its log path, as apps/web (#63660)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Worked for 3s" }));
+      yield* play.click(Locator.text("Ran 2 commands"));
+      yield* play.click(Locator.text("ls src"));
+      yield* play.expect(Locator.text("Output truncated")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Copy log path" })).toExist();
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+                      row.sourceItemId === "cmd-1" && row.item.type === "command_execution"
+                        ? { ...row, item: { ...row.item, savedOutputPath: "/tmp/claude/ls.log" } }
+                        : row,
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
