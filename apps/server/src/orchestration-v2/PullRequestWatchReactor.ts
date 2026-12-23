@@ -139,7 +139,7 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  /** What the last detail read answered. */
+  /** The last settled answer a detail read gave these watches; unknown before the first. */
   readonly mergeability: PullRequestDetail["mergeability"];
   /** What the last fingerprint answered, read or not. */
   readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
@@ -253,8 +253,8 @@ function planRead(
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
-  // GitHub answers unknown after every push to the base branch. Settling on the answer the last
-  // detail read already gave is no news; settling after an unknown detail still needs its read.
+  // GitHub answers unknown after every push to the base branch, to the detail read that follows
+  // as well. Settling on the answer the watches already hold is no news.
   const repeatsLastRead =
     last.status === fingerprint.status &&
     fingerprint.mergeability !== "unknown" &&
@@ -716,9 +716,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
     if (!plan.detail) {
-      // A settled answer left unread is still the newest one, so the next pass compares with it.
+      // A settlement left unread is recorded as the read it replaces would have recorded it.
       if (last && fingerprint !== null && last.seenMergeability !== fingerprint.mergeability) {
-        lastReads.set(group.key, { ...last, seenMergeability: fingerprint.mergeability });
+        lastReads.set(group.key, {
+          ...last,
+          fingerprint: group.fingerprint,
+          seenMergeability: fingerprint.mergeability,
+        });
       }
       return;
     }
@@ -891,8 +895,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
-      inFlight: detail.mergeability === "unknown" || running,
-      mergeability: detail.mergeability,
+      // A fingerprint that gives mergeability says when it settles, so only checks stay pending.
+      inFlight:
+        (detail.mergeability === "unknown" && fingerprint?.mergeability === undefined) || running,
+      mergeability:
+        detail.mergeability === "unknown" && !newWatch ? last.mergeability : detail.mergeability,
       seenMergeability: fingerprint?.mergeability,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {

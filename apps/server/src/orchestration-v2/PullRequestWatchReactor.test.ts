@@ -1430,7 +1430,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("skips the read when mergeability settles on what the last read answered", () =>
+  it.effect("skips the read when mergeability settles on what the watch already holds", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key } = yield* createWatchedThread("recompute");
@@ -1462,16 +1462,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       const steps = [
         { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: 0 },
-        { fingerprint: "unknown", detail: "mergeable", reads: 2, alerts: 0 },
+        // A push to the base branch: the host is usually still computing at the read that follows.
+        { fingerprint: "unknown", detail: "unknown", reads: 2, alerts: 0 },
         // A busy base branch can keep the fingerprint unknown; that is not read again.
-        { fingerprint: "unknown", detail: "mergeable", reads: 2, alerts: 0 },
+        { fingerprint: "unknown", detail: "unknown", reads: 2, alerts: 0 },
         { fingerprint: "mergeable", detail: "mergeable", reads: 2, alerts: 0 },
-        { fingerprint: "unknown", detail: "unknown", reads: 3, alerts: 0 },
-        // The last read had no answer, and a second push can make this one differ from the fingerprint.
-        { fingerprint: "mergeable", detail: "conflicting", reads: 4, alerts: 1 },
-        { fingerprint: "unknown", detail: "conflicting", reads: 5, alerts: 1 },
-        // Settling on an answer the last read did not give is news.
-        { fingerprint: "mergeable", detail: "mergeable", reads: 6, alerts: 1 },
+        { fingerprint: "unknown", detail: "mergeable", reads: 3, alerts: 0 },
+        { fingerprint: "mergeable", detail: "mergeable", reads: 3, alerts: 0 },
+        { fingerprint: "unknown", detail: "unknown", reads: 4, alerts: 0 },
+        // Settling on an answer the watch does not hold is news.
+        { fingerprint: "conflicting", detail: "conflicting", reads: 5, alerts: 1 },
+        { fingerprint: "unknown", detail: "unknown", reads: 6, alerts: 1 },
+        { fingerprint: "conflicting", detail: "conflicting", reads: 6, alerts: 1 },
+        { fingerprint: "mergeable", detail: "mergeable", reads: 7, alerts: 1 },
+        { fingerprint: "unknown", detail: "unknown", reads: 8, alerts: 1 },
+        // A conflict from a push after this fingerprint is told once a fingerprint shows it.
+        { fingerprint: "mergeable", detail: "conflicting", reads: 8, alerts: 1 },
+        { fingerprint: "conflicting", detail: "conflicting", reads: 9, alerts: 2 },
       ] as const;
       for (const [index, step] of steps.entries()) {
         fingerprint = step.fingerprint;
