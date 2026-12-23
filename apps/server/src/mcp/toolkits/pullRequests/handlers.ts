@@ -195,6 +195,7 @@ function checksSummary(checks: ReadonlyArray<PullRequestCheck>) {
   let incomplete = false;
   const failed: Array<string> = [];
   for (const check of checks) {
+    if (check.mergeRequirement === true) continue;
     if (check.placeholder === true) incomplete = true;
     else if (check.status === "failure" || check.status === "cancelled") failed.push(check.name);
     else if (check.status === "pending" || check.status === "action-required") pending += 1;

@@ -882,6 +882,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           url: null,
           placeholder: true,
         },
+        {
+          name: "Required reviewers",
+          status: "action-required",
+          description: null,
+          url: null,
+          mergeRequirement: true,
+        },
         { name: "Docs", status: "skipped", description: null, url: null },
         { name: "Preview", status: "neutral", description: null, url: null },
       ],

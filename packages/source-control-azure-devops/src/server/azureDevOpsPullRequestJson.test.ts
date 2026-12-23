@@ -367,8 +367,14 @@ describe("decodePolicyChecksJson", () => {
       description: "Waiting on Azure DevOps.",
       url: null,
       required: true,
+      mergeRequirement: true,
     });
-    expect(reviewers("rejected")).toMatchObject({ status: "failure", required: true });
+    // Azure also rejects where nobody voted, such as no linked work item: a person acts, CI did not fail.
+    expect(reviewers("rejected")).toMatchObject({
+      status: "action-required",
+      description: "Not met on Azure DevOps.",
+      mergeRequirement: true,
+    });
     // Listed, either would read as CI that ran, or hold a merge it does not block.
     expect(reviewers("approved")).toBeUndefined();
     expect(reviewers("notApplicable")).toBeUndefined();

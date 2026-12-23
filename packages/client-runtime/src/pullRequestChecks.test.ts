@@ -1,7 +1,10 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import {
+  pullRequestChecksRefreshIntervalMs,
+  resolvePullRequestDetailChecks,
+} from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
@@ -66,5 +69,20 @@ describe("resolvePullRequestDetailChecks", () => {
     ).toBe(1);
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
+  });
+});
+
+describe("pullRequestChecksRefreshIntervalMs", () => {
+  it("does not poll faster for a merge requirement that waits on people", () => {
+    const check = (status: PullRequestCheck["status"]): PullRequestCheck => ({
+      name: "CI",
+      status,
+      description: null,
+      url: null,
+    });
+    const reviewers = { ...check("action-required"), mergeRequirement: true };
+    const settled = pullRequestChecksRefreshIntervalMs([check("success")]);
+    expect(pullRequestChecksRefreshIntervalMs([check("success"), reviewers])).toBe(settled);
+    expect(pullRequestChecksRefreshIntervalMs([check("pending"), reviewers])).toBeLessThan(settled);
   });
 });

@@ -316,6 +316,17 @@ describe("policy checks", () => {
     }),
   );
 
+  it.effect("summarizes CI without a merge requirement that waits on people", () =>
+    Effect.gen(function* () {
+      const reviewers = { ...check("action-required"), mergeRequirement: true };
+      const provider = yield* provide(() =>
+        Effect.succeed(policies([check("success"), reviewers])),
+      );
+      const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
+      expect(summary.checksState).toBe("passing");
+    }),
+  );
+
   it.effect.each([{ statuses: ["pending", "failure"], expected: "failing" }] as const)(
     "summarizes $statuses as $expected",
     ({ statuses, expected }) =>

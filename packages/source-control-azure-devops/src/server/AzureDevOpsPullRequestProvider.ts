@@ -109,8 +109,6 @@ const CAPABILITIES: PullRequestCapabilities = {
   edit: { changeRequest: true, comment: false },
   // Azure's viewed marks use an undocumented endpoint and are invalidated by each push.
   viewedFiles: "environment",
-  // Policies are read whole or the read fails and lists none.
-  checkListComplete: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -440,7 +438,14 @@ export const make = Effect.gen(function* () {
         const pullRequest = yield* readPullRequest(input);
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readPolicies(input, pullRequest).pipe(
-          Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
+          // The rollup is CI's: a watch reads it to learn whether checks still run.
+          Effect.map(({ checks }) =>
+            rollupCheckStatuses(
+              checks
+                .filter((check) => check.mergeRequirement !== true)
+                .map((check) => check.status),
+            ),
+          ),
           Effect.orElseSucceed(() => undefined),
         );
         return {

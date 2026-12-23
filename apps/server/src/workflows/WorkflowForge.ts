@@ -98,7 +98,9 @@ const NO_CHECKS_AFTER_MS = 2 * 60_000;
 export const standingOf = (
   detail: Pick<PullRequestDetail, "state" | "checks" | "mergeability" | "url">,
 ): PullRequestStanding => {
-  const listed = detail.checks.filter((check) => check.placeholder !== true);
+  const listed = detail.checks.filter(
+    (check) => check.placeholder !== true && check.mergeRequirement !== true,
+  );
   const counted = listed.some((check) => check.required === true)
     ? listed.filter((check) => check.required === true)
     : listed;

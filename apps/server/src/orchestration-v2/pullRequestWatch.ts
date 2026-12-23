@@ -123,7 +123,10 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  // A merge requirement waits on people whatever CI does, so the watch reports CI without it.
+  const checks = detail.checks.filter(
+    (check) => check.placeholder !== true && check.mergeRequirement !== true,
+  );
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -147,16 +150,14 @@ export function evaluatePullRequestWatch(
     }
     failedChecks = failed.map((check) => check.name);
 
-    // Approval reads can omit gated runs. Keep each hold until its jobs finish, or until a host
-    // that lists every check no longer lists it: a policy made optional or met leaves that way.
+    // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
     const nameUnfinished = (name: string) => {
       const matching = checks.filter((check) => check.name === name);
-      return matching.length === 0
-        ? detail.capabilities.checkListComplete !== true
-        : matching.some(
-            (check) => check.status === "pending" || check.status === "action-required",
-          );
+      return (
+        matching.length === 0 ||
+        matching.some((check) => check.status === "pending" || check.status === "action-required")
+      );
     };
     // GitHub deduplicates jobs across runs, so a visible pending job may hide one in an awaited run.
     // A pending check without a URL could be such a job; one with another host's URL cannot.

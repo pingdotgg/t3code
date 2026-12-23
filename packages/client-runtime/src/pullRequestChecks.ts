@@ -30,8 +30,10 @@ export function resolvePullRequestDetailChecks(
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,
 ): number {
-  return checks.length === 0 ||
-    checks.some((check) => check.status === "pending" || check.status === "action-required")
+  // A merge requirement waits on people, not on a run that is about to finish.
+  const runs = checks.filter((check) => check.mergeRequirement !== true);
+  return runs.length === 0 ||
+    runs.some((check) => check.status === "pending" || check.status === "action-required")
     ? 45_000
     : 60_000;
 }

@@ -466,31 +466,37 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(done.changes, [{ kind: "checks-passed", count: 2, required: false }]);
   });
 
-  it("lets go of an awaited check that a host listing every check no longer lists", () => {
-    const whole = { ...capabilities(false), checkListComplete: true };
+  it("reports CI without a merge requirement that waits on people", () => {
     const ci = (status: PullRequestCheck["status"]) => ({ ...check("CI", status), required: true });
-    const reviewers = { ...check("Required reviewers", "action-required"), url: null };
-    const start = evaluatePullRequestWatch(
+    const reviewers = {
+      ...check("Required reviewers", "action-required"),
+      required: true,
+      mergeRequirement: true,
+    };
+    const running = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all", checksPending: true }),
-      detail({ capabilities: whole, checks: [ci("pending"), { ...reviewers, required: true }] }),
+      detail({ checks: [ci("pending"), reviewers] }),
       noRemarks,
     );
-    assert.deepEqual(start.next.awaitingApproval, [reviewers.name]);
+    assert.deepEqual(running.changes, []);
+    assert.isTrue(running.next.checksPending);
+    assert.deepEqual(running.next.awaitingApproval, []);
 
-    // The policy was approved, made optional or removed while CI ran.
-    const green = detail({ capabilities: whole, checks: [ci("success")] });
-    const passed = evaluatePullRequestWatch(start.next, green, noRemarks);
+    const green = detail({ checks: [ci("success"), reviewers] });
+    const passed = evaluatePullRequestWatch(running.next, green, noRemarks);
     assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
-    assert.deepEqual(passed.next.awaitingApproval, []);
     assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
-
-    // A failed read lists nothing, which says nothing about the policy.
-    const unread = evaluatePullRequestWatch(
-      start.next,
-      detail({ capabilities: whole, checks: [] }),
-      noRemarks,
+    // Approved, the requirement is no longer listed.
+    assert.deepEqual(
+      evaluatePullRequestWatch(passed.next, detail({ checks: [ci("success")] }), noRemarks).changes,
+      [],
     );
-    assert.deepEqual(unread.next.awaitingApproval, [reviewers.name]);
+    // Past the baseline, it is not a run awaiting approval either.
+    assert.deepEqual(
+      evaluatePullRequestWatch(watch(), detail({ checks: [ci("pending"), reviewers] }), noRemarks)
+        .changes,
+      [],
+    );
   });
 
   it("reports each failure at once, even while another check never finishes", () => {

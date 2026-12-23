@@ -480,10 +480,7 @@ function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
     : `${projectUrl}/_build/results?buildId=${buildId}`;
 }
 
-/**
- * Only an unmet blocking policy is listed: a met or optional one would read as CI that ran. A row
- * that goes away is why the provider declares `checkListComplete`.
- */
+/** Only an unmet blocking policy is listed: a met or optional one would read as CI that ran. */
 function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null {
   const evaluation = raw.status.trim().toLowerCase();
   if (
@@ -497,10 +494,11 @@ function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null 
   const unmet = evaluation === "rejected" || evaluation === "broken";
   return {
     name: trimmed(raw.configuration.type.displayName) ?? "Policy",
-    status: unmet ? "failure" : "action-required",
+    status: "action-required",
     description: unmet ? "Not met on Azure DevOps." : "Waiting on Azure DevOps.",
     url: null,
     required: true,
+    mergeRequirement: true,
   };
 }
 

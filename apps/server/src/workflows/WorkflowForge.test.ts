@@ -4,6 +4,7 @@ import {
   IssueTrackerKind,
   type OrchestrationProjectShell,
   ProjectId,
+  type PullRequestCheck,
   type RepositoryIdentity,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -300,3 +301,23 @@ it.effect("an issue listing missing a tracker scope says it is incomplete", () =
     }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("a pull request's checks stand on CI, not on a merge requirement that waits on people", () => {
+  const check = (name: string, status: PullRequestCheck["status"]): PullRequestCheck => ({
+    name,
+    status,
+    description: null,
+    url: null,
+    required: true,
+  });
+  const standing = WorkflowForge.standingOf({
+    state: "open",
+    mergeability: "mergeable",
+    url: "https://example.test/pr/1",
+    checks: [
+      check("CI", "success"),
+      { ...check("Required reviewers", "action-required"), mergeRequirement: true },
+    ],
+  });
+  assert.strictEqual(standing.checks, "passing");
+});

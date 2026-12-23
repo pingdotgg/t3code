@@ -122,6 +122,11 @@ export const PullRequestCheck = Schema.Struct({
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */
   placeholder: Schema.optional(Schema.Boolean),
+  /**
+   * Not a CI run: something people do before the host allows the merge, such as approving. It
+   * holds the merge, but nothing that waits for CI or reports its result counts it.
+   */
+  mergeRequirement: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 
@@ -326,11 +331,6 @@ export const PullRequestCapabilities = Schema.Struct({
    * reported rather than that the repository runs none. Absent means an empty list says nothing.
    */
   checksAlwaysReport: Schema.optional(Schema.Boolean),
-  /**
-   * A read that lists any check lists every check the head has, so one that is no longer listed
-   * is gone rather than unread. Absent means a list can be partial.
-   */
-  checkListComplete: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
 });
