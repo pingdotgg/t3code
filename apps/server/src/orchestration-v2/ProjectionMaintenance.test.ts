@@ -602,8 +602,15 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
         providerThreadId: ProviderThreadId.make("provider-thread:other"),
         output: log,
       }),
-      { ...base("compaction", 5), type: "compaction", driver: TEST_PROVIDER_DRIVER },
-      { ...base("later", 6), type: "command_execution", input: "make", output: log },
+      {
+        ...base("finished-after", 5),
+        type: "command_execution",
+        input: "make",
+        output: log,
+        updatedAt: DateTime.add(now, { minutes: 1 }),
+      },
+      { ...base("compaction", 6), type: "compaction", driver: TEST_PROVIDER_DRIVER },
+      { ...base("later", 7), type: "command_execution", input: "make", output: log },
     ];
     yield* ingest([
       threadCreatedEvent("event:compacted", makeFixtureThread(threadId, now)),
