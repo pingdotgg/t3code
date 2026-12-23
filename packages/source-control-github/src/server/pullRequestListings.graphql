@@ -15,6 +15,13 @@ fragment PullRequestRow on PullRequest {
   deletions @include(if: $stats)
 }
 
+fragment PullRequestRowLegacy on PullRequest {
+  ...PullRequestRowFields
+  ...PullRequestRowPagesBase
+  additions @include(if: $stats)
+  deletions @include(if: $stats)
+}
+
 fragment PullRequestRowFields on PullRequest {
   id
   number
@@ -42,11 +49,10 @@ fragment PullRequestRowFields on PullRequest {
 }
 
 # These change only together with `updatedAt`, but for a label that is renamed or recoloured.
-fragment PullRequestRowPages on PullRequest {
+fragment PullRequestRowPagesBase on PullRequest {
   latestReviews(first: 20) {
     nodes {
       state
-      isMinimized
       author {
         login
       }
@@ -69,6 +75,15 @@ fragment PullRequestRowPages on PullRequest {
       name
       color
       description
+    }
+  }
+}
+
+fragment PullRequestRowPages on PullRequest {
+  ...PullRequestRowPagesBase
+  latestReviews(first: 20) {
+    nodes {
+      isMinimized
     }
   }
 }
@@ -119,6 +134,19 @@ query PullRequestSearch($q: String!, $first: Int!, $after: String, $stats: Boole
   }
 }
 
+query PullRequestSearchLegacy($q: String!, $first: Int!, $after: String, $stats: Boolean!) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ...PullRequestRowLegacy
+      ...PullRequestRowChecks
+    }
+  }
+}
+
 # A repository's pull requests without search, newest created first: the order `gh pr list` lists
 # in when it does not search, for a repository GitHub's search index does not cover.
 query PullRequestList(
@@ -142,6 +170,33 @@ query PullRequestList(
       }
       nodes {
         ...PullRequestRow
+        ...PullRequestRowChecks
+      }
+    }
+  }
+}
+
+query PullRequestListLegacy(
+  $owner: String!
+  $name: String!
+  $states: [PullRequestState!]
+  $first: Int!
+  $after: String
+  $stats: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(
+      first: $first
+      after: $after
+      states: $states
+      orderBy: { field: CREATED_AT, direction: DESC }
+    ) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ...PullRequestRowLegacy
         ...PullRequestRowChecks
       }
     }
