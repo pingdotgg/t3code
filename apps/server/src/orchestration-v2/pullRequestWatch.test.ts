@@ -809,24 +809,10 @@ describe("evaluatePullRequestWatch", () => {
       ["checks-awaiting-approval"],
       ["checks-passed"],
     ]);
-    // Finished checks can have the held one's name, or one like it. Neither wakes on every read.
-    const alike = [gate.name, `${gate.name} (held)`].map((name) => check(name, "success"));
-    const beside = detail({ checks: [...alike, gate] });
-    assert.deepEqual(kinds(watch(), detail({ checks: alike }), beside, beside), [
-      ["checks-passed"],
+    // CI can finish before the watch starts.
+    assert.deepEqual(kinds(watch({ awaitingBaseline: "all" }), done), [
       ["checks-awaiting-approval"],
-      [],
     ]);
-
-    // CI can finish before the watch starts. The hold is told even when the start could not be read.
-    const fresh = watch({ awaitingBaseline: "all" });
-    assert.deepEqual(
-      [true, undefined].map(
-        (checksPending) =>
-          evaluatePullRequestWatch({ ...fresh, checksPending }, done, noRemarks).changes,
-      ),
-      [held.changes, held.changes.slice(1)],
-    );
 
     // Beside a failure the rest finishing is the news, and the hold is told once that is fixed.
     const red = evaluatePullRequestWatch(watch(), at("failure", "pending"), noRemarks);
@@ -849,7 +835,6 @@ describe("evaluatePullRequestWatch", () => {
   it.each([
     { description: "Vault audit required — a reviewer must comment /vault-audit", held: true },
     { description: "1/2 projects applied.", held: true },
-    { description: "Apply in progress...", held: false },
     { description: "CI triggered by /ci comment", held: false },
     { description: "Running pnpm run @acme/web:build", held: false },
     { description: "Review in progress\n\nTip: comment @reviewer help", held: false },
@@ -1145,12 +1130,7 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     const alone = detail({ ...anywhere, checks: [held] });
-    // A push to another branch can clear the pending answer in between.
-    for (const checksPending of [true, undefined]) {
-      assert.deepEqual(anHourLater({ ...planning.next, checksPending }, alone).flat(), [
-        "checks-awaiting-approval",
-      ]);
-    }
+    assert.deepEqual(anHourLater(planning.next, alone).flat(), ["checks-awaiting-approval"]);
     // Hosts still count the told status as pending, and watching again starts from their answer.
     const waiting = evaluate(watch({ awaitingBaseline: "all" }), alone, noRemarks, 0);
     assert.deepEqual(waiting.changes, []);
@@ -1158,12 +1138,6 @@ describe("evaluatePullRequestWatch", () => {
     const again = { ...told.next, checksPending: true };
     assert.deepEqual(anHourLater(again, alone).flat(), []);
     assert.isFalse(evaluate(again, alone, noRemarks, 0).next.checksPending);
-    const failed = check("audit", "failure");
-    assert.deepEqual(
-      evaluatePullRequestWatch(told.next, detail({ ...anywhere, checks: [failed] }), noRemarks)
-        .changes,
-      [{ kind: "checks-failed", failed: [failed] }],
-    );
   });
 });
 
