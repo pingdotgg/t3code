@@ -2425,9 +2425,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     commitDraft: (text, selection) => {
       const snapshot = readComposerSnapshot();
-      // The persisted draft excludes provisional words. A select-all in the
-      // editor includes them and should still cover the final punctuation.
-      const selectedAll = composerEditorRef.current?.isLiveTranscriptSelected();
+      // Redrawing a chip flushes pending React updates. Remove provisional words
+      // before queueing the prompt, or its update runs inside that redraw and the
+      // older document overwrites it. A select-all still covers the final text.
+      const selectedAll = composerEditorRef.current?.endLiveTranscript();
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
         selectionAfterReplace: selectedAll ? { start: 0, end: text.length } : selection,

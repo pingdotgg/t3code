@@ -211,7 +211,8 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
-  isLiveTranscriptSelected: () => boolean;
+  /** Removes provisional speech before the final text is applied. Returns whether everything was selected. */
+  endLiveTranscript: () => boolean;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -2923,15 +2924,17 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
-      isLiveTranscriptSelected: () => {
-        if (!editor || !voiceLivePreviewPluginKey.getState(editor.state)) return false;
+      endLiveTranscript: () => {
+        const draft = editor && voiceDraft(editor.state);
+        if (!draft) return false;
         const { selection, doc } = editor.state;
-        return (
+        const selectedAll =
           selection instanceof AllSelection ||
           (!selection.empty &&
             selection.from === TextSelection.atStart(doc).from &&
-            selection.to === TextSelection.atEnd(doc).to)
-        );
+            selection.to === TextSelection.atEnd(doc).to);
+        editor.view.dispatch(draft);
+        return selectedAll;
       },
       captureAttachmentInsertion: () =>
         editor
