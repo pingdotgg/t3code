@@ -7489,7 +7489,6 @@
   "f65d50129cd76fd7": "Limit what the paired client can do.",
   "4e3d361728cb9b37": "Read only",
   "e9b142be5c4b1e9a": "Select at least one permission.",
-  "3ac47fc45cfe7327": "This client can create or revoke access for other devices.",
   "d7b3a54919b1e460": "No pairing links or client sessions.",
   "cbff27b770de81c2": "Setup required",
   "1c5879d287821457": "Set as default",
@@ -8507,6 +8506,7 @@
   "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "bfe8496c33b2169d": "Background compaction",
+  "4f2175f3c515f592": "Start new worktrees faster by reusing a checkout kept ready in the T3 home folder. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "770555c758a61386": "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
   "5d4bc25be26e6736": "Delete old tool calls",
@@ -11006,6 +11006,7 @@
   "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
   "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
+  "920473b7179a2b5c": "beta fast worktree checkout clone apfs standby pool copy-on-write cache macos linux windows speed",
   "058e1fec997e39e2": "beta database size disk storage cleanup retention tool output reasoning",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
@@ -12243,6 +12244,12 @@
   "64de83dfff7365ff": "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
   "9b48dee535176302": ["The selected project has no checkout on ", ["environment"], "."],
   "80fc2800a419891f": "On in some of this project's checkouts, off in others.",
-  "920473b7179a2b5c": "beta fast worktree checkout clone apfs standby pool copy-on-write cache macos linux windows speed",
-  "4f2175f3c515f592": "Start new worktrees faster by reusing a checkout kept ready in the T3 home folder. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
+  "bf60cc833b8ad1a8": "Used or revoked",
+  "a23b92692940232f": "It disconnects now and needs a new pairing link to connect again.",
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+  "d94faa282a751961": "This client can create or revoke access for other devices.",
+  "8dd67277f2d1cd24": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
+  "2a2edb6abfed5ac8": "Connect this environment to manage who can access it.",
+  "084c575a3deafc62": "This connection does not have permission to manage access.",
+  "05eafb32f5469017": "Revoked access for all other devices"
 }

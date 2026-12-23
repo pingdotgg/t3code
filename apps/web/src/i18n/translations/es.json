@@ -8020,7 +8020,6 @@
   "f65d50129cd76fd7": "Limita lo que puede hacer el cliente emparejado.",
   "4e3d361728cb9b37": "Solo lectura",
   "e9b142be5c4b1e9a": "Selecciona al menos un permiso.",
-  "3ac47fc45cfe7327": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
   "d7b3a54919b1e460": "No hay enlaces de emparejamiento ni sesiones de clientes.",
   "cbff27b770de81c2": "Configuración necesaria",
   "1c5879d287821457": "Establecer como predeterminado",
@@ -9038,6 +9037,7 @@
   "8c876bf61f962449": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno, en los proveedores que lo admiten. Tab lo usa en la web y el escritorio, y Espacio en el móvil. Cada uno es una solicitud extra en caché de tu plan. Los hilos abiertos pueden necesitar reiniciarse para aplicar un cambio.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "bfe8496c33b2169d": "Compactación en segundo plano",
+  "4f2175f3c515f592": "Inicia los nuevos worktrees más rápido reutilizando un checkout que se mantiene listo en la carpeta principal de T3. Usa el checkout normal de Git cuando no es posible. Desactivarlo elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "770555c758a61386": "Elimina de forma permanente las llamadas a herramientas y el razonamiento cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días, y las entradas y salidas largas de herramientas anteriores a una compactación después de 2 días. Los mensajes y las respuestas se conservan. Solo se ejecuta cuando la base de datos supera 1 GiB.",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
@@ -11536,6 +11536,7 @@
   "ab8f35e31aabf233": "beta compactar compactación contexto ventana de contexto resumir pausa codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
   "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",
+  "920473b7179a2b5c": "beta checkout rápido de worktree clonar apfs pool en espera copy-on-write caché macos linux windows velocidad",
   "058e1fec997e39e2": "beta base de datos tamaño disco almacenamiento limpieza retención herramienta salida razonamiento",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micrófono entrada audio dispositivo orden prioridad preferido",
@@ -12777,6 +12778,12 @@
   "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
   "9b48dee535176302": ["El proyecto seleccionado no tiene ningún checkout en ", ["environment"], "."],
   "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
-  "920473b7179a2b5c": "beta checkout rápido de worktree clonar apfs pool en espera copy-on-write caché macos linux windows velocidad",
-  "4f2175f3c515f592": "Inicia los nuevos worktrees más rápido reutilizando un checkout que se mantiene listo en la carpeta principal de T3. Usa el checkout normal de Git cuando no es posible. Desactivarlo elimina la caché."
+  "bf60cc833b8ad1a8": "Usado o revocado",
+  "a23b92692940232f": "Se desconecta ahora y necesitará un enlace de emparejamiento nuevo para volver a conectarse.",
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "d94faa282a751961": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
+  "8dd67277f2d1cd24": "La aprobación de nuevos dispositivos está desactivada, así que un dispositivo revocado con sesión iniciada en tu cuenta de T3 Connect puede volver a conectarse por sí solo.",
+  "2a2edb6abfed5ac8": "Conecta este entorno para gestionar quién puede acceder a él.",
+  "084c575a3deafc62": "Esta conexión no tiene permiso para gestionar el acceso.",
+  "05eafb32f5469017": "Se revocó el acceso de todos los demás dispositivos"
 }

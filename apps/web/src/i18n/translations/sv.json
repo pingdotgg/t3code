@@ -7761,7 +7761,6 @@
   "f65d50129cd76fd7": "Begränsa vad den parkopplade klienten kan göra.",
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
-  "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
   "d7b3a54919b1e460": "Inga parkopplingslänkar eller klientsessioner.",
   "cbff27b770de81c2": "Konfiguration krävs",
   "1c5879d287821457": "Ange som standard",
@@ -8779,6 +8778,7 @@
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "4f2175f3c515f592": "Startar nya worktrees snabbare genom att återanvända en utcheckning som hålls redo i T3-hemmappen. Använder Gits vanliga utcheckning när det inte går. Att stänga av rensar cachen.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "770555c758a61386": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
@@ -11280,6 +11280,7 @@
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
+  "920473b7179a2b5c": "beta snabb worktree-utcheckning klona apfs reservpool copy-on-write cache macos linux windows hastighet",
   "058e1fec997e39e2": "beta databas storlek disk lagring rensning lagringstid verktyg utdata resonemang",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
@@ -12517,6 +12518,12 @@
   "64de83dfff7365ff": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort. Den stängs också av.",
   "9b48dee535176302": ["Det valda projektet har ingen utcheckning på ", ["environment"], "."],
   "80fc2800a419891f": "På i vissa av projektets utcheckningar, av i andra.",
-  "920473b7179a2b5c": "beta snabb worktree-utcheckning klona apfs reservpool copy-on-write cache macos linux windows hastighet",
-  "4f2175f3c515f592": "Startar nya worktrees snabbare genom att återanvända en utcheckning som hålls redo i T3-hemmappen. Använder Gits vanliga utcheckning när det inte går. Att stänga av rensar cachen."
+  "bf60cc833b8ad1a8": "Använd eller återkallad",
+  "a23b92692940232f": "Den kopplas från nu och behöver en ny parkopplingslänk för att ansluta igen.",
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "d94faa282a751961": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
+  "8dd67277f2d1cd24": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
+  "2a2edb6abfed5ac8": "Anslut miljön för att hantera vem som har åtkomst till den.",
+  "084c575a3deafc62": "Den här anslutningen har inte behörighet att hantera åtkomst.",
+  "05eafb32f5469017": "Återkallade åtkomsten för alla andra enheter"
 }
