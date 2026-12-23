@@ -6,19 +6,17 @@ import {
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import { assert, it } from "@effect/vitest";
+import { AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
 import {
-  AcpRegistryOperationError,
-  EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,6 +28,14 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as AcpRegistrySessions from "./AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
@@ -113,89 +119,46 @@ const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
         })
       : ThreadId.make(sessionId);
   const events: Array<OrchestrationV2DomainEvent> = [
-    {
-      id: EventId.make(`${sessionId}:created`),
-      type: "thread.created",
-      threadId,
-      providerInstanceId: acpInstanceId,
-      occurredAt: now,
-      payload: {
-        id: threadId,
-        createdBy: "user",
-        creationSource: "web",
+    threadCreatedEvent(
+      `${sessionId}:created`,
+      makeThread(threadId, now, {
         projectId: acpProjectId,
         title: sessionId,
         providerInstanceId: acpInstanceId,
         modelSelection: { instanceId: acpInstanceId, model: "default" },
         runtimeMode: "approval-required",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
         archivedAt: options.archived ? now : null,
-        deletedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        ...(options.imported ? { historyOrigin: "v1_import" as const } : {}),
-      },
-    },
+        ...(options.imported ? { historyOrigin: "v1_import" } : {}),
+      }),
+    ),
   ];
   if (options.nativeId !== undefined) {
-    events.push({
-      id: EventId.make(`${sessionId}:provider-thread`),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: ProviderThreadId.make(`${sessionId}:pt`),
-        appThreadId: threadId,
-        ownerNodeId: null,
-        driver: acpDriver,
-        providerInstanceId: acpInstanceId,
-        providerSessionId: null,
-        nativeThreadRef: { driver: acpDriver, nativeId: options.nativeId, strength: "strong" },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        pendingBackgroundTasks: [],
-      },
-    });
+    events.push(
+      providerThreadUpdatedEvent(
+        `${sessionId}:provider-thread`,
+        makeProviderThread(threadId, ProviderThreadId.make(`${sessionId}:pt`), now, {
+          driver: acpDriver,
+          providerInstanceId: acpInstanceId,
+          nativeThreadRef: { driver: acpDriver, nativeId: options.nativeId, strength: "strong" },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          pendingBackgroundTasks: [],
+        }),
+      ),
+    );
   }
   if (options.ran) {
-    const runId = RunId.make(`${sessionId}:run`);
-    events.push({
-      id: EventId.make(`${sessionId}:run`),
-      type: "run.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: acpInstanceId,
-        modelSelection: { instanceId: acpInstanceId, model: "default" },
-        providerThreadId: null,
-        userMessageId: MessageId.make(`${sessionId}:prompt`),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: "completed",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: now,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    });
+    events.push(
+      runEvent(
+        `${sessionId}:run`,
+        "run.updated",
+        makeRun(threadId, RunId.make(`${sessionId}:run`), now, {
+          providerInstanceId: acpInstanceId,
+          modelSelection: { instanceId: acpInstanceId, model: "default" },
+          userMessageId: MessageId.make(`${sessionId}:prompt`),
+        }),
+      ),
+    );
   }
   yield* sink.write({ events });
   return threadId;

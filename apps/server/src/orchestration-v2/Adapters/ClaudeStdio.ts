@@ -6,7 +6,7 @@ import {
   type McpServerConfig,
   type Settings,
 } from "@anthropic-ai/claude-agent-sdk";
-import { mcpServerVariableRecord, type McpStdioTransport } from "@t3tools/contracts";
+import { mcpServerVariableRecord, type McpStdioTransport } from "@t3tools/contracts/agentTools";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -19,28 +19,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { Catalog, connectStdio, makeStdioRoute, StdioRoutes } from "../../mcp/StdioMcp.ts";
-import { expandEnvironmentReferences, REFERENCE } from "../../mcp/mcpEnvironmentReferences.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import { claudeLocalSettingsDirectory } from "../../provider/Drivers/ClaudeHome.ts";
 import { claudeManagedSettingsPaths } from "../../provider/Drivers/ClaudeSkills.ts";
-import {
-  catalogMaxAgeMs,
-  liveClaudeSettings,
-  type ClaudeAgentSdkQueryOptions,
-} from "./ClaudeAdapterSupport.ts";
+import { catalogMaxAgeMs, type ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterSupport.ts";
 
-const UserServer = Schema.Struct({
-  type: Schema.optionalKey(Schema.Literal("stdio")),
-  command: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-});
-const Config = Schema.Struct({
-  mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  disabledMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
-});
-const isUserServer = Schema.is(UserServer);
 const decodeSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.StructWithRest(
@@ -49,14 +33,6 @@ const decodeSettings = Schema.decodeUnknownEffect(
       }),
       [Schema.Record(Schema.String, Schema.Unknown)],
     ),
-  ),
-);
-const decodeConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      ...Config.fields,
-      projects: Schema.optionalKey(Schema.Record(Schema.String, Config)),
-    }),
   ),
 );
 const stringify = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -101,7 +77,8 @@ const timeoutMs = (value: string | undefined, fallback: number) => {
   return Number.isSafeInteger(ms) && ms > 0 ? ms : fallback;
 };
 
-const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
+/** What Claude gives the command servers it starts; undefined when its own rules must decide. */
+const claudeEnvironment = Effect.fn("ClaudeAdapter.claudeEnvironment")(function* (
   cwd: string,
   env: NodeJS.ProcessEnv,
   settings: Settings,
@@ -170,60 +147,7 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
     )
       delete environment[key];
   }
-  const raw = yield* read(path.join(env.CLAUDE_CONFIG_DIR ? config : home, ".claude.json"));
-  const parsed = yield* decodeConfig(raw);
-  if (!parsed.mcpServers) return { local, environment, servers: [] };
-  const projects = [parsed.projects?.[cwd], parsed.projects?.[local]];
-  const commands = new Set<string>();
-  // A session command deny also matches another server registered with the same arguments.
-  const ignore = (servers: Record<string, unknown>) => {
-    for (const [name, server] of Object.entries(servers)) {
-      ignored.add(name);
-      if (isUserServer(server)) commands.add(stringify([server.command, ...(server.args ?? [])]));
-    }
-  };
-  const ignored = new Set([
-    ...(parsed.disabledMcpServers ?? []),
-    ...projects.flatMap((p) => p?.disabledMcpServers ?? []),
-  ]);
-  for (const project of projects) ignore(project?.mcpServers ?? {});
-  for (let dir = cwd; ; dir = path.dirname(dir)) {
-    const project = yield* read(path.join(dir, ".mcp.json"));
-    ignore((yield* decodeConfig(project)).mcpServers ?? {});
-    if (dir === local || dir === path.dirname(dir)) break;
-  }
-  const servers = Object.entries(parsed.mcpServers).flatMap(([name, s]) => {
-    if (
-      !isUserServer(s) ||
-      // Never copy an expanded environment value into the session settings file.
-      [s.command, ...(s.args ?? [])].some((arg) => arg.search(REFERENCE) !== -1) ||
-      ignored.has(name) ||
-      commands.has(stringify([s.command, ...(s.args ?? [])])) ||
-      Object.keys(s).some((k) => !Object.hasOwn(UserServer.fields, k))
-    )
-      return [];
-    const variables = Object.entries(s.env ?? {}).map(([key, value]) => ({
-      name: key,
-      value,
-      sensitive: credentialName.test(key),
-    }));
-    return [
-      {
-        name,
-        transport: {
-          type: "stdio" as const,
-          command: s.command,
-          args: s.args ?? [],
-          env: variables,
-        },
-      },
-    ];
-  });
-  return {
-    local,
-    environment,
-    servers: expandEnvironmentReferences(servers, (name) => environment[name]).servers,
-  };
+  return { local, environment };
 });
 
 // A login shell and the user manager can have a root-owned common ancestor. If the
@@ -292,7 +216,11 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       ].some((key) => Object.hasOwn(options.extraArgs ?? {}, key))
     )
       return;
-    const source = yield* claudeCommands(cwd, env, settings, options.managedSettings);
+    const commands = (session.tools?.servers ?? []).flatMap(({ name, transport }) =>
+      transport.type === "stdio" && !eager.includes(name) ? [{ name, transport }] : [],
+    );
+    if (commands.length === 0) return;
+    const source = yield* claudeEnvironment(cwd, env, settings, options.managedSettings);
     if (!source) return;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -303,29 +231,8 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const toolMs = timeoutMs(source.environment.MCP_TOOL_TIMEOUT, 100_000_000);
     const ensureDirectory = fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     const servers: Record<string, McpServerConfig> = { ...mcpServers };
-    const denied: NonNullable<Settings["deniedMcpServers"]> = [];
-    const late: Record<string, McpServerConfig> = {};
     const owned = new StdioRoutes();
-    const user = source.servers.filter(
-      (s) =>
-        !Object.hasOwn(servers, s.name) &&
-        !session.tools?.disabledAgentMcpServers?.includes(s.name),
-    );
-    const candidates = [...(session.tools?.servers ?? []), ...user];
-    for (const { name, transport } of candidates) {
-      if (transport.type !== "stdio" || eager.includes(name) || name === "__proto__") continue;
-      const fromClaude = !Object.hasOwn(mcpServers, name);
-      if (
-        fromClaude &&
-        candidates.some(
-          (other) =>
-            other.name !== name &&
-            other.transport.type === "stdio" &&
-            other.transport.command === transport.command &&
-            stringify(other.transport.args) === stringify(transport.args),
-        )
-      )
-        continue;
+    for (const { name, transport } of commands) {
       const environment: NodeJS.ProcessEnv = {
         ...source.environment,
         CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
@@ -418,7 +325,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
           revision = undefined;
         }
       }).pipe(catalogWrites.withPermits(1), Effect.ignore);
-      const server = { name, transport, fromClaude };
+      const server = { name, transport };
       let savedTime = saved?.time;
       const save = Effect.fn("ClaudeAdapter.saveCatalog")(function* (
         catalog: typeof Catalog.Type,
@@ -471,40 +378,15 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         !catalog || age >= catalogTtl(catalog),
       );
       owned.set(id, route);
-      if (fromClaude) denied.push({ serverCommand: [transport.command, ...transport.args] });
-      const target =
-        fromClaude && !catalog && !options.resume && environment.MCP_CONNECTION_NONBLOCKING !== "0"
-          ? late
-          : servers;
-      target[name] = {
+      servers[name] = {
         type: "http",
         timeout: toolMs,
         url: session.endpoint + "/up/" + id,
         headers: { Authorization: session.authorizationHeader },
       };
     }
-    // Claude matches entire commands. Inline deny rules would put every argument in its argv.
-    const settingsFile = denied.length
-      ? path.join(directory, `settings-${process.pid}-${NodeCrypto.randomUUID()}.json`)
-      : undefined;
-    const removeSettings = () => {
-      if (settingsFile && liveClaudeSettings.delete(settingsFile))
-        runFork(fs.remove(settingsFile).pipe(Effect.ignore));
-    };
-    if (settingsFile) {
-      const text = stringify({
-        ...settings,
-        deniedMcpServers: [...(settings.deniedMcpServers ?? []), ...denied],
-      });
-      yield* ensureDirectory;
-      yield* fs.chmod(directory, 0o700);
-      liveClaudeSettings.add(settingsFile);
-      yield* fs
-        .writeFileString(settingsFile, text, { mode: 0o600, flag: "wx" })
-        .pipe(Effect.onError(() => Effect.sync(removeSettings)));
-    }
     for (const [id, route] of owned) routes.set(id, route);
-    const closeRoutes = () => {
+    const close = () => {
       for (const [id, route] of owned) {
         routes.delete(id);
         route.close();
@@ -512,14 +394,8 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     };
     return {
       servers,
-      late: Object.keys(late).length ? late : undefined,
-      settings: settingsFile ?? options.settings,
       lostStdioRoute: () => Array.from(owned.keys()).some((id) => !routes.has(id)),
-      closeRoutes,
-      close: () => {
-        closeRoutes();
-        removeSettings();
-      },
+      close,
     };
   },
   Effect.orElseSucceed(() => undefined),

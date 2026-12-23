@@ -9,12 +9,9 @@ import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
-import {
-  EventId,
-  type ManagedPolicyDocument,
-  type ProjectTrackedFolder,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -962,6 +959,37 @@ it.live("starts each repository from the base branch where it has one", () =>
       }
     }),
   ),
+);
+
+it.live.each([{ baseBranch: "main" }, { baseBranch: "HEAD" }])(
+  "starts a layout command's repository from its default branch, base=$baseBranch",
+  ({ baseBranch }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const api = yield* repository("shop/api");
+        yield* run(api, "switch", "-c", "dev");
+        yield* run(api, "commit", "--allow-empty", "-m", "dev work");
+        const shop = path.join(tmp, "shop");
+        yield* fileSystem.writeFileString(
+          path.join(shop, "t3.json"),
+          JSON.stringify({
+            worktreeLayout: {
+              create:
+                'git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api" "${T3_WORKTREE_BASE:-main}"',
+            },
+          }),
+        );
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        yield* approveLayoutCommands;
+
+        const { taskFolder } = yield* create("feature", undefined, baseBranch);
+
+        const checkout = path.join(taskFolder.projectPath, "api");
+        assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "initial");
+      }),
+    ),
 );
 
 it.live("gives parallel renames in shared repositories distinct branch names", () =>

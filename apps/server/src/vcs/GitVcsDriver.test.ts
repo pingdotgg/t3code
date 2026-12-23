@@ -13,17 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 
-import {
-  CheckpointRef,
-  GitCommandError,
-  type VcsError,
-  VcsProcessExitError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
@@ -903,6 +899,12 @@ it.effect.each([
       fs.remove(path.join(cwd, ".git", "t3-checkpoint-indexes"), { recursive: true }),
   },
   {
+    name: "the listing of captured paths ends early",
+    reuses: false,
+    cutListing: true,
+    change: ({ write }: CaptureIndexChange) => write(".gitignore", "small.txt\n"),
+  },
+  {
     name: "the kept index uses another index version",
     reuses: true,
     change: ({ gitWithIndex, fs, path, cwd }: CaptureIndexChange) =>
@@ -942,6 +944,7 @@ it.effect.each([
     file = "nested/large.txt",
     workspace = "",
     newScope = false,
+    cutListing = false,
     reuses,
     setup,
     change,
@@ -961,6 +964,13 @@ it.effect.each([
               input.args.includes("read-tree")
             )
               rebuilt++;
+            const onStdoutChunk = input.onStdoutChunk;
+            if (cutListing && onStdoutChunk && input.args.includes("diff-tree")) {
+              return liveProcess.run({
+                ...input,
+                onStdoutChunk: (chunk) => onStdoutChunk(chunk.subarray(0, -1)),
+              });
+            }
             return input.args.includes("update-ref")
               ? liveProcess.run(input).pipe(Effect.tap(() => afterPublish))
               : liveProcess.run(input);
@@ -1832,11 +1842,12 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
       const file = path.join(cwd, "fixture.json");
       if (kind === "ignored beside a large import") {
         // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
-        // committed and later ignored, the other a staged import.
-        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        // committed and later ignored, the other a staged import. Paths stay under macOS's
+        // 1,024-byte limit.
+        const deep = path.join(...Array.from({ length: 3 }, () => "記事資料集目録".repeat(12)));
         for (const folder of ["committed", "imported"]) {
           yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
-          for (let index = 0; index < 1500; index++) {
+          for (let index = 0; index < 6000; index++) {
             yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
           }
           yield* git(["-C", cwd, "add", "--", folder]);
