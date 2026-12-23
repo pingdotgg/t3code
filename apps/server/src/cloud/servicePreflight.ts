@@ -72,7 +72,7 @@ export interface ServicePreflightTrial {
   /** The Task Scheduler name of this account's service on Windows. */
   readonly windowsTask?: string | undefined;
   /** The launcher process that would run the trial: null when it cannot be identified, undefined
-      when none started the caller, as for a local update from a shell with a server's context. */
+      when no server asked, as for a local update from a shell with a server's context. */
   readonly runningLauncherVersion?: string | null | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
@@ -211,9 +211,9 @@ export function runServicePreflight(input: {
   return { status: "ready", version, launcherProtocol };
 }
 
-/** The version of the launcher process whose server runs this command: null when it cannot be
-    told, undefined when no launcher is there. A committed update repoints the unit while the old
-    launcher keeps running. */
+/** The version of the launcher process whose server runs this command: undefined when the caller is
+    not a server, as for a local `t3 update`, and null when it is one whose launcher cannot be told.
+    A committed update repoints the unit while the old launcher keeps running. */
 export const runningLauncherVersion = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
@@ -224,12 +224,14 @@ export const runningLauncherVersion = Effect.gen(function* () {
   if (platform === "linux") {
     // Linux servers can spawn preflight through their long-lived process launcher.
     let pid = String(parentPid);
-    for (;;) {
+    for (let fromServer = false; ; fromServer = true) {
       const command = (yield* fs.readFileString(`/proc/${pid}/cmdline`)).split("\0")[1];
       if (command === "__service-launcher") {
         return versionOf(yield* fs.readLink(`/proc/${pid}/exe`));
       }
-      if (command !== "__process-launcher" && command !== "serve") return undefined;
+      if (command !== "__process-launcher" && command !== "serve") {
+        return fromServer ? null : undefined;
+      }
       const status = yield* fs.readFileString(`/proc/${pid}/status`);
       const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
       if (!parent) return null;
@@ -244,7 +246,7 @@ export const runningLauncherVersion = Effect.gen(function* () {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `$s = Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}'; $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ParentProcessId); if ($p.CommandLine -match '\\s\\W?__service-launcher\\b') { $p.ExecutablePath } elseif ($p.CommandLine) { 'other' }`,
+        `$s = Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}'; if ($s.CommandLine -match '\\sserve\\s*$') { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ParentProcessId); if ($p.CommandLine -match '\\s\\W?__service-launcher\\b') { $p.ExecutablePath } } elseif ($s.CommandLine) { 'other' }`,
       ],
       // A cold PowerShell start on a busy machine takes several seconds.
       timeout: Duration.seconds(20),
@@ -256,12 +258,14 @@ export const runningLauncherVersion = Effect.gen(function* () {
     runner
       .run({ command: "/bin/ps", args, timeout: Duration.seconds(5) })
       .pipe(Effect.map(({ stdout }) => stdout.trim()));
+  const caller = yield* ps("-ww", "-o", "command=", "-p", String(parentPid));
+  if (caller === "") return null;
+  if (!caller.endsWith(" serve")) return undefined;
   const pid = yield* ps("-o", "ppid=", "-p", String(parentPid));
   if (!/^\d+$/.test(pid)) return null;
   const command = yield* ps("-ww", "-o", "command=", "-p", pid);
-  if (command === "") return null;
   const launchedAs = /^(.*?) __service-launcher(?: |$)/.exec(command)?.[1];
-  if (launchedAs === undefined) return undefined;
+  if (launchedAs === undefined) return null;
 
   // The path it was started by can be a link, so ask which files the process maps.
   const images = yield* runner.run({
