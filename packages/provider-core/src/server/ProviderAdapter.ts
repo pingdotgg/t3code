@@ -649,6 +649,11 @@ export interface ProviderAdapterOpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** Older turns may identify the reply on their items rather than the turn itself. */
+  readonly readTurnReplyRefs?: (
+    threadId: ThreadId,
+    turn: OrchestrationV2ProviderTurn,
+  ) => Effect.Effect<ReadonlyArray<string>>;
 }
 
 export interface ProviderAdapterEnsureThreadInput {
@@ -1114,6 +1119,8 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /** A new session can recover fork boundaries absent from older sessions' turn refs. */
+    readonly canRecoverForkBoundary?: boolean;
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

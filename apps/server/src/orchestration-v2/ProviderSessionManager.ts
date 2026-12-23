@@ -3946,6 +3946,37 @@ export const layerWithOptions = (
                       input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
+                    readTurnReplyRefs: Effect.fn("ProviderSessionManager.readTurnReplyRefs")(
+                      function* (threadId, turn) {
+                        if (turn.runAttemptId === null) return [];
+                        const { attempt } = yield* projectionStore.getProviderControlContext(
+                          threadId,
+                          {
+                            providerThreadId: turn.providerThreadId,
+                            providerTurnId: turn.id,
+                            attemptId: turn.runAttemptId,
+                          },
+                        );
+                        if (attempt === undefined) return [];
+                        const { turnItems } = yield* projectionStore.getThreadRecords(
+                          threadId,
+                          ["turnItems"],
+                          {
+                            turnItemRunId: attempt.runId,
+                            turnItemTypes: ["assistant_message", "reasoning"],
+                          },
+                        );
+                        return turnItems.flatMap((item) =>
+                          item.providerTurnId === turn.id &&
+                          item.providerThreadId === turn.providerThreadId &&
+                          item.nativeItemRef?.driver === adapter.driver &&
+                          item.nativeItemRef.nativeId !== null
+                            ? [item.nativeItemRef.nativeId]
+                            : [],
+                        );
+                      },
+                      Effect.orElseSucceed(() => []),
+                    ),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

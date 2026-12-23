@@ -48,6 +48,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
+  readonly canRecoverForkBoundary?: boolean;
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
   readonly retired?: Effect.Effect<void>;
@@ -128,6 +129,7 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     ...(options.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
+    ...(options.canRecoverForkBoundary && { canRecoverForkBoundary: true }),
     ...(options.viewedIdlePolicy && { viewedIdlePolicy: options.viewedIdlePolicy }),
     ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),

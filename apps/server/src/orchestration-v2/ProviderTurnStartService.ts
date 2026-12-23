@@ -2792,6 +2792,7 @@ export const layer: Layer.Layer<
         // A provider that cannot truncate rolls back into a fresh native session holding none of the kept turns.
         const nativeSessionLacksKeptTurns =
           rewoundHandoff === undefined &&
+          providerThread.nativeConversationHeadRef === null &&
           !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
           nativeSessionMissesKeptTurns(projection, providerThread, run);
         // Dispatch prepares no import handoff for a session import: its history is in the native session.

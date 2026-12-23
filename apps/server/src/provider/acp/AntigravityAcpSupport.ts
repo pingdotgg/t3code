@@ -96,6 +96,12 @@ export const antigravitySteersWithPrompt = (
   return parsed !== undefined && compareAntigravityVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
 };
 
+// Earlier releases advertise the same session/fork capability but ignore the cut.
+export const antigravityForksFromTurn = (initializeResult: EffectAcpSchema.InitializeResponse) => {
+  const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
+  return parsed !== undefined && compareAntigravityVersions(parsed, [1, 5, 28]) >= 0;
+};
+
 export const antigravityAppendsSystemPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ) => {

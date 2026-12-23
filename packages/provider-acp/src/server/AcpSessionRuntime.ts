@@ -1410,12 +1410,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(
         Effect.flatMap((started) => {
+          const setup = sessionSetupFields(started.initializeResult);
           const requestPayload = {
             sessionId,
             cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
+            ...setup,
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...(meta === undefined ? {} : { _meta: meta }),
+            ...(meta === undefined ? {} : { _meta: { ...setup._meta, ...meta } }),
           } satisfies EffectAcpSchema.ForkSessionRequest;
           return runLoggedRequest(
             "session/fork",

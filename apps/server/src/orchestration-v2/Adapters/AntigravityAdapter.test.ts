@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
+  CheckpointId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -1086,6 +1087,59 @@ describe("AntigravityAdapter profile MCP wait", () => {
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect("branches and rewinds through the last reply step, not the session head", () =>
+    Effect.gen(function* () {
+      const cuts: Array<unknown> = [];
+      let step = 8;
+      const agy = yield* openAgyHarness({
+        runtime: {
+          initializeResult: agyInit("1.6.2", {
+            agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {} } },
+          }),
+          onPrompt: Effect.fn("reply")(function* (_prompt, _options, ctrl) {
+            for (const id of [step, step + 2]) {
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "agent_message_chunk",
+                messageId: `step-${id}`,
+                content: { type: "text", text: "reply" },
+              });
+            }
+            step += 4;
+            return END_TURN;
+          }),
+          onForkSession: (id, _activation, meta) => {
+            cuts.push(meta);
+            return Effect.succeed(agyStartResult(`${id}-fork`));
+          },
+        },
+      });
+      yield* agy.thread.turn("keep");
+      yield* agy.thread.turn("discard");
+      const first = agy.harness.providerTurns()[0]!;
+      const branch = yield* agy.thread.fork({ providerTurnId: first.id });
+      const inherited = yield* agy.harness.session.rollbackThread({
+        providerThread: branch,
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("branch:0"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [],
+      });
+      assert.equal(inherited.providerThread.nativeConversationHeadRef?.nativeId, "step-10");
+      const snapshot = yield* agy.thread.rollback({
+        type: "provider_turn",
+        checkpointId: CheckpointId.make("checkpoint:1"),
+        appRunOrdinal: 1,
+        providerTurn: first,
+      });
+      const cut = { jetbrains: { air: { fork: { messageId: "step-10" } } } };
+      assert.deepEqual(cuts, [cut, cut, cut]);
+      assert.equal(snapshot.providerThread.nativeThreadRef?.nativeId, `${SESSION_ID}-fork`);
+      assert.equal(snapshot.providerThread.nativeConversationHeadRef?.nativeId, "step-10");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an opened session open for 30 minutes of idle", () =>
     Effect.gen(function* () {
       const agy = yield* openAgyHarness();

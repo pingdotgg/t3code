@@ -10781,15 +10781,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
           ) ?? false);
     // Agents can advertise native forks only when a session negotiates them.
-    const forkCapabilities =
+    const recordedCapabilities =
       sourceProjection?.providerSessions.find(
         (session) =>
           session.id === sourceProviderThread?.providerSessionId &&
           session.providerInstanceId === modelSelection.instanceId,
       )?.capabilities ?? capabilities;
-    // Without truncation, rolling back a later run swaps in an empty native session.
+    // A session recorded before reply-based cuts were supported only advertised head forks.
+    // The target session still negotiates per-turn support before sending the request.
+    const forkCapabilities =
+      adapter.canRecoverForkBoundary &&
+      recordedCapabilities.threads.canForkThread &&
+      sourceProviderTurn?.nativeTurnRef?.strength === "weak"
+        ? {
+            ...recordedCapabilities,
+            threads: { ...recordedCapabilities.threads, canForkFromTurn: true },
+          }
+        : recordedCapabilities;
+    // A rollback without a retained native head swaps in an empty native session.
     const sourceSessionLostForkHistory =
       !forkCapabilities.checkpointing.providerCanRollbackConversation &&
+      sourceProviderThread?.nativeConversationHeadRef == null &&
       sourceRunsAfterFork.some((run) => run.status === "rolled_back");
     const forkExecution =
       pendingForkTransfer === undefined || sourceRun === null

@@ -24,6 +24,7 @@ import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityAppendsSystemPrompt,
+  antigravityForksFromTurn,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
@@ -448,6 +449,18 @@ export function makeAntigravityAcpAdapterFlavor(
     restartRuntimeAfterInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
+    forkFromTurn: {
+      supported: antigravityForksFromTurn,
+      // A steer can start another agy turn. Keep the furthest step, even when a
+      // buffered wake drains after a live reply.
+      replyMessageId: (current, id) =>
+        /^step-\d+$/.test(id) &&
+        (current === undefined || Number(id.slice(5)) > Number(current.slice(5)))
+          ? id
+          : current,
+      forkMeta: (messageId) => ({ jetbrains: { air: { fork: { messageId } } } }),
+      rollbackByFork: true,
+    },
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
