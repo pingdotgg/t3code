@@ -255,15 +255,17 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("advertises the Wi-Fi address ahead of Windows Hyper-V switches", () =>
+  it.effect("prefers a Hyper-V external switch over the Default Switch and WSL", () =>
     withHarness(
       {
-        Tailscale: [{ address: "100.64.0.5", family: "IPv4", internal: false }],
+        "vEthernet (WSL)": [{ address: "172.24.48.1", family: "IPv4", internal: false }],
         "vEthernet (Default Switch)": [{ address: "172.25.80.1", family: "IPv4", internal: false }],
         "vEthernet (WSL (Hyper-V firewall))": [
           { address: "172.24.144.1", family: "IPv4", internal: false },
         ],
-        "Wi-Fi": [{ address: "192.168.1.147", family: "IPv4", internal: false }],
+        "vEthernet (External Switch)": [
+          { address: "192.168.1.147", family: "IPv4", internal: false },
+        ],
       },
       Effect.gen(function* () {
         const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
