@@ -346,15 +346,33 @@ function signInRedirectUrl(href: string): string {
   return url.toString();
 }
 
+/**
+ * apps/web's preloadClerkScript: Clerk loads its scripts with `async`, which Chromium holds back on
+ * a slow connection while a few other requests are in flight. Saved LAN routes that never answer
+ * keep it held until Clerk gives up.
+ */
+function preloadClerkScript(url: string) {
+  if (document.head.querySelector(`link[rel="preload"][href="${CSS.escape(url)}"]`)) return;
+  const link = document.createElement("link");
+  link.rel = "preload";
+  link.as = "script";
+  link.href = url;
+  link.crossOrigin = "anonymous";
+  link.fetchPriority = "high";
+  document.head.append(link);
+}
+
 const importClerk = (config: CloudPublicConfig) =>
   Effect.tryPromise({
     try: async () => {
       // As @clerk/react does: ClerkJS and its UI come from Clerk's CDN, split into small chunks,
       // instead of bundling all of @clerk/clerk-js into the app. Both load from the Frontend API
       // host, which the desktop's content security policy allows.
-      const { loadClerkJSScript, loadClerkUIScript } =
+      const { clerkJSScriptUrl, clerkUIScriptUrl, loadClerkJSScript, loadClerkUIScript } =
         await import("@clerk/shared/loadClerkJsScript");
       const publishableKey = config.clerkPublishableKey;
+      preloadClerkScript(clerkJSScriptUrl({ publishableKey }));
+      preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
       await Promise.all([
         loadClerkJSScript({ publishableKey }),
         loadClerkUIScript({ publishableKey }),
