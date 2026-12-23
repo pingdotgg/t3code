@@ -144,7 +144,8 @@ it.effect(
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
-        { active: 0, environmentKey: "env-key", requested: ["env-key"] },
+        { active: 0, environmentKey: "env-key", requested: ["go-key"] },
+        { consoleRow: null, environmentKey: "env-key", requested: ["env-key"] },
         {
           consoleRow: {
             type: "oauth",
@@ -165,16 +166,18 @@ it.effect(
         { active: null, requested: ["console-key"] },
       ]) {
         database.exec("DELETE FROM credential");
-        insert.run("cred_selected", "opencode", JSON.stringify(consoleRow), active, 2, 2);
-        // Legacy selections follow creation order, even when an older key was updated later.
-        insert.run(
-          "cred_older",
-          "opencode",
-          JSON.stringify({ type: "key", key: "old-key" }),
-          active === null ? null : 0,
-          1,
-          9,
-        );
+        if (consoleRow !== null) {
+          insert.run("cred_selected", "opencode", JSON.stringify(consoleRow), active, 2, 2);
+          // Legacy selections follow creation order, even when an older key was updated later.
+          insert.run(
+            "cred_older",
+            "opencode",
+            JSON.stringify({ type: "key", key: "old-key" }),
+            active === null ? null : 0,
+            1,
+            9,
+          );
+        }
         insert.run("cred_other", "other", JSON.stringify(consoleKey), 1, 10, 10);
         if (environmentKey !== undefined) {
           const storedGo = JSON.stringify({ type: "key", key: "go-key" });
