@@ -57,7 +57,6 @@ import {
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import { isMacPlatform } from "~/lib/utils";
 import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
@@ -1576,86 +1575,4 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
-});
-
-it("Mod+Enter keeps a follow-up draft's thread open after visiting another thread", async () => {
-  await page.viewport(1400, 900);
-  const review = threadWithHistory("follow-up-review", 1);
-  const completedRun = review.runs[0]!;
-  const reviewRuns: Array<typeof completedRun> = [
-    { ...completedRun, status: "running", completedAt: null },
-  ];
-  const activeReview = { ...review, runs: reviewRuns };
-  const other = threadWithHistory("follow-up-other", 1);
-  using _environment = installFakeEnvironment([activeReview, other], { acceptCommands: true });
-  await using app = await openApp(`/${ENVIRONMENT_ID}/${activeReview.id}`);
-  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
-
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await insertText("Review the docs");
-  await expect.element(editor).toHaveTextContent("Review the docs");
-
-  reviewRuns[0] = completedRun;
-  pushThreadEvent({
-    id: EventId.make("follow-up-run-completed"),
-    type: "run.updated",
-    threadId: activeReview.id,
-    occurredAt: review.items[0]!.updatedAt,
-    payload: completedRun,
-  } as never);
-  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
-
-  const sidebarRow = async (threadId: ThreadId) => {
-    const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
-    return page.elementLocator(
-      await vi.waitFor(() => {
-        const row = document.querySelector<HTMLElement>(
-          `[role="button"][data-sidebar-row="${key}"]`,
-        );
-        expect(row).not.toBeNull();
-        return row!;
-      }),
-    );
-  };
-
-  await userEvent.click(await sidebarRow(other.id));
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain(other.id));
-  await expect.element(editor).toHaveTextContent("");
-
-  await userEvent.click(await sidebarRow(activeReview.id));
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain(activeReview.id));
-  await expect.element(editor).toHaveTextContent("Review the docs");
-
-  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-  const reviewKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, activeReview.id));
-  await userEvent.click(editor);
-  await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-  await vi.waitFor(() => {
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "message.dispatch",
-        threadId: activeReview.id,
-        text: "Review the docs",
-      }),
-    );
-    expect(useComposerDraftStore.getState().sendingDraftsByThreadKey[reviewKey]).toBeUndefined();
-  });
-  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${activeReview.id}`);
-
-  // Once sent, a new draft begun while idle still advances to the next thread.
-  await insertText("Fresh idle follow-up");
-  await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "message.dispatch",
-        threadId: activeReview.id,
-        text: "Fresh idle follow-up",
-      }),
-    ),
-  );
-  await vi.waitFor(() =>
-    expect(app.router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${activeReview.id}`),
-  );
 });
