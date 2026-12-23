@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2LimitRecovery,
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
@@ -75,15 +76,16 @@ export function latestExecutedRun(
 /**
  * Work started now would run in the project checkout, not the worktree the thread asked for. A
  * failed or interrupted setup leaves the request standing until a worktree exists or later work
- * has run past it.
+ * has run past it. A launch without a message has no run, so the thread itself carries its request.
  */
 export function orchestrationV2WorktreePending(
-  worktreePath: string | null,
+  thread: Pick<OrchestrationV2AppThread, "worktreePath" | "worktreeSetup">,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): boolean {
+  if (thread.worktreePath !== null) return false;
+  if (thread.worktreeSetup != null) return true;
   const latest = latestExecutedRun(runs);
   return (
-    worktreePath === null &&
     (latest?.status === "preparing" ||
       latest?.status === "failed" ||
       latest?.status === "interrupted") &&

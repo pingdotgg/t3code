@@ -1591,7 +1591,7 @@ const make = Effect.gen(function* () {
                     expectedWorktreePath: null,
                     worktreeSetup: { status: "failed", detail },
                   })
-                  .pipe(Effect.ignoreCause);
+                  .pipe(Effect.ignoreCause({ log: true }));
               })
             : Effect.void,
           failPreparedRun(

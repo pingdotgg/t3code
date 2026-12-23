@@ -1248,30 +1248,32 @@ function worktreeSetupPending(
   );
 }
 
-function emptyWorktreeLaunchFailure(
-  thread: Pick<OrchestrationV2AppThread, "worktreePath" | "worktreeSetup">,
-  inMemoryFailure: string | null,
-): string | null {
-  if (thread.worktreePath !== null) return null;
-  if (inMemoryFailure !== null) return inMemoryFailure;
-  if (thread.worktreeSetup?.status === "failed") return thread.worktreeSetup.detail;
-  if (thread.worktreeSetup?.status === "pending") return "";
-  return null;
-}
-
-function emptyWorktreeLaunchRejectedError(
+/** Refuses to start work in the project checkout for a launch without a message that has no worktree. */
+function emptyWorktreeLaunchRefusal(
   command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
-  failure: string,
-) {
+  thread: Pick<OrchestrationV2AppThread, "worktreePath" | "worktreeSetup">,
+  unsavedFailure: string | null,
+): OrchestratorCommandRejectedError | null {
+  if (thread.worktreePath !== null || (unsavedFailure === null && thread.worktreeSetup == null)) {
+    return null;
+  }
+  const detail =
+    unsavedFailure ??
+    (thread.worktreeSetup?.status === "failed" ? thread.worktreeSetup.detail : null);
   return new OrchestratorCommandRejectedError({
     commandId: command.commandId,
     commandType: command.type,
     retryable: true,
-    cause:
-      failure === ""
-        ? "This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again."
-        : `This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again. ${failure}`,
+    cause: `This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again.${detail === null ? "" : ` ${detail}`}`,
   });
+}
+
+function defersStartIntoWorktree(command: DispatchCommand): boolean {
+  if (command.type !== "message.dispatch" || command.dispatchMode.type !== "defer_start") {
+    return false;
+  }
+  const strategy = command.dispatchMode.workspaceStrategy?.type;
+  return strategy === "worktree" || strategy === "existing_worktree";
 }
 
 function nextQueuedRun(
@@ -6310,8 +6312,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
-            ...((workspaceChanged || command.sessionRepairOnly !== true) &&
-            thread.worktreeSetup != null
+            ...(command.sessionRepairOnly !== true && thread.worktreeSetup != null
               ? { worktreeSetup: null }
               : {}),
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
@@ -7394,12 +7395,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.sideChat === true &&
-      (orchestrationV2WorktreePending(
-        sourceProjection.thread.worktreePath,
-        sourceProjection.runs,
-      ) ||
-        (sourceProjection.thread.worktreePath === null &&
-          sourceProjection.thread.worktreeSetup != null) ||
+      (orchestrationV2WorktreePending(sourceProjection.thread, sourceProjection.runs) ||
         (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
       const workspaceStatus =
@@ -9578,10 +9574,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.worktreePath === null
         ? latestRun
         : undefined;
-    const deferredProvisionsWorktree =
-      dispatchMode.type === "defer_start" &&
-      (dispatchMode.workspaceStrategy?.type === "worktree" ||
-        dispatchMode.workspaceStrategy?.type === "existing_worktree");
     // A launch without a message prepares its worktree with no run to queue behind; a message
     // now would start in the project checkout and lose its turn when the worktree is bound, or
     // start in the bound worktree before its blocking setup script finishes.
@@ -9599,14 +9591,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is still preparing its worktree. Send the message once its worktree is set up.`,
         });
       }
-      if (!deferredProvisionsWorktree) {
-        const launchWorktreeFailure = emptyWorktreeLaunchFailure(
+      if (!defersStartIntoWorktree(command)) {
+        const refusal = emptyWorktreeLaunchRefusal(
+          command,
           projection.thread,
           yield* worktreeSetupTracker.workspaceFailure(command.threadId),
         );
-        if (launchWorktreeFailure !== null) {
-          return yield* emptyWorktreeLaunchRejectedError(command, launchWorktreeFailure);
-        }
+        if (refusal !== null) return yield* refusal;
       }
     }
     // A steer whose run already ended still keeps its place in the queue.
@@ -19995,34 +19986,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
-    const clearsFailureOnDeferredWorktree =
-      command.type === "message.dispatch" &&
-      command.dispatchMode.type === "defer_start" &&
-      (command.dispatchMode.workspaceStrategy?.type === "worktree" ||
-        command.dispatchMode.workspaceStrategy?.type === "existing_worktree");
-    if (
-      command.type !== "thread.stop" &&
-      command.type !== "thread.workspace.move" &&
-      !clearsFailureOnDeferredWorktree
-    ) {
-      return dispatch;
-    }
+    const leavesFailedWorkspace =
+      (command.type === "thread.workspace.move" && command.sessionRepairOnly !== true) ||
+      defersStartIntoWorktree(command);
+    if (command.type !== "thread.stop" && !leavesFailedWorkspace) return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
-        if (command.type === "thread.workspace.move") {
-          const workspaceChanged =
-            command.projectId !== command.expectedProjectId ||
-            command.worktreePath !== command.expectedWorktreePath;
-          return workspaceChanged || command.sessionRepairOnly !== true
-            ? worktreeSetupTracker.clearWorkspaceFailure(command.threadId)
-            : Effect.void;
-        }
-        if (clearsFailureOnDeferredWorktree) {
-          return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
-        }
-        rewindStarts.delete(command.threadId);
-        return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
+        const threadId = commandThreadId(command);
+        if (leavesFailedWorkspace) return worktreeSetupTracker.clearWorkspaceFailure(threadId);
+        rewindStarts.delete(threadId);
+        return worktreeSetupTracker.stopWorkspaceRetries(threadId);
       }),
       Effect.uninterruptible,
     );

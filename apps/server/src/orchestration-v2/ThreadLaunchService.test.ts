@@ -277,7 +277,7 @@ it.live("a failed empty worktree launch still blocks the first send after restar
           );
           const { thread, runs } = yield* threads.getThreadProjection(threadId);
           assert.isNull(thread.worktreePath);
-          assert.notEqual(runs.at(-1)?.status, "starting");
+          assert.deepEqual(runs, []);
           assert.equal(result._tag, "Failure");
         });
       yield* Effect.gen(function* () {

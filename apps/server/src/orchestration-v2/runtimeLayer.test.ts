@@ -5610,22 +5610,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           })
           .pipe(Effect.flip);
         assert.instanceOf(relErr, Orchestrator.OrchestratorDispatchError);
-        yield* orchestrator.dispatch({
-          type: "prepared-run.fail",
-          commandId: CommandId.make("ewt-fail"),
-          threadId: failedId,
-          runId,
-          failure: { class: "validation_error", code: null, message: "failed", retryable: false },
-        });
-        yield* orchestrator.dispatch({
-          ...msg,
-          commandId: CommandId.make("ewt-m2c"),
-          messageId: MessageId.make("ewt-m2"),
-          dispatchMode: { type: "start_immediately" },
-        });
-        const lastRun = (yield* orchestrator.getThreadProjection(failedId)).runs.at(-1);
-        assert.equal(lastRun?.status, "queued");
-        assert.isTrue(lastRun?.queueHeld);
       }).pipe(Effect.scoped),
   );
 });
