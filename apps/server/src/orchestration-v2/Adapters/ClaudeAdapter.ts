@@ -16244,7 +16244,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0 ||
+              // Asked last: no provider reports a server or a detached job the agent left running.
+              (yield* existing.query.hasAgentJob))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
@@ -16281,7 +16283,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               replaceIdleProcess = true;
             } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
-              if (keepsWork) {
+              if (keepsWork || (yield* existing.query.hasAgentJob)) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
                   { threadId: turnInput.threadId, nativeThreadId },

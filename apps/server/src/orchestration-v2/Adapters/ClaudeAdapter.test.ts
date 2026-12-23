@@ -4795,6 +4795,28 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "keeps a detached job no task reports when the repository's GitHub token is renewed",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ query: { hasAgentJob: Effect.succeed(true) } });
+        const withToken = (token: string) => ({
+          runtimePolicy: {
+            environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+          },
+        });
+        yield* h.startTurn("Request 1", withToken("first-token"));
+        const originalOpts = h.claude.latestOptions();
+        yield* h.finishTurn();
+        assert.lengthOf(h.publishedRoster(), 0);
+
+        yield* h.startTurn("Request 2", withToken("renewed-token"));
+        yield* h.finishTurn("Understood.");
+        assert.strictEqual(h.claude.latestOptions(), originalOpts);
+        assert.equal(h.claude.processCount(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
   it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
     Effect.gen(function* () {
@@ -5054,6 +5076,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     { name: "file lags stream", mode: "lags" as const, expectedProcesses: 1 },
     { name: "only bookkeeping follows reply", mode: "bookkeeping" as const, expectedProcesses: 1 },
     { name: "background shell is running", mode: "background" as const, expectedProcesses: 1 },
+    // No provider reports a job the agent detached from its shell.
+    {
+      name: "gained external messages beside a detached job",
+      mode: "job" as const,
+      expectedProcesses: 1,
+    },
   ])("warm process reuse when transcript $name", ({ mode, expectedProcesses }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -5061,7 +5089,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-stale-" });
       const projectDir = path.join(configDir, "projects", "-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
-      const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        query: { hasAgentJob: Effect.succeed(mode === "job") },
+      });
 
       const r1 = "00000000-0000-4000-8000-000000000c01";
       const r2 = "00000000-0000-4000-8000-000000000c02";
