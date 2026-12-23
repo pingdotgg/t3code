@@ -151,7 +151,7 @@ const mockApi = Layer.succeed(
   GitHubRest.GitHubRest.of({
     rest: (input) =>
       input.path === "meta" ? mockedMeta(input.host) : mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
+    credential: (host, options) => mockedCredential(host, options),
     appCredential: () => Effect.succeedNone,
     withRepositoryAccount: (_input, effect) => effect,
   }),

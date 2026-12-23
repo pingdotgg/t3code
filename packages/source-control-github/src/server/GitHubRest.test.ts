@@ -148,6 +148,7 @@ describe("GitHubRest", () => {
                       rebaseMergeAllowed: true,
                       pullRequest: {
                         id: "PR_7",
+                        merged: false,
                         headRefOid: "abc123",
                         baseRefName: "main",
                         baseRef: { target: { __typename: "Commit", oid: "live789" } },
