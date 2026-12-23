@@ -134,12 +134,15 @@ describe("claudeUsageResponseToLimits", () => {
   });
 
   it("treats a plan account without readable limits as a failed probe, not an API key", () => {
-    const reasonFor = (subscription_type: string | null) =>
+    const reasonFor = (subscription_type: string | null, tokenSource?: string) =>
       claudeUsageResponseToLimits({
         checkedAt,
         response: { rate_limits_available: false, rate_limits: null, subscription_type },
+        tokenSource,
       }).limits.unavailable?.reason;
     expect(reasonFor("max")).toBe("probeFailed");
+    expect(reasonFor(null, "CLAUDE_CODE_OAUTH_TOKEN")).toBe("probeFailed");
+    expect(reasonFor(null, "ANTHROPIC_AUTH_TOKEN")).toBe("unsupported");
     expect(reasonFor(null)).toBe("unsupported");
   });
 });

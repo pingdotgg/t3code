@@ -215,20 +215,29 @@ export function claudeRateLimitEventToUpdate(
   return windows.length > 0 ? { windows } : undefined;
 }
 
+// `claude setup-token` credentials lack the profile scope, so `get_usage` reports neither limits nor a plan.
+const SETUP_TOKEN_SOURCES = new Set([
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+]);
+
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
   readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> &
     Partial<Pick<SDKControlGetUsageResponse, "subscription_type">>;
   readonly checkedAt: string;
+  readonly tokenSource?: string | undefined;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
   if (!response.rate_limits_available || !response.rate_limits) {
     return {
       limits: makeUnavailableUsageLimits({
         checkedAt,
-        // A plan token without the profile scope (setup-token) cannot read limits it still streams.
+        // A plan account can stream limits that its token cannot read.
         reason:
-          response.rate_limits_available || response.subscription_type
+          response.rate_limits_available ||
+          response.subscription_type ||
+          SETUP_TOKEN_SOURCES.has(input.tokenSource ?? "")
             ? "probeFailed"
             : "unsupported",
       }),
