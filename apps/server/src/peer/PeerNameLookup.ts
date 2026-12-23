@@ -91,6 +91,9 @@ export const makeWorkerResolver = (host: {
   // Without a worker, names resolve in this process, as they did before there was one.
   let cannotStart = false;
   let nextId = 0;
+  // Two stalled lookups would take every thread libuv gives name lookups in this process, and
+  // the server's own would wait behind them, so lookups the worker is late for run one by one.
+  let lateLookup = Promise.resolve();
 
   const clearIdleTimer = () => {
     if (idleTimer !== undefined) {
@@ -180,7 +183,11 @@ export const makeWorkerResolver = (host: {
           // Callers give a peer about 3 seconds to answer; a slow process start must not use
           // them up and make a live peer look unreachable. The first answer wins.
           setTimeout(() => {
-            if (!current.spawned) NodeDns.promises.lookup(name, options).then(resolve, reject);
+            lateLookup = lateLookup.then(() =>
+              current.spawned || !current.asked.has(request.id)
+                ? undefined
+                : NodeDns.promises.lookup(name, options).then(resolve, reject),
+            );
           }, WORKER_START_GRACE_MS).unref();
         });
 
