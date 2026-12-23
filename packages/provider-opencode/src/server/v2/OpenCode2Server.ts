@@ -24,6 +24,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
+  /** What T3 started an owned server with; a configured server keeps its own. */
+  readonly environment?: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
 }
@@ -194,13 +196,26 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
+  let spawnedEnvironment: NodeJS.ProcessEnv | undefined;
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
-      serverEnvironment(input.environment, password, disable),
+    environment: Effect.map(
+      input.disableBackgroundCompaction ?? Effect.succeed(false),
+      (disable) => {
+        spawnedEnvironment = serverEnvironment(input.environment, password, disable);
+        return spawnedEnvironment;
+      },
     ),
-    verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
+    verify: (url) =>
+      connectTo(url, password, false).pipe(
+        Effect.map((connection) =>
+          spawnedEnvironment === undefined
+            ? connection
+            : { ...connection, environment: spawnedEnvironment },
+        ),
+        Effect.flatMap(remember),
+      ),
   });
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {

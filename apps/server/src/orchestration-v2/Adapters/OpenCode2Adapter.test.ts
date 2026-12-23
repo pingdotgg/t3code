@@ -50,6 +50,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -789,6 +790,38 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         })).terminal.status,
         "completed",
       );
+    }),
+  );
+
+  it.effect("gives an owned server's session the workspace variables and takes them back", () =>
+    Effect.gen(function* () {
+      const base = { PATH: "/usr/bin" };
+      const env = (variables: Record<string, string>) =>
+        req("session.environment", { sessionID: SESSION, variables });
+      const { harness, thread } = yield* openResumed(
+        [
+          ...env(base),
+          ...env({ ...base, GH_TOKEN: "work-token" }),
+          ...promptSeq(),
+          execOk(),
+          ...promptSeq(),
+          execOk(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...env(base),
+          ...withInstructions([...promptSeq(), execOk()]),
+        ],
+        { environment: base },
+      );
+      const work = { environment: { GH_TOKEN: Redacted.make("work-token") } };
+      yield* thread.turn("hi", { runtimePolicy: work });
+      yield* thread.turn("hi", { runtimePolicy: work });
+      // The server outlives the unloaded thread and still holds its override.
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resumed = yield* harness.ensureThread({
+        existingProviderThread: thread.currentProviderThread(),
+      });
+      yield* resumed.turn("hi");
     }),
   );
 

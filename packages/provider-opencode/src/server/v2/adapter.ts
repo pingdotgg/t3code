@@ -303,6 +303,8 @@ interface ThreadState {
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
+  /** `runtimePolicyEnvironmentKey` of the variables last set on the session; unset until this state sets them. */
+  environmentKey: string | undefined;
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
   subagent:
@@ -351,7 +353,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterRuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "environment"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -1062,6 +1064,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
+      environmentKey: undefined,
       grants: [],
       calls: new Map(),
       subagent,
@@ -4329,6 +4332,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        // A restarted server forgot the session's environment; send it again on the next write.
+        state.environmentKey = undefined;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -4556,6 +4561,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    // Shell commands get the server's environment unless the session replaces all of it, so
+    // workspace variables (a repository's GH_TOKEN) go on top of what T3 started the server with.
+    // A new state always writes: the server may still hold an override from an unloaded one.
+    const writeEnvironment = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
+      const base = connection.environment;
+      if (base === undefined) return;
+      const key = ProviderAdapter.runtimePolicyEnvironmentKey(policy);
+      if (key === state.environmentKey) return;
+      const variables: Record<string, string> = {};
+      for (const [name, value] of Object.entries({
+        ...base,
+        ...ProviderAdapter.runtimePolicyEnvironment(policy),
+      })) {
+        if (value !== undefined) variables[name] = value;
+      }
+      yield* client.session.environment({ sessionID: Session.ID.make(state.sessionId), variables });
+      state.environmentKey = key;
+    });
+
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
       const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
@@ -4566,6 +4590,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         });
         state.rules = rules;
       }
+      yield* writeEnvironment(state, policy);
       state.policy = policy;
     });
 
