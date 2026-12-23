@@ -15,7 +15,7 @@ import { Platform } from "nitro-ui-core";
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
-import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
@@ -47,6 +47,7 @@ const PUSH_TOKEN_WAIT_MS = 15_000;
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
 const INITIAL_RECONCILE_DELAY_MS = 600;
 const LIVE_ACTIVITY_RETRY_DELAY_MS = 15_000;
+const BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS = 3_000;
 
 const registerDevice = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:push:register-device",
@@ -101,7 +102,14 @@ let initialReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 let liveActivityRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let widgetSnapshotReads = 0;
 let liveActivityTokenListenerInstalled = false;
+let startingLiveActivity: Promise<string | undefined> | null = null;
 const registeredActivityPushTokens = new Map<string, number>();
+const registeredActivityIds = new Set<string>();
+const unregisteredStartedActivityIds = new Set<string>();
+const endedUnregisteredActivityIds = new Set<string>();
+const inFlightActivityRegistrations = new Map<string, Promise<boolean>>();
+const pendingBackgroundCleanupIds = new Set<string>();
+const liveActivityRegistrationWaiters = new Map<string, Set<() => void>>();
 
 function setState(next: PushRegistrationState): void {
   const current = appAtomRegistry.get(pushRegistrationAtom);
@@ -272,12 +280,204 @@ async function registerLiveActivityTokenWithRelay(activityPushToken: string): Pr
   return true;
 }
 
+function notifyActivityRegistered(activityId: string): void {
+  registeredActivityIds.add(activityId);
+  unregisteredStartedActivityIds.delete(activityId);
+  pendingBackgroundCleanupIds.delete(activityId);
+  const waiters = liveActivityRegistrationWaiters.get(activityId);
+  if (!waiters) return;
+  liveActivityRegistrationWaiters.delete(activityId);
+  for (const wake of waiters) wake();
+}
+
+async function startTrackedAgentLiveActivity(
+  propsJson: string,
+  staleDateMs: number,
+): Promise<string | undefined> {
+  if (startingLiveActivity !== null) return undefined;
+  const platform = t3Platform();
+  try {
+    if (platform.getActiveAgentLiveActivityIds().length > 0) return undefined;
+  } catch {
+    return undefined;
+  }
+  const expected = generation;
+  const start = platform
+    .startAgentLiveActivity(propsJson, staleDateMs)
+    .then(async (activityId) => {
+      if (!activityId) return activityId;
+      if (expected !== generation || !isLiveActivitiesEnabled()) {
+        endedUnregisteredActivityIds.add(activityId);
+        let canEndAll = session === null;
+        if (!canEndAll) {
+          try {
+            const activeIds = platform.getActiveAgentLiveActivityIds();
+            canEndAll = activeIds.length === 1 && activeIds[0] === activityId;
+          } catch {
+            canEndAll = false;
+          }
+        }
+        if (canEndAll) {
+          await platform.endAllAgentLiveActivities().catch(() => undefined);
+        }
+        return undefined;
+      }
+      if (!registeredActivityIds.has(activityId)) {
+        unregisteredStartedActivityIds.add(activityId);
+        if (currentAppState() === "background") {
+          void cleanupUnregisteredLiveActivitiesInBackground().catch(() => undefined);
+        }
+      }
+      return activityId;
+    })
+    .catch(() => undefined);
+  startingLiveActivity = start;
+  try {
+    return await start;
+  } finally {
+    if (startingLiveActivity === start) startingLiveActivity = null;
+  }
+}
+
+async function endUnregisteredLiveActivitiesInBackground(expected: number): Promise<void> {
+  if (Platform.OS !== "ios" || expected !== generation || currentAppState() !== "background") {
+    return;
+  }
+  const platform = t3Platform();
+  let activeIds: string[] = [];
+  try {
+    activeIds = platform.getActiveAgentLiveActivityIds();
+  } catch {
+    return;
+  }
+  const unregistered = activeIds.filter((activityId) =>
+    unregisteredStartedActivityIds.has(activityId),
+  );
+  // Only end when every active card is an unregistered one started in this process, so pre-existing
+  // cards from before an app restart or accepted cards are never removed.
+  if (unregistered.length === 0 || unregistered.length !== activeIds.length) return;
+  const stillInFlight = unregistered.filter((activityId) =>
+    inFlightActivityRegistrations.has(activityId),
+  );
+  if (stillInFlight.length > 0) {
+    // The relay keeps one token per device, so keep the card while its registration is in flight.
+    for (const activityId of stillInFlight) pendingBackgroundCleanupIds.add(activityId);
+    return;
+  }
+  for (const activityId of unregistered) {
+    unregisteredStartedActivityIds.delete(activityId);
+    pendingBackgroundCleanupIds.delete(activityId);
+    endedUnregisteredActivityIds.add(activityId);
+  }
+  await platform.endAllAgentLiveActivities().catch(() => undefined);
+}
+
+function registerLiveActivityForActivity(
+  activityId: string,
+  activityPushToken: string,
+): Promise<boolean> {
+  if (!activityPushToken || endedUnregisteredActivityIds.has(activityId)) {
+    return Promise.resolve(false);
+  }
+  const expected = generation;
+  const previous = inFlightActivityRegistrations.get(activityId);
+  const run = (async (): Promise<boolean> => {
+    if (previous) await previous.catch(() => undefined);
+    if (expected !== generation || endedUnregisteredActivityIds.has(activityId)) return false;
+    const ok = await registerLiveActivityTokenWithRelay(activityPushToken).catch(() => false);
+    if (expected !== generation) return false;
+    if (ok) {
+      notifyActivityRegistered(activityId);
+      return true;
+    }
+    return false;
+  })();
+  inFlightActivityRegistrations.set(activityId, run);
+  return run.finally(() => {
+    if (inFlightActivityRegistrations.get(activityId) === run) {
+      inFlightActivityRegistrations.delete(activityId);
+    }
+    if (pendingBackgroundCleanupIds.delete(activityId) && !registeredActivityIds.has(activityId)) {
+      void endUnregisteredLiveActivitiesInBackground(expected).catch(() => undefined);
+    }
+  });
+}
+
+async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
+  if (Platform.OS !== "ios" || session === null) return;
+  const expected = generation;
+  const platform = t3Platform();
+  let activeIds: string[] = [];
+  try {
+    activeIds = platform.getActiveAgentLiveActivityIds();
+  } catch {
+    return;
+  }
+  const unregistered = activeIds.filter((activityId) =>
+    unregisteredStartedActivityIds.has(activityId),
+  );
+  if (unregistered.length === 0) return;
+
+  for (const activityId of unregistered) {
+    if (inFlightActivityRegistrations.has(activityId)) continue;
+    const token = platform.getAgentLiveActivityPushToken(activityId);
+    if (token) {
+      void registerLiveActivityForActivity(activityId, token).catch(() => undefined);
+    }
+  }
+
+  await new Promise<void>((resolve) => {
+    const remaining = () =>
+      unregistered.filter((activityId) => unregisteredStartedActivityIds.has(activityId));
+    if (expected !== generation || remaining().length === 0) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      if (expected === generation && remaining().length > 0 && timer !== undefined) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      for (const activityId of unregistered) {
+        const set = liveActivityRegistrationWaiters.get(activityId);
+        set?.delete(finish);
+        if (set?.size === 0) liveActivityRegistrationWaiters.delete(activityId);
+      }
+      resolve();
+    };
+    const onTimeout = () => {
+      timer = undefined;
+      finish();
+    };
+    for (const activityId of unregistered) {
+      let set = liveActivityRegistrationWaiters.get(activityId);
+      if (!set) {
+        set = new Set();
+        liveActivityRegistrationWaiters.set(activityId, set);
+      }
+      set.add(finish);
+    }
+    timer = setTimeout(onTimeout, BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS);
+  });
+
+  await endUnregisteredLiveActivitiesInBackground(expected);
+}
+
 function ensureLiveActivityTokenListener(): void {
   if (liveActivityTokenListenerInstalled || Platform.OS !== "ios") return;
   liveActivityTokenListenerInstalled = true;
   try {
-    t3Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
-      if (pushToken) void registerLiveActivityTokenWithRelay(pushToken).catch(() => undefined);
+    t3Platform().setLiveActivityPushTokenListener((activityId, pushToken) => {
+      if (pushToken && !endedUnregisteredActivityIds.has(activityId)) {
+        void registerLiveActivityForActivity(activityId, pushToken).catch(() => undefined);
+      }
     });
   } catch {
     liveActivityTokenListenerInstalled = false;
@@ -364,12 +564,10 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
           updatedAt: aggregate.updatedAt,
           activities: aggregate.activities,
         };
-        const startedId = await platform
-          .startAgentLiveActivity(
-            JSON.stringify(props),
-            Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-          )
-          .catch(() => undefined);
+        const startedId = await startTrackedAgentLiveActivity(
+          JSON.stringify(props),
+          Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+        );
         if (startedId) activeIds = [startedId];
       }
     }
@@ -382,7 +580,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
       needsRetry = true;
       continue;
     }
-    const ok = await registerLiveActivityTokenWithRelay(token).catch(() => false);
+    const ok = await registerLiveActivityForActivity(activityId, token).catch(() => false);
     if (!ok) needsRetry = true;
   }
   if (needsRetry && isCurrent()) scheduleLiveActivityRetry();
@@ -430,17 +628,16 @@ export function armLiveActivityForLocalWork(input: {
           },
         ],
       };
-      const activityId = await platform.startAgentLiveActivity(
+      const activityId = await startTrackedAgentLiveActivity(
         JSON.stringify(props),
         Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
       );
       if (!activityId) return;
       const token = platform.getAgentLiveActivityPushToken(activityId);
-      if (token) {
-        await registerLiveActivityTokenWithRelay(token);
-      } else {
-        scheduleLiveActivityRetry();
-      }
+      const registered = token
+        ? await registerLiveActivityForActivity(activityId, token).catch(() => false)
+        : false;
+      if (!registered) scheduleLiveActivityRetry();
     } catch {
       // Non-fatal if Live Activities are disabled or unsupported.
     }
@@ -511,6 +708,14 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   generation++;
   acceptedSignature = null;
   registeredActivityPushTokens.clear();
+  registeredActivityIds.clear();
+  unregisteredStartedActivityIds.clear();
+  endedUnregisteredActivityIds.clear();
+  pendingBackgroundCleanupIds.clear();
+  for (const waiters of liveActivityRegistrationWaiters.values()) {
+    for (const wake of waiters) wake();
+  }
+  liveActivityRegistrationWaiters.clear();
   if (initialReconcileTimer !== null) {
     clearTimeout(initialReconcileTimer);
     initialReconcileTimer = null;
@@ -541,6 +746,8 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     if (state === "active") {
       void refreshPushRegistration();
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
+    } else if (state === "background") {
+      void cleanupUnregisteredLiveActivitiesInBackground().catch(() => undefined);
     }
   });
   void refreshPushRegistration();
