@@ -62,7 +62,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

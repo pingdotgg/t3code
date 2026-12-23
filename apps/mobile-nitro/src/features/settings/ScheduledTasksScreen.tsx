@@ -49,7 +49,7 @@ import {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";

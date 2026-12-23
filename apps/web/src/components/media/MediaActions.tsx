@@ -20,7 +20,7 @@ import {
   type SessionGrantInput,
   type ContextMenuSource,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 

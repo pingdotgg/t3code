@@ -14,7 +14,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";

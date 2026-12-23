@@ -22,7 +22,8 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 

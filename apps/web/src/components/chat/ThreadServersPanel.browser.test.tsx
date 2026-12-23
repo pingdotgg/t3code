@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

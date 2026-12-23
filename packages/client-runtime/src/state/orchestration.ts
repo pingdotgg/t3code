@@ -17,8 +17,8 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   applyCommandOutputFrame,

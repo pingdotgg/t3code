@@ -34,7 +34,8 @@ import {
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";

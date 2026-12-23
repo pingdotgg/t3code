@@ -15,7 +15,8 @@ import {
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
 import { useState } from "react";
 

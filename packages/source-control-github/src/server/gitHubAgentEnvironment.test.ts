@@ -6,7 +6,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as GitHubAgentEnvironment from "./gitHubAgentEnvironment.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";

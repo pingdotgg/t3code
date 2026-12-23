@@ -18,7 +18,8 @@ import {
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 

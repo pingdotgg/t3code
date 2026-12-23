@@ -7,7 +7,7 @@ import type {
   ScopedThreadRef,
   ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   dispatchCommandPalette,

@@ -8,7 +8,10 @@ import {
 } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";

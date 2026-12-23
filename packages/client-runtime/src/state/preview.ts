@@ -2,7 +2,7 @@ import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/con
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

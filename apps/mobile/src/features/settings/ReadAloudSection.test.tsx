@@ -5,7 +5,7 @@ import {
   READ_ALOUD_LABELS,
   type ReadAloudSettings,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

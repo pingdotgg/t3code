@@ -23,7 +23,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { type SecureTextFieldView, T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";

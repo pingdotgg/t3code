@@ -7,7 +7,7 @@ import {
   makeThreadRequestsResolvedAnnouncer,
   type PendingThreadRequests,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
 import {
   type ComposerContextRecord,

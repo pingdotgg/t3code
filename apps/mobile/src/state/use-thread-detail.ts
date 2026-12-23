@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails } from "./threads";
 import { useThreadSelection } from "./use-thread-selection";

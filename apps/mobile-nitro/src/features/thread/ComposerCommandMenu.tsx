@@ -66,7 +66,8 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";

@@ -33,7 +33,7 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { useEffect, useState } from "react";

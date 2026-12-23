@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { GraphQL } from "effect/graphql";
+import * as GraphQL from "effect/graphql/GraphQL";
 import type {
   PullRequestStackMembership,
   PullRequestActor,

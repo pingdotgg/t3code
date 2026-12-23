@@ -10,7 +10,7 @@ import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";

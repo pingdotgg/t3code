@@ -4,7 +4,7 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import { readPrompt, type LinkedPrompt } from "@t3tools/shared/promptLinks";
 import { promptLinkErrorMessage } from "@t3tools/shared/promptLinksCopy";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react-native";
 
 import { findStackRoute } from "../../lib/appLinking";

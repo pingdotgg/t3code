@@ -5,7 +5,7 @@ import {
   type PinnedThreadRepository,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 

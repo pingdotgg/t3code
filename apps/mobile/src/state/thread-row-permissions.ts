@@ -7,7 +7,8 @@ import {
   type ServerConfig,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 

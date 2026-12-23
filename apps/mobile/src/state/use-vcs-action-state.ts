@@ -6,7 +6,7 @@ import {
   type VcsActionTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { msg, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";

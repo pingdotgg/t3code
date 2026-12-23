@@ -13,7 +13,7 @@ import {
   formatReviewSelectedRangeLabel,
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

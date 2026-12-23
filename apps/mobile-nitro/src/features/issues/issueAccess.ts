@@ -8,7 +8,7 @@ import {
   type IssueRef,
   IssueTrackerKind,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
