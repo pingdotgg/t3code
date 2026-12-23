@@ -42,7 +42,7 @@ export function ProviderEnvironmentsScreen() {
         {found === null ? (
           <Note key="none">
             {online.length === 0
-              ? m(msg("Use the filter above to select a connected environment."))
+              ? m(msg("Connect an environment to change its settings."))
               : m(msg("This account is no longer set up on a connected environment."))}
           </Note>
         ) : (

@@ -46,7 +46,7 @@ export function SettingsProviderEnvironmentsRouteScreen({
         {found === null ? (
           <Text className="px-2 text-base text-foreground-muted">
             {online.length === 0
-              ? gt`Use the filter above to select a connected environment.`
+              ? gt`Connect an environment to change its settings.`
               : gt`This account is no longer set up on a connected environment.`}
           </Text>
         ) : (
