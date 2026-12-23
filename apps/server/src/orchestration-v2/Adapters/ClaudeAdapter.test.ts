@@ -2959,15 +2959,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           : [expectedImage, expectedDoc, textBlock];
         assert.deepEqual(h.claude.offers()[0]?.message.content, expectedContent);
 
-        const steerResult = h.steerTurn(turn, prompt, { attachments: [image, document] });
-        if (prompt.includes("$implement")) {
-          assert.equal((yield* Effect.flip(steerResult))._tag, "ProviderAdapterSteerDeclinedError");
-          assert.lengthOf(h.claude.offers(), 1);
-          return;
-        }
-        yield* steerResult;
+        yield* h.steerTurn(turn, prompt, { attachments: [image, document] });
         assert.equal(h.claude.offers()[1]?.priority, "next");
-        assert.deepEqual(h.claude.offers()[1]?.message.content, expectedContent);
+        // A steered skill stays inline: a trailing command block would wait for the turn to end.
+        assert.deepEqual(h.claude.offers()[1]?.message.content, [
+          expectedImage,
+          expectedDoc,
+          textBlock,
+        ]);
+        if (prompt.includes("$implement")) return;
 
         // PDF validation & fallback matrix on steer
         for (const scenario of [
@@ -4276,25 +4276,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #48542 #34393 installed skills decline steering and ignore handoff history
+  // regression: #48542 #34393 a steered skill is read mid-turn, and handoff history runs none
   it.effect(
-    "declines steering an installed skill and ignores skills inside inline handoff history",
+    "steers an installed skill as literal text and ignores skills inside inline handoff history",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
-        for (const name of ["full-send", "review"]) {
+        for (const [name, userOnly] of [
+          ["full-send", false],
+          ["review", false],
+          ["deploy", true],
+        ] as const) {
           const dir = path.join(homePath, "skills", name);
           yield* fs.makeDirectory(dir, { recursive: true });
           yield* fs.writeFileString(
             path.join(dir, "SKILL.md"),
-            `---\nname: ${name}\n---\nShip it.\n`,
+            `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nShip it.\n`,
           );
         }
         const h = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
           runtimePolicy: { cwd: homePath },
+          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
         });
         const history = "Context handoff:\n[Historical user; user_message]\n$review the diff";
         const text = withInlineContext(history, "Start the long task.");
@@ -4309,19 +4314,27 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(blocks.some((b) => b.startsWith("/review")));
         assert.include(blocks.join("\n"), "$review the diff");
 
-        const needsOwnTurn = (prompt: string) =>
-          h.adapter.needsOwnTurn!({ text: prompt, providerThreadId: h.providerThread.id });
-        assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
-        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
-
-        const declined = yield* h
-          .steerTurn(turn, "then fix it with $full-send . Ask it")
-          .pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        assert.lengthOf(h.claude.offers(), 1);
-
+        yield* h.steerTurn(turn, "$full-send");
+        yield* h.steerTurn(turn, "$deploy");
+        yield* h.steerTurn(turn, "then fix it with $full-send . Ask it");
         yield* h.steerTurn(turn, "also check $HOME/cache and $unknown-skill");
-        assert.equal(h.claude.offers()[1]?.priority, "next");
+        // Claude Code holds an opening `/name` until the turn ends unless it is client composed.
+        assert.deepEqual(
+          h.claude
+            .offers()
+            .slice(1)
+            .map((offer) => [offer.message.content, offer.priority, offer.client_composed]),
+          [
+            ["/full-send", "next", true],
+            [
+              `/deploy [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", "deploy", "SKILL.md")}]`,
+              "next",
+              true,
+            ],
+            ["then fix it with /full-send . Ask it", "next", undefined],
+            ["also check $HOME/cache and $unknown-skill", "next", undefined],
+          ],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

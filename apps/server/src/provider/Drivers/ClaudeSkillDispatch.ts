@@ -20,27 +20,34 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
-export function planClaudeSkillDispatch(
+interface ClaudeSkillMention {
+  readonly name: string;
+  readonly skill: ClaudeSkillTarget;
+  readonly start: number;
+  readonly end: number;
+}
+
+function findClaudeSkillMentions(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
-  /** Mentions before this offset, such as inline handoff history, stay plain text. */
-  mentionsFrom = 0,
-): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+  mentionsFrom: number,
+): ReadonlyArray<ClaudeSkillMention> {
+  return [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     if (!skill || start < mentionsFrom) return [];
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
-  const last = mentions.at(-1);
-  if (!last) {
-    return undefined;
-  }
+}
 
-  // Only the final skill gets native expansion. Earlier user-only skills need
-  // a fallback to their raw file because Claude's Skill tool refuses them.
-  const annotated = new Set([last.name]);
+/** User-only skills point at their raw file because Claude's Skill tool refuses them. */
+function inlineClaudeSkillMentions(
+  prompt: string,
+  mentions: ReadonlyArray<ClaudeSkillMention>,
+  nativelyExpanded?: string,
+): string {
+  const annotated = new Set([nativelyExpanded]);
   let promptWithInlineSlashes = "";
   let cursor = 0;
   for (const mention of mentions) {
@@ -51,14 +58,37 @@ export function planClaudeSkillDispatch(
     }
     cursor = mention.end;
   }
-  promptWithInlineSlashes = `${promptWithInlineSlashes}${prompt.slice(cursor)}`.trimEnd();
+  return `${promptWithInlineSlashes}${prompt.slice(cursor)}`;
+}
+
+/** A steer gets no native expansion, so Claude loads each skill itself during the running turn. */
+export function claudeSkillSteerText(
+  text: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+): string {
+  return inlineClaudeSkillMentions(text, findClaudeSkillMentions(text, skills, 0));
+}
+
+export function planClaudeSkillDispatch(
+  prompt: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+  /** Mentions before this offset, such as inline handoff history, stay plain text. */
+  mentionsFrom = 0,
+): ClaudeSkillDispatch | undefined {
+  const mentions = findClaudeSkillMentions(prompt, skills, mentionsFrom);
+  const last = mentions.at(-1);
+  if (!last) {
+    return undefined;
+  }
 
   const trailing = prompt.slice(last.end);
   // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
   const commandSeparator = trailing.length > 0 && !/^\s/.test(trailing) ? " " : "";
   return {
     leadingText:
-      prompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : undefined,
+      prompt.slice(0, last.start).trim().length > 0
+        ? inlineClaudeSkillMentions(prompt, mentions, last.name).trimEnd()
+        : undefined,
     commandText: `/${last.name}${commandSeparator}${trailing}`.trimEnd(),
   };
 }
