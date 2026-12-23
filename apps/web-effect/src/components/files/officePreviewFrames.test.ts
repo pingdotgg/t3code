@@ -12,3 +12,11 @@ it("keeps an OpenDocument list number's prefix and suffix, as 1) and (i), as app
   );
   expect(style).toContain("li[data-odf-format=i]{--odf-counter:lower-roman}");
 });
+
+it("shows the checkboxes of an OpenDocument task list, as apps/web (#63058)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-odf-bullet");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  for (const box of ["☐", "☑", "☒"]) {
+    expect(style).toContain(`li[data-odf-bullet="${box}"]{list-style-type:"${box} "}`);
+  }
+});
