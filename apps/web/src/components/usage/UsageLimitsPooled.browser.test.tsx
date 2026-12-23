@@ -91,3 +91,48 @@ it.each([
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
+
+it("keeps a clicked Codex popover when the pointer crosses the Claude bar", async () => {
+  const claudeProvider = claude("claudeAgent", 88, "2026-01-03T00:00:00.000Z");
+  const codexProvider: ServerProvider = {
+    ...claude("codex", 40, "2026-01-05T00:00:00.000Z"),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Codex",
+  };
+  const providers = [codexProvider, claudeProvider].map((provider) => ({
+    ...provider,
+    usageLimits: { ...provider.usageLimits!, resetCredits: { availableCount: 1 } },
+  }));
+
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  const panel = () => page.getByRole("dialog").query()?.querySelector("[data-current]");
+  await screen
+    .getByRole("button", { name: /60% left/ })
+    .first()
+    .click();
+  await expect.poll(() => panel()?.textContent).toContain("60%");
+
+  // The popover covers the middle of the Claude bar, so cross its exposed end.
+  const claudeBar = screen.getByRole("button", { name: /12% left/ }).first();
+  await claudeBar.hover({
+    position: { x: claudeBar.element().getBoundingClientRect().width - 20, y: 10 },
+  });
+  await page.getByRole("dialog").getByText("Signed in").last().hover();
+  expect(panel()?.textContent).toContain("60%");
+});
