@@ -18,8 +18,8 @@ import {
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
   selectPendingAcknowledgedMessages,
-  terminalAssistantMessageIds,
 } from "./pending-thread-feed";
+import { terminalAnswerIds } from "../../lib/threadActivity";
 
 const pending = (id: string): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("env"),
@@ -168,7 +168,31 @@ describe("pending timeline messages", () => {
       },
     });
     const feed = [prompt, reply("answer"), reply("note", "async")];
-    expect([...terminalAssistantMessageIds(feed)]).toEqual(["answer"]);
+    expect([...terminalAnswerIds(feed)]).toEqual(["answer"]);
+  });
+
+  it("gives the last reply to each prompt the footer when imported replies have no run", () => {
+    const [first, second] = appendPendingThreadMessages(
+      [],
+      [],
+      [pending("first"), pending("second")],
+    );
+    if (first?.type !== "message" || second?.type !== "message") {
+      throw new Error("Expected prompts");
+    }
+    const reply = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: first.createdAt,
+      message: {
+        ...first.message,
+        role: "assistant" as const,
+        id: MessageId.make(id),
+        runId: null,
+      },
+    });
+    const feed = [first, reply("progress"), reply("first-answer"), second, reply("second-answer")];
+    expect([...terminalAnswerIds(feed)]).toEqual(["first-answer", "second-answer"]);
   });
 
   it("marks the synthetic creation prompt pending without duplicating it", () => {
