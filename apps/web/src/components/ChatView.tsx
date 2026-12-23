@@ -1102,7 +1102,6 @@ export default function ChatView(props: ChatViewProps) {
   const isProviderSubagent =
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
-  const providerSwitchAwaitsWorktree = threadProviderSwitchAwaitsWorktree(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
@@ -3584,7 +3583,7 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
-    providerSwitchAwaitsWorktree,
+    providerSwitchAwaitsWorktree: threadProviderSwitchAwaitsWorktree(serverProjection),
     multipleModelSelections,
     runtimeMode,
     isLocalDraftThread,
@@ -4566,7 +4565,6 @@ export default function ChatView(props: ChatViewProps) {
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
-                                providerSwitchAwaitsWorktree={providerSwitchAwaitsWorktree}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={

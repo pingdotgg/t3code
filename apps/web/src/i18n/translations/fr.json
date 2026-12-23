@@ -2956,6 +2956,7 @@
   "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
   "7b4c5b2f6a7cacd3": "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.",
   "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
+  "bf072049369a6a96": [["provider"], " sera disponible une fois le worktree du fil configuré."],
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
   "696b026b87e24dcc": "La zone de saisie n’est pas prête",

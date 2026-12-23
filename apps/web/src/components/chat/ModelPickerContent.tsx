@@ -358,7 +358,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
-  providerSwitchAwaitsWorktree?: boolean;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -647,7 +646,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ),
   );
   const isLocked = lockedProvider !== null;
-  const worktreePendingReason = gt`Available once the thread's worktree is set up.`;
   const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
   const tallestTabUnits = (() => {
@@ -1008,9 +1006,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               ? {
                   disabledInstanceIds: lockedDisabledInstanceIds,
                   getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-                    props.providerSwitchAwaitsWorktree
-                      ? gt`${{ label: entry.displayName }}: ${{ value: worktreePendingReason }}`
-                      : gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+                    getModelDisabledReason?.(entry.instanceId, "") ??
+                    gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
                 }
               : {})}
           />

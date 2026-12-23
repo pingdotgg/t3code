@@ -177,17 +177,12 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
-/** The provider lock is temporary: it lifts when the first run's session attaches after setup. */
+/** The provider lock is temporary here: it lifts once the worktree is ready and the agent starts. */
 export function threadProviderSwitchAwaitsWorktree(
-  projection: Projection | null | undefined,
+  projection: Pick<Projection, "runs"> | null | undefined,
 ): boolean {
-  if (projection == null) return false;
-  const activeRun = resolveActiveThreadRun(projection);
-  return (
-    activeRun?.workspacePreparation?.type === "worktree" &&
-    activeRun.startedAt === null &&
-    resolveThreadProviderSession(projection, activeRun) === null
-  );
+  const activeRun = projection ? resolveActiveThreadRun(projection) : null;
+  return activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
 }
 
 export function getUserQueuedThreadRuns(

@@ -3,7 +3,7 @@ import {
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { T, msg, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -670,10 +670,6 @@ type ThreadSettingsCatalogItem =
       readonly text: string;
     }
   | {
-      readonly kind: "switchNotice";
-      readonly key: "switchNotice";
-    }
-  | {
       readonly kind: "empty";
       readonly key: "empty";
     }
@@ -821,8 +817,12 @@ function buildThreadSettingsCatalogItems(
     }
   }
   if (!items.some((item) => item.kind !== "header")) items.push({ kind: "empty", key: "empty" });
-  if (session.providerSwitchAwaitsWorktree) {
-    items.splice(searching ? 0 : 1, 0, { kind: "switchNotice", key: "switchNotice" });
+  if (
+    session.providerSwitchAwaitsWorktree &&
+    (session.rail === FAVORITES_SECTION_KEY || session.rail === session.providerInstanceId)
+  ) {
+    const text = resolve(msg("Switch providers once the worktree is set up."));
+    items.splice(searching ? 0 : 1, 0, { kind: "notice", key: "notice:switch", text });
   }
   return items;
 }
@@ -1168,14 +1168,9 @@ function ThreadSettingsMainContent(props: {
       return <ThreadSettingsModelListRow option={item.option} showProvider={item.showProvider} />;
     }
     if (item.kind === "notice") {
-      return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
-    }
-    if (item.kind === "switchNotice") {
-      return (
-        <Text className="px-[14px] pb-[8px] text-xs text-foreground-muted">
-          {gt`Switch providers once the worktree is set up.`}
-        </Text>
-      );
+      // Under the heading it lines up with the model names; below the list it stays inset.
+      const position = item.key === "notice:switch" ? "mx-[20px] mb-[6px]" : "mx-8 mt-2";
+      return <Text className={`${position} text-xs text-foreground-muted`}>{item.text}</Text>;
     }
     if (item.kind === "empty") {
       return (
@@ -1350,8 +1345,9 @@ export function ExistingThreadSettingsRouteScreen({
       cwd={selectedThreadCwd}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerSwitchAwaitsWorktree={
-        lockedProviderInstanceId !== undefined &&
-        threadProviderSwitchAwaitsWorktree(structure?.projection)
+        threadProviderSwitchAwaitsWorktree(structure?.projection) &&
+        buildModelOptions(serverConfig, modelSelection, undefined, selectedThread.projectId)
+          .length > modelOptions.length
       }
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}

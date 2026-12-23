@@ -49,7 +49,7 @@ interface ComposerSelectionInput {
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly lockedProvider: ReturnType<typeof deriveLockedProvider>;
   readonly supportsProviderSwitchingViaHandoff: boolean;
-  readonly providerSwitchAwaitsWorktree: boolean;
+  readonly providerSwitchAwaitsWorktree?: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly runtimeMode: RuntimeMode;
   readonly isLocalDraftThread: boolean;
@@ -79,7 +79,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     providerStatuses,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
-    providerSwitchAwaitsWorktree,
     multipleModelSelections,
     runtimeMode,
     isLocalDraftThread,
@@ -127,12 +126,12 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       ? {
           hasStartedSession,
           supportsProviderSwitchingViaHandoff,
-          providerSwitchAwaitsWorktree,
           currentModelSelection,
           currentProviderInstanceId: runtimeProviderInstanceId,
         }
       : null,
     messages,
+    input.providerSwitchAwaitsWorktree ? providerStatuses : [],
   );
 
   const onProviderModelSelect = (
@@ -230,7 +229,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       {
         hasStartedSession: activeRuntime !== null,
         supportsProviderSwitchingViaHandoff,
-        providerSwitchAwaitsWorktree,
         currentModelSelection: activeThread.modelSelection,
         currentProviderInstanceId: activeRuntime?.providerInstanceId ?? null,
         nextModelSelection,
@@ -241,9 +239,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       toastManager.add({
         type: "warning",
         title: modelChangeBlockReason.title,
-        ...(modelChangeBlockReason.description === undefined
-          ? {}
-          : { description: modelChangeBlockReason.description }),
+        description: modelChangeBlockReason.description,
       });
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
