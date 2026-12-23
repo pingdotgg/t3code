@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -136,15 +137,6 @@ export function withShownPullRequestStats(
     return { ...entry, additions: stat.additions, deletions: stat.deletions };
   });
   return changed ? next : entries;
-}
-
-function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
-  entries: ReadonlyArray<T>,
-): Array<T> {
-  return entries
-    .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
-    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
-    .map(({ entry }) => entry);
 }
 
 export function mergePullRequestListEntries(

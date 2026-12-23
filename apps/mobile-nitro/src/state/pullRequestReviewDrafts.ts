@@ -1,12 +1,11 @@
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
   pullRequestReviewKey,
-  ReviewDraftDocument,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
@@ -17,8 +16,6 @@ import { appAtomRegistry } from "./registry.ts";
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
 const DRAFTS_FILE = "pull-request-drafts.json";
 const SAVE_DELAY_MS = 200;
-
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ReviewDraft>>;
@@ -38,8 +35,7 @@ function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
     .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const drafts = document?._tag === "Some" ? document.value.drafts : {};
+      const drafts = decodeReviewDrafts(raw);
       saved = drafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
     })
