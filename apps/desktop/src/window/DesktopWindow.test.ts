@@ -32,6 +32,12 @@ vi.mock("electron", async (importOriginal) => ({
   },
 }));
 
+const trayHost = vi.hoisted(() => ({ available: true }));
+vi.mock("./LinuxTrayHost.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { linuxTrayHostAvailable: sync(() => trayHost.available) };
+});
+
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -157,6 +163,7 @@ function makeFakeBrowserWindow() {
     window: window as unknown as Electron.BrowserWindow,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    close: window.close,
     hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
@@ -824,6 +831,41 @@ describe("DesktopWindow", () => {
 
           assert.equal(preventDefault.mock.calls.length, expectHidden ? 1 : 0);
           assert.equal(fakeWindow.hide.mock.calls.length, expectHidden ? 1 : 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([{ available: true }, { available: false }] as const)(
+    "on Linux, closing to the tray never hides the window without a tray host (available=$available)",
+    ({ available }) =>
+      Effect.gen(function* () {
+        trayHost.available = available;
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "linux",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          yield* Ref.set(state.closeToTray, true);
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("the close listener was not registered");
+          close({ preventDefault: vi.fn() });
+          assert.equal(fakeWindow.hide.mock.calls.length, available ? 1 : 0);
+          assert.equal(fakeWindow.close.mock.calls.length, available ? 0 : 1);
+
+          // Electron emits close again for the window.close() above; that one must go through.
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          assert.equal(preventDefault.mock.calls.length, available ? 1 : 0);
         }).pipe(Effect.provide(layer));
       }),
   );
