@@ -351,7 +351,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +  const noTail = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +44,20 @@
+@@ -42,6 +44,22 @@
      let size
      /** @type {Token} */
      let token
@@ -366,13 +366,15 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let brackets = 0
 +    let destination = 0
 +    let labelEnd = false
++    // Only a pair that opens right after `(`, as a unit does, can be rejected.
++    const afterParen = self.previous === codes.leftParenthesis
 +    let depth = 0
 +    let strayClose = false
 +    let command = false
  
      return start
  
-@@ -89,6 +105,16 @@
+@@ -89,6 +107,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -389,7 +391,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +129,14 @@
+@@ -103,13 +131,14 @@
       * @type {State}
       */
      function between(code) {
@@ -405,7 +407,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +171,43 @@
+@@ -144,6 +173,43 @@
       * @type {State}
       */
      function data(code) {
@@ -435,7 +437,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +      // closes a parenthesis it never opened and leaves another open. Either
 +      // bracket closes the other, as in $[0,1) ∪ (1,2]$, and a TeX command
 +      // keeps the rest, such as $]0,1) \cup (1,2[$.
-+      if (sizeOpen === 1) {
++      if (afterParen && sizeOpen === 1) {
 +        if (slashes % 2 === 1) command ||= asciiAlpha(code)
 +        else if (code === codes.leftParenthesis || code === codes.leftSquareBracket) depth++
 +        else if (code === codes.rightParenthesis || code === codes.rightSquareBracket) {
@@ -449,7 +451,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +225,72 @@
+@@ -161,3 +227,72 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -522,7 +524,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +312,31 @@
+@@ -179,9 +314,31 @@
  
        // Done!
        if (size === sizeOpen) {

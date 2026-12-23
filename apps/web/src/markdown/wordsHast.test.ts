@@ -479,6 +479,10 @@ describe("wordsHast", () => {
     expect(html("Revenue rose from Q3 ($M) to Q4 ($/mo) and ($) to ($).")).not.toContain("<svg ");
     // A row may have fewer cells than the table, so a pipe in a formula stays in it.
     expect(html("| Event | Notes |\n|---|---|\n| $P(A|B)$ |")).toContain('aria-label="P(A|B)"');
+    // Brackets left open inside a formula are no sign of units.
+    const projector = html("| Projector $P = |v)(v|$ | Rank |\n|---|---|\n| P | 1 |");
+    expect(projector).toContain("<table");
+    expect(projector).toContain('aria-label="P = |v)(v|"');
     expect(html("$[0,1) ∪ (1,2]$ and $]0,1) \\cup (1,2[$").match(/<svg /g)).toHaveLength(2);
   });
 

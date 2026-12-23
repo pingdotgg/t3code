@@ -329,6 +329,10 @@ describe("math in GFM tables", () => {
     // A row may have fewer cells than the table, so a pipe in a formula stays in it.
     const short = "| Event | Notes |\n|---|---|\n| $P(A|B)$ |";
     expect(markdownMathRanges(short).map((range) => range.source)).toEqual(["$P(A|B)$"]);
+    // Brackets left open inside a formula are no sign of units.
+    const projector = "| Projector $P = |v)(v|$ | Rank |\n|---|---|\n| P | 1 |";
+    expect(parse(projector).children[0]?.type).toBe("table");
+    expect(markdownMathRanges(projector).map((range) => range.source)).toEqual(["$P = |v)(v|$"]);
     for (const formula of ["$[0,1) ∪ (1,2]$", "$]0,1[$", "$]0,1) \\cup (1,2[$", "$a\\) (b$"]) {
       expect(markdownMathRanges(`($x$) and ${formula}`).map((range) => range.source)).toEqual([
         "$x$",
