@@ -452,10 +452,10 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
         url: "https://github.com/acme/web/actions/runs/202",
       },
       {
-        name: "Deploy",
+        name: "deploy",
         status: "action-required",
-        description: "This workflow run is waiting for its environment's reviewers.",
-        url: "https://github.com/acme/web/actions/runs/203",
+        description: "This job is waiting for its environment's reviewers.",
+        url: "https://github.com/acme/web/actions/runs/203/job/9",
       },
     ]);
   }).pipe(
@@ -465,7 +465,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
-        // 203 is held by its environment.
+        // 203 has a job held by its environment.
         listUnfinishedWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -485,8 +485,8 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             {
               pullRequestNumbers: [],
               id: 203,
-              name: "Deploy",
-              url: "https://github.com/acme/web/actions/runs/203",
+              name: "deploy",
+              url: "https://github.com/acme/web/actions/runs/203/job/9",
               status: "action-required",
             },
           ]),

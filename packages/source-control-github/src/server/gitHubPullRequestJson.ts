@@ -1386,10 +1386,9 @@ export function decodeUnfinishedWorkflowRunsJson(
   );
 }
 
-export function toWorkflowRunsAwaitingReview(
-  result: WaitingWorkflowRuns.Result,
-): ReadonlySet<string> {
-  return new Set(
+/** Jobs held for reviewers, by the node ID of each run that waits on nothing else. */
+export function toJobsAwaitingReview(result: WaitingWorkflowRuns.Result) {
+  return new Map(
     nodesOf(result).flatMap((run) => {
       if (run.__typename !== "WorkflowRun") return [];
       const waiting = run.checkSuite.checkRuns;
@@ -1397,7 +1396,7 @@ export function toWorkflowRunsAwaitingReview(
       return jobs.length > 0 &&
         jobs.length === waiting?.totalCount &&
         jobs.every(hasDeploymentReviewers)
-        ? [run.id]
+        ? [[run.id, jobs] as const]
         : [];
     }),
   );

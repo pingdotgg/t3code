@@ -48,7 +48,12 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
-const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
+// A fork approval holds a whole run. An environment holds one job, and a run can have several.
+const approvalKey = (check: PullRequestCheck) => {
+  const run = workflowRunOf(check.url);
+  if (run === null) return check.name;
+  return check.url?.startsWith(`${run}/job`) ? `${run} ${check.name}` : run;
+};
 
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
@@ -156,7 +161,8 @@ export function evaluatePullRequestWatch(
       awaitingNow.add(key);
       if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
     }
-    // Checks still running when a hold is told are owed one wake with it once all of them pass.
+    // A hold told while other checks ran owes one wake once nothing else runs. Queued runs are
+    // renamed when their jobs start, so only whether the owed list is empty matters.
     const awaitingChecks = checks.filter((check) => check.status === "action-required");
     const count = checks.length - awaitingChecks.length;
     const othersPassed =
@@ -178,8 +184,11 @@ export function evaluatePullRequestWatch(
       owedChecks = checks.filter((check) => check.status === "pending").map((check) => check.name);
     }
 
-    // Approval reads can omit gated runs. Keep each hold until its jobs finish.
-    const nameUnfinished = (name: string) => {
+    // Reads can omit a hold. Keep a run's until its jobs finish, and a check's until it has a
+    // result. GitHub shows one of several same-named checks, so any result under the name counts.
+    const checkUnfinished = (key: string) => {
+      const run = workflowRunOf(key);
+      const name = run === null ? key : key.slice(run.length + 1);
       const matching = checks.filter((check) => check.name === name);
       return (
         matching.length === 0 ||
@@ -204,7 +213,7 @@ export function evaluatePullRequestWatch(
       ...awaitingApproval.filter(
         (key) =>
           !awaitingNow.has(key) &&
-          (workflowRunOf(key) === key ? !finished.has(key) : nameUnfinished(key)),
+          (workflowRunOf(key) === key ? !finished.has(key) : checkUnfinished(key)),
       ),
     ];
   }
@@ -221,13 +230,11 @@ export function evaluatePullRequestWatch(
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
-    const held = awaitingApproval.length > 0;
+    // The wake clears the list, so later advisory churn never wakes. What a failure owed ends with
+    // its rerun, whose pass is news anyway.
     const owed =
-      !gateFailed && (told.length > 0 || held)
-        ? checks
-            .filter((check) => (held || check.required !== true) && owedChecks.includes(check.name))
-            .map((check) => check.name)
+      !gateFailed && (told.length > 0 || awaitingApproval.length > 0 || failedBefore.length === 0)
+        ? owedChecks
         : [];
     const settled =
       failed.length === 0 &&

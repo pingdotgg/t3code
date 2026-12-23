@@ -2931,7 +2931,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 checkSuite: {
                   checkRuns: {
                     totalCount: reviewers.length,
-                    nodes: reviewers.map((totalCount) => ({
+                    nodes: reviewers.map((totalCount, job) => ({
+                      name: `deploy-${job}`,
+                      detailsUrl: `https://github.com/acme/web/actions/runs/${index + 2}/job/${job}`,
                       pendingDeploymentRequest: { reviewers: { totalCount } },
                     })),
                   },
@@ -2956,7 +2958,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(runs).toEqual([
         { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
         { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
-        { pullRequestNumbers: [], id: 2, name: "waiting", url: null, status: "action-required" },
+        {
+          pullRequestNumbers: [],
+          id: 2,
+          name: "deploy-0",
+          url: "https://github.com/acme/web/actions/runs/2/job/0",
+          status: "action-required",
+        },
         { pullRequestNumbers: [], id: 3, name: "waiting", url: null, status: "pending" },
       ]);
     }),

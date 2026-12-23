@@ -229,7 +229,7 @@ function withUnfinishedWorkflowRuns(
         status: run.status,
         description:
           run.status === "action-required"
-            ? "This workflow run is waiting for its environment's reviewers."
+            ? "This job is waiting for its environment's reviewers."
             : "This workflow run has not finished.",
         url: run.url,
       })),

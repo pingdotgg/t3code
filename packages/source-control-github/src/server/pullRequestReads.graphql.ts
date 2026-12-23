@@ -962,6 +962,10 @@ export declare namespace ActorAvatars {
 
 /** A check run. */
 export const NodesCheckRun = Schema.Struct({
+  /** The name of the check for this check run. */
+  name: Schema.String,
+  /** The URL from which to find full details of the check run on the integrator's site. */
+  detailsUrl: Schema.NullOr(Shared.URI),
   /** Information about a pending deployment, if any, in this check run */
   pendingDeploymentRequest: Schema.NullOr(DeploymentReviewers)
 })
@@ -1006,7 +1010,7 @@ export const WaitingWorkflowRuns = GraphQL.query("WaitingWorkflowRuns", {
       { name: "ids", body: "[ID!]!" }
     ],
     selections: [
-      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on WorkflowRun{id checkSuite{checkRuns(first:100 filterBy:{status:WAITING}){totalCount nodes{pendingDeploymentRequest{...DeploymentReviewers}}}}}}"] }
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on WorkflowRun{id checkSuite{checkRuns(first:100 filterBy:{status:WAITING}){totalCount nodes{name detailsUrl pendingDeploymentRequest{...DeploymentReviewers}}}}}}"] }
     ],
     fragments: [
       { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }

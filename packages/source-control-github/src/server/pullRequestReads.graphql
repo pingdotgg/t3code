@@ -36,6 +36,8 @@ query WaitingWorkflowRuns($ids: [ID!]!) {
         checkRuns(first: 100, filterBy: { status: WAITING }) {
           totalCount
           nodes {
+            name
+            detailsUrl
             pendingDeploymentRequest {
               ...DeploymentReviewers
             }

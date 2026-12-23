@@ -376,8 +376,20 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     assert.deepEqual(omitted.changes, []);
+    // A queued workflow is listed under its own name until its jobs start.
+    const queued = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [check("CI", "pending"), deploy] }),
+      noRemarks,
+    );
+    const started = evaluatePullRequestWatch(
+      queued.next,
+      detail({ checks: [check("test", "pending"), deploy] }),
+      noRemarks,
+    );
+    assert.deepEqual(started.changes, []);
     const held = detail({ checks: [check("test", "success"), deploy] });
-    for (const before of [running, omitted]) {
+    for (const before of [running, omitted, started]) {
       const settled = evaluatePullRequestWatch(before.next, held, noRemarks);
       assert.deepEqual(settled.changes, [
         { kind: "checks-passed", count: 1, required: false },
@@ -387,6 +399,53 @@ describe("evaluatePullRequestWatch", () => {
       assert.isFalse(settled.next.checksPending);
       assert.deepEqual(evaluatePullRequestWatch(settled.next, held, noRemarks).changes, []);
     }
+  });
+
+  it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
+    const job = (name: string, status: PullRequestCheck["status"], id: number) => ({
+      ...check(name, status),
+      url: `${run(1)}/job/${id}`,
+    });
+    const test = job("test", "success", 1);
+    const staging = job("deploy-staging", "action-required", 2);
+    const first = evaluatePullRequestWatch(watch(), detail({ checks: [test, staging] }), noRemarks);
+    assert.deepEqual(first.changes, [{ kind: "checks-awaiting-approval", checks: [staging] }]);
+
+    const missed = evaluatePullRequestWatch(first.next, detail({ checks: [test] }), noRemarks);
+    assert.deepEqual(missed.changes, []);
+    assert.isFalse(missed.next.passed);
+
+    const deployed = job("deploy-staging", "success", 2);
+    const production = job("deploy-production", "action-required", 3);
+    // Approving the first hold early keeps the wake owed for the checks still running.
+    const lint = (status: PullRequestCheck["status"]) => ({ ...job("lint", status, 9), url: null });
+    let early = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), staging] }),
+      noRemarks,
+    );
+    early = evaluatePullRequestWatch(
+      early.next,
+      detail({ checks: [lint("pending"), deployed] }),
+      noRemarks,
+    );
+    assert.deepEqual(early.changes, []);
+    early = evaluatePullRequestWatch(
+      early.next,
+      detail({ checks: [lint("success"), deployed, production] }),
+      noRemarks,
+    );
+    assert.deepEqual(early.changes, [
+      { kind: "checks-passed", count: 2, required: false },
+      { kind: "checks-awaiting-approval", checks: [production] },
+    ]);
+    const second = detail({ checks: [test, deployed, production] });
+    const next = evaluatePullRequestWatch(missed.next, second, noRemarks);
+    assert.deepEqual(next.changes, [{ kind: "checks-awaiting-approval", checks: [production] }]);
+    const done = detail({ checks: [test, deployed, { ...production, status: "success" }] });
+    assert.deepEqual(evaluatePullRequestWatch(next.next, done, noRemarks).changes, [
+      { kind: "checks-passed", count: 3, required: false },
+    ]);
   });
 
   it("reports each workflow awaiting approval once, even across incomplete reads", () => {
@@ -403,9 +462,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(missing.next, gated, noRemarks).changes, []);
     const later = { ...check("Preview", "action-required"), url: run(2) };
     const another = { ...approval, url: run(3) };
-    const batch = detail({
-      checks: [approval, later, another, { ...later, url: `${run(2)}/job/7` }],
-    });
+    const batch = detail({ checks: [approval, later, another, later] });
     const more = evaluatePullRequestWatch(missing.next, batch, noRemarks);
     assert.deepEqual(more.changes, [
       { kind: "checks-awaiting-approval", checks: [later, another] },

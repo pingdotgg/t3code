@@ -99,7 +99,7 @@ import {
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
-  toWorkflowRunsAwaitingReview,
+  toJobsAwaitingReview,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -2685,21 +2685,28 @@ export const make = Effect.gen(function* () {
           decode: decodeUnfinishedWorkflowRunsJson,
         });
         const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
-        if (ids.length === 0 || !isCloud(input.host)) return runs;
-        const awaitingReview = yield* client.WaitingWorkflowRuns({ ids }).pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toWorkflowRunsAwaitingReview),
-          Effect.catchIf(
-            (error) =>
-              error._tag !== "GitHubApiRateLimitError" &&
-              error._tag !== "SourceControlRateLimitPausedError",
-            () => Effect.succeed(new Set<string>()),
-          ),
-        );
-        return runs.map(({ waitingNodeId, ...run }): GitHubUnfinishedWorkflowRun =>
-          waitingNodeId !== undefined && awaitingReview.has(waitingNodeId)
-            ? { ...run, status: "action-required" }
-            : run,
+        if (ids.length === 0) return runs;
+        const heldJobs = isCloud(input.host)
+          ? yield* client.WaitingWorkflowRuns({ ids }).pipe(
+              graphql({ ...input, operation }),
+              Effect.map(toJobsAwaitingReview),
+              Effect.catchIf(
+                (error) =>
+                  error._tag !== "GitHubApiRateLimitError" &&
+                  error._tag !== "SourceControlRateLimitPausedError",
+                () => Effect.undefined,
+              ),
+            )
+          : undefined;
+        // Name the held jobs as the check rollup does, so a hold reads the same from either.
+        return runs.flatMap(
+          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubUnfinishedWorkflowRun> =>
+            heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
+              ...run,
+              name: job.name,
+              url: job.detailsUrl ?? run.url,
+              status: "action-required",
+            })) ?? [run],
         );
       },
     ),
