@@ -228,6 +228,40 @@ describe("findAgentReplyFile", () => {
   });
 });
 
+// regression: #63956 a file in a folder the agent reached without `cd /full/path`
+describe("a reply's file in a folder a tool call named", () => {
+  const file = "/work/guides/docs/setup.md";
+
+  it.each([
+    { type: "command_execution", input: "ls /work/guides/docs" },
+    { type: "dynamic_tool", toolName: "read", input: { path: file } },
+    {
+      type: "file_search",
+      pattern: "**/*.md",
+      results: [{ fileName: "/work/guides", preview: file }],
+    },
+  ])("opens after $type %#", async (item) => {
+    const reply = { sourceThreadId: "thread", sourceItemId: "reply" };
+    const directories = agentWorkingDirectories(
+      [
+        { sourceThreadId: "thread", sourceItemId: "tool", item },
+        { ...reply, item: { type: "assistant_message" } },
+      ],
+      reply,
+      "/work/app",
+    );
+    expect(
+      await findAgentReplyFile(
+        "docs/setup.md",
+        [() => directories],
+        async (roots) =>
+          roots.map((root) => `${root}/docs/setup.md`).find((path) => path === file) ?? null,
+        async (root) => ({ root, entries: [] }),
+      ),
+    ).toBe(file);
+  });
+});
+
 // regression: #35337 a bare file name the agent cited from a subfolder of an unregistered checkout
 describe("findAgentDirectoryMatch", () => {
   const search = (found: Record<string, ReadonlyArray<string>>) => (root: string) =>
