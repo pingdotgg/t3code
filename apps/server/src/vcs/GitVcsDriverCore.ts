@@ -74,7 +74,7 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
-import { realLocation, resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
   parseRemoteNamesInGitOrder,
@@ -1555,8 +1555,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { baseDir, stateDir, worktreesDir, worktreeCheckoutCacheDir } =
-    yield* ServerConfig.ServerConfig;
+  const { stateDir, worktreesDir, worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
@@ -2261,7 +2260,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.orElseSucceed(() => ""),
     );
   // Git keeps a branch in use while a detached worktree rebases or bisects it, as checkout does.
-  const readGitDirOperationBranch = Effect.fnUntraced(function* (gitDir: string) {
+  const readOperationBranch = Effect.fnUntraced(function* (worktreePath: string) {
+    const dotGit = path.join(worktreePath, ".git");
+    const gitFile = yield* readTrimmed(dotGit);
+    const gitDir = gitFile.startsWith("gitdir: ")
+      ? path.resolve(worktreePath, gitFile.slice("gitdir: ".length))
+      : dotGit;
     const names = yield* fileSystem
       .readDirectory(gitDir)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -2274,15 +2278,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? yield* readTrimmed(path.join(gitDir, "BISECT_START"))
       : "";
     return bisectStart === "" ? null : bisectStart;
-  });
-  const readOperationBranch = Effect.fnUntraced(function* (worktreePath: string) {
-    const dotGit = path.join(worktreePath, ".git");
-    const gitFile = yield* readTrimmed(dotGit);
-    return yield* readGitDirOperationBranch(
-      gitFile.startsWith("gitdir: ")
-        ? path.resolve(worktreePath, gitFile.slice("gitdir: ".length))
-        : dotGit,
-    );
   });
 
   const readWorktreeBranchPaths = Effect.fn("GitVcsDriver.readWorktreeBranchPaths")(function* (
@@ -10764,6 +10759,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // The worktree a branch is checked out in, "" for none, null before Git 2.23. Unlike
+  // `worktree list`, this reads no worktree's drive, so one that hangs cannot block it.
+  const readBranchWorktree = Effect.fnUntraced(function* (cwd: string, branch: string) {
+    const ref = `refs/heads/${branch}`;
+    const { exitCode, stdout } = yield* executeGit(
+      "GitVcsDriver.readBranchWorktree",
+      cwd,
+      ["for-each-ref", "--format=%(refname) %(worktreepath)", ref],
+      { allowNonZeroExit: true },
+    );
+    if (exitCode !== 0) return null;
+    const line = stdout.split("\n").find((entry) => entry.startsWith(`${ref} `));
+    return line?.slice(ref.length + 1) ?? "";
+  });
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -10917,6 +10927,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
+        // --force also allows a branch another worktree has, so it needs the emptied folder and
+        // no other worktree listed on the branch.
+        const held = options?.replaceRegistration
+          ? yield* readBranchWorktree(input.cwd, checkoutRef)
+          : null;
+        const force =
+          held !== null &&
+          (yield* fileSystem.realPath(worktreePath).pipe(
+            Effect.map((folder) => held === "" || folder === path.resolve(held)),
+            Effect.orElseSucceed(() => false),
+          ));
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -10926,6 +10947,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "worktree",
             "add",
             ...(sparsePatterns === null ? [] : ["--no-checkout"]),
+            ...(force ? ["--force"] : []),
             ...(lockReason ? ["--lock", "--reason", lockReason] : []),
             "--",
             worktreePath,
@@ -11694,10 +11716,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const alreadyGone =
       isMissingWorktreeStderr(result.stderr) &&
       !(yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
-    if (alreadyGone) {
-      yield* pruneWorktrees({ cwd: input.cwd, path: target });
-      return;
-    }
+    if (alreadyGone) return;
     yield* Effect.logWarning(
       `GitVcsDriver.removeWorktree: git worktree remove exited with code ${result.exitCode} for ${input.path} (stderr length ${result.stderr.length}).`,
     );
@@ -11714,99 +11733,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
-  // Fails when it cannot tell: another error than NotFound, or a link to somewhere that is away.
-  const statNearest = (
-    target: string,
-  ): Effect.Effect<
-    { readonly folder: string; readonly info: FileSystem.File.Info },
-    PlatformError.PlatformError
-  > =>
-    fileSystem.stat(target).pipe(
-      Effect.map((info) => ({ folder: target, info })),
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound" && path.dirname(target) !== target,
-        (error) =>
-          Effect.flatMap(Effect.option(fileSystem.readLink(target)), (link) =>
-            Option.isSome(link) ? Effect.fail(error) : statNearest(path.dirname(target)),
-          ),
-      ),
-    );
-
-  const WORKTREE_PRUNE_TIMEOUT_MS = 15_000;
-  // `git worktree prune` also forgets worktrees on a drive that is away, and they stay broken when
-  // it returns. Deleting a folder changes the one that held it, but an unmounted drive shows a
-  // mount point older than the worktree, or takes the mount point along.
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    const commonDir = yield* readGitCommonDir(input.cwd);
-    if (commonDir === null) return;
-    const registrations = path.join(commonDir, "worktrees");
-    const entries = yield* fileSystem
-      .readDirectory(registrations)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    if (entries.length === 0) return;
-    const real = (target: string) => realLocation(fileSystem, path, target);
-    const named =
-      input.path === undefined ? null : yield* real(path.resolve(input.cwd, input.path));
-    // Parents missing elsewhere can be a mount point that went with its drive.
-    const worktreesRoot = yield* real(worktreesDir);
-    const present = [yield* real(baseDir), worktreesRoot];
-    const pruneEntry = Effect.fnUntraced(function* (adminDir: string) {
-      // Git locks a new registration before writing gitdir and unlocks it after the checkout has
-      // its .git, so reading in this order never takes one that is still being added.
-      const gitdirFile = path.join(adminDir, "gitdir");
-      const gitdir = yield* fileSystem.readFileString(gitdirFile);
-      const usedAt = (yield* fileSystem.stat(gitdirFile)).mtime;
-      if (yield* fileSystem.exists(path.join(adminDir, "locked"))) return;
-      const dotGit = path.resolve(adminDir, gitdir.replace(/\r?\n$/, ""));
-      const worktree = path.dirname(dotGit);
-      const isNamed = named !== null && isPathWithinRoot(named, worktree);
-      const namesNone = named === null && input.branch === undefined;
-      // Before anything reads the worktree's own drive, which can hang when it is a network one.
-      if (!isNamed && !namesNone) {
-        if (input.branch === undefined) return;
-        let head = yield* readTrimmed(path.join(adminDir, "HEAD"));
-        // Only Git can read HEAD in a reftable repository.
-        if (head === "ref: refs/heads/.invalid") {
-          head = `ref: ${yield* runGitStdout(
-            "GitVcsDriver.pruneWorktrees.readHead",
-            input.cwd,
-            ["--git-dir", adminDir, "symbolic-ref", "-q", "HEAD"],
-            true,
-          )}`.trim();
-        }
-        const branch = head.startsWith("ref: refs/heads/")
-          ? head.slice("ref: refs/heads/".length)
-          : yield* readGitDirOperationBranch(adminDir);
-        if (branch !== input.branch) return;
-      }
-      const { folder, info } = yield* statNearest(dotGit);
-      if (folder === dotGit) return;
-      if (Option.isNone(usedAt) || Option.isNone(info.mtime)) return;
-      // A quick delete can share a clock tick with the add. A mount point is always older.
-      if (info.mtime.value < usedAt.value) return;
-      // T3 may have made this folder in, or changed, the empty mount point of a drive.
-      const isRecreated = Option.isSome(info.birthtime) && info.birthtime.value > usedAt.value;
-      if (namesNone && (isRecreated || folder === worktreesRoot)) return;
-      // T3 makes two folders or more below a worktree location, so this stays inside one.
-      const nearNamed = isNamed && isPathWithinRoot(path.dirname(path.dirname(named)), folder);
-      if (
-        folder !== worktree &&
-        folder !== path.dirname(worktree) &&
-        !nearNamed &&
-        !present.some((root) => isPathWithinRoot(root, folder))
-      ) {
-        return;
-      }
-      yield* fileSystem.remove(adminDir, { recursive: true });
-    });
-    // One at a time: each read stuck on a dead mount holds one of Node's few file threads.
-    yield* Effect.forEach(
-      entries,
-      (entry) => pruneEntry(path.join(registrations, entry)).pipe(Effect.ignore({ log: "Debug" })),
-      { discard: true },
-    ).pipe(Effect.timeoutOption(WORKTREE_PRUNE_TIMEOUT_MS));
+    const held =
+      input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
+    for (const target of new Set([input.path, held || input.path])) {
+      // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
+      // fails the status check Git makes only when the folder exists, so Git never deletes one.
+      yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+    }
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(

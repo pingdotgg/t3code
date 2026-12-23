@@ -9722,44 +9722,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("forgets deleted worktrees but not ones on a drive that is away", () =>
+    it.effect("forgets only the missing worktree it was asked about", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
         const pathService = yield* Path.Path;
-        const root = NodeFS.realpathSync(yield* makeTmpDir("git-worktrees-"));
+        const fileSystem = yield* FileSystem.FileSystem;
+        const worktreesRoot = yield* makeTmpDir("git-worktrees-");
+        const stalePath = pathService.join(worktreesRoot, "stale");
+        const livePath = pathService.join(worktreesRoot, "live");
+        const awayPath = pathService.join(worktreesRoot, "away");
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const add = Effect.fnUntraced(function* (name: string) {
-          const worktree = pathService.join(root, name, "checkout");
-          yield* git(cwd, ["worktree", "add", "-b", name, worktree]);
-          return worktree;
-        });
-        const deleted = yield* add("deleted");
-        const alsoDeleted = yield* add("also-deleted");
-        const unplugged = yield* add("unplugged");
-        const unmounted = yield* add("unmounted");
-        const drives = yield* makeTmpDir("git-drives-");
-        for (const worktree of [deleted, alsoDeleted]) NodeFS.rmSync(worktree, { recursive: true });
-        for (const worktree of [unplugged, unmounted]) {
-          const mountPoint = pathService.dirname(worktree);
-          NodeFS.renameSync(mountPoint, pathService.join(drives, pathService.basename(mountPoint)));
-        }
-        // An unmounted drive shows the empty folder it was mounted on, untouched since then.
-        NodeFS.mkdirSync(pathService.dirname(unmounted));
-        NodeFS.utimesSync(pathService.dirname(unmounted), 1, 1);
-        const registered = () =>
-          git(cwd, ["worktree", "list", "--porcelain"]).pipe(
-            Effect.map((list) =>
-              [deleted, alsoDeleted, unplugged, unmounted].filter((worktree) =>
-                list.includes(worktree),
-              ),
-            ),
-          );
 
-        yield* driver.pruneWorktrees({ cwd, branch: "deleted" });
-        assert.deepStrictEqual(yield* registered(), [alsoDeleted, unplugged, unmounted]);
-        yield* driver.pruneWorktrees({ cwd });
-        assert.deepStrictEqual(yield* registered(), [unplugged, unmounted]);
+        for (const [path, name] of [
+          [stalePath, "feature/stale"],
+          [livePath, "feature/live"],
+          [awayPath, "feature/away"],
+        ] as const) {
+          yield* driver.createWorktree({ cwd, path, refName: initialBranch, newRefName: name });
+        }
+        yield* fileSystem.remove(stalePath, { recursive: true });
+        // An unmounted drive takes its worktrees away the same way.
+        yield* fileSystem.rename(awayPath, `${awayPath}-unmounted`);
+
+        yield* driver.removeWorktree({
+          cwd,
+          path: pathService.join(worktreesRoot, "never-registered"),
+        });
+
+        yield* driver.pruneWorktrees({ cwd, path: livePath, branch: "feature/stale" });
+
+        const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+        assert.notInclude(registered, "feature/stale");
+        assert.isTrue(NodeFS.existsSync(livePath));
+        yield* fileSystem.rename(`${awayPath}-unmounted`, awayPath);
+        assert.equal(yield* git(awayPath, ["status", "--porcelain"]), "");
       }),
     );
 

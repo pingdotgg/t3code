@@ -1636,7 +1636,7 @@ const make = Effect.gen(function* () {
                     checkedOutFrom,
                     (cwd) =>
                       git
-                        .pruneWorktrees({ cwd, path: root, branch })
+                        .pruneWorktrees({ cwd, path: mapped(empty, cwd) })
                         .pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   )

@@ -308,6 +308,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   ) {
     let mark: string | null = null;
     yield* addCheckout(input, {
+      replaceRegistration: true,
       progress: {
         onWorktreeClaimed: (worktreePath) =>
           recordPendingSubmodules(worktreePath).pipe(

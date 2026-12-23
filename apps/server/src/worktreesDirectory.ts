@@ -44,29 +44,23 @@ export function managedWorktreesDirectories(
   return [...directories];
 }
 
-/** Match Git's symlink-following location: nearest real ancestor plus missing path components. */
-export const realLocation = (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  target: string,
-): Effect.Effect<string> =>
-  fileSystem.realPath(target).pipe(
-    Effect.catch(() => {
-      const parent = path.dirname(target);
-      return parent === target
-        ? Effect.succeed(target)
-        : Effect.map(realLocation(fileSystem, path, parent), (real) =>
-            path.join(real, path.basename(target)),
-          );
-    }),
-  );
-
 // Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch.
 export const makeIsManagedWorktreePath = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+  // Match Git's symlink-following location: nearest real ancestor plus missing path components.
+  const realLocation = (target: string): Effect.Effect<string> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catch(() => {
+        const parent = path.dirname(target);
+        return parent === target
+          ? Effect.succeed(target)
+          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
+      }),
+    );
 
   return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
     // git resolves a relative path against the project, not the server cwd.
@@ -86,9 +80,9 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
         path,
         yield* HostProcess.HomeDirectory,
       ),
-      (directory) => realLocation(fileSystem, path, directory),
+      realLocation,
     );
-    const candidate = yield* realLocation(fileSystem, path, worktreePath);
+    const candidate = yield* realLocation(worktreePath);
     return roots.some((root) => {
       if (isFilesystemRoot(root, path)) return false;
       const relative = path.relative(root, candidate);
