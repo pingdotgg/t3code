@@ -146,6 +146,12 @@ export function dropPullRequestEdit(key: string, text: string): void {
   if (unsavedPullRequestEdits.get(key)?.text === text) unsavedPullRequestEdits.delete(key);
 }
 
+export function clearPullRequestEditsEnvironment(environmentId: string): void {
+  for (const key of unsavedPullRequestEdits.keys()) {
+    if (key.startsWith(`${environmentId}:`)) unsavedPullRequestEdits.delete(key);
+  }
+}
+
 /** Hosts do not support rewriting review summaries through comment mutations. */
 export function canEditPullRequestComment(
   detail: EditingSubject,

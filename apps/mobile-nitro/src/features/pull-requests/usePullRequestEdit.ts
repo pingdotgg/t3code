@@ -1,4 +1,5 @@
 import {
+  clearPullRequestEditsEnvironment,
   dropPullRequestEdit,
   keepPullRequestEdit,
   pullRequestEditKey,
@@ -7,6 +8,10 @@ import {
   type PullRequestEdit,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { useState } from "react";
+
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
+
+clearWhenEnvironmentRemoved(clearPullRequestEditsEnvironment);
 
 /** The edit screen's text; a title or description outlives the screen until saved or discarded. */
 export function usePullRequestEdit(input: {

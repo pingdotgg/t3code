@@ -1,3 +1,4 @@
+import { clearPullRequestEditsEnvironment } from "@t3tools/client-runtime/pull-request-editing";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
@@ -43,6 +44,7 @@ export const layer = Layer.succeed(
           settle("outbox", clearThreadOutboxEnvironment),
           settle("drafts", clearComposerDraftsEnvironment),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
+          Effect.sync(() => clearPullRequestEditsEnvironment(environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ],

@@ -1,3 +1,4 @@
+import { clearPullRequestEditsEnvironment } from "@t3tools/client-runtime/pull-request-editing";
 import { getMessages, msg } from "gt-react";
 import {
   ClientCapabilities,
@@ -906,6 +907,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+        clearPullRequestEditsEnvironment(environmentId);
       }).pipe(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
