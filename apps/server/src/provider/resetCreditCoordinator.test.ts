@@ -97,7 +97,7 @@ describe("ResetCreditCoordinator", () => {
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
-            getSnapshot: Effect.succeed(stale),
+            before: stale,
             refresh,
           }).pipe(Effect.forkChild);
           yield* TestClock.adjust("1 minute");
