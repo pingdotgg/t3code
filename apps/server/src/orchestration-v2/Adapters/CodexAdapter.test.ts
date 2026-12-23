@@ -2875,10 +2875,14 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         },
       });
       yield* thread.turn("work");
+      yield* thread.turn("work");
       const messages = harness
         .turnItems()
         .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
-      assert.isTrue(messages.some((message) => message.includes(disabledReason)));
+      assert.lengthOf(
+        messages.filter((message) => message.includes(disabledReason)),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

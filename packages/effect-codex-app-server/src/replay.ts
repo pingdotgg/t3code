@@ -253,7 +253,7 @@ function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): R
  * `cwd`, `model`, host-supplied MCP servers (machine-local URLs, short-lived
  * authorization headers) and the T3 thread id vary per machine or run, and
  * recorder-only keys are not the client's. The config read before a thread
- * request carries the same `cwd`.
+ * request carries the same `cwd`, and recordings predate asking it for layers.
  */
 function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<string>): unknown {
   if (typeof frame !== "object" || frame === null) return frame;
@@ -263,7 +263,11 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
     typeof record.params === "object" &&
     record.params !== null
   ) {
-    const { cwd: _cwd, ...params } = record.params as Record<string, unknown>;
+    const {
+      cwd: _cwd,
+      includeLayers: _includeLayers,
+      ...params
+    } = record.params as Record<string, unknown>;
     return { ...record, params };
   }
   if (

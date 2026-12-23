@@ -1873,6 +1873,22 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
+/** Why Codex skipped the project's own config. An empty layer is a `.codex` folder with no settings. */
+function codexSkippedProjectConfig(
+  layers: CodexSchema.V2ConfigReadResponse["layers"],
+): ReadonlyArray<string> {
+  const reasons = (layers ?? []).flatMap(({ name, config, disabledReason }) =>
+    name.type === "project" &&
+    disabledReason &&
+    config !== null &&
+    typeof config === "object" &&
+    Object.keys(config).length > 0
+      ? [disabledReason]
+      : [],
+  );
+  return [...new Set(reasons)];
+}
+
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
@@ -2767,6 +2783,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
               readonly hasPrompt?: boolean;
               readonly startSent?: boolean;
+              readonly skippedProjectConfig?: ReadonlyArray<string> | undefined;
             }
           >(),
         );
@@ -2806,7 +2823,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            /** The cwd whose project config was last checked; a skipped one is reported once. */
+            projectConfigCheckedCwd?: string | null | undefined;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -2822,6 +2845,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            projectConfigCheckedCwd: previous?.projectConfigCheckedCwd,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -3294,6 +3318,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
           readonly waitForNativeStart?: boolean;
+          readonly skippedProjectConfig?: ReadonlyArray<string> | undefined;
         }) {
           const existing = (yield* Ref.get(activeTurns)).get(input.nativeTurnId);
           if (existing !== undefined) {
@@ -3403,6 +3428,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
           if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
+          if (nativeThreadId != null && input.skippedProjectConfig !== undefined) {
+            const loaded = loadedConfig.get(nativeThreadId);
+            if (loaded !== undefined) {
+              loaded.projectConfigCheckedCwd = input.turnInput.runtimePolicy.cwd;
+            }
+            if (input.skippedProjectConfig.length > 0) {
+              yield* emitSystemNotice(
+                context,
+                `project-config-skipped:${providerTurnId}`,
+                "Project config skipped",
+                `Codex skipped this project's .codex/config.toml, including any MCP servers in it. ${input.skippedProjectConfig.join(" ")}`,
+                "warning",
+              );
+            }
+          }
           return context;
         });
 
@@ -9258,15 +9298,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config = yield* client
-              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
-              .pipe(
-                Effect.map((response) => response.config),
-                Effect.catch(() =>
-                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-                ),
-                withAppServerDeadline("config/read"),
-              );
+            const { cwd } = turnInput.runtimePolicy;
+            // Layers repeat the whole config, so only a thread's first turn in a cwd asks for them.
+            const loaded = loadedConfig.get(threadId);
+            const includeLayers = loaded !== undefined && loaded.projectConfigCheckedCwd !== cwd;
+            const configRead = yield* client.request("config/read", { cwd, includeLayers }).pipe(
+              Effect.catch(() =>
+                Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+              ),
+              withAppServerDeadline("config/read"),
+            );
+            const config = configRead?.config;
+            const skippedProjectConfig =
+              includeLayers && configRead !== undefined
+                ? codexSkippedProjectConfig(configRead.layers)
+                : undefined;
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
@@ -9313,7 +9359,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
-            const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
+            const pendingTurn = {
+              turnInput,
+              hasPrompt: codexInput.length > 0,
+              startSent: false,
+              skippedProjectConfig,
+            };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
               updated.set(threadId, pendingTurn);
