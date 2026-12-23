@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/errors";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
@@ -49,6 +50,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -344,7 +346,7 @@ function createRegistry() {
     environmentId: (request) => request.environmentId,
     // Android's uploader waits only 10 seconds for an answer. On a slow line, several photos at
     // once take longer than that, and none of them ever counts as uploaded.
-    concurrencyPerEnvironment: 1,
+    concurrencyPerEnvironment: Platform.OS === "ios" ? ATTACHMENT_UPLOADS_PER_ENVIRONMENT : 1,
     address: ({ environmentId }) =>
       Option.getOrUndefined(
         appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),

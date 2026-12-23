@@ -4558,6 +4558,37 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.steerTurn(turn, "First steer", { messageId: MessageId.make("message-first") });
+      yield* h.steerTurn(turn, "Second steer", { messageId: MessageId.make("message-second") });
+      const prompt = h.claude.promptUuid(0);
+      const first = h.claude.promptUuid(1);
+      const second = h.claude.promptUuid(2);
+      yield* h.claude.emitAll([
+        F.result({ result: "Built.", userMessageUuid: prompt }),
+        F.commandLifecycle(first, "started"),
+        F.result({ result: "", terminalReason: "aborted_streaming", userMessageUuid: first }),
+        F.commandLifecycle(second, "started"),
+        F.assistantText("Second steer reply."),
+        F.result({ result: "Second steer reply.", userMessageUuid: second }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.include(h.harness.assistantText(), "Second steer reply.");
+      assert.deepEqual(
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "sends the model id Claude Code reported for the selected catalog model and pins alias custom models",
     () =>
