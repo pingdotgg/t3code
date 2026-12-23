@@ -42,6 +42,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
+- To pause music and videos while the microphone is on, turn on **Settings → Voice → Advanced → Pause media while dictating** (macOS and Windows desktop, iOS, and Android 8 or later). T3 Code resumes only what it paused. On a Mac it pauses one app at a time, the one shown in Now Playing. On mobile, the player decides whether to resume.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
 ## Improve recognition and cleanup

@@ -716,6 +716,30 @@ function useGrantEnvironment() {
   return { presentations, grant, grantEnvironment };
 }
 
+const TOGGLE_LABELS = {
+  dictationEnabled: msg("Enable dictation"),
+  rawAudioEnabled: msg("Raw audio"),
+  voicePauseMedia: msg("Pause media while dictating"),
+};
+
+async function saveToggle(
+  key: keyof typeof TOGGLE_LABELS,
+  value: boolean,
+  m: ReturnType<typeof useMessages>,
+) {
+  try {
+    await savePreferences({ [key]: value });
+  } catch {
+    if (readPreferences()[key] !== value) return;
+    const retry = await confirmAlert({
+      title: m(msg("Could not save settings")),
+      message: m(TOGGLE_LABELS[key]),
+      confirmTitle: m(msg("Retry")),
+    });
+    if (retry && readPreferences()[key] === value) void saveToggle(key, value, m);
+  }
+}
+
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
@@ -729,20 +753,6 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
-    try {
-      await savePreferences({ [key]: value });
-    } catch {
-      if (readPreferences()[key] !== value) return;
-      const retry = await confirmAlert({
-        title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
-        confirmTitle: m(msg("Retry")),
-      });
-      if (retry && readPreferences()[key] === value) void saveToggle(key, value);
-    }
-  }
-
   return (
     <SettingsPage>
       <GroupedSection>
@@ -750,7 +760,7 @@ export function VoiceScreen() {
           title={m(msg("Enable dictation"))}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("dictationEnabled", value)}
+          onChange={(value) => void saveToggle("dictationEnabled", value, m)}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
@@ -869,7 +879,7 @@ export function VoiceScreen() {
           )}
           value={rawAudioEnabled === true}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+          onChange={(value) => void saveToggle("rawAudioEnabled", value, m)}
         />
       </GroupedSection>
 
@@ -891,6 +901,7 @@ export function VoiceAdvancedScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const [permission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
   const entries = deviceMicrophoneOrder(preferences.microphones);
@@ -917,7 +928,7 @@ export function VoiceAdvancedScreen() {
     setDetectingMics(true);
     try {
       const voice = getNativeVoice();
-      await voice.configureRecordingSession(true);
+      await voice.configureRecordingSession(true, false);
       const inputs = voice.availableInputs();
       await voice.releaseRecording();
       const current = deviceMicrophoneOrder(readPreferences().microphones);
@@ -995,6 +1006,18 @@ export function VoiceAdvancedScreen() {
             onPress={() => void detectMicrophones()}
           />
         ) : null}
+      </GroupedSection>
+
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg("Pause media while dictating"))}
+          description={m(
+            msg("Pause music and videos while the microphone is on, then resume them."),
+          )}
+          value={preferences.voicePauseMedia}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("voicePauseMedia", value, m)}
+        />
       </GroupedSection>
     </SettingsPage>
   );

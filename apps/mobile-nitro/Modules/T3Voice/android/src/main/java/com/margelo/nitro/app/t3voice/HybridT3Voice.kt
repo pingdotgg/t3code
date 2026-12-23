@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -61,6 +62,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   @Volatile private var audioRecord: AudioRecord? = null
   @Volatile private var captureThread: Thread? = null
   @Volatile private var askedPermission = false
+  private var mediaPause: AudioFocusRequest? = null
 
   private fun currentActivity() = runCatching { AndroidHost.activity }.getOrNull()
 
@@ -109,9 +111,33 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     }
   }
 
-  override fun configureRecordingSession(allowBluetooth: Boolean): Promise<Unit> {
+  override fun configureRecordingSession(
+    allowBluetooth: Boolean,
+    pauseMedia: Boolean,
+  ): Promise<Unit> {
     this.allowBluetooth = allowBluetooth
+    if (pauseMedia) pauseMedia()
     return Promise.resolved(Unit)
+  }
+
+  private fun audioManager() =
+    AndroidHost.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+  /** Players pause for transient focus and get it back, so they can resume, once it is abandoned. */
+  @Synchronized
+  private fun pauseMedia() {
+    if (mediaPause != null) return
+    val request =
+      AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).build()
+    if (audioManager()?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+      mediaPause = request
+    }
+  }
+
+  @Synchronized
+  private fun resumeMedia() {
+    mediaPause?.let { audioManager()?.abandonAudioFocusRequest(it) }
+    mediaPause = null
   }
 
   override fun availableInputs(): Array<VoiceAudioInput> {
@@ -246,6 +272,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
 
   override fun releaseRecording(): Promise<Unit> = Promise.async {
     recording.set(false)
+    resumeMedia()
     val activity = currentActivity()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
       val manager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
