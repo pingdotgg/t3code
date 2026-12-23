@@ -811,8 +811,11 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
           Effect.orElseSucceed(() => null),
         );
-        // Auto's moves end the run its caller waits for here, and do not keep to Macs.
-        const mayMoveOn = input.notifyOnCompletion !== true && !taskNeedsMac(input.message);
+        // Auto's moves end the run whose end or output its caller waits for, and do not keep to Macs.
+        const mayMoveOn =
+          input.notifyOnCompletion !== true &&
+          input.outputSchema === undefined &&
+          !taskNeedsMac(input.message);
         const placed =
           base === null
             ? null

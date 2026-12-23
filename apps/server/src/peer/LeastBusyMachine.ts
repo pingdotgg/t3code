@@ -39,25 +39,11 @@ export const make = Effect.gen(function* () {
   // Several subagents often start together, before any of them shows in a machine's load.
   let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly until: number }> = [];
 
-  /** The linked machines Auto may pick for `task`, by weight, or null when it has no say. */
-  const candidatesFor = Effect.fnUntraced(function* (task: string) {
-    const { enabled, weights } = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.autoPlacement),
-      Effect.orElseSucceed(() => ({ enabled: false, weights: {} as Record<string, number> })),
-    );
-    if (!enabled || links.disabled !== undefined || taskNamesThisMachine(task)) return null;
-    const weightOf = (environmentId: EnvironmentId) => weights[environmentId] ?? 50;
-    const linked = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).filter(
-      ({ environmentId }) => weightOf(environmentId) > 0,
-    );
-    return linked.length === 0 ? null : { linked, weightOf };
-  });
-
   /**
-   * Undefined when this machine is the best one, or no other can take the task. `release` takes
-   * the choice back when the subagent does not start there.
+   * Undefined when this machine is the best one, or no other can take the task, and null when Auto
+   * has no say in where it runs. `release` takes the choice back when it does not start there.
    */
-  const choose = Effect.fn("LeastBusyMachine.choose")(function* (
+  return Effect.fn("LeastBusyMachine.choose")(function* (
     scope: McpInvocationContext.McpInvocationScope,
     task: string,
     /** The project the task runs in there, null when it is missing; fails when it cannot run there. */
@@ -67,9 +53,16 @@ export const make = Effect.gen(function* () {
     /** Starts bringing the project to a machine that lacks it, for later tasks. */
     bringProject: (environmentId: EnvironmentId, clones: Clones) => Effect.Effect<void>,
   ) {
-    const candidates = yield* candidatesFor(task);
-    if (candidates === null) return undefined;
-    const { linked, weightOf } = candidates;
+    const { enabled, weights } = yield* settings.getSettings.pipe(
+      Effect.map((current) => current.autoPlacement),
+      Effect.orElseSucceed(() => ({ enabled: false, weights: {} as Record<string, number> })),
+    );
+    if (!enabled || links.disabled !== undefined || taskNamesThisMachine(task)) return null;
+    const weightOf = (environmentId: EnvironmentId) => weights[environmentId] ?? 50;
+    const linked = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).filter(
+      ({ environmentId }) => weightOf(environmentId) > 0,
+    );
+    if (linked.length === 0) return null;
 
     const readHere = Effect.all({
       resources: hostResources.read,
@@ -170,10 +163,4 @@ export const make = Effect.gen(function* () {
           }),
         };
   });
-
-  return {
-    choose,
-    /** Whether Auto has a say in where `task` runs. */
-    decides: (task: string) => candidatesFor(task).pipe(Effect.map((found) => found !== null)),
-  };
 });

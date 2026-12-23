@@ -268,7 +268,7 @@ const workIdFor = (scope: ThreadScope, key: string) =>
   canonicalJsonDigest([scope.environmentId, remoteDelegateCommandId(scope, key)]);
 
 const make = Effect.gen(function* () {
-  const leastBusy = yield* LeastBusyMachine.make;
+  const chooseLeastBusy = yield* LeastBusyMachine.make;
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const delegatedWork = yield* DelegatedWork.DelegatedWork;
@@ -1091,14 +1091,14 @@ const make = Effect.gen(function* () {
     }
   };
 
-  /** The least busy machine that can run `task` in this project, undefined for this one. */
+  /** The least busy machine that can run `task` in this project, as `LeastBusyMachine` returns it. */
   const chooseFor = (
     scope: ThreadScope,
     parentProjectId: ProjectId,
     task: string,
     runs: PlacedRun["runs"],
   ) =>
-    leastBusy.choose(
+    chooseLeastBusy(
       scope,
       task,
       Effect.fnUntraced(function* (environmentId) {
@@ -1169,7 +1169,7 @@ const make = Effect.gen(function* () {
         withFiles(copyOf === undefined ? said : withPath(said, copyOf.cwd, "."), files, () => "."),
         run.runs,
       );
-      if (chosen === undefined) return null;
+      if (chosen == null) return null;
       if (copyOf !== undefined && !(yield* delegatedWork.copySuffices(copyOf.cwd, said))) {
         yield* chosen.release;
         return null;
@@ -1242,7 +1242,6 @@ const make = Effect.gen(function* () {
       commandId,
       Effect.gen(function* () {
         const known = placements.get(commandId);
-        if (known === undefined && !(yield* leastBusy.decides(input.message))) return null;
         const chosen =
           known === undefined
             ? yield* chooseFor(
@@ -1254,6 +1253,7 @@ const make = Effect.gen(function* () {
                   : { placementProfile: input.placementProfile },
               )
             : known;
+        if (known === undefined && chosen === null) return null;
         const placed = chosen
           ? { copyOf: undefined, files: [], checkout: undefined, launching: false, ...chosen }
           : null;

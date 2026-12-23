@@ -1242,9 +1242,11 @@ it.effect("an agent's thread goes where Auto puts it, unless only this machine w
     // Auto picked this machine, so it may pick another later, unless a move would do harm.
     yield* launch("best here");
     yield* launch("awaited here", { notifyOnCompletion: true });
+    yield* launch("asked for data", { outputSchema: { type: "object" } });
     yield* launch("Fix the iOS build");
     expect(launched.slice(4).map((input) => input.autoPlaced)).toEqual([
       true,
+      undefined,
       undefined,
       undefined,
     ]);
