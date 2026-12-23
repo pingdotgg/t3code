@@ -652,9 +652,8 @@ const readClearFork = Effect.fn(function* (
             }) as never,
       ),
   };
-  const items = yield* ContextHandoffService.readForkHistoryItems(
+  const { items } = yield* ContextHandoffService.readForkHistoryItems(
     store as never,
-    { thread: sourceThread, runs: sourceRuns, attempts: [] } as never,
     sourceRuns.at(-1)!,
     fork,
   );
@@ -794,9 +793,8 @@ it.effect(
         ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO", "SIDE_ANSWER_BETA"],
       );
 
-      const promotedForkItems = yield* ContextHandoffService.readForkHistoryItems(
+      const { items: promotedForkItems } = yield* ContextHandoffService.readForkHistoryItems(
         store as never,
-        { thread: sideThread, runs: sideRuns, attempts: [] } as never,
         sideRuns[0]!,
         promotedThread,
       );
