@@ -26,6 +26,10 @@ export function useListBottomPadding(extra = 0, clearing = 0): number {
   return Math.max(bottom + extra, clearing) - (Platform.OS === "ios" ? bottom : 0);
 }
 
+// The Duo sidebar's search and compose toolbar, which rests on the rail line. Its glass reaches
+// higher than the safe area UIKit reports for it.
+const SIDEBAR_TOOLBAR_HEIGHT = 48;
+
 /**
  * Bottom offset for floating chrome: `gap` above what covers the screen, or level with a tab bar
  * beside it (the Duo's rail, an Android split's sidebar). Not inside a KeyboardInset, whose lift
@@ -33,7 +37,13 @@ export function useListBottomPadding(extra = 0, clearing = 0): number {
  */
 export function useFloatingBottom(gap: number, minInset = 0): number {
   const bottom = useBottomInset();
-  return useBarLineBeside() ?? Math.max(bottom, minInset) + gap;
+  const barLine = useBarLineBeside();
+  const splitExpanded = useIsSplitExpanded();
+  const role = useSplitRole();
+  if (barLine === undefined) return Math.max(bottom, minInset) + gap;
+  // Beside the Duo's rail, an expanded split's sidebar has its own toolbar on that line.
+  if (role === "sidebar" && splitExpanded) return barLine + SIDEBAR_TOOLBAR_HEIGHT + gap;
+  return barLine;
 }
 
 /** The tab bar's line when it sits beside this screen rather than below it. */
