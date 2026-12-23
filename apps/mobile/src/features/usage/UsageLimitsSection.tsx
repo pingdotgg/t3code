@@ -1,33 +1,35 @@
+import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderConsumeResetCreditOutcome,
-  type ProviderConsumeResetCreditInput,
-  type ServerProvider,
-  type ServerProviderResetCredits,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderConsumeResetCreditOutcome,
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type ResetCreditChoice,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -62,16 +64,19 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
-    timeLeft === null || barWidth < 6
+    tick === null || barWidth < 6
       ? null
-      : Math.min(Math.max((barWidth * timeLeft) / 100, 3), barWidth - 3);
+      : Math.min(Math.max((barWidth * tick) / 100, 3), barWidth - 3);
   const bar = (
     <View
       className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
@@ -86,11 +91,11 @@ function WindowRow(props: {
               : "h-full rounded-full bg-foreground"
         }
         style={[
-          { flex: remaining },
+          { flex: displayed },
           remaining > 30 && props.color ? { backgroundColor: props.color } : null,
         ]}
       />
-      <View style={{ flex: 100 - remaining }} />
+      <View style={{ flex: 100 - displayed }} />
     </View>
   );
   return (
@@ -98,9 +103,15 @@ function WindowRow(props: {
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground">{window.label}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-          <T>
-            <Var>{remaining}</Var>% left
-          </T>
+          {showUsed ? (
+            <T>
+              <Var>{displayed}</Var>% used
+            </T>
+          ) : (
+            <T>
+              <Var>{remaining}</Var>% left
+            </T>
+          )}
         </Text>
       </View>
       <View
@@ -270,17 +281,17 @@ export function ResetCredits(props: {
     const result = await consume({ environmentId, input: choice.input });
     setBusy(false);
     if (result._tag === "Success") {
-      setStatus(result.value.warning ?? resolveNow(OUTCOME_TEXT[result.value.outcome]));
+      setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
       return;
     }
-    setStatus(resetCreditFailureText(result, resolveNow));
+    setStatus(resetCreditFailureText(result, m));
   };
 
   const confirm = (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    Dialog.alert(resolveNow(msg("Use a reset credit?")), choice.confirmDescription, [
-      { text: resolveNow(msg("Cancel")), style: "cancel" },
-      { text: resolveNow(msg("Use credit")), onPress: () => void redeem(choice) },
+    Dialog.alert(m(msg("Use a reset credit?")), choice.confirmDescription, [
+      { text: m(msg("Cancel")), style: "cancel" },
+      { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
     ]);
   };
 

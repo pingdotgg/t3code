@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type BrowserProfileId,
-  EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
   readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
@@ -30,7 +28,7 @@ vi.mock("~/state/entities", () => ({
     ) ?? null,
   readProjects: () => entities.projects,
   useProjects: () => entities.projects,
-  useQuietThreadShell: () => null,
+  useThreadWorkspace: () => null,
 }));
 vi.mock("./hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
@@ -52,6 +50,7 @@ import {
   recordVisitForThread,
   resetBrowserHistoryForTests,
   startPreviewTitleRecording,
+  upsertHistoryEntry,
   useBrowserHistoryStore,
 } from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
@@ -78,6 +77,21 @@ describe("normalizeHistoryUrl", () => {
       "http://localhost:3000/app#/route",
     );
     expect(normalizeHistoryUrl("https://user:secret@example.com/")).toBe("https://example.com/");
+  });
+});
+
+describe("upsertHistoryEntry", () => {
+  it("merges wildcard-host visits into the localhost entry", () => {
+    const entries = [{ url: "http://localhost:3000/", lastVisitedAt: 1 }];
+    expect(upsertHistoryEntry(entries, "http://[::]:3000/", 2)).toEqual([
+      { url: "http://localhost:3000/", lastVisitedAt: 2 },
+    ]);
+    const lanEntries = [{ url: "http://192.168.64.2:3000/", lastVisitedAt: 1 }];
+    expect(
+      upsertHistoryEntry(lanEntries, "http://[::]:3000/", 2, {
+        environmentHostname: "192.168.64.2",
+      }),
+    ).toEqual([{ url: "http://[::]:3000/", lastVisitedAt: 2 }]);
   });
 });
 

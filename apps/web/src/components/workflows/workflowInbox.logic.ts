@@ -13,7 +13,9 @@ import {
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
+import { foldSearchText } from "@t3tools/shared/path";
+import { parseUrl } from "@t3tools/shared/url";
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {
@@ -59,7 +61,7 @@ const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   if (subject === undefined) return "other";
   if (subject.kind === "pullRequest") return "pr";
   if (subject.kind === "issue") return "issue";
-  const path = subject.url === null ? "" : (URL.parse(subject.url)?.pathname ?? "");
+  const path = subject.url === null ? "" : (parseUrl(subject.url)?.pathname ?? "");
   if (/\/pulls?\/\d+/.test(path)) return "pr";
   if (/\/issues\/\d+/.test(path)) return "issue";
   return "other";
@@ -74,8 +76,15 @@ export function workflowInboxRows(snapshot: WorkflowRunsSnapshot): ReadonlyArray
   });
 }
 
-const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
-  node.questions[0] ?? node.children.map(firstQuestion).find((question) => question !== undefined);
+const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined => {
+  const own = node.questions[0];
+  if (own !== undefined) return own;
+  for (const child of node.children) {
+    const question = firstQuestion(child);
+    if (question !== undefined) return question;
+  }
+  return undefined;
+};
 
 /** All runs as rows: one per piece of work, with the first question open in it, if any. */
 export function workflowInboxRunRows(
@@ -94,16 +103,16 @@ export function workflowInboxRunRows(
 }
 
 const matchesText = (row: WorkflowInboxRow, text: string) => {
-  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldSearchText(text.trim()).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = [
-    row.ask?.view.title ?? "",
-    row.run?.title ?? "",
-    row.run?.workflow ?? "",
-    ...(row.run?.tags ?? []),
-  ]
-    .join(" ")
-    .toLowerCase();
+  const haystack = foldSearchText(
+    [
+      row.ask?.view.title ?? "",
+      row.run?.title ?? "",
+      row.run?.workflow ?? "",
+      ...(row.run?.tags ?? []),
+    ].join(" "),
+  );
   return words.every((word) => haystack.includes(word));
 };
 

@@ -1,10 +1,10 @@
 import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
   setPreference: vi.fn(),
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
@@ -67,6 +71,16 @@ it.each([
     });
   },
 );
+
+it("keeps a numeric colon suffix in an exact plain path", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  await open("/work/report.txt:12", { exactPath: true });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work/report.txt:12", position: {}, editor: "vscode" },
+  });
+});
 
 it("opens a saved Devin preference", async () => {
   state.allowed.add(secondary);

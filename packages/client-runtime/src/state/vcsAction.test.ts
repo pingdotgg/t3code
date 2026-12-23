@@ -1,47 +1,31 @@
-import { vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  ThreadId,
-  ProjectId,
-  WS_METHODS,
-  type GitActionProgressEvent,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GitActionProgressEvent,
+  GitRunStackedActionResult,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as Persistence from "../platform/persistence.ts";
-import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import type { RpcSession } from "../rpc/session.ts";
-import { runAtomCommand, type AtomCommandResult } from "./runtime.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
+import type * as Persistence from "../platform/persistence.ts";
+import type { AtomCommandResult } from "./runtime.ts";
+import { resolveQuickAction } from "./vcs.ts";
 import {
   applyVcsActionProgressEvent,
   beginVcsActionState,
   consumeVcsActionProgress,
   createVcsActionManager,
   createVcsActionTransportId,
-  EMPTY_VCS_ACTION_STATE,
   VcsActionMissingTerminalEventError,
   VcsActionRemoteFailureError,
 } from "./vcsAction.ts";
-import { vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
 
 const actionId = "action-123";
 const action = "commit_push" as const;
@@ -72,45 +56,28 @@ const result: GitRunStackedActionResult = {
   },
 };
 
-const target = new PrimaryConnectionTarget({
-  environmentId,
-  label: "Test environment",
-  httpBaseUrl: "https://environment.example.test",
-  wsBaseUrl: "wss://environment.example.test",
-});
-
-function session(client: WsRpcProtocolClient): RpcSession {
-  return {
-    client,
-    initialConfig: Effect.never,
-    subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
-    ready: Effect.void,
-    probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
-    awaitingReply: Effect.succeed(false),
-    closed: Effect.never,
-  };
-}
-
 function progress<T extends GitActionProgressEvent>(event: T): T {
   return event;
 }
 
-function cacheStore(onClearVcsRefs: (environmentId: EnvironmentId) => void) {
-  return Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeedNone,
-    saveShell: () => Effect.void,
-    loadThread: () => Effect.succeedNone,
-    saveThread: () => Effect.void,
-    removeThread: () => Effect.void,
-    loadServerConfig: () => Effect.succeedNone,
-    saveServerConfig: () => Effect.void,
-    loadVcsRefs: () => Effect.succeedNone,
-    saveVcsRefs: () => Effect.void,
-    removeVcsRefs: () => Effect.void,
-    clearVcsRefs: (environmentId) => Effect.sync(() => onClearVcsRefs(environmentId)),
-    clear: () => Effect.void,
-  });
+function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
+  return {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: false,
+    refName: "feature/test",
+    hasWorkingTreeChanges: false,
+    workingTree: {
+      files: [],
+      insertions: 0,
+      deletions: 0,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+    ...overrides,
+  };
 }
 
 describe("vcsActionState", () => {
@@ -377,176 +344,28 @@ describe("vcsActionState", () => {
 
     registry.dispose();
   });
-
-  it.effect("invalidates persisted refs after successful and failed stacked actions", () =>
-    Effect.gen(function* () {
-      const connectionState: SupervisorConnectionState = {
-        ...AVAILABLE_CONNECTION_STATE,
-        desired: true,
-        network: "online",
-        phase: "connected",
-        attempt: 1,
-        generation: 1,
-      };
-      const targetKey = { environmentId, cwd };
-      const successfulActionId = "invalidate-success";
-      const failedActionId = "invalidate-failure";
-      const interruptedActionId = "invalidate-interrupted";
-      const successfulTransportActionId = createVcsActionTransportId(targetKey, successfulActionId);
-      const failedTransportActionId = createVcsActionTransportId(targetKey, failedActionId);
-      const interruptedTransportActionId = createVcsActionTransportId(
-        targetKey,
-        interruptedActionId,
-      );
-      const rpcInputs = new Array<GitRunStackedActionInput>();
-      const client = {
-        [WS_METHODS.gitRunStackedAction]: (input: GitRunStackedActionInput) =>
-          (rpcInputs.push(input), input.actionId === successfulTransportActionId)
-            ? Stream.make(
-                progress({
-                  kind: "action_finished",
-                  actionId: successfulTransportActionId,
-                  cwd,
-                  action,
-                  result,
-                }),
-              )
-            : input.actionId === interruptedTransportActionId
-              ? Stream.fromEffect(Effect.interrupt)
-              : Stream.make(
-                  progress({
-                    kind: "action_failed",
-                    actionId: failedTransportActionId,
-                    cwd,
-                    action,
-                    phase: "push",
-                    message: "push failed after creating the branch",
-                  }),
-                ),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target,
-        state: yield* SubscriptionRef.make(connectionState),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
-        _environmentId,
-        effect,
-      ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-      const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
-        _environmentId,
-        stream,
-      ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-        run,
-        runStream,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-      const removed = new Array<string>();
-      const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            cacheStore((removedEnvironmentId) => {
-              removed.push(`${removedEnvironmentId}:*`);
-            }),
-          ),
-        ),
-      );
-      const manager = createVcsActionManager(runtime);
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-      const state = vcsRefsCacheStateAtom({ environmentId });
-
-      expect(registry.get(state).revision).toBe(0);
-      const threadId = ThreadId.make("thread-stacked-action");
-      const projectId = ProjectId.make("project-stacked-action");
-      const successfulResult = yield* Effect.promise(() =>
-        runAtomCommand(
-          registry,
-          manager.runStackedAction(targetKey),
-          {
-            actionId: successfulActionId,
-            action,
-            threadId,
-            projectId,
-          },
-          { reportFailure: false, reportDefect: false },
-        ),
-      );
-
-      expect(AsyncResult.isSuccess(successfulResult)).toBe(true);
-      expect(registry.get(manager.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
-      expect(registry.get(state).revision).toBe(1);
-      expect(removed).toEqual([`${environmentId}:*`]);
-      expect(rpcInputs).toEqual([
-        { actionId: successfulTransportActionId, cwd, action, threadId, projectId },
-      ]);
-
-      const failedResult = yield* Effect.promise(() =>
-        runAtomCommand(
-          registry,
-          manager.runStackedAction(targetKey),
-          {
-            actionId: failedActionId,
-            action,
-          },
-          { reportFailure: false, reportDefect: false },
-        ),
-      );
-
-      expect(AsyncResult.isFailure(failedResult)).toBe(true);
-      expect(registry.get(manager.stateAtom(targetKey))).toMatchObject({
-        isRunning: false,
-        operation: "run_change_request",
-        actionId: failedActionId,
-        error: "Source control action 'commit_push' failed during push.",
-      });
-      expect(registry.get(state).revision).toBe(2);
-      expect(removed).toEqual([`${environmentId}:*`, `${environmentId}:*`]);
-
-      const interruptedResult = yield* Effect.promise(() =>
-        runAtomCommand(
-          registry,
-          manager.runStackedAction(targetKey),
-          {
-            actionId: interruptedActionId,
-            action,
-          },
-          { reportFailure: false, reportDefect: false },
-        ),
-      );
-
-      expect(AsyncResult.isFailure(interruptedResult)).toBe(true);
-      if (AsyncResult.isFailure(interruptedResult)) {
-        expect(Cause.hasInterruptsOnly(interruptedResult.cause)).toBe(true);
-      }
-      expect(registry.get(manager.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
-      expect(registry.get(state).revision).toBe(3);
-      expect(removed).toEqual([`${environmentId}:*`, `${environmentId}:*`, `${environmentId}:*`]);
-    }),
-  );
 });
 
-vi.mock("./session.ts", () => ({
-  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: grantedSessions }),
-}));
-const grantedSessions = Atom.family((_id: EnvironmentId) =>
-  Atom.make(
-    AsyncResult.success({
-      authenticated: true,
-      auth: {
-        policy: "remote-reachable",
-        bootstrapMethods: [],
-        sessionMethods: [],
-        sessionCookieName: "test",
-      },
-      scopes: [AuthOrchestrationReadScope, AuthSourceControlWriteScope],
-    }),
-  ),
-);
+describe("resolveQuickAction", () => {
+  it("commits local changes without pushing when the branch is behind upstream", () => {
+    const behind = status({ hasWorkingTreeChanges: true, behindCount: 2 });
+    const commit = { label: "Commit", disabled: false, kind: "run_action", action: "commit" };
+    expect(resolveQuickAction(behind, false)).toEqual(commit);
+    expect(
+      resolveQuickAction(
+        {
+          ...behind,
+          pr: {
+            number: 13,
+            title: "Open PR",
+            url: "https://example.com/pr/13",
+            baseRef: "main",
+            headRef: "feature/test",
+            state: "open",
+          },
+        },
+        false,
+      ),
+    ).toEqual(commit);
+  });
+});

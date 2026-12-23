@@ -4,11 +4,6 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   run: {
     tasks: {
-      // A local tsbuildinfo is leftover build state, not a typecheck input.
-      typecheck: {
-        command: "effect-tsgo tsrs --noEmit",
-        cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-      },
       test: {
         command: "vp test run",
         cache: {
@@ -21,6 +16,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: [
+      "../../packages/shared/src/testing/i18n.ts",
+      "../../packages/shared/src/testing/gitEnv.ts",
+    ],
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

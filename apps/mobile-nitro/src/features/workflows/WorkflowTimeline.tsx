@@ -11,7 +11,7 @@ import {
   type WorkflowFeedRow,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion } from "@t3tools/contracts";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
@@ -148,6 +148,7 @@ function TimelineRow(props: {
           fontWeight={live ? "medium" : "regular"}
           color={live ? theme.foreground : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
           // apps/mobile caps the name at 60% of the row; Nitro's layout takes points only.
           layout={{ flexShrink: 1, maxWidth: 180 }}
         >
@@ -158,6 +159,7 @@ function TimelineRow(props: {
             fontSize={12}
             color={props.asideFailed === true ? theme.danger : theme.muted}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {props.aside}

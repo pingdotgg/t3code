@@ -1,5 +1,7 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+import { foldSearchText } from "./path.ts";
 
 export interface ThirdPartyLicenseEntry {
   readonly bundles: ReadonlyArray<string>;
@@ -65,7 +67,7 @@ function decodeEntry(value: unknown, index: number, resolve: M): ThirdPartyLicen
 
 export function decodeThirdPartyLicenseManifest(
   value: unknown,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThirdPartyLicenseManifest {
   if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.entries)) {
     throw new Error(resolve(msg("The open-source license manifest has an unsupported format.")));
@@ -90,25 +92,24 @@ export function decodeThirdPartyLicenseManifest(
 export function filterThirdPartyLicenseEntries(
   entries: ReadonlyArray<ThirdPartyLicenseEntry>,
   query: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
-  const terms = query
-    .trim()
-    .toLowerCase()
+  const terms = foldSearchText(query.trim())
     .split(/\s+/)
     .filter((term) => term.length > 0);
   if (terms.length === 0) return entries;
   return entries.filter((entry) => {
-    const searchable = [
-      entry.name,
-      entry.version,
-      entry.license,
-      ...entry.bundles,
-      formatLicenseBundles(entry.bundles, resolve),
-    ]
-      .filter((value): value is string => value !== null)
-      .join(" ")
-      .toLowerCase();
+    const searchable = foldSearchText(
+      [
+        entry.name,
+        entry.version,
+        entry.license,
+        ...entry.bundles,
+        formatLicenseBundles(entry.bundles, resolve),
+      ]
+        .filter((value): value is string => value !== null)
+        .join(" "),
+    );
     return terms.every((term) => searchable.includes(term));
   });
 }
@@ -124,10 +125,7 @@ const BUNDLE_LABELS: Readonly<Record<string, string>> = {
   web: msg("Web"),
 };
 
-export function formatLicenseBundles(
-  bundles: ReadonlyArray<string>,
-  resolve: M = mFallback,
-): string {
+export function formatLicenseBundles(bundles: ReadonlyArray<string>, resolve: M = mSource): string {
   return bundles
     .map((bundle) =>
       Object.prototype.hasOwnProperty.call(BUNDLE_LABELS, bundle)

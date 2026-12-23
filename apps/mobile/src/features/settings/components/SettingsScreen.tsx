@@ -19,7 +19,7 @@ export { SettingsScreenContent };
 export function SettingsScreen(
   props: Pick<
     AppBarProps,
-    "title" | "actions" | "refresh" | "trailing" | "search" | "menus" | "guardBack"
+    "title" | "actions" | "refresh" | "trailing" | "search" | "menus" | "guardBack" | "confirm"
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
@@ -45,6 +45,7 @@ export function SettingsScreen(
         search={props.search}
         trailing={props.trailing}
         menus={props.menus}
+        confirm={props.confirm}
         // The column's first page also blocks system Back, which would reveal a second list.
         onBack={workspaceRoot || back.columnRoot ? undefined : back.onBack}
         onBackToList={!workspaceRoot && back.columnRoot ? back.onBack : undefined}
@@ -53,7 +54,9 @@ export function SettingsScreen(
       />
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent>{props.children}</SettingsScreenContent>
+          <SettingsScreenContent avoidsKeyboard={Boolean(props.search)}>
+            {props.children}
+          </SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewBottomInset>
     </View>

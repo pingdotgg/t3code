@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useThreadSelectionStore } from "./threadSelectionStore";
@@ -46,6 +46,19 @@ describe("threadSelectionStore", () => {
       expect(state.selectedThreadKeys.has(THREAD_C)).toBe(true);
       expect(state.selectedThreadKeys.has(THREAD_D)).toBe(true);
       expect(state.selectedThreadKeys.size).toBe(4);
+    });
+
+    it("does not reselect a thread that Cmd-click deselected", () => {
+      const store = useThreadSelectionStore.getState();
+      store.toggleThread(THREAD_E, THREAD_A);
+      store.toggleThread(THREAD_E, THREAD_A);
+
+      store.rangeSelectTo(THREAD_C, ORDERED, THREAD_A);
+
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys].toSorted()).toEqual([
+        THREAD_A,
+        THREAD_C,
+      ]);
     });
   });
 });

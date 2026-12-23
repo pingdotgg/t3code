@@ -24,18 +24,20 @@ import {
   isEnvironmentShellPending,
   projectWorkspaceState,
 } from "@t3tools/client-runtime/state/workspace";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
+import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
+import { olderSettledThreads, threadFamilies } from "./threads.ts";
 
 export interface OperateScopeState {
   readonly canOperate: boolean;
@@ -123,9 +125,26 @@ const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionA
   shellState: environmentShell.stateValueAtom,
 });
 
+const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
+    Atom.withLabel(`nitro:older-settled-before:${environmentId}`),
+  ),
+);
+// Whether any of these environments leaves older settled threads out, so short queries matter.
+const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>).some(
+      (environmentId) => get(olderSettledBeforeAtom(environmentId)) !== null,
+    ),
+  ).pipe(Atom.withLabel(`nitro:any-older-settled:${environmentIdsKey}`)),
+);
+
 const threadSearch = createThreadSearchResultsAtomFamily({
   getSearchAtom: (environmentId, input) =>
-    orchestrationEnvironment.threadSearch({ environmentId, input }),
+    input.olderSettledBefore === undefined
+      ? orchestrationEnvironment.threadSearch({ environmentId, input })
+      : olderSettledThreads.searchAtom(environmentId, input),
+  olderSettledBefore: olderSettledBeforeAtom,
   labelPrefix: "nitro:thread-search",
 });
 
@@ -149,9 +168,9 @@ function useDebouncedValue<A>(value: A, delayMs: number): A {
 }
 
 /**
- * apps/mobile's useThreadSearch: message matches for `query` from the given environments, the
- * query they answer (which lags the typed one while a search runs), and whether it is pending or
- * failed everywhere. Shells here keep every settled thread, so there are no older rows to search.
+ * apps/mobile's useThreadSearch: message matches for `query`, the query they answer, and whether
+ * it is pending or failed everywhere. Older settled threads the shell left out are searched too;
+ * their best matches are mounted into the thread list while shown, so callers' ranking finds them.
  */
 export function useThreadSearch(
   environmentIds: ReadonlyArray<EnvironmentId>,
@@ -165,22 +184,27 @@ export function useThreadSearch(
   readonly isSettled: boolean;
   readonly failed: boolean;
 } {
-  const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const normalizedQuery = normalizeThreadSearchQuery(query);
   const projectIdsByEnvironment = scope.projectIdsByEnvironment;
   // An environment with none of the scoped projects is never asked.
-  const scopedEnvironmentCount =
+  const scopedEnvironmentIds =
     projectIdsByEnvironment === undefined
-      ? environmentIds.length
+      ? environmentIds
       : environmentIds.filter(
           (environmentId) => (projectIdsByEnvironment[environmentId]?.length ?? 0) > 0,
-        ).length;
+        );
   const debouncedQuery = useDebouncedValue(
     normalizedQuery,
-    scopedEnvironmentCount > 1 ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS : THREAD_SEARCH_DEBOUNCE_MS,
+    scopedEnvironmentIds.length > 1
+      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
+      : THREAD_SEARCH_DEBOUNCE_MS,
   );
-  // Messages need a word of three or more letters.
+  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
+  // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
-    scopedEnvironmentCount > 0 && messageSearchTokens(normalizedQuery).long.length > 0;
+    scopedEnvironmentIds.length > 0 &&
+    ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
+      (anyOlderSettled && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
@@ -191,7 +215,8 @@ export function useThreadSearch(
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   const ready =
-    settledQuery !== null && (!result.isLoading || result.matches.length > 0)
+    settledQuery !== null &&
+    (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
       ? { query: settledQuery, matches: result.matches }
       : null;
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
@@ -202,7 +227,24 @@ export function useThreadSearch(
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) setSettledKey(null);
-  // The lock lags one macrotask behind the last answer, so that answer still ranks unlocked.
+  // The shown results' older settled rows stay mounted until newer results replace them.
+  useEffect(() => {
+    if (shownKey === null) return;
+    const environments = (JSON.parse(shownKey) as [ReadonlyArray<EnvironmentId>])[0];
+    const releases = environments.map((environmentId) =>
+      threadFamilies.mountRows(
+        appAtomRegistry,
+        environmentId,
+        `search:${shownKey}`,
+        threadSearch.rows(shownKey, environmentId),
+      ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [shownKey]);
+  // The lock lags one macrotask behind the last answer, so that answer and any mounted older
+  // settled rows still rank unlocked.
   const settleDelayMs =
     shownKey === null || shownKey !== searchKey || settledKey === shownKey
       ? null
@@ -251,9 +293,11 @@ export function useNowAfter(deadlineMs: number | null): number {
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  /** A covered list keeps its minute and reads the current one when it shows again. */
+  visible = true,
 ): string {
   const minuteMs = Date.parse(
-    `${useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot, minuteTick.getSnapshot)}:00Z`,
+    `${useSyncExternalStoreWhileVisible(minuteTick.subscribe, minuteTick.getSnapshot, visible)}:00Z`,
   );
   const [latestMs, setLatestMs] = useState(minuteMs);
   const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));

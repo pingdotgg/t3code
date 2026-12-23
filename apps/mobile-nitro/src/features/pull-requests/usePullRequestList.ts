@@ -8,12 +8,16 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
+  isAwaitingAnswer,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestDiffStat } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDiffStat } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 
@@ -324,6 +328,22 @@ export function usePullRequestList(
     [environments, m, sources],
   );
 
+  const answeredHeads = useMemo(
+    () =>
+      sources.flatMap(({ target, result, pages }) =>
+        pages === null || result._tag === "Failure"
+          ? []
+          : [
+              {
+                environmentId: target.environmentId,
+                projectId: target.input.projectId,
+                projectIds: target.input.projectIds,
+                head: pages.head,
+              },
+            ],
+      ),
+    [sources],
+  );
   const listing = useMemo(
     () => (hasListing ? { ...data, entries } : null),
     [data, entries, hasListing],
@@ -331,10 +351,13 @@ export function usePullRequestList(
   const hasMore = sources.some(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
-  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
+  const waiting = sources.some(
+    ({ result }) => result._tag === "Initial" || isAwaitingAnswer(result),
+  );
 
   return {
     listing,
+    answeredHeads,
     failures,
     waiting,
     refreshing: refresh.waiting,

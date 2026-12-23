@@ -3,12 +3,11 @@ import {
   CheckpointId,
   CheckpointScopeId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -26,6 +25,9 @@ describe("isJsonToolText", () => {
   it.each([
     ['{"screenshot":{"mimeType":"image/png"}}', true],
     ['{"count":1}\n\nFinished.', false],
+    ['\n{"a":1}\n{"b":2}', true],
+    ['-1\n\n"done"', true],
+    ["src/a.ts(1,2): error TS2304\n\nFound 1 error.", false],
   ] as const)("classifies %j as JSON: %s", (text, expected) => {
     expect(isJsonToolText(text)).toBe(expected);
   });
@@ -167,15 +169,40 @@ describe("fileReadExcerpt", () => {
     ).toEqual({ path, startLine: null, lines: excerpt.lines });
   });
 
-  it("keeps a Pi continuation note separate from the numbered file content", () => {
-    const note = "[Showing lines 21-23 of 100. Use offset=24 to continue.]";
-    const item = {
-      ...toolItem(body + "\n\n" + note),
-      toolName: "read",
+  const openCodeRef = {
+    driver: ProviderDriverKind.make("opencode"),
+    nativeId: "read",
+    strength: "strong",
+  } as const;
+  it.each([
+    {
+      text: body,
+      note: "[Showing lines 21-23 of 100. Use offset=24 to continue.]",
       input: { path, offset: 21 },
-    };
-    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, note });
-  });
+      nativeItemRef: null,
+      startLine: 21,
+    },
+    {
+      text: "1:   const rows = [\n2:\n3: \t];",
+      note: "(Output capped at 50 KB. Showing lines 1-3. Use offset=4 to continue.)",
+      input: { filePath: path },
+      nativeItemRef: null,
+      startLine: 1,
+    },
+    {
+      text: "21:   const rows = [\n22:\n23: \t];",
+      note: "(Showing lines 21-23 of 100. Use offset=24 to continue.)\n\n<system-reminder>\nProject instructions\n</system-reminder>",
+      input: { filePath: path, offset: 21 },
+      nativeItemRef: openCodeRef,
+      startLine: 21,
+    },
+  ])(
+    "keeps the continuation note $note separate from the file content",
+    ({ text, note, input, nativeItemRef, startLine }) => {
+      const item = { ...toolItem(text + "\n\n" + note), toolName: "read", input, nativeItemRef };
+      expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine, note });
+    },
+  );
 
   it("shows the available lines from an fx preview clipped before the closing tag", () => {
     const item = {
@@ -203,22 +230,46 @@ describe("fileReadExcerpt", () => {
     });
   });
 
+  it("keeps an EOF marker that belongs to an unnumbered file read", () => {
+    const item = {
+      ...toolItem("intro\n\n(End of file - total 50 lines)\n\nmore markdown text after example"),
+      toolName: "read",
+      input: { path: "/repo/docs.md" },
+    };
+    expect(fileReadExcerpt(item)).toEqual({
+      path: "/repo/docs.md",
+      startLine: null,
+      lines: [
+        "intro",
+        "",
+        "(End of file - total 50 lines)",
+        "",
+        "more markdown text after example",
+      ],
+    });
+  });
+
+  it("keeps a system reminder after the EOF footer as a note", () => {
+    const note = "<system-reminder>\nProject instructions\n</system-reminder>";
+    const item = {
+      ...toolItem("1:   const rows = [\n2:\n3: \t];\n\n(End of file - total 3 lines)\n\n" + note),
+      toolName: "read",
+      input: { filePath: path },
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: null, note });
+  });
+
   it("removes line prefixes from OpenCode reads without an EOF footer", () => {
     const item = {
       ...toolItem("1: hello\n2: </content> literal\n3: world"),
       toolName: "read",
       input: { filePath: path },
     };
-    expect(
-      fileReadExcerpt({
-        ...item,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("opencode"),
-          nativeId: "read",
-          strength: "strong",
-        },
-      }),
-    ).toEqual({ path, startLine: null, lines: ["hello", "</content> literal", "world"] });
+    expect(fileReadExcerpt({ ...item, nativeItemRef: openCodeRef })).toEqual({
+      path,
+      startLine: null,
+      lines: ["hello", "</content> literal", "world"],
+    });
     expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
   });
 
@@ -307,6 +358,13 @@ describe("tool text output formatting", () => {
       expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
     },
   );
+
+  it.each([
+    ['{"a":1}\n\n{"b":2}', '{\n  "a": 1\n}\n\n{\n  "b": 2\n}'],
+    ['{"a":1}\nnot json\n{"b":2}', '{"a":1}\nnot json\n{"b":2}'],
+  ])("formats %j line by line only when every line is JSON", (text, expected) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(expected);
+  });
 });
 
 describe("ACP tool call content output", () => {
