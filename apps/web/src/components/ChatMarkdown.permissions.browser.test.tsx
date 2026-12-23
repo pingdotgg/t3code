@@ -72,7 +72,15 @@ vi.mock(import("../state/server"), async (original) => {
 });
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
-  readThreadShell: (() => ({ pullRequests: state.pullRequests })) as never,
+  readThreadShell: (() => ({
+    projectId,
+    worktreePath: "/work",
+    pullRequests: state.pullRequests,
+  })) as never,
+  readProject: ((ref: { environmentId: EnvironmentId; projectId: ProjectId }) =>
+    ref.environmentId === threadRef.environmentId && ref.projectId === projectId
+      ? { workspaceRoot: "/repo" }
+      : null) as never,
   useProjects: (() => [{ id: projectId, environmentId: threadRef.environmentId }]) as never,
 }));
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -235,6 +243,20 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("copies a link to the original project's file relative to that project from a worktree", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Guide](/repo/docs/Guide.md#L12)");
+  state.choose.mockResolvedValue("copy-full");
+  await screen.openContextMenu();
+  await vi.waitFor(() => expect(state.copy).toHaveBeenLastCalledWith("/repo/docs/Guide.md:12"));
+  await act(async () => screen.anchor().click());
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "/repo/docs/Guide.md", 12);
+  state.choose.mockResolvedValue("copy-relative");
+  await screen.openContextMenu();
+  expect(offeredActions()).toEqual(["open", "reveal", "download", "copy-relative", "copy-full"]);
+  await vi.waitFor(() => expect(state.copy).toHaveBeenLastCalledWith("docs/Guide.md:12"));
 });
 
 it("copies a file link path over plain http, which has no async clipboard", async () => {

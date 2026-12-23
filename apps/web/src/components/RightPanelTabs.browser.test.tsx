@@ -195,8 +195,10 @@ describe("add surface launcher", () => {
 });
 
 describe("preview file tab context menu", () => {
-  it("offers Keep open on preview file tabs and omits it on kept file tabs", async () => {
+  it("offers Keep open on preview file tabs only, and copies the path of an original-project file in a worktree", async () => {
     showContextMenu.mockReset();
+    using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const roots = { workspaceRoot: "/worktrees/feature", projectRoot: "/repo" };
     const previewFile: RightPanelSurface = {
       id: "file:src/preview.ts",
       kind: "file",
@@ -206,9 +208,9 @@ describe("preview file tab context menu", () => {
       tabMode: "preview",
     };
     const keptFile: RightPanelSurface = {
-      id: "file:src/kept.ts",
+      id: "file:/repo/docs/kept.md",
       kind: "file",
-      relativePath: "src/kept.ts",
+      relativePath: "/repo/docs/kept.md",
       revealLine: null,
       revealRequestId: 2,
     };
@@ -216,6 +218,7 @@ describe("preview file tab context menu", () => {
     await using screen = await render(
       <RightPanelTabs
         {...(panel(previewFile).props as RightPanelTabsProps)}
+        {...roots}
         surfaces={[previewFile, keptFile]}
         activeSurfaceId={previewFile.id}
         onKeepFile={onKeepFile}
@@ -237,10 +240,10 @@ describe("preview file tab context menu", () => {
     const previewItems = showContextMenu.mock.calls[0]?.[0] as Array<{ id: string; label: string }>;
     expect(previewItems).toContainEqual({ id: "keep-open", label: "Keep open" });
 
-    showContextMenu.mockResolvedValueOnce(null);
+    showContextMenu.mockResolvedValueOnce("copy-relative");
     await act(async () => {
       screen
-        .getByRole("button", { name: "kept.ts" })
+        .getByRole("button", { name: "kept.md" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
@@ -249,6 +252,8 @@ describe("preview file tab context menu", () => {
     });
     const keptItems = showContextMenu.mock.calls[1]?.[0] as Array<{ id: string; label: string }>;
     expect(keptItems.some((item) => item.id === "keep-open")).toBe(false);
+    expect(keptItems).toContainEqual({ id: "copy-relative", label: "Copy relative path" });
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("docs/kept.md"));
   });
 });
 
