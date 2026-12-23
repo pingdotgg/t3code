@@ -1173,6 +1173,7 @@ export default function ChatView(props: ChatViewProps) {
     ? resolveThreadOrigin(
         {
           lineage: activeThread.lineage,
+          taskOwnerThreadId: serverThread?.source.taskOwnerThreadId,
           forkedFrom: activeThread.forkedFrom,
           delegatedFrom,
           workflowRun: activeThread.workflowRun,

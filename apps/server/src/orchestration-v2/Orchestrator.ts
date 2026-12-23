@@ -565,6 +565,10 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly baseCommandId: CommandId;
     readonly reason?: string | undefined;
+    readonly stoppedBy?: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.stop" }
+    >["stoppedBy"];
   }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
@@ -12406,9 +12410,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // is open, as it continues the original task.
     let latestFollowupId: NodeId | undefined;
     if (answeredRunId !== undefined) {
-      latestFollowupId = (
-        yield* projectionStore.getRun(command.threadId, answeredRunId).pipe(mapDispatchError(command))
-      )?.delegatedTaskId;
+      latestFollowupId = (yield* projectionStore
+        .getRun(command.threadId, answeredRunId)
+        .pipe(mapDispatchError(command)))?.delegatedTaskId;
     } else if (command.notification !== undefined) {
       latestFollowupId = yield* notificationFollowupId(
         command.threadId,
@@ -14511,9 +14515,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           resolvedOwner,
           requestNode?.runId ?? undefined,
-        ).pipe(
-          mapDispatchError(answer),
-        );
+        ).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;
       if (runtimeRequest.kind === "user_input" && resolvedNodeStatus === "completed") {
@@ -21806,6 +21808,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         allowAlreadySettled: true,
         ...(command.reason === undefined ? {} : { reason: command.reason }),
+        ...(command.stoppedBy === undefined ? {} : { stoppedBy: command.stoppedBy }),
       });
     }
     const stoppedNativeSubagentIds = new Set<NodeId>();
@@ -21958,6 +21961,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: ownedBackgroundTarget.id,
           allowAlreadySettled: true,
           ...(command.reason === undefined ? {} : { reason: command.reason }),
+          ...(command.stoppedBy === undefined ? {} : { stoppedBy: command.stoppedBy }),
         }),
       );
       if (Exit.isFailure(interrupted)) {
@@ -22014,6 +22018,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly commandId: CommandId;
         readonly baseCommandId: CommandId;
         readonly reason?: string | undefined;
+        readonly stoppedBy?: Extract<
+          OrchestrationV2ServerCommand,
+          { readonly type: "thread.stop" }
+        >["stoppedBy"];
       },
       visited: Set<ThreadId>,
     ): Effect.fn.Return<void, OrchestratorV2Error> {
@@ -22025,6 +22033,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: input.childThreadId,
         stopDelegatedTasks: false,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
       };
       yield* threadDispatch.withLock(
         input.childThreadId,
@@ -22067,6 +22076,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 commandId: CommandId.make(`${input.baseCommandId}:stop:${nested.childThreadId}`),
                 baseCommandId: input.baseCommandId,
                 reason: input.reason,
+                stoppedBy: input.stoppedBy,
               },
               visited,
             ).pipe(
@@ -22405,7 +22415,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               currentChild.thread.forkedFrom.nodeId === input.taskId;
             const followUpRuns = delegatedTaskRuns(currentChild, input.taskId);
             const followUpRun = followUpRuns.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-            const progress = followUpRun === undefined ? progressAfterTurn(currentChild) : undefined;
+            const progress =
+              followUpRun === undefined ? progressAfterTurn(currentChild) : undefined;
             const awaitingRun = followUpRun ?? progress?.resultRun;
             const unsettled =
               (awaitingRun !== undefined &&

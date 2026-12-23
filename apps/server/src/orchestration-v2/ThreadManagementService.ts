@@ -2456,6 +2456,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
           baseCommandId: input.commandId,
           reason: input.reason,
+          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
         })
         .pipe(
           Effect.catch((error) =>
