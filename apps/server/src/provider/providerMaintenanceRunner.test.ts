@@ -534,6 +534,49 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect("a CLI that releases more than once a day still auto-updates", () => {
+    const installed: string[] = [];
+    return Effect.gen(function* () {
+      const outdated = (latestVersion: string) => ({
+        ...baseNativeCliProvider,
+        versionAdvisory: createProviderVersionAdvisory({
+          driver: NATIVE_CLI_DRIVER,
+          currentVersion: baseNativeCliProvider.version,
+          latestVersion,
+          maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
+        }),
+      });
+      const { registry, providersRef } = yield* makeRegistry(outdated("1.0.0"));
+      const runner = yield* makeTestRunner(registry);
+      const sweep = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+      );
+      for (const latestVersion of ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5"]) {
+        if (installed.length > 0) break;
+        yield* Ref.set(providersRef, [outdated(latestVersion)]);
+        yield* sweep;
+        yield* TestClock.adjust("20 hours");
+        yield* sweep;
+      }
+      assert.deepStrictEqual(installed, ["native-agent"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Settings.ServerSettingsService.layerTest({ autoUpdateProviders: true }),
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            installed.push(command);
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("a work lease shows as machine work until it is released", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
