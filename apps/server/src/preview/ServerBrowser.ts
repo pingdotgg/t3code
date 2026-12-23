@@ -3477,27 +3477,44 @@ const make = Effect.gen(function* () {
     try {
       if (objectId === null) return done ? await insert(next) : undefined;
       if (next.startsWith(typed)) return await insert(next.slice(typed.length));
-      const answer = await session
-        .send("Runtime.callFunctionOn", {
-          objectId,
-          functionDeclaration: "function (typed) { return this.kept(typed); }",
-          arguments: [{ value: typed }],
-          returnByValue: true,
-        })
-        .catch(() => null);
-      const kept = answer?.result.value as { text: string; seen: boolean } | null | undefined;
+      const readKept = async () => {
+        const answer = await session
+          .send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: "function (typed) { return this.kept(typed); }",
+            arguments: [{ value: typed }],
+            returnByValue: true,
+          })
+          .catch(() => null);
+        return answer?.result.value as
+          | { text: string; seen: boolean; selected: boolean }
+          | null
+          | undefined;
+      };
+      let kept = await readKept();
       if (!kept) return;
-      // A page that only changed the case kept the word, so compare what the keyboard asked for.
-      const recased = kept.text.toLowerCase() === typed.toLowerCase();
-      const shown = !kept.seen ? "" : recased ? typed : kept.text;
-      const shownUnits = shown.match(BACKSPACE_UNITS) ?? [];
-      const keptUnits = kept.text.match(BACKSPACE_UNITS) ?? [];
+      let keptUnits = kept.text.match(BACKSPACE_UNITS) ?? [];
+      const typedUnits = typed.match(BACKSPACE_UNITS) ?? [];
       const nextUnits = next.match(BACKSPACE_UNITS) ?? [];
+      // A page that only changed the case kept the word, so compare what the keyboard asked for.
+      const recased =
+        kept.text.toLowerCase() === typed.toLowerCase() && keptUnits.length === typedUnits.length;
+      const shownUnits = !kept.seen ? [] : recased ? typedUnits : keptUnits;
       let shared = 0;
       while (shared < nextUnits.length && nextUnits[shared] === shownUnits[shared]) shared += 1;
-      for (let index = keptUnits.length; index > shared; index -= 1) {
-        for (const action of ["down", "up"])
-          await dispatchViewerInput(tab, session, viewer, { type: "key", action, ...BACKSPACE });
+      while (keptUnits.length > shared) {
+        const removed: ReadonlyArray<string> = keptUnits.slice(shared);
+        // The first Backspace only removes a suggestion the page selected after the word.
+        for (let presses = removed.length + (kept.selected ? 1 : 0); presses > 0; presses -= 1) {
+          for (const action of ["down", "up"])
+            await dispatchViewerInput(tab, session, viewer, { type: "key", action, ...BACKSPACE });
+        }
+        // Some editors take an emoji apart, so look again when one was removed.
+        if (!kept.seen || !removed.some((unit) => [...unit].length > 1)) break;
+        const { length } = kept.text;
+        kept = await readKept();
+        if (!kept?.seen || kept.text.length >= length) break;
+        keptUnits = kept.text.match(BACKSPACE_UNITS) ?? [];
       }
       await insert(nextUnits.slice(shared).join(""));
     } finally {
