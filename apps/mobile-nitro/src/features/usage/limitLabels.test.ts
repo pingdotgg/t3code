@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -34,6 +34,6 @@ describe("resetLabels", () => {
 
 it("labels the next refill with its share of the pool", () => {
   expect(refillLabel(windowResetting("2026-11-27T15:05:00.000Z"), now, 25, mSource)).toBe(
-    "↻ +25% in 3h 5m",
+    "+25% in 3h 5m",
   );
 });

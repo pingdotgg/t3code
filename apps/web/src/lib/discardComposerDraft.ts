@@ -1,5 +1,4 @@
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
 
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
@@ -71,10 +70,10 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     undo: async () => {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
       if (current && composerDraftHasUserContent(current)) {
-        releaseDiscardedDraft();
-        return AsyncResult.failure(
-          Cause.fail(new Error((await getMessages())(msg("The draft has new content.")))),
-        );
+        return {
+          _tag: "Refused" as const,
+          message: (await getMessages())(msg("The draft has new content.")),
+        };
       }
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {

@@ -1,4 +1,4 @@
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import type { ReadAloudState } from "../readAloud.ts";
 import type { VoiceInputErrorCode, VoiceInputPhase } from "../voice-input/controller.ts";
 import {
