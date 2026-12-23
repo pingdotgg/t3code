@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2TurnItem,
   ProjectId,
@@ -853,6 +854,92 @@ it.effect(
         ],
       });
       expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "a delegated-task stop that runs out of time on finished tasks still stops the running one",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parent = makeThread(ThreadId.make("thread:stop-parent"), now);
+      const finished = makeThread(ThreadId.make("thread:stop-finished"), now);
+      const running = makeThread(ThreadId.make("thread:stop-running"), now);
+      const task = (
+        child: typeof parent,
+        status: "completed" | "running",
+        startedAt: typeof now,
+      ) => {
+        const id = NodeId.make(`task:${child.id}`);
+        return {
+          id: EventId.make(`task:${child.id}`),
+          type: "subagent.updated" as const,
+          threadId: parent.id,
+          nodeId: id,
+          driver,
+          occurredAt: startedAt,
+          payload: {
+            id,
+            threadId: parent.id,
+            runId: null,
+            parentNodeId: NodeId.make("node:stop-parent"),
+            origin: "app_owned" as const,
+            createdBy: "agent" as const,
+            driver,
+            providerInstanceId: codexInstanceId,
+            providerThreadId: null,
+            childThreadId: child.id,
+            nativeTaskRef: null,
+            prompt: "Do the task",
+            title: null,
+            model: null,
+            status,
+            result: status === "completed" ? "Done" : null,
+            startedAt,
+            completedAt: status === "completed" ? startedAt : null,
+            updatedAt: startedAt,
+          },
+        };
+      };
+      yield* sink.write({
+        events: [
+          ...[parent, finished, running].map((thread) => threadCreatedEvent(thread.id, thread)),
+          task(finished, "completed", DateTime.subtract(now, { hours: 1 })),
+          task(running, "running", now),
+        ],
+      });
+      const stopped: Array<ThreadId> = [];
+      // Stands in for thousands of finished tasks: the effect's deadline cuts the walk while it checks them.
+      const cutOff = yield* Deferred.make<void>();
+      const layerThreads = Layer.fresh(ThreadManagementService.layer).pipe(
+        Layer.provide(
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            ...orchestrator,
+            dispatch: (command) => {
+              if (command.type === "thread.stop") stopped.push(command.threadId);
+              return orchestrator.dispatch(command);
+            },
+            getThreadRecords: (threadId, fields, filter) =>
+              threadId === finished.id
+                ? Deferred.succeed(cutOff, undefined).pipe(Effect.andThen(Effect.never))
+                : orchestrator.getThreadRecords(threadId, fields, filter),
+          }),
+        ),
+      );
+      yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.flatMap((threads) =>
+          threads.stopDelegatedTasks({
+            threadId: parent.id,
+            commandId: CommandId.make("command:stop-parent"),
+          }),
+        ),
+        Effect.provide(layerThreads),
+        Effect.raceFirst(Deferred.await(cutOff)),
+      );
+
+      expect(stopped).toEqual([running.id]);
     }).pipe(Effect.provide(makeLayer())),
 );
 
