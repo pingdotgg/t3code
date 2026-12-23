@@ -772,8 +772,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
-  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
-    if (!supportsExposure) return;
+  /** Returns whether optional tools stay undeclared on a gateway that drops undeclared calls. */
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">): boolean => {
+    if (!supportsExposure) return false;
     const tools = pi.getAllTools();
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch(tools);
@@ -815,6 +816,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
     const added = aliases.filter((name) => !loaded.includes(name));
     if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
+    return useCodemode;
   };
 
   // Pi runs a message's tool calls after message_end handlers replace it.
@@ -834,9 +836,43 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return renamed ? { message: { ...message, content } } : undefined;
   });
 
+  // A model that looked a tool up in a script may call it directly next, which a gateway drops
+  // while the tool is undeclared. Declare the tools a script named, as tool_search does, but not
+  // a listing of the catalog.
+  pi.on("tool_result", (event, ctx) => {
+    if (
+      !supportsExposure ||
+      event.toolName !== "codemode" ||
+      ctx.model?.api !== "openai-completions"
+    )
+      return;
+    const active = pi.getActiveTools();
+    const undeclaredIn = (text: string) => {
+      const words = new Set(
+        text.match(/\w+/g)?.map((word) => word.replace(/^(?:mcp__t3_)?code__/, "")),
+      );
+      return catalog
+        .filter((tool) => words.has(tool.name))
+        .map((tool) => "mcp__t3-code__" + tool.name)
+        .filter((name) => !active.includes(name));
+    };
+    const shown = undeclaredIn(
+      event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+    );
+    const named = new Set([
+      ...undeclaredIn(String(event.input.code)),
+      ...(shown.length <= 8 ? shown : []),
+    ]);
+    if (named.size > 0) pi.setActiveTools([...active, ...named]);
+  });
+
   // Tree navigation restores its saved loadout after session_start.
-  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
-  pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
+  pi.on("session_tree", (_event, ctx) => {
+    reconcileDiscovery(ctx);
+  });
+  pi.on("model_select", (_event, ctx) => {
+    reconcileDiscovery(ctx);
+  });
   pi.on("session_start", async (_event, ctx) => {
     // T3 selects the thread's model over RPC after session_start. Eager tools
     // loaded for Pi's default model would stay active after that switch.
@@ -851,12 +887,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
-    reconcileDiscovery(ctx);
+    const useCodemode = reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
     const instructions =
-      orchestration +
+      (useCodemode
+        ? orchestration.replace(
+            piMcpConfig.LATE_TOOLS_INSTRUCTION,
+            piMcpConfig.CODEMODE_TOOLS_INSTRUCTION,
+          )
+        : orchestration) +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");

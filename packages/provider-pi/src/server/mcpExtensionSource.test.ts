@@ -5,7 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_LATE_TOOLS_INSTRUCTION,
+  t3CodeOrchestrationSections,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -354,6 +357,22 @@ describe("Pi MCP tool exposure", () => {
     await bridge.handlers.get("session_tree")!(event, gatewayContext);
     assert.include(bridge.getActiveTools(), "codemode");
     assert.notInclude(bridge.declaredTools(), optional);
+
+    // The gateway drops undeclared calls, so the prompt must not suggest one, and a tool a script
+    // looked up is declared before the model can call it directly.
+    const start = bridge.handlers.get("before_agent_start")!;
+    assert.notInclude(
+      (await start(event, gatewayContext))!.systemPrompt,
+      T3_LATE_TOOLS_INSTRUCTION,
+    );
+    assert.include((await start(event, discoveryContext))!.systemPrompt, T3_LATE_TOOLS_INSTRUCTION);
+    const toolResult = bridge.handlers.get("tool_result") as unknown as (
+      event: { toolName: string; input: unknown; content: ReadonlyArray<unknown> },
+      ctx: typeof gatewayContext,
+    ) => void;
+    const code = 'return await api("preview_snapshot")';
+    toolResult({ toolName: "codemode", input: { code }, content: [] }, gatewayContext);
+    assert.include(bridge.declaredTools(), optional);
   });
 
   it("lets the user decline a builtin codemode script, whose model calls no hook sees", async () => {
