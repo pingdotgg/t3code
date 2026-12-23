@@ -529,6 +529,10 @@ export interface PaletteInput {
   readonly portForwards?: PalettePortForwards | undefined;
   /** The machines with Labs → Thread groups on, whose threads the group actions offer. */
   readonly threadGroupEnvironments?: ReadonlyArray<EnvironmentId> | undefined;
+  /** Projects whose new threads open on another machine, which has a usable provider. */
+  readonly providerFallbacks?:
+    | ReadonlyArray<{ readonly from: ScopedProjectRef; readonly to: ScopedProjectRef }>
+    | undefined;
   /** The desktop's custom frontend switch; absent where the desktop offers none. */
   readonly customFrontend?: { readonly running: boolean } | null | undefined;
 }
@@ -766,10 +770,21 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   const rows = projectThreadItems(input, "new-in").map((row) => {
     const project =
       row.action._tag === "CreateThread" ? findProject(input, row.action.project) : null;
+    // apps/web names the machine the thread opens on, which can be another checkout's.
+    const target =
+      project === null || project === undefined
+        ? undefined
+        : input.providerFallbacks?.find(
+            ({ from }) =>
+              from.environmentId === project.ref.environmentId &&
+              from.projectId === project.ref.projectId,
+          )?.to;
     const machine =
-      project?.environmentId === undefined
-        ? m(msg({ context: "machine location" })`Local`)
-        : (project.environmentLabel ?? m(msg({ context: "machine location" })`Remote`));
+      target !== undefined
+        ? environmentLabelOf(input, target.environmentId)
+        : project?.environmentId === undefined
+          ? m(msg({ context: "machine location" })`Local`)
+          : (project.environmentLabel ?? m(msg({ context: "machine location" })`Remote`));
     const location = `${isolateRightToLeft(machine)} · ${row.description ?? ""}`;
     return project && isCurrentProject(project.ref)
       ? {

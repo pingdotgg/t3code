@@ -327,3 +327,14 @@ it.effect("a new thread opens on the machine with a usable provider when this on
     yield* play.expect(onBuildBox).toExist();
   }).pipe(Effect.provide(signedOutHereApp)),
 );
+
+it.effect("the palette's New thread in names the machine the thread opens on, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(row("Local thread")).toExist();
+    yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+    yield* play.type(HtmlLocator.label("Command palette search"), "New thread in");
+    yield* play.click(HtmlLocator.role("option", { name: "New thread in..." }));
+    yield* play.expect(HtmlLocator.role("option", { name: "T3" })).toHaveText(/Build box · /);
+  }).pipe(Effect.provide(signedOutHereApp)),
+);

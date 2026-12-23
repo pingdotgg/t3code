@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AtomRegistry } from "effect/reactivity";
 import { Router } from "effect/ui";
@@ -12,7 +12,14 @@ import * as Redacted from "effect/Redacted";
 import { AppNoDeps } from "../src/components/App.ts";
 import { DraftPendingKeys } from "../src/components/composer/pendingKeys.ts";
 import { AppRoute } from "../src/routes.ts";
-import { project, pullRequest, thread } from "../testkit/FakeServer.ts";
+import {
+  codex,
+  CODEX_ENCODED,
+  project,
+  provider,
+  pullRequest,
+  thread,
+} from "../testkit/FakeServer.ts";
 import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const widgets = {
@@ -80,6 +87,49 @@ it.effect(
         .expect(Locator.text("This link names a pull request T3 Code cannot read."))
         .toExist();
     }).pipe(Effect.provide(linkApp("/new?prompt=Hello&repo=acme/gadgets"))),
+);
+
+/** acme/widgets on both machines, where this one's only provider is signed out. */
+const signedOutHereLinkApp = (url: string) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url,
+      primary: {
+        serverConfig: {
+          providers: [
+            provider({ ...CODEX_ENCODED, status: "error", auth: { status: "unauthenticated" } }),
+          ],
+        },
+        shell: { projects: [project({ id: "proj-1", repositoryIdentity: widgets })] },
+      },
+      saved: [
+        {
+          environmentId: EnvironmentId.make("build-box"),
+          label: "Build box",
+          serverConfig: { providers: [codex] },
+          shell: {
+            projects: [
+              project({
+                id: "proj-box",
+                workspaceRoot: "/srv/widgets",
+                repositoryIdentity: widgets,
+              }),
+            ],
+          },
+        },
+      ],
+    }),
+    TestGlobalEvents.layer,
+  );
+
+it.effect("a prompt link opens its draft on the machine with a usable provider, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Fix the flaky test")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Run on" })).toHaveText("Build box");
+  }).pipe(
+    Effect.provide(signedOutHereLinkApp("/new?prompt=Fix%20the%20flaky%20test&repo=acme/widgets")),
+  ),
 );
 
 it.effect("a prompt link skips an archived project of the repository, as apps/web", () =>

@@ -331,6 +331,10 @@ export const CommandPaletteProps = Schema.Struct({
   olderSettledCuts: Schema.optional(
     Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
   ),
+  /** Projects whose new threads open on another machine, which the project rows name. */
+  providerFallbacks: Schema.optional(
+    Schema.Array(Schema.Struct({ from: ScopedProjectRef, to: ScopedProjectRef })),
+  ),
 });
 export type CommandPaletteProps = typeof CommandPaletteProps.Type;
 
@@ -1687,6 +1691,7 @@ function buildGroups(
       ),
       portForwards: portForwardsOf(props, model, results),
       customFrontend: customFrontendSwitch,
+      providerFallbacks: props.providerFallbacks,
       threadGroupEnvironments: results.configs.flatMap(({ args, result }) =>
         AsyncResult.isSuccess(result) && result.value.settings.threadGroupsEnabled === true
           ? [args.environmentId]

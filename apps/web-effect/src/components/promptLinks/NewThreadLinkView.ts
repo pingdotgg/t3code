@@ -11,7 +11,13 @@ import {
   parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   type NewThreadLink,
   type PromptLinkRepository,
@@ -71,6 +77,8 @@ export const NewThreadLinkProps = Schema.Struct({
   scratchEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The connected environments that can clone: each has a folder for new projects. */
   cloneEnvironmentIds: Schema.Array(EnvironmentId),
+  /** Projects whose machine has no provider that can start a thread, and where theirs open. */
+  providerFallbacks: Schema.Array(Schema.Struct({ from: ScopedProjectRef, to: ScopedProjectRef })),
   /** Each environment's first model, for a thread whose project names none, as App's checkout. */
   fallbackModels: Schema.Array(
     Schema.Struct({
@@ -419,6 +427,19 @@ const recentProjects = (props: NewThreadLinkProps) => {
     .toSorted((a, b) => at(b).localeCompare(at(a)));
 };
 
+/** apps/web's readNewThreadProject: the checkout whose machine can start the thread. */
+const newThreadProjectOf = (props: NewThreadLinkProps, project: ProjectItem): ProjectItem => {
+  const to = props.providerFallbacks.find(
+    ({ from }) => from.environmentId === project.environmentId && from.projectId === project.id,
+  )?.to;
+  return to === undefined
+    ? project
+    : (props.projects.find(
+        (candidate) =>
+          candidate.environmentId === to.environmentId && candidate.id === to.projectId,
+      ) ?? project);
+};
+
 const lastActiveEnvironment = (props: NewThreadLinkProps): EnvironmentId | null => {
   let latest: ThreadItem | undefined;
   for (const thread of props.threads) {
@@ -500,8 +521,9 @@ const threadPlan = (link: Link, thread: ScopedThreadRef): Plan =>
 const projectPlan = (props: NewThreadLinkProps, link: Link): Plan => {
   const repository = repositoryOf(link);
   if (repository === null) return scratchPlan(props, link);
-  const project = findPromptLinkProjects(recentProjects(props), repository)[0];
-  if (project === undefined) return showing({ stage: "missing-repository", repository });
+  const recent = findPromptLinkProjects(recentProjects(props), repository)[0];
+  if (recent === undefined) return showing({ stage: "missing-repository", repository });
+  const project = newThreadProjectOf(props, recent);
   if (link.kind === "new") return opening(openDraft(link, project.environmentId, project.id));
   // Checkout runs setup from the pull request's code, so a link alone must not start it.
   return showing({ stage: "pull-request-checkout", checkoutProject: project });
