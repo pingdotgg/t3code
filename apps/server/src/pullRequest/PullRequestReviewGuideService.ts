@@ -421,6 +421,8 @@ const make = Effect.gen(function* () {
             "-c",
             "core.quotePath=false",
             "diff",
+            "--ignore-submodules=none",
+            "--submodule=short",
             ...PATCH_RENDER_PREFIX_ARGS,
             ...args,
             `${baseCommit}...HEAD`,
