@@ -108,7 +108,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
 
-import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -145,7 +145,11 @@ import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
-import { useMoveThreadToProject } from "../hooks/useMoveThreadToProject";
+import {
+  latestProjectOpen,
+  useMoveThreadToProject,
+  useMoveThreadWorkspace,
+} from "../hooks/useMoveThreadToProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
@@ -317,7 +321,6 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
-const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -549,9 +552,7 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
-  const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
-    reportFailure: false,
-  });
+  const moveWorkspace = useMoveThreadWorkspace();
   const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
   const [workspaceFolderError, setWorkspaceFolderError] = useState<string | null>(null);
   const workspaceFolderSubmitting = useRef(false);
@@ -705,11 +706,12 @@ function OpenCommandPaletteDialog(props: {
   const moveThreadToProject = useMoveThreadToProject();
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
+    const target = addProjectThread === null ? draftId : scopedThreadKey(addProjectThread);
     const request = Symbol();
     const view = viewGeneration.current;
     const readThread = () => (addProjectThread === null ? null : readThreadShell(addProjectThread));
     const thread = readThread();
-    latestProjectOpen.set(draftId, request);
+    latestProjectOpen.set(target, request);
     let draftProjectChanged = false;
     const assignment =
       draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
@@ -726,11 +728,12 @@ function OpenCommandPaletteDialog(props: {
     return {
       pathname: router.latestLocation.pathname,
       claim: () => {
-        latestProjectOpen.set(draftId, request);
+        latestProjectOpen.set(target, request);
       },
-      isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
-      // Going back, or moving the thread another way, leaves it there when this add finishes.
-      canMoveThread: () => {
+      isCurrent: () => {
+        if (draftProjectChanged || latestProjectOpen.get(target) !== request) return false;
+        if (addProjectThread === null) return true;
+        // Going back, or another client moving the thread, leaves it there when this add finishes.
         const latest = readThread();
         return (
           viewGeneration.current === view &&
@@ -740,8 +743,8 @@ function OpenCommandPaletteDialog(props: {
       },
       [Symbol.dispose]: () => {
         unsubscribe?.();
-        if (latestProjectOpen.get(draftId) === request) {
-          latestProjectOpen.delete(draftId);
+        if (latestProjectOpen.get(target) === request) {
+          latestProjectOpen.delete(target);
         }
       },
     };
@@ -773,9 +776,7 @@ function OpenCommandPaletteDialog(props: {
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
     if (addProjectThread !== null) {
-      if (projectOpen.canMoveThread()) {
-        await moveThreadToProject(addProjectThread, projectRef.projectId, title);
-      }
+      await moveThreadToProject(addProjectThread, projectRef.projectId, title);
       return;
     }
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;

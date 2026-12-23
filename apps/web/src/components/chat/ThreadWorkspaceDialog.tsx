@@ -6,14 +6,13 @@ import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon } from "lucide-react";
 import { useState } from "react";
 
-import { projectEnvironment } from "../../state/projects";
+import { useMoveThreadWorkspace } from "../../hooks/useMoveThreadToProject";
 import {
   closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
   threadWorkspaceDialogAtom,
   type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
@@ -117,7 +116,7 @@ function ContinueWithoutProjectDialog(props: {
   const m = useMessages();
   const { thread, onClose } = props;
   const gt = useGT();
-  const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
+  const move = useMoveThreadWorkspace();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
