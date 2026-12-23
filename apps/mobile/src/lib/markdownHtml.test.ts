@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import {
-  markdownForNativeParsing,
-  markdownForNativeRendering,
   markdownHtmlContent,
   markdownWithHtml,
+  type MarkdownNode,
+} from "@t3tools/client-runtime/markdown-html";
+import {
+  markdownForNativeParsing,
+  markdownForNativeRendering,
   markdownWithFileEmbeds,
   parseMarkdownDocument,
-  type MarkdownNode,
 } from "./markdownDocument";
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
@@ -133,6 +135,16 @@ describe("HTML in native Markdown", () => {
         );
       expect(rendered).toEqual(Array.from({ length: links }, () => expected));
     }
+  });
+
+  it("keeps headings, list items and table cells apart", () => {
+    const words = (html: string) => markdownWithHtml(html).trim().split(/\s+/);
+    expect(words("<h1>A</h1><h2>B</h2><ul><li>c</li><li>d</li></ul>")).toEqual([..."ABcd"]);
+    // Indented source must not turn the cells into a code block.
+    const table = "<table>\n  <tr>\n    <td>Tea</td><td>1.50</td>\n  </tr>\n</table>";
+    expect(parseMarkdownDocument(table).children).toMatchObject([
+      { type: "paragraph", children: [{ value: "Tea\n1.50" }] },
+    ]);
   });
 
   it("keeps anchor text unlinked for unsafe hrefs", () => {
