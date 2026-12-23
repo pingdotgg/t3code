@@ -1,4 +1,4 @@
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +13,8 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
+const CREATION_LOCK_REASON =
+  /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -251,6 +253,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       Option.map((text) => text.trim()),
       Option.getOrElse(() => ""),
     );
+    // Storage cleanup reports only the first line. The reason alone cannot prove the lock is stale.
+    if (CREATION_LOCK_REASON.test(reason)) {
+      return yield* refuse(
+        `cannot remove a locked working tree (${reason}). If T3 worktree creation was interrupted, confirm this is still your lock and that Git and all hooks have stopped. Save any local work, run 'git worktree unlock -- .' from the worktree root, then retry cleanup.`,
+      );
+    }
     return yield* refuse(
       reason === ""
         ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"

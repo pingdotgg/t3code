@@ -1,13 +1,12 @@
 import {
   type CustomModelSetting,
-  MODEL_SLUG_ALIASES_BY_PROVIDER,
-  ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-} from "@t3tools/contracts";
+  MODEL_SLUG_ALIASES_BY_PROVIDER,
+  ModelCapabilities,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -547,18 +546,55 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
-// Long-running reasoning is an explicit choice for the current thread.
-export function isStickyModelOption(option: ProviderOptionSelection): boolean {
-  return option.id !== "reasoningEffort" || option.value !== "persistent";
+// A queued turn keeps its other explicit choices even if the catalog changed while offline.
+export function normalizeQueuedCodexEffort(
+  selection: ModelSelection,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  if (!capabilities || !effort || !selection.options) return selection;
+  const descriptor = capabilities.optionDescriptors?.find(({ id }) => id === "reasoningEffort");
+  const value =
+    descriptor?.type === "select" ? resolveDescriptorChoiceValue(descriptor, effort) : undefined;
+  if (value === effort) return selection;
+  const options = selection.options.filter(({ id }) => id !== "reasoningEffort");
+  if (value) options.push({ id: "reasoningEffort", value });
+  return createModelSelection(selection.instanceId, selection.model, options);
 }
 
-export function modelSelectionForReuse(selection: ModelSelection | null): ModelSelection | null {
-  if (!selection?.options || selection.options.every(isStickyModelOption)) return selection;
-  return createModelSelection(
-    selection.instanceId,
-    selection.model,
-    selection.options.filter(isStickyModelOption),
+export function normalizeSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  if (!capabilities || !selection.options?.length || driver === "antigravity") return selection;
+  let selections = selection.options;
+  if (driver === "codex") {
+    const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
+    const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
+    const wantsFast =
+      saved === "fast" ||
+      saved === "priority" ||
+      (saved === undefined && getModelSelectionBooleanOptionValue(selection, "fastMode"));
+    if (wantsFast && tier?.type === "select" && !tier.options.some(({ id }) => id === saved)) {
+      const fast =
+        tier.options.find(({ id }) => id === "fast" || id === "priority") ??
+        tier.options.find(({ label }) => label === "Fast");
+      if (fast) {
+        selections = [
+          ...selections.filter(({ id }) => id !== "serviceTier"),
+          { id: "serviceTier", value: fast.id },
+        ];
+      }
+    }
+  }
+  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
+    getProviderOptionDescriptors({ caps: capabilities, selections }),
+    selections,
   );
+  return options
+    ? { ...selection, options }
+    : { instanceId: selection.instanceId, model: selection.model };
 }
 
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
@@ -588,7 +624,7 @@ export function resolvePromptInjectedEffort(
 }
 
 // Command names allow any token without a second slash.
-const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
 
 /**
  * Before further lines, the first line's indentation belongs to the code or outline they form, so

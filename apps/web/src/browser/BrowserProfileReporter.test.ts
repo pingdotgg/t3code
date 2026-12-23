@@ -1,7 +1,7 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -85,5 +85,26 @@ describe("takeDueProfileReports", () => {
 
     expect(dispatchDueProfileReports(reported, targets, initial, send)).toEqual([]);
     expect(sent).toHaveLength(4);
+  });
+
+  it("skips profile lists that are equal by content and reports any change", () => {
+    const reported: ReportedProfiles = new Map();
+    const targets = new Map([[first, 1]]);
+    const work = { id: "work", name: "Work", kind: "persistent" } as const;
+    const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
+    const report = (profiles: ProfileReport["profiles"]): ProfileReport => ({
+      profiles,
+      defaultProfileId: "default",
+      recordingFrameRate: 30,
+    });
+
+    expect(takeDueProfileReports(reported, targets, report([work, personal]))).toHaveLength(1);
+    expect(
+      takeDueProfileReports(reported, targets, report([{ ...work }, { ...personal }])),
+    ).toEqual([]);
+    expect(takeDueProfileReports(reported, targets, report([personal, work]))).toHaveLength(1);
+    expect(
+      takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
+    ).toHaveLength(1);
   });
 });

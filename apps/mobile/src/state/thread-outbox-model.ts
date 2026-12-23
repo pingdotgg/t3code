@@ -1,33 +1,36 @@
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
   IsoDateTime,
   MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
   ProjectId,
+  ThreadId,
+  type ProjectId as ProjectIdType,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  ModelSelection,
+  type ModelSelection as ModelSelectionType,
+} from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   ProviderInteractionMode,
   RuntimeMode,
-  ThreadId,
-  type ModelSelection as ModelSelectionType,
-  type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
   type RuntimeMode as RuntimeModeType,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   shouldRetryThreadOutboxDelivery,
   type ThreadOutboxDeliveryAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
+import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
 
 export {
   resolveThreadOutboxDeliveryAction,
@@ -139,19 +142,21 @@ export function resolveQueuedThreadSettings(
   thread: ThreadSettingsSnapshot,
   providers: ReadonlyArray<
     Pick<ServerProvider, "instanceId" | "showInteractionModeToggle"> & {
+      readonly driver?: ServerProvider["driver"];
       readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const modelSelection = withImplicitFastModeSelection(
-    message.modelSelection ?? thread.modelSelection,
-    providers,
-  );
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === modelSelection.instanceId,
-  );
+  const selection = message.modelSelection ?? thread.modelSelection;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   return {
-    modelSelection,
+    modelSelection:
+      provider?.driver === "codex"
+        ? normalizeQueuedCodexEffort(
+            selection,
+            provider.models.find((model) => model.slug === selection.model)?.capabilities,
+          )
+        : withImplicitFastModeSelection(selection, providers),
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
     interactionMode: resolveProviderInteractionMode(
       provider,
@@ -209,7 +214,7 @@ export type ThreadOutboxDispatchStep =
   | { readonly step: "wait" }
   | { readonly step: "remove" }
   | { readonly step: "retry" }
-  | { readonly step: "restore"; readonly reason: string }
+  | { readonly step: "restore"; readonly reason: (m: M) => string }
   | { readonly step: "send" };
 
 export function resolveThreadOutboxDispatchStep(input: {
@@ -228,14 +233,20 @@ export function resolveThreadOutboxDispatchStep(input: {
   }
   const maxBytes = input.serverConfig.maxFileUploadBytes;
   if (maxBytes === undefined) {
-    return { step: "restore", reason: m(msg("This server does not support file attachments.")) };
+    return {
+      step: "restore",
+      reason: (m) => m(msg("This server does not support file attachments.")),
+    };
   }
   const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
   const oversized = input.fileAttachments.find(
     (attachment) => attachment.sizeBytes > effectiveMaxBytes,
   );
   return oversized
-    ? { step: "restore", reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes) }
+    ? {
+        step: "restore",
+        reason: (m) => fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes, m),
+      }
     : { step: "send" };
 }
 

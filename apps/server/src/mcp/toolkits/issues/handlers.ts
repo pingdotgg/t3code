@@ -1,12 +1,11 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -122,7 +121,8 @@ const make = Effect.gen(function* () {
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
-      key: input.key,
+      // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
+      key: input.key.trim().toUpperCase(),
       url: null,
       writable: true,
     } satisfies ResolvedTarget;

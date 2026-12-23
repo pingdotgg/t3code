@@ -1,5 +1,5 @@
 import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list";
-import type { PullRequestActor } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useEffect } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -9,7 +9,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {
@@ -228,6 +228,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
   const hasFooter =
@@ -276,7 +277,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {relativeTime(props.updatedAt, props.nowMs)}
+            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text
