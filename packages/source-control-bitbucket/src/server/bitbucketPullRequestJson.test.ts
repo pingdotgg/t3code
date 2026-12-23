@@ -163,6 +163,25 @@ describe("decodeCommentsJson", () => {
     });
   });
 
+  it("carries the readable name of a mentioned user", () => {
+    const { comments } = expectSuccess(
+      decodeCommentsJson(
+        page([
+          {
+            id: 3,
+            content: {
+              raw: "@{712020:11111111-2222-4333-8444-555555555555} please check",
+              html: '<p><span class="ap-mention" data-atlassian-id="712020:11111111-2222-4333-8444-555555555555">@Alex Smith</span> please check</p>',
+            },
+            created_on: "2026-06-16T05:04:32.258456+00:00",
+          },
+        ]),
+      ),
+    );
+    expect(comments).toHaveLength(1);
+    expect(JSON.stringify(comments[0])).toContain("@Alex Smith please check");
+  });
+
   it("reads a comment pinned to a file as a review comment", () => {
     const decoded = expectSuccess(
       decodeCommentsJson(
