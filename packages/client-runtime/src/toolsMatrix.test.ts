@@ -15,7 +15,11 @@ import {
   settleToolFormSave,
   toggleToolFormEnvironment,
   toolAddSource,
+  toolCellActions,
+  toolDefinitionEdit,
+  toolDefinitions,
   toolFormChoice,
+  toolFormDraft,
   toolFormTargets,
   type ToolsEnvironment,
   writeToolAction,
@@ -38,6 +42,7 @@ const environment = (
   settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
   policy: undefined,
   agentMcpServerUpdates: true,
+  projectMcpServerEdits: true,
   canManage: true,
   canWriteSettings: true,
   gateway: read({ enabled: true, servers: [] }),
@@ -100,6 +105,54 @@ describe("tools matrix", () => {
     ]);
   });
 
+  it("edits a project's own server without touching the environment's", async () => {
+    const projectId = ProjectId.make("p1");
+    const stdio = (command: string): McpServerConfig => ({
+      enabled: true,
+      transport: { type: "stdio", command, args: [], env: [] },
+    });
+    const setup = (edits: boolean) => {
+      const env = environment(
+        "a",
+        {
+          eagerMcpServers: ["docs"],
+          mcpServers: { docs: stdio("shared") },
+          projectSettingsOverrides: { [projectId]: { mcpServers: { docs: stdio("own") } } },
+        },
+        { projectMcpServerEdits: edits },
+      );
+      const projects = [{ environmentId: env.environmentId, id: projectId, workspaceRoot: "/w" }];
+      const rows = buildToolRows([env], [{ key: "g", label: "web", projects }], null);
+      return { env, row: rows.find(({ project }) => project !== undefined)! };
+    };
+    const older = setup(false);
+    expect(toolCellActions(older.row, older.row.cells[0]!, false).menu).toEqual(["remove"]);
+
+    const { env, row } = setup(true);
+    const edit = toolDefinitionEdit(toolDefinitions(row)[0]!, row.name, false)!;
+    const draft = toolFormDraft(edit.mode, [env], edit.environmentIds);
+    expect(draft).toMatchObject({ command: "own", eager: true });
+    const patches: object[] = [];
+    await saveServerDraftTo(
+      [env],
+      edit.mode,
+      { ...draft, eager: false },
+      () => ({
+        signOut: async () => AsyncResult.success(undefined),
+        save: async (patch) => {
+          patches.push(patch);
+          return AsyncResult.success(undefined);
+        },
+      }),
+      () => env.settings,
+    );
+    expect(patches).toEqual([
+      {
+        setProjectMcpServer: { projectId, name: "docs", server: { ...stdio("own"), eager: false } },
+      },
+    ]);
+  });
+
   it("shows an environment that wasn't read as unknown, never as not added", () => {
     const environments = [
       environment("a", { mcpServers: { docs: http("https://docs.example") } }),
@@ -123,7 +176,7 @@ describe("tools matrix", () => {
     const [row] = buildToolRows(environments, [], null);
     const source = toolAddSource(row!, [environments[1]!.environmentId])!;
     expect(addsWithoutForm(source)).toBe(false);
-    expect(draftProblem(initialDraft(source, []), new Set())).toMatchObject({ reason: "value" });
+    expect(draftProblem(initialDraft(source, null), new Set())).toMatchObject({ reason: "value" });
   });
 
   it("names what was saved and what wasn't when some environments fail", async () => {
@@ -133,7 +186,7 @@ describe("tools matrix", () => {
     const outcome = await saveServerDraftTo(
       environments,
       mode,
-      initialDraft(mode, []),
+      initialDraft(mode, null),
       (id) => ({
         signOut: async () => AsyncResult.success(undefined),
         save: async () =>
@@ -141,7 +194,7 @@ describe("tools matrix", () => {
             ? AsyncResult.success(undefined)
             : AsyncResult.failure(Cause.fail(new Error("disk full"))),
       }),
-      () => saved,
+      () => ({ ...DEFAULT_SERVER_SETTINGS, mcpServers: { docs: saved } }),
     );
     expect(outcome.saved.map(({ label }) => label)).toEqual(["a"]);
     expect(environmentWriteFailure(outcome, mSource)).toEqual({
@@ -154,7 +207,7 @@ describe("tools matrix", () => {
     const id = EnvironmentId.make("a");
     const server = http("https://docs.example");
     const draft = {
-      ...initialDraft({ kind: "add" }, []),
+      ...initialDraft({ kind: "add" }, null),
       name: "docs",
       kind: "http" as const,
       url: "https://docs.example",
