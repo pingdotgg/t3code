@@ -27884,6 +27884,51 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
+    Effect.gen(function* () {
+      const exits: Array<Effect.Effect<void>> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          // The replayed result reads a subagent's transcript; Claude exits during that read.
+          subagentModel: () =>
+            Effect.suspend(() => exits.pop() ?? Effect.void).pipe(
+              Effect.andThen(TestClock.adjust("1 second")),
+              Effect.as(null),
+            ),
+        },
+      });
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([
+        backgroundTaskStarted,
+        F.result({ result: "Kicked off the build in the background." }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      const subagent = { taskId: "wake-subagent", toolUseId: "toolu_wake_subagent" };
+      yield* h.claude.emitAll([
+        backgroundTaskNotification,
+        F.init(),
+        F.taskStarted({ ...subagent, taskType: "local_agent" }),
+        F.taskNotification(subagent),
+        F.assistantText(WAKE_ASSISTANT_TEXT),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } }),
+      );
+      exits.push(h.claude.endStream);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+
+      yield* h.startTurn("What did the build say?", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn("It passed.");
+      assert.deepEqual(
+        h.harness.terminals().map((terminal) => terminal.status),
+        ["completed", "completed", "completed"],
+      );
+      assert.lengthOf(exits, 0);
+      assert.equal(h.claude.processCount(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #20413 an unreadable append file must not tear down the running process
   it.effect("keeps the live process when its replacement cannot read the append file", () =>
     Effect.gen(function* () {
@@ -29345,9 +29390,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     Effect.gen(function* () {
       const digestStarted = yield* Deferred.make<void>();
       const releaseDigest = yield* Deferred.make<void>();
+      const processClosed = yield* Deferred.make<void>();
       let pauseDigest = false;
       yield* Effect.gen(function* () {
-        const harness = yield* makeWorkflowHarnessWithOptions({ close: Queue.shutdown });
+        const harness = yield* makeWorkflowHarnessWithOptions({
+          close: (queue) =>
+            Queue.shutdown(queue).pipe(
+              Effect.tap(() => Deferred.succeed(processClosed, undefined)),
+            ),
+        });
         const secondTaskId = "task-workflow-buffered-completion";
         const secondToolUseId = "toolu-workflow-buffered-completion";
         yield* harness.runtime.startTurn(
@@ -29420,15 +29471,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         pauseDigest = true;
         const replay = yield* harness.runtime.startTurn(continuationInput).pipe(Effect.forkScoped);
         yield* Deferred.await(digestStarted);
-        yield* harness.runtime.interruptTurn({
-          providerThread: harness.providerThread,
-          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-            nativeTurnId: `turn:${continuationInput.attemptId}`,
-          }),
-        });
+        const stop = yield* harness.runtime
+          .interruptTurn({
+            providerThread: harness.providerThread,
+            providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: `turn:${continuationInput.attemptId}`,
+            }),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(processClosed);
         yield* Deferred.succeed(releaseDigest, undefined);
         yield* Fiber.join(replay);
+        yield* Fiber.join(stop);
         const second = harness.events
           .flatMap((event) =>
             event.type === "subagent.updated" &&
