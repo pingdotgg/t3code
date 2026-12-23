@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { InboxError, type InboxDoneInput, type InboxListResult } from "@t3tools/contracts";
+import { InboxError, type InboxDoneInput, type InboxListResult } from "@t3tools/contracts/inbox";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Deferred from "effect/Deferred";

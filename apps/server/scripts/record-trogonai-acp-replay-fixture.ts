@@ -5,7 +5,8 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts";
+import { type ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TrogonAiSettings } from "@t3tools/provider-trogonai/settings";
 import {
   makeTrogonAiAcpRuntime,

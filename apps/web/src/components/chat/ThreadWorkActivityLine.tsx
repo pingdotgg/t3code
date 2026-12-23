@@ -3,7 +3,7 @@ import {
   type DelegatedTaskEvidence,
   threadWorkText,
 } from "@t3tools/client-runtime/state/delegated-task-evidence";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 import { tickTextContent } from "~/lib/tickTextContent";
 

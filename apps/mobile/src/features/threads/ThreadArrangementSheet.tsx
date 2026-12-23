@@ -3,7 +3,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { isCoordinationProjectThread } from "@t3tools/contracts";
+import { isCoordinationProjectThread } from "@t3tools/contracts/orchestrationV2";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   getThreadListOrderedSection,

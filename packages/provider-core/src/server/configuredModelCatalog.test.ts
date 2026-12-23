@@ -1,9 +1,6 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
@@ -12,7 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderHost from "./ProviderHost.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 import { describe, expect, it } from "@effect/vitest";
-import type { ModelCatalogSettings, ServerProviderModel } from "@t3tools/contracts";
+import type { ModelCatalogSettings } from "@t3tools/contracts/modelCatalog";
 import * as Effect from "effect/Effect";
 import {
   fetchConfiguredModels,

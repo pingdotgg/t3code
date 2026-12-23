@@ -1,10 +1,7 @@
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  AuthOrchestrationOperateScope,
-  AuthStandardClientScopes,
-  coordinationProjectThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { coordinationProjectThreadId } from "@t3tools/contracts/orchestrationV2";
 import {
   type CoordinationProjectUpdate,
   DEFAULT_CLIENT_SETTINGS,

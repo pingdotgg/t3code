@@ -1,6 +1,7 @@
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

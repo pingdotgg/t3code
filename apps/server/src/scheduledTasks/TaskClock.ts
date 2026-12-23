@@ -2,7 +2,7 @@ import {
   ScheduledTaskError,
   type ScheduledTask,
   type ScheduledTaskClockStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -78,12 +79,43 @@ const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: List
   const scheduler = yield* Scheduler.Scheduler;
   const sql = yield* SqlClient.SqlClient;
   const hint = DueHint.make();
+  // Unset until the first poll, which also covers a zone change while the server was off.
+  const slotsZone = yield* Ref.make<string | null>(null);
+
+  // Saved slots are instants, so a zone change leaves them at the old zone's time of day.
+  const rezoneSlots = Effect.fn("TaskClock.rezoneSlots")(function* (
+    tasks: Tasks,
+    now: DateTime.Zoned,
+  ) {
+    for (const task of yield* tasks.list) {
+      if (!task.enabled || task.nextRunAt === null || task.lastRunStatus === "running") continue;
+      const saved = DateTime.make(task.nextRunAt);
+      if (Option.isNone(saved)) continue;
+      const slot = Schedule.rezonedFixedTimeSlot(task.schedule, saved.value, now);
+      if (slot === null) continue;
+      const updated = yield* sql`
+        UPDATE scheduled_tasks
+        SET next_run_at = ${DateTime.formatIso(slot)}, updated_at = ${DateTime.formatIso(now)}
+        WHERE task_id = ${task.id} AND next_run_at = ${task.nextRunAt}
+          AND updated_at = ${task.updatedAt} AND last_run_status <> 'running'
+        RETURNING task_id
+      `;
+      if (updated.length === 0) continue;
+      yield* hint.invalidate;
+      yield* tasks.changed;
+    }
+  });
 
   const runDueTasks = Effect.fn("TaskClock.runDueTasks", { attributes: routineSpan })(
-    function* <E, R>(scope: Scope.Scope, onOccurrence: OnOccurrence<E, R>) {
+    function* <E, R>(scope: Scope.Scope, onOccurrence: OnOccurrence<E, R>, tasks: Tasks) {
       const nowMs = yield* Clock.currentTimeMillis;
-      if (yield* hint.isIdle(nowMs)) return;
       const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
+      const zone = DateTime.zoneToString(now.zone);
+      if ((yield* Ref.get(slotsZone)) !== zone) {
+        yield* rezoneSlots(tasks, now);
+        yield* Ref.set(slotsZone, zone);
+      }
+      if (yield* hint.isIdle(nowMs)) return;
       const readVersion = yield* hint.version;
       const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
@@ -102,8 +134,8 @@ const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: List
         return;
       }
 
-      const tasks = yield* listDueTasks(now).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-      for (const task of tasks) {
+      const due = yield* listDueTasks(now).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      for (const task of due) {
         if (task.nextRunAt === null) continue;
         const dueAt = DateTime.makeUnsafe(task.nextRunAt);
         yield* Effect.suspend(() => {
@@ -136,9 +168,12 @@ const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: List
     status: Stream.make<[ScheduledTaskClockStatus]>({ kind: "local" }).pipe(
       Stream.concat(Stream.never),
     ),
-    register: Effect.fn("TaskClock.register")(function* <E, R>(onOccurrence: OnOccurrence<E, R>) {
+    register: Effect.fn("TaskClock.register")(function* <E, R>(
+      onOccurrence: OnOccurrence<E, R>,
+      tasks: Tasks,
+    ) {
       const scope = yield* Effect.scope;
-      yield* scheduler.register("scheduled-tasks", runDueTasks(scope, onOccurrence));
+      yield* scheduler.register("scheduled-tasks", runDueTasks(scope, onOccurrence, tasks));
     }),
   });
 });

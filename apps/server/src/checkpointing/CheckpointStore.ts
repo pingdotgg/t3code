@@ -1,4 +1,5 @@
-import { type CheckpointRef, type ThreadId, VcsRepositoryDetectionError } from "@t3tools/contracts";
+import type { CheckpointRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsRepositoryDetectionError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

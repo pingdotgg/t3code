@@ -3,7 +3,7 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isSourceBuildVersion } from "@t3tools/shared/sourceUpdate";
 import { desktopFork } from "@t3tools/shared/desktopDistribution";

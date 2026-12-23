@@ -1,8 +1,9 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { msg } from "gt-i18n";
 

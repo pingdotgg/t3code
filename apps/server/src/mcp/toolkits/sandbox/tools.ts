@@ -1,11 +1,10 @@
-import {
-  BrokerSandboxExecInput,
-  BrokerSandboxExecResult,
-  SandboxServiceStatus,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+import { BrokerSandboxExecInput, BrokerSandboxExecResult } from "@t3tools/contracts/brokerSandbox";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { SandboxServiceStatus } from "@t3tools/contracts/sandboxService";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BrokerSandboxes from "../../../workspace/BrokerSandboxes.ts";

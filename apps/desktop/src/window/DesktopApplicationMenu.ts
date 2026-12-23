@@ -2,11 +2,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 

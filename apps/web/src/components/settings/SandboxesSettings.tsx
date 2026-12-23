@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationReadScope, type ServerSandboxInventory } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type ServerSandboxInventory } from "@t3tools/contracts/server";
 import {
   AlertCircleIcon,
   LockKeyholeIcon,

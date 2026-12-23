@@ -51,9 +51,18 @@
     "./project-content-search": "./src/projectContentSearch.ts",
     "./user-message": "./src/userMessage.ts",
     "./prompt-links": "./src/promptLinks.ts",
+    "./provider-environment-variables": "./src/providerEnvironmentVariables.ts",
+    "./provider-instance-draft": "./src/providerInstanceDraft.ts",
+    "./provider-instance-saves": "./src/providerInstanceSaves.ts",
+    "./provider-instance-settings": "./src/providerInstanceSettings.ts",
+    "./provider-secret-forms": "./src/providerSecretForms.ts",
+    "./provider-settings-form": "./src/providerSettingsForm.ts",
+    "./provider-status": "./src/providerStatus.ts",
     "./secret-request": "./src/secretRequest.ts",
     "./feedback-request": "./src/feedbackRequest.ts",
     "./handoff-request": "./src/handoffRequest.ts",
+    "./environment-access": "./src/environmentAccess.ts",
+    "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
     "./link-request": "./src/linkRequest.ts",
@@ -190,6 +199,7 @@
     "./work-log/user-input": "./src/work-log/userInput.ts",
     "./work-log/item-detail": "./src/work-log/itemDetail.ts",
     "./work-log/thread-feed": "./src/work-log/threadFeed.ts",
+    "./work-log/run-folds": "./src/work-log/runFolds.ts",
     "./work-log/entry-icon": "./src/work-log/entryIcon.ts",
     "./work-log/presentation": "./src/work-log/presentation.ts",
     "./work-log/tool-presentation": "./src/work-log/toolPresentation.ts",
@@ -263,9 +273,6 @@
     "./sandbox-service": "./src/sandboxService.ts",
     "./state/sandboxes": "./src/state/sandboxes.ts",
     "./state/delegated-task-evidence": "./src/state/delegatedTaskEvidence.ts"
-  },
-  "scripts": {
-    "test": "vp test run"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

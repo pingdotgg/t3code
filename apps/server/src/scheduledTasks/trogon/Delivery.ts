@@ -1,4 +1,5 @@
-import { ScheduledTaskError, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

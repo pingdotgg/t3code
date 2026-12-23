@@ -1,12 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { persistQuery } from "@t3tools/client-runtime/state/query-persistence";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthSourceControlWriteScope, EnvironmentId, InboxListResult } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { InboxListResult } from "@t3tools/contracts/inbox";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useContext, useEffect, useEffectEvent, useRef } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";

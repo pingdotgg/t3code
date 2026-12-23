@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { InboxError, type InboxDoneInput } from "@t3tools/contracts";
+import { InboxError, type InboxDoneInput } from "@t3tools/contracts/inbox";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

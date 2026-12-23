@@ -1,6 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
-
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -19,34 +18,34 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import type {
-  GitManagerServiceError,
-  ThreadId,
-  VcsStatusInput,
-  VcsBranchStatus,
-  VcsStatusLocalResult,
-  VcsStatusRemoteResult,
-  VcsRefreshStatusResult,
-  VcsStatusResult,
-  VcsStatusStreamEvent,
-  VcsStatusSubscriptionInput,
-} from "@t3tools/contracts";
-import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL, GitCommandError } from "@t3tools/contracts";
+import {
+  type GitManagerServiceError,
+  type VcsStatusInput,
+  type VcsBranchStatus,
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsRefreshStatusResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent,
+  type VcsStatusSubscriptionInput,
+  GitCommandError,
+} from "@t3tools/contracts/git";
+import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts/settings";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as ManagedGuestWorkspace from "../workspace/ManagedGuestWorkspace.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { fetchGuestGitRemote } from "./GuestGitRemote.ts";
 import { readGuestGitStatus } from "./GuestGitStatus.ts";
-import type * as GitVcsDriver from "./GitVcsDriver.ts";
-import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);

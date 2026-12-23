@@ -1,9 +1,9 @@
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
   BrokerSandboxError,
   type BrokerSandboxStartConversationInput,
   type BrokerSandboxStartConversationResult,
-  CommandId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/brokerSandbox";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

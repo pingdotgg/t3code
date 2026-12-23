@@ -1,4 +1,4 @@
-import type { ScheduledTaskClockStatus } from "@t3tools/contracts";
+import type { ScheduledTaskClockStatus } from "@t3tools/contracts/scheduledTask";
 import { mSource, msg, part, plural, select, type M } from "gt-i18n";
 
 export interface ScheduledTaskClockPresentation {

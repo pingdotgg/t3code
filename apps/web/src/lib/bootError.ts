@@ -1,5 +1,5 @@
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { DESKTOP_DOWNLOAD_URL, NIGHTLY_DESKTOP_DOWNLOAD_URL } from "../branding";
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
 const ISSUE_URL = "https://github.com/pingdotgg/t3code/issues/new";

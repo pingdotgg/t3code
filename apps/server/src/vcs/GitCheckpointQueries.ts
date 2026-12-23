@@ -137,6 +137,7 @@ export function makeGitCheckpointQueries(execute: VcsDriver.VcsDriver["Service"]
           "--name-only",
           "-z",
           "--no-renames",
+          "--ignore-submodules=none",
           "--no-ext-diff",
         ],
         ...(stdin === undefined ? {} : { stdin }),

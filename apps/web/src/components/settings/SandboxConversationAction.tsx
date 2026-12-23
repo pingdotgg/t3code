@@ -6,12 +6,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  CommandId,
-  type BrokerSandboxResource,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type BrokerSandboxResource } from "@t3tools/contracts/brokerSandbox";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { MessageSquareIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";

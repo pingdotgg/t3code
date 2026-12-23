@@ -1,4 +1,4 @@
-import type { SandboxProfileStatus, SandboxServiceStatus } from "@t3tools/contracts";
+import type { SandboxProfileStatus, SandboxServiceStatus } from "@t3tools/contracts/sandboxService";
 import { describe, expect, it } from "vitest";
 
 import { keyedSandboxProfiles, presentSandboxService } from "./sandboxService.ts";

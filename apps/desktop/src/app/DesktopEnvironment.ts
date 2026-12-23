@@ -1,17 +1,14 @@
-import { desktopProductName, desktopFork } from "@t3tools/shared/desktopDistribution";
-import * as DesktopClientStorage from "../settings/DesktopClientStorage.ts";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
@@ -19,6 +16,8 @@ import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePat
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import { CLIENT_SETTINGS_FILE_NAME } from "@t3tools/shared/clientSettingsFile";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
+import { desktopFork, desktopProductName } from "@t3tools/shared/desktopDistribution";
+import * as DesktopClientStorage from "../settings/DesktopClientStorage.ts";
 
 export interface MakeDesktopEnvironmentInput {
   readonly dirname: string;

@@ -1,4 +1,5 @@
-import type { ModelCatalogSettings, ServerProvider, ServerProviderModel } from "@t3tools/contracts";
+import type { ModelCatalogSettings } from "@t3tools/contracts/modelCatalog";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

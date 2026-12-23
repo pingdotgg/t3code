@@ -1,5 +1,5 @@
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import { desktopFork, desktopProductName } from "@t3tools/shared/desktopDistribution";
-import type { DesktopAppBranding } from "@t3tools/contracts";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,

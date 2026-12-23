@@ -3,7 +3,7 @@ import {
   type DelegatedTaskEvidence,
   threadWorkText,
 } from "@t3tools/client-runtime/state/delegated-task-evidence";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Text } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";

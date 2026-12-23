@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { GuestWorkspace } from "../workspace/ManagedGuestWorkspace.ts";
 import { listGuestGitRefs, switchGuestGitRef } from "./GuestGitActions.ts";

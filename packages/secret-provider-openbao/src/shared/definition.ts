@@ -1,4 +1,5 @@
-import { SecretProviderKind, TrimmedNonEmptyString, TrimmedString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString, TrimmedString } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

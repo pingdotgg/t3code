@@ -1,8 +1,5 @@
-import {
-  type ModelCapabilities,
-  type ServerProviderAuth,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { type ModelCapabilities } from "@t3tools/contracts/model";
+import { type ServerProviderAuth, type ServerProviderModel } from "@t3tools/contracts/server";
 import type { TrogonAiSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";

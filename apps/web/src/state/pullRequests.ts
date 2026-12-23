@@ -22,13 +22,12 @@ import {
 import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PullRequestListResult,
   PullRequestOperationError,
   PullRequestUnavailableError,
-  type EnvironmentId,
-  type InboxListInput,
-  type ProjectId,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
@@ -38,9 +37,9 @@ import {
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
-  type RepositoryIdentity,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { InboxListInput } from "@t3tools/contracts/inbox";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
@@ -52,7 +51,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";

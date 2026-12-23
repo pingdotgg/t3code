@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ServerSandboxInventory } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ServerSandboxInventory } from "@t3tools/contracts/server";
 import { BoxIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";

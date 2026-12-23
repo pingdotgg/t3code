@@ -10,9 +10,9 @@ import {
 } from "@nats-io/transport-node";
 import {
   ScheduledTaskError,
-  SecretReference,
   type ScheduledTaskClockStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import { SecretReference } from "@t3tools/contracts/secretReference";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Env from "effect/Config";

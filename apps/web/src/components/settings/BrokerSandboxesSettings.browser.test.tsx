@@ -1,11 +1,10 @@
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
   type BrokerSandboxList,
   type BrokerSandboxResource,
-} from "@t3tools/contracts";
-import { Atom, AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/brokerSandbox";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import { useSyncExternalStore } from "react";

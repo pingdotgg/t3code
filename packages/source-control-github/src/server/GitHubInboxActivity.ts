@@ -1,9 +1,10 @@
-import { InboxError, type InboxEntry } from "@t3tools/contracts";
+import { InboxError, type InboxEntry } from "@t3tools/contracts/inbox";
 import * as Effect from "effect/Effect";
 import type * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Semaphore from "effect/Semaphore";
-import { GraphQLClient, GraphQLResolver } from "effect/graphql";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import {

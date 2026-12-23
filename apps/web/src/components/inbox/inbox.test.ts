@@ -1,9 +1,5 @@
-import {
-  ProjectId,
-  EnvironmentId,
-  type InboxEntry,
-  type InboxListResult,
-} from "@t3tools/contracts";
+import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type InboxEntry, type InboxListResult } from "@t3tools/contracts/inbox";
 import { describe, expect, it } from "vite-plus/test";
 import {
   groupInboxItems,

@@ -1,5 +1,6 @@
 import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
-import type { EnvironmentId, ScheduledTaskClockStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTaskClockStatus } from "@t3tools/contracts/scheduledTask";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, CalendarClockIcon } from "lucide-react";

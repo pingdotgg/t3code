@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
-import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { connectionAtomRuntime } from "./connection/runtime";

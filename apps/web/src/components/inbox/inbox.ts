@@ -1,4 +1,5 @@
-import type { EnvironmentId, InboxEntry, InboxListResult, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { InboxEntry, InboxListResult } from "@t3tools/contracts/inbox";
 import * as Schema from "effect/Schema";
 
 const InboxGroupSchema = Schema.Struct({

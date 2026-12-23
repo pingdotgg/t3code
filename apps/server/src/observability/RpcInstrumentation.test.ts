@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { AuthOrchestrationReadScope, WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
