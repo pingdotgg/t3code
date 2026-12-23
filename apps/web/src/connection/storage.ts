@@ -464,6 +464,56 @@ function clearStoreOnConnection(database: IDBDatabase, storeName: string) {
   }).pipe(Effect.withSpan("web.connectionStorage.clearStore"));
 }
 
+/** Each thread in the store that had no bound, by key, without keeping its text. */
+function listUnboundedThreadsOnConnection(database: IDBDatabase) {
+  return Effect.callback<
+    ReadonlyArray<{
+      readonly key: string;
+      readonly environmentId: string;
+      readonly sequence: number;
+      readonly bytes: number;
+    }>,
+    ConnectionTransientError
+  >((resume) => {
+    try {
+      const threads: Array<{
+        readonly key: string;
+        readonly environmentId: string;
+        readonly sequence: number;
+        readonly bytes: number;
+      }> = [];
+      const transaction = database.transaction(THREAD_STORE_NAME, "readonly");
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("read", transaction.error, msg("Unknown IndexedDB read error")));
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.succeed(threads));
+      });
+      const request = transaction.objectStore(THREAD_STORE_NAME).openCursor();
+      request.addEventListener("success", () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        const { key, value } = cursor;
+        if (typeof key === "string" && isPackedThread(value)) {
+          const sequence = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(value.head);
+          const environmentId = /"environmentId":("(?:[^"\\]|\\.)*")/.exec(value.head);
+          if (sequence !== null && environmentId !== null) {
+            threads.push({
+              key,
+              environmentId: JSON.parse(environmentId[1]!),
+              sequence: Number(sequence[1]),
+              bytes: value.gzip.byteLength,
+            });
+          }
+        }
+        cursor.continue();
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.listUnboundedThreads"));
+}
+
 // Mirrors mobile's pull-request cache bounds, per environment.
 function saveQueryOnConnection(
   database: IDBDatabase,
@@ -924,24 +974,92 @@ export const layer = Layer.effectContext(
       );
     const threadWriteOrder = makeThreadCacheWriteOrder();
     // Threads were saved without a bound in the connection database, whose store an older
-    // build still writes. Nothing waits for this store, so emptying it holds nothing up.
-    let unboundedThreadsDropped = false;
-    const dropUnboundedThreads = Effect.suspend(() => {
-      if (unboundedThreadsDropped) return Effect.void;
-      unboundedThreadsDropped = true;
-      return withDatabase(database, (opened) => clearStoreOnConnection(opened, THREAD_STORE_NAME));
+    // build still writes. Until its copies have moved, a thread missing here is read there.
+    let unboundedThreads: "present" | "moving" | "gone" = "present";
+    const removedWhileMoving = new Set<string>();
+    const removedKey = (key: string) =>
+      removedWhileMoving.has(key) ||
+      [...removedWhileMoving].some((removed) => removed.endsWith(":") && key.startsWith(removed));
+    // The newest copies within each environment's budget move over, ordered before every later
+    // save; the rest go. A removal meanwhile wins over the copy it would bring back.
+    const moveUnboundedThreads = Effect.suspend(() => {
+      if (unboundedThreads !== "present") return Effect.void;
+      unboundedThreads = "moving";
+      return Effect.gen(function* () {
+        const threads = yield* withDatabase(database, listUnboundedThreadsOnConnection);
+        const kept = new Map<string, number>();
+        for (const thread of threads.toSorted((left, right) => right.sequence - left.sequence)) {
+          const bytes = (kept.get(thread.environmentId) ?? 0) + thread.bytes;
+          if (bytes > THREAD_CACHE_MAX_BYTES || !thread.key.startsWith(`${thread.environmentId}:`))
+            continue;
+          kept.set(thread.environmentId, bytes);
+          if (removedKey(thread.key)) continue;
+          const stored = yield* readDatabaseValue(database, THREAD_STORE_NAME, thread.key);
+          if (!isPackedThread(stored)) continue;
+          yield* withDatabase(threadDatabase, (opened) =>
+            replaceDatabaseValueOnConnection(
+              opened,
+              THREAD_STORE_NAME,
+              thread.key,
+              {
+                head: stored.head,
+                gzip: stored.gzip,
+                environmentId: thread.environmentId,
+                updatedAt: thread.sequence - Number.MAX_SAFE_INTEGER,
+                bytes: thread.bytes,
+              },
+              (current) =>
+                !removedKey(thread.key) &&
+                storedThreadIsOlderThan(
+                  isPackedThread(current) ? current.head : current,
+                  thread.sequence,
+                ),
+            ),
+          );
+          if (removedKey(thread.key)) {
+            yield* removeDatabaseValue(threadDatabase, THREAD_STORE_NAME, thread.key);
+          }
+        }
+        yield* withDatabase(database, (opened) =>
+          clearStoreOnConnection(opened, THREAD_STORE_NAME),
+        );
+        unboundedThreads = "gone";
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (unboundedThreads === "moving") unboundedThreads = "present";
+            removedWhileMoving.clear();
+          }),
+        ),
+      );
     });
+    // In both stores: an older build can save into the unbounded one at any time.
+    const forgetThread = (key: string) => {
+      if (unboundedThreads === "moving") removedWhileMoving.add(key);
+      return Effect.all(
+        [
+          removeDatabaseValue(threadDatabase, THREAD_STORE_NAME, key),
+          removeDatabaseValue(database, THREAD_STORE_NAME, key),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
+    };
     // Only a walk that found the budget exceeded takes the write lock that thread opens wait on.
     const threadTrimSchedule = makeThreadCacheTrimSchedule((environmentId) =>
-      withDatabase(threadDatabase, (opened) =>
-        trimThreadsOnConnection(opened, environmentId, "readonly").pipe(
-          Effect.flatMap((exceeded) =>
-            exceeded
-              ? trimThreadsOnConnection(opened, environmentId, "readwrite")
-              : Effect.succeed(false),
+      moveUnboundedThreads.pipe(
+        Effect.ignore,
+        Effect.andThen(
+          withDatabase(threadDatabase, (opened) =>
+            trimThreadsOnConnection(opened, environmentId, "readonly").pipe(
+              Effect.flatMap((exceeded) =>
+                exceeded
+                  ? trimThreadsOnConnection(opened, environmentId, "readwrite")
+                  : Effect.succeed(false),
+              ),
+            ),
           ),
         ),
-      ).pipe(Effect.andThen(dropUnboundedThreads)),
+      ),
     );
     const threadRecord = (
       environmentId: EnvironmentId,
@@ -1185,11 +1303,12 @@ export const layer = Layer.effectContext(
       ),
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
-          return readDatabaseValue(
-            threadDatabase,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(
+          const key = threadCacheKey(environmentId, threadId);
+          return readDatabaseValue(threadDatabase, THREAD_STORE_NAME, key).pipe(
+            Effect.filterOrElse(
+              (saved) => saved !== undefined || unboundedThreads === "gone",
+              () => readDatabaseValue(database, THREAD_STORE_NAME, key),
+            ),
             Effect.flatMap((raw) => {
               if (typeof raw !== "string" && !isPackedThread(raw)) {
                 return Effect.succeedNone;
@@ -1204,11 +1323,7 @@ export const layer = Layer.effectContext(
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(
-                  threadDatabase,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
+                forgetThread(key),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
@@ -1229,7 +1344,7 @@ export const layer = Layer.effectContext(
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
               if (Option.isNone(encoded)) {
-                return yield* removeDatabaseValue(threadDatabase, THREAD_STORE_NAME, key);
+                return yield* forgetThread(key);
               }
               yield* writeDatabaseValue(
                 threadDatabase,
@@ -1257,12 +1372,23 @@ export const layer = Layer.effectContext(
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded)) return false;
+          const key = threadCacheKey(environmentId, threadId);
+          if (unboundedThreads !== "gone") {
+            const unbounded = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
+            if (
+              !storedThreadIsOlderThan(
+                isPackedThread(unbounded) ? unbounded.head : unbounded,
+                snapshot.snapshotSequence,
+              )
+            )
+              return false;
+          }
           const record = yield* threadRecord(environmentId, encoded.value);
           const wrote = yield* withDatabase(threadDatabase, (opened) =>
             replaceDatabaseValueOnConnection(
               opened,
               THREAD_STORE_NAME,
-              threadCacheKey(environmentId, threadId),
+              key,
               record,
               (stored) =>
                 wanted() &&
@@ -1351,23 +1477,27 @@ export const layer = Layer.effectContext(
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
         function (environmentId, threadId) {
           threadWriteOrder.removeThread(environmentId, threadId);
-          return removeDatabaseValue(
-            threadDatabase,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
+          return forgetThread(threadCacheKey(environmentId, threadId)).pipe(
+            Effect.mapError((cause) => persistenceError("remove-thread", cause)),
+          );
         },
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
         threadWriteOrder.clearEnvironment(environmentId);
         threadTrimSchedule.clearEnvironment(environmentId);
         serverConfigReuse.forget(environmentId);
+        if (unboundedThreads === "moving") removedWhileMoving.add(`${environmentId}:`);
         return Effect.all(
           [
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(
               threadDatabase,
+              THREAD_STORE_NAME,
+              IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
+            ),
+            removeDatabaseValuesInRange(
+              database,
               THREAD_STORE_NAME,
               IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
             ),
