@@ -153,8 +153,8 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
-  const remountCrashedWebview = useEffectEvent(() => {
-    setRecoverySrc(initialUrl ?? initialSrc);
+  const remountCrashedWebview = useEffectEvent((url = initialUrl ?? initialSrc) => {
+    setRecoverySrc(url);
     setWebviewGeneration((generation) => generation + 1);
   });
 
@@ -170,6 +170,7 @@ export function HostedBrowserWebview(props: {
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let registeredWebContentsId: number | null = null;
+    let recoveryExhausted = false;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -190,7 +191,10 @@ export function HostedBrowserWebview(props: {
     const recoverGuest = () => {
       if (disposed || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
-      if (!recovery) return;
+      if (!recovery) {
+        recoveryExhausted = true;
+        return;
+      }
       crashRecoveryRef.current = recovery.state;
       recoveryTimeout = setTimeout(() => {
         recoveryTimeout = null;
@@ -212,10 +216,16 @@ export function HostedBrowserWebview(props: {
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
-      if (state.webContentsId !== null) return;
-      registeredWebContentsId = null;
-      recoverGuest();
+      if (changedTabId !== runtimeTabId || state.webContentsId !== null) return;
+      if (registeredWebContentsId !== null) {
+        registeredWebContentsId = null;
+        recoverGuest();
+      } else if (recoveryExhausted && state.navStatus.kind === "Loading") {
+        // Entering an address or reloading retries a tab that automatic recovery gave up on.
+        recoveryExhausted = false;
+        crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
+        remountCrashedWebview(state.navStatus.url);
+      }
     });
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);

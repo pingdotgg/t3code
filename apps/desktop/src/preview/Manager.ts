@@ -2358,7 +2358,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
       else leavingGuests.delete(wc.id);
     });
-  const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
+  const refresh = (tabId: string) =>
+    leavePage("refresh", tabId, (wc) => wc.reload()).pipe(
+      Effect.catchTags({
+        PreviewWebviewNotInitializedError: Effect.fnUntraced(function* (error) {
+          const navStatus = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.navStatus;
+          if (!navStatus || navStatus.kind === "Idle") return yield* error;
+          // The renderer mounts a new guest for a tab that navigates without one.
+          yield* navigate(tabId, navStatus.url);
+        }),
+      }),
+    );
   const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
   const hardReload = (tabId: string) =>
     leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
