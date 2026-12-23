@@ -39,6 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
+import { closeDefaultBaseDirectory } from "./DeviceDirectory.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
 const CATALOG_TTL_MS = 60_000;
@@ -570,6 +571,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
+    yield* closeDefaultBaseDirectory(server.baseDir).pipe(Effect.provide(services), Effect.ignore);
     yield* writeAgentDeviceConfig(server.stateDir, configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,

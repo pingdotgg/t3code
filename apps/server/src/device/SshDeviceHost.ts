@@ -27,7 +27,12 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import {
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+  remoteExposedFolder,
+} from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
@@ -167,6 +172,26 @@ const explainSshConnectFailure = (
   }
   return error;
 };
+
+const explainAgentStartFailure =
+  (stateDir: string) =>
+  (error: DeviceHost.DeviceHostError): DeviceHost.DeviceHostError => {
+    const cause = error.cause;
+    const exposedFolder = isSshCommandError(cause) ? remoteExposedFolder(cause.stderr) : undefined;
+    if (exposedFolder === undefined) return error;
+    return new DeviceHost.DeviceHostError({
+      hostId: error.hostId,
+      step: error.step,
+      cause: new DeviceHost.AgentDeviceStartError({
+        hostId: error.hostId,
+        stateDir,
+        exitCode: null,
+        reason: "state_dir_exposed",
+        exposedFolder,
+        cause,
+      }),
+    });
+  };
 
 // cmd expands only %OS% and PowerShell only $env:OS; POSIX shells expand neither to Windows_NT.
 const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(function* (
@@ -355,7 +380,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    const result = yield* provide(
+      bootstrap(config, owner, wantsAgent ? "agent-start" : "start"),
+    ).pipe(Effect.mapError(explainAgentStartFailure(`~/.t3/device/hosts/${owner}`)));
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(

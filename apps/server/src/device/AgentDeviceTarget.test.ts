@@ -18,6 +18,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
+import { closeDefaultBaseDirectory } from "./DeviceDirectory.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -47,19 +48,17 @@ describe("host-bound agent commands", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-home-" });
-        const modeAfterWrite = Effect.fnUntraced(function* (name: string) {
+        const modeAfterClose = Effect.fnUntraced(function* (name: string) {
           const baseDir = path.join(home, name);
-          const stateDir = path.join(baseDir, "userdata");
-          yield* fs.makeDirectory(stateDir, { recursive: true });
+          yield* fs.makeDirectory(baseDir);
           yield* fs.chmod(baseDir, 0o775);
-          yield* writeAgentDeviceConfig(stateDir, path.join(stateDir, "device", "a", "b.json"), {
-            baseUrl: "http://127.0.0.1:1",
-            token: "token",
-          }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+          yield* closeDefaultBaseDirectory(baseDir).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+          );
           return (yield* fs.stat(baseDir)).mode & 0o777;
         });
-        expect(yield* modeAfterWrite(".t3")).toBe(0o755);
-        expect(yield* modeAfterWrite("shared")).toBe(0o775);
+        expect(yield* modeAfterClose(".t3")).toBe(0o755);
+        expect(yield* modeAfterClose("shared")).toBe(0o775);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

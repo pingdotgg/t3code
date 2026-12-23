@@ -1,4 +1,4 @@
-import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
+import { closeDefaultBaseDirectory, ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import {
   deviceToolInstallMessage,
@@ -668,6 +668,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       // the pinned CLI retires it, which that CLI does only while the daemon holds no work.
       if (!alive) yield* fs.remove(daemonFilePath(), { force: true }).pipe(Effect.ignore);
     }
+    yield* closeDefaultBaseDirectory(config.baseDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.ignore,
+    );
     // No `daemon start` exists; `devices` is the cheapest command that starts and awaits it.
     const runResult = yield* runner
       .run({

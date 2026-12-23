@@ -6,7 +6,7 @@ import * as PlatformError from "effect/PlatformError";
 
 // agent-device refuses state below a folder others can write to, and umask 002 creates ~/.t3 so.
 // A custom or linked base directory may be shared on purpose; agent-device's refusal names it.
-const closeDefaultBaseDirectory = Effect.fn("DeviceDirectory.closeDefaultBase")(function* (
+export const closeDefaultBaseDirectory = Effect.fn("DeviceDirectory.closeDefaultBase")(function* (
   baseDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -31,7 +31,6 @@ export const ensureDeviceDirectory = Effect.fn("DeviceDirectory.ensure")(functio
       method: "ensure",
       description: "Invalid device state path",
     });
-  yield* closeDefaultBaseDirectory(path.dirname(stateDir)).pipe(Effect.ignore);
   let current = stateDir;
   for (const part of path.relative(stateDir, directory).split(path.sep)) {
     current = path.join(current, part);

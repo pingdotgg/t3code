@@ -7,8 +7,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import {
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+  remoteExposedFolder,
+} from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -179,6 +184,68 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         const log = await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8");
         expect(log).toContain(`state-dir=${state}\n`);
         expect(log).toContain(`gpu-args=${expected}\n`);
+      } finally {
+        run("stop");
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    });
+  }),
+);
+
+// regression: #63983 agent-device refuses state below a folder others can write to
+it.effect("agent start closes a shared ~/.t3 and names any other folder agent-device refused", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-agent-"));
+      const run = (mode: "agent-start" | "stop") =>
+        NodeChildProcess.spawnSync(process.execPath, [], {
+          input: remoteDeviceScript("owner", mode),
+          env: {
+            HOME: home,
+            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+            ANDROID_HOME: NodePath.join(home, "sdk"),
+          },
+          encoding: "utf8",
+        });
+      const tool = async (name: string, version: string, file: string, source: string) => {
+        const install = NodePath.join(home, ".t3/device/tools", `${name}@${version}`);
+        const entry = NodePath.join(install, "node_modules", name, file);
+        await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), version);
+        await NodeFSP.writeFile(entry, source);
+      };
+      try {
+        await completeSdk(NodePath.join(home, "sdk"));
+        await tool(
+          "expo-device-hub",
+          DEVICE_HUB_VERSION,
+          "dist/server/cli.mjs",
+          `import * as http from "node:http";
+const args = process.argv.slice(2);
+http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
+  console.log("  Local:   http://localhost/?token=printed-token");
+});`,
+        );
+        // Stands in for agent-device refusing a shared home, which T3 Code leaves alone.
+        await tool(
+          "agent-device",
+          AGENT_DEVICE_VERSION,
+          "bin/agent-device.mjs",
+          `console.log(JSON.stringify({ error: { details: {
+  reason: "daemon_state_root_unsafe",
+  problem: "group-or-other-writable-ancestor",
+  component: process.env.HOME,
+} } }));
+process.exitCode = 1;`,
+        );
+        const t3Dir = NodePath.join(home, ".t3");
+        await NodeFSP.chmod(t3Dir, 0o775);
+
+        const started = run("agent-start");
+        expect(started.status).toBe(1);
+        expect(remoteExposedFolder(started.stderr)).toBe(home);
+        expect((await NodeFSP.stat(t3Dir)).mode & 0o777).toBe(0o755);
       } finally {
         run("stop");
         await NodeFSP.rm(home, { recursive: true, force: true });

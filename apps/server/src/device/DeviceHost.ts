@@ -72,6 +72,8 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
   }
 }
 
+export const isAgentDeviceStartError = Schema.is(AgentDeviceStartError);
+
 export interface DeviceHubEndpoint {
   readonly origin: string;
   /** The hub's session token, which the hub requires on every request. */

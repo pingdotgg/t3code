@@ -4,7 +4,8 @@ const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
 const { spawn, spawnSync } = require("node:child_process");
-const root = path.join(os.homedir(), ".t3", "device");
+const t3Dir = path.join(os.homedir(), ".t3");
+const root = path.join(t3Dir, "device");
 const state = path.join(root, "hosts", owner);
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { encoding: "utf8", timeout: 30000, ...options });
@@ -19,6 +20,24 @@ const write = (file, value) => {
   const tmp = file + "." + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
   fs.renameSync(tmp, file);
+};
+// agent-device refuses state below a folder others can write to, and T3 Code run here with umask 002
+// creates ~/.t3 so. A linked folder may be shared on purpose; the refusal names it.
+const closeT3Dir = () => {
+  try {
+    const info = fs.lstatSync(t3Dir);
+    if (info.isDirectory() && (info.mode & 0o022) !== 0) fs.chmodSync(t3Dir, info.mode & 0o7755);
+  } catch {}
+};
+const exposedFolder = (stdout) => {
+  try {
+    const { reason, problem, component } = JSON.parse(stdout).error.details;
+    return reason === "daemon_state_root_unsafe" && problem === "group-or-other-writable-ancestor"
+      ? component
+      : undefined;
+  } catch {
+    return undefined;
+  }
 };
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, "tools");
@@ -445,8 +464,11 @@ async function install(name, version, entry) {
         delete env.AGENT_DEVICE_DAEMON_BASE_URL;
         delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
         delete env.AGENT_DEVICE_CONFIG;
-        run(process.execPath, [agentEntry, "devices", "--json"], { env });
+        closeT3Dir();
+        const result = run(process.execPath, [agentEntry, "devices", "--json"], { env });
         daemon = read(daemonFile);
+        const folder = daemon ? undefined : exposedFolder(result.stdout);
+        if (folder) throw Error(exposedFolderMarker + JSON.stringify(folder));
       }
       if (!daemon || !(await healthy(daemon.httpPort, "/health")))
         throw Error("agent-device daemon did not become ready in " + state);
