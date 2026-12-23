@@ -1378,20 +1378,6 @@ describe("ChatMarkdown copy", () => {
     expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
-  it("leaves the jump-back arrows of footnotes out of the rich text copy", async () => {
-    setup();
-    await using screen = await renderText("Claim[^1] and again[^1].\n\n[^1]: First note.");
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-
-    const html = chatMarkdownClipboardPayload(window.getSelection()!)?.html ?? "";
-    const pasted = new DOMParser().parseFromString(html, "text/html").body;
-    expect(pasted.querySelector("section li")?.textContent?.trim()).toBe("First note.");
-    expect(pasted.querySelectorAll("sup")).toHaveLength(2);
-  });
-
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
@@ -1430,7 +1416,10 @@ describe("ChatMarkdown copy", () => {
     range.selectNode(note);
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("[^2]: Second.");
+    const payload = chatMarkdownClipboardPayload(selection)!;
+    expect(payload.text).toBe("[^2]: Second.");
+    const pasted = new DOMParser().parseFromString(payload.html, "text/html").body;
+    expect(pasted.textContent?.trim()).toBe("Second.");
   });
 
   it("copies part of inline code without prose escapes", async () => {
