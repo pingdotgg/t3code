@@ -1312,7 +1312,9 @@ export function ExistingThreadSettingsRouteScreen({
   );
   const lockedProviderInstanceId = threadSupportsProviderHandoff(structure?.projection)
     ? undefined
-    : selectedThread.modelSelection.instanceId;
+    : ((queuedRunEdit?.followsThreadSelection
+        ? undefined
+        : queuedRunEdit?.modelSelection?.instanceId) ?? selectedThread.modelSelection.instanceId);
   const modelSelection =
     (draftKey === threadKey
       ? resolveDraftModelPick(serverConfig, draftSettings.modelSelection, lockedProviderInstanceId)

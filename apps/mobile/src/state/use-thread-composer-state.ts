@@ -345,7 +345,9 @@ export function useThreadComposerState(input: {
     selectedThreadProjection?.projection,
   )
     ? undefined
-    : selectedThread?.modelSelection.instanceId;
+    : ((queuedRunEdit?.followsThreadSelection
+        ? undefined
+        : queuedRunEdit?.modelSelection?.instanceId) ?? selectedThread?.modelSelection.instanceId);
   const modelSelection =
     (queuedRunEdit === null
       ? resolveDraftModelPick(serverConfig, selectedDraft.modelSelection, lockedProviderInstanceId)
