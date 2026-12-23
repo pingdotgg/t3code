@@ -1,8 +1,6 @@
-import {
-  makeProviderSettingsSchema,
-  SettingsSecretValue,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -26,7 +24,7 @@ const GITCAFE_HOSTS = new Set(["git.cafe", "staging.git.cafe"]);
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pulls?\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pulls?|issues)\/[^/]/u;
 const CHECKOUT_COMMAND = /^cafe\s+pr\s+checkout\s+(\S.*)$/iu;
 
 function parseChangeRequestUrl(url: URL) {
@@ -98,10 +96,12 @@ export const definition = defineSourceControl({
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) =>
     GITCAFE_HOSTS.has(url.hostname.toLowerCase()) ? parseCommitPath(url, COMMIT_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    GITCAFE_HOSTS.has(url.hostname.toLowerCase())
-      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
-      : null,
+  repositoryUrlFromPage: (url) => {
+    if (!GITCAFE_HOSTS.has(url.hostname.toLowerCase())) return null;
+    // Prompt links also use this fallback, so only a full-SHA commit page names a repository.
+    if (parseCommitPath(url, COMMIT_PATH)) return repositoryUrlFromPagePath(url, COMMIT_PATH);
+    return repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH);
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set([
     "ready",

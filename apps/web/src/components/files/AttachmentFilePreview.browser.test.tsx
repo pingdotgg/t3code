@@ -1,8 +1,9 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -21,7 +22,7 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), () => ({
 }));
 
 // Like the real hook, the callback is a new function whenever its resource object is.
-const refreshers = new WeakMap<object, () => Promise<string | null>>();
+let refreshers = new WeakMap<object, () => Promise<string | null>>();
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: (_environmentId, resource) => {
@@ -86,6 +87,7 @@ import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -151,6 +153,70 @@ describe("bounded binary previews", () => {
       await act(() => parent().click());
       expect(parent().disabled).toBe(true);
       expect(rows()).toEqual(["a"]);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("lays out right-to-left archive entry names right to left", async () => {
+    const src = URL.createObjectURL(
+      await new JSZip()
+        .file("דוח שנתי מפורט לשנה הקודמת.txt", "שלום")
+        .file("readme.txt", "hello")
+        .generateAsync({ type: "blob" }),
+    );
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
+      const names = () => [
+        ...screen.container.querySelectorAll<HTMLSpanElement>("tbody button > span"),
+      ];
+      await vi.waitFor(() => expect(names()).toHaveLength(2), 10_000);
+      const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
+      expect(hebrew.getAttribute("dir")).toBe("rtl");
+      await act(() => hebrew.closest("button")!.click());
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
+      );
+      const heading = [...screen.container.querySelectorAll("span")].find(
+        (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
+      );
+      expect(heading?.getAttribute("dir")).toBe("rtl");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("opens archive folders at the top of their list", async () => {
+    const zip = new JSZip();
+    for (let i = 0; i < 60; i++) {
+      zip.file(`root-${String(i).padStart(2, "0")}.txt`, "root");
+      zip.file(`z/inner-${String(i).padStart(2, "0")}.txt`, "inner");
+    }
+    const src = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+    try {
+      await using screen = await render(
+        <div className="flex h-[300px] flex-col">
+          <BinaryViewer src={src} name="deep.zip" kind="archive" />
+        </div>,
+      );
+      const list = () => screen.container.querySelector("tbody")!.closest<HTMLElement>("div")!;
+      const button = (name: string) =>
+        [...screen.container.querySelectorAll<HTMLButtonElement>("tbody button")].find(
+          (candidate) => candidate.textContent === name,
+        )!;
+      await vi.waitFor(() => expect(button("z")).toBeDefined(), 10_000);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() => button("z").click());
+      await vi.waitFor(() => expect(button("inner-00.txt")).toBeDefined());
+      expect(list().scrollTop).toBe(0);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() =>
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!.click(),
+      );
+      expect(button("z")).toBeDefined();
+      expect(list().scrollTop).toBe(0);
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -325,8 +391,9 @@ describe("bounded binary previews", () => {
       ]);
       const SQL = await initSqlJs({ locateFile: () => wasmUrl });
       const database = new SQL.Database();
+      // Rewrite the index collation through writable_schema because sql.js cannot register custom collations.
       database.run(
-        "CREATE TABLE sqliteData (price INTEGER, quantity INTEGER, total INTEGER GENERATED ALWAYS AS (price * quantity) STORED, doubled INTEGER GENERATED ALWAYS AS (price * 2) VIRTUAL); INSERT INTO sqliteData(price, quantity) VALUES (7, 3); CREATE TABLE zzInventory (stock INTEGER); INSERT INTO zzInventory VALUES(42)",
+        "CREATE TABLE sqliteData (price INTEGER, quantity INTEGER, total INTEGER GENERATED ALWAYS AS (price * quantity) STORED, doubled INTEGER GENERATED ALWAYS AS (price * 2) VIRTUAL); CREATE INDEX by_price ON sqliteData(price); INSERT INTO sqliteData(price, quantity) VALUES (7, 3); CREATE TABLE zzInventory (stock INTEGER); INSERT INTO zzInventory VALUES(42); PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='CREATE INDEX by_price ON sqliteData(price COLLATE natsort)' WHERE name='by_price'; PRAGMA writable_schema=OFF;",
       );
       const src = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
       database.close();
@@ -353,6 +420,9 @@ describe("bounded binary previews", () => {
         const trigger = screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!;
         await act(() => trigger.focus());
         await userEvent.keyboard("{Enter}");
+        await expect
+          .element(page.getByRole("option", { name: "sqliteData (1 row)" }))
+          .toBeVisible();
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
@@ -513,7 +583,12 @@ describe("large text preview recovery", () => {
       await screen.rerender(preview("legacy-edit", 1));
       await vi.waitFor(() => expect(workers).toHaveLength(4));
       await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
+      // Without a connection a failure says nothing about the file, so it stays open.
       assetUrlState.mockReturnValue({ _tag: "Failure" });
+      await screen.rerender(preview("legacy-edit", 1));
+      expect(screen.container.textContent).toContain("original");
+
+      assetUrlState.mockReturnValue({ _tag: "Failure", reason: "missing-file-access" });
       await screen.rerender(preview("legacy-edit", 1));
       expect(screen.container.textContent).toContain("Unable to load file preview.");
       refresh.mockClear();
@@ -526,9 +601,138 @@ describe("large text preview recovery", () => {
       await screen.rerender(preview("legacy-edit", 1));
       await vi.waitFor(() => expect(screen.container.textContent).toContain("changed"));
       expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+
+      // A download that failed with the connection starts again once it is back.
+      const alert = () => screen.container.querySelector('[role="alert"]');
+      state("blob:gone", "three");
+      await screen.rerender(preview("cut", 1));
+      await vi.waitFor(() => expect(alert()).not.toBeNull());
+      assetUrlState.mockReturnValue({ _tag: "Loading" });
+      await screen.rerender(preview("cut", 1));
+      expect(alert()).not.toBeNull();
+      state(`${original}#reconnected`, "three");
+      await screen.rerender(preview("cut", 1));
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
+      expect(alert()).toBeNull();
     } finally {
       URL.revokeObjectURL(original);
       URL.revokeObjectURL(changed);
+    }
+  });
+
+  it("reloads page 1 after the first worker meta reports fewer than a full page", async () => {
+    const src = "https://example.test/gb18030-chunked.txt";
+    const encoder = new TextEncoder();
+    const gbWord = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+    const encodeLine = (index: number) => {
+      const prefix = encoder.encode(`row-${String(index).padStart(3, "0")} `);
+      const line = new Uint8Array(prefix.length + gbWord.length * 12 + 1);
+      line.set(prefix);
+      for (let i = 0; i < 12; i++) line.set(gbWord, prefix.length + i * gbWord.length);
+      line[line.length - 1] = 0x0a;
+      return line;
+    };
+    const concat = (parts: Uint8Array[]) => {
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    };
+    const firstChunk = concat(Array.from({ length: 10 }, (_, i) => encodeLine(i)));
+    const secondChunk = concat(Array.from({ length: 110 }, (_, i) => encodeLine(i + 10)));
+    const full = concat([firstChunk, secondChunk]);
+    const realFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== src) return realFetch(input, init);
+        return new Response(full, {
+          status: 206,
+          headers: {
+            "content-length": String(full.length),
+            "content-range": `bytes 0-${full.length - 1}/${full.length}`,
+          },
+        });
+      }),
+    );
+    const workerUrls: string[] = [];
+    const NativeWorker = Worker;
+    let firstMetaSeen = false;
+    let indexed = false;
+    using _worker = stubGlobal(
+      "Worker",
+      class extends NativeWorker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const target = String(url);
+          const wrapperUrl = URL.createObjectURL(
+            new Blob(
+              [
+                `const queued = [];
+const forward = (event) => queued.push(event);
+self.addEventListener("message", forward);
+const realFetch = self.fetch.bind(self);
+const firstChunk = new Uint8Array(${JSON.stringify([...firstChunk])});
+const secondChunk = new Uint8Array(${JSON.stringify([...secondChunk])});
+self.fetch = async (input, init) => {
+  if (String(input) !== ${JSON.stringify(src)}) return realFetch(input, init);
+  let sent = 0;
+  return new Response(
+    new ReadableStream({
+      pull(controller) {
+        if (sent === 0) controller.enqueue(firstChunk);
+        else if (sent === 1) controller.enqueue(secondChunk);
+        else controller.close();
+        sent++;
+      },
+    }),
+    {
+      status: 200,
+      headers: { "content-length": String(firstChunk.length + secondChunk.length) },
+    },
+  );
+};
+await import(${JSON.stringify(target)});
+self.removeEventListener("message", forward);
+for (const event of queued) self.dispatchEvent(new MessageEvent("message", { data: event.data }));`,
+              ],
+              { type: "text/javascript" },
+            ),
+          );
+          workerUrls.push(wrapperUrl);
+          super(wrapperUrl, options);
+          this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+            if (event.data.type !== "meta") return;
+            if (!firstMetaSeen && event.data.count <= 32) firstMetaSeen = true;
+            if (event.data.complete) indexed = true;
+          });
+        }
+      },
+    );
+    try {
+      await using screen = await render(
+        <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
+          <LargeTextViewer name="gb18030-chunked.txt" src={src} delimiter={null} />
+        </div>,
+      );
+      await vi.waitFor(() => expect(firstMetaSeen && indexed).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("120 lines"));
+      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      await act(() => {
+        viewport.scrollTop = 32 * 29;
+        viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+      await vi.waitFor(() => {
+        const row = screen.container.querySelector('[data-preview-row="32"]')?.textContent ?? "";
+        expect(row).toContain("row-032 ");
+        expect(row).toContain("中文");
+        expect(row).not.toContain("\uFFFD");
+      });
+    } finally {
+      for (const workerUrl of workerUrls) URL.revokeObjectURL(workerUrl);
     }
   });
 });
@@ -558,7 +762,7 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><ul><li data-odf-bullet="☑">Task</li></ul><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
@@ -566,6 +770,7 @@ describe("document output sanitization", () => {
       '<ol start="5" reversed="" type="i"><li value="4">Step</li></ol>',
     );
     expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
+    expect(doc.querySelector('li[data-odf-bullet="☑"]')?.textContent).toBe("Task");
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -573,6 +778,24 @@ describe("document output sanitization", () => {
     expect(doc.querySelector("script,style,iframe,a,[onerror]")).toBeNull();
     expect(html).not.toContain("https://");
   });
+});
+
+it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html={`<ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Outer</p><ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>Inner</p></li></ol></li></ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const item = (format: string) =>
+    frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
+  await vi.waitFor(() => expect(item("1")).toBeTruthy());
+  const counter = (format: string) =>
+    frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
+  expect(counter("i")).toBe("lower-roman");
+  expect(counter("1")).toBe("decimal");
 });
 
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
@@ -631,26 +854,95 @@ it("cancels a sent video's pending download when its preview closes", async () =
   }
 });
 
-it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
-  const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
+it("keeps an open attachment through fresh asset objects and a dropped connection", async () => {
+  const url = URL.createObjectURL(new Blob(["open text"]));
   refresh.mockReset().mockResolvedValue(url);
   const preview = () => (
     <AttachmentFilePreview
-      name="report.pdf"
-      mimeType="application/pdf"
-      sizeBytes={8}
+      name="report.txt"
+      mimeType="text/plain"
+      sizeBytes={9}
       asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "report" }}
     />
   );
   try {
     await using screen = await render(preview());
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await expect.element(screen.getByText("open text")).toBeVisible();
     // FilePreviewPanel rebuilds `asset` when an agent command completes.
     await screen.rerender(preview());
     expect(refresh).toHaveBeenCalledTimes(1);
+    // Losing the route gives the real hook a new callback that has no URL to give.
+    refreshers = new WeakMap();
+    refresh.mockResolvedValue(null);
+    await screen.rerender(preview());
+    await expect.element(screen.getByText("open text")).toBeVisible();
   } finally {
     URL.revokeObjectURL(url);
   }
+});
+
+it("keeps an open HTML page while disconnected and loads it again after reconnecting", async () => {
+  const [first, second] = ["first", "second"].map((text) =>
+    URL.createObjectURL(new Blob([text], { type: "text/html" })),
+  );
+  refresh.mockReset().mockResolvedValue(first!);
+  const preview = () => (
+    <AttachmentFilePreview
+      name="report.html"
+      mimeType="text/html"
+      sizeBytes={5}
+      asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "page" }}
+    />
+  );
+  const sources = (screen: Screen) =>
+    [...screen.container.querySelectorAll("iframe")].map((frame) => frame.src);
+  try {
+    await using screen = await render(preview());
+    await vi.waitFor(() => expect(sources(screen)).toEqual([first]));
+    refreshers = new WeakMap();
+    refresh.mockResolvedValue(null);
+    await screen.rerender(preview());
+    expect(sources(screen)).toEqual([first]);
+    refreshers = new WeakMap();
+    refresh.mockResolvedValue(second!);
+    await screen.rerender(preview());
+    await vi.waitFor(() => expect(sources(screen)).toEqual([second]));
+  } finally {
+    URL.revokeObjectURL(first!);
+    URL.revokeObjectURL(second!);
+  }
+});
+
+it("stays in HTML source mode when the file cannot be decoded", async () => {
+  const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.type}
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await screen.getByRole("button", { name: "Show HTML source" }).click();
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  await screen.getByRole("button", { name: "Show rendered page" }).click();
+  await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+});
+
+it.each([
+  ["NOTICE.doc", "application/octet-stream"],
+  ["report.xls", "application/vnd.ms-excel"],
+] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
+  // Word and Excel both use the OLE compound file header.
+  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  const file = new File([header], name, { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" }).query()).toBeNull();
 });
 
 it.each(["draft", "thread"] as const)(
@@ -674,16 +966,27 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
+      { locale: "de" },
     );
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(
-        "This file contains binary data and cannot be shown as text.",
-      ),
-    );
+    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
-    expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
+
+it("lays a long right-to-left attachment name out right to left in the header", async () => {
+  const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية مع ملاحظات الفريق.txt";
+  const file = new Blob(["hello\n"], { type: "text/plain" });
+  await using screen = await render(
+    <div style={{ display: "flex", width: 360 }}>
+      <AttachmentFilePreview name={name} mimeType="text/plain" sizeBytes={file.size} file={file} />
+    </div>,
+  );
+  const title = screen.container.querySelector<HTMLElement>('[aria-current="page"]')!;
+  expect(title.textContent).toBe(name);
+  // The name is cut, so its direction decides which end stays visible.
+  expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  expect(getComputedStyle(title).direction).toBe("rtl");
+});
 
 it("refreshes authorization and retries a failed streamed attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid\0text"]));
@@ -740,6 +1043,7 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");
@@ -764,19 +1068,38 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
-  "labels the counts of %s in the status line",
-  async (name, mimeType, text, label) => {
-    const file = new Blob([text], { type: mimeType });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-    );
-    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-    // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-    expect(status()).toContain(label);
-  },
-);
+it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
+  const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+  await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
+  const table = await vi.waitFor(() => {
+    const node = screen.container.querySelector('[role="table"]');
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const init = { bubbles: true, cancelable: true, code: "KeyA", ...mod };
+  // On AZERTY this physical key types Q and must not select the file.
+  expect(table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "q" }))).toBe(true);
+  table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "ф" }));
+  const clipboardData = new DataTransfer();
+  const copy = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+  expect(table.dispatchEvent(copy)).toBe(false);
+  expect(clipboardData.getData("text/plain")).toBe(text);
+});
+
+it.each([
+  ["two.csv", "text/csv"],
+  ["report.CSV", "application/vnd.ms-excel"],
+] as const)("labels the counts of %s in the status line", async (name, mimeType) => {
+  const file = new Blob(["name,count\nAda,1\nGrace,2\n"], { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+  // A cold large-text worker can take longer than waitFor's default to boot on CI.
+  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+  expect(status()).toContain("2 rows · 2 columns ·");
+});
 
 it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
@@ -902,6 +1225,52 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
 });
 
+it("pages a rendered Markdown attachment with Space and Shift+Space instead of typing into the composer", async () => {
+  const file = new Blob(
+    [Array.from({ length: 40 }, (_, i) => `## Section ${i + 1}\n\nText.\n`).join("\n")],
+    { type: "text/markdown" },
+  );
+  const typed: string[] = [];
+  const redirect = (event: KeyboardEvent) => {
+    if (!shouldTypeToFocusComposer(event)) return;
+    event.preventDefault();
+    typed.push(event.key);
+  };
+  await using screen = await render(
+    <div data-preview-panel-mode="inline" className="flex h-[400px]">
+      <AttachmentFilePreview
+        name="long.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  window.addEventListener("keydown", redirect, true);
+  using _redirect = {
+    [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+  };
+  await expect.element(screen.getByText("Section 1", { exact: true })).toBeVisible();
+  const scroller = screen.container
+    .querySelector<HTMLElement>("[data-markdown-find-row]")!
+    .closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  await userEvent.click(screen.getByText("Section 1", { exact: true }));
+  // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+  const settled = new Promise((resolve) =>
+    scroller.addEventListener("scrollend", resolve, { once: true }),
+  );
+  await userEvent.keyboard(" ");
+  expect(typed).toEqual([]);
+  await settled;
+  const paged = scroller.scrollTop;
+  expect(paged).toBeGreaterThan(0);
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+  // Only the paging keys stay with the preview; other text still goes to the composer.
+  await userEvent.keyboard("a");
+  expect(typed).toEqual(["a"]);
+});
+
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
@@ -1019,6 +1388,14 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   minted("data:text/html,edited", "two", expiresAt + 90 * 60_000);
   await screen.rerender(preview("fourth"));
   expect(shownSrc(screen)).toMatch(/^data:text\/html,edited/);
+
+  // The page stays while disconnected. It may have been cut, so it loads again afterwards.
+  assetUrlState.mockReturnValue({ _tag: "Loading" });
+  await screen.rerender(preview("fourth"));
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,edited/);
+  minted("data:text/html,reconnected", "two", expiresAt + 90 * 60_000);
+  await screen.rerender(preview("fourth"));
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,reconnected/);
 });
 
 function planningPdf(

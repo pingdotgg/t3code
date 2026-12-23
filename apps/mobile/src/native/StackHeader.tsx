@@ -13,6 +13,7 @@ import {
   WorkspaceSlotOptionsContext,
 } from "./v5-workspace-context";
 import type { ColorValue } from "react-native";
+import type { StackHeaderMenuIOS } from "react-native-screens";
 
 export {
   nativeHeaderScrollEdgeEffects,
@@ -30,6 +31,7 @@ export type AppNativeStackNavigationOptions = Omit<
   readonly unstable_headerLeftItems?: unknown;
   readonly unstable_headerRightItems?: unknown;
   readonly unstable_headerSubtitle?: unknown;
+  readonly headerTitleMenu?: StackHeaderMenuIOS | undefined;
   /** Read by the iOS V5 header; other headers ignore it. */
   readonly headerSubtitleStyle?: { readonly color?: string; readonly fontSize?: number };
   readonly unstable_headerToolbarItems?: unknown;
@@ -166,6 +168,10 @@ function stabilizeOptionFunctions(
   return value;
 }
 
+export type ScreenOptions = NativeStackNavigationOptions & {
+  readonly headerMinimizationDisabled?: boolean;
+};
+
 /**
  * Sets the current screen's options. Inside a workspace tab slot they're kept for that slot, so
  * slots rendering the same route never overwrite each other's header.
@@ -176,10 +182,8 @@ export function useScreenOptionsWriter() {
   const routeKey = use(NavigationRouteContext)?.key;
   return useMemo(() => {
     if (setSlotOptions && routeKey !== undefined)
-      return (options: NativeStackNavigationOptions) => setSlotOptions(routeKey, options);
-    return navigation
-      ? (options: NativeStackNavigationOptions) => navigation.setOptions(options)
-      : null;
+      return (options: ScreenOptions) => setSlotOptions(routeKey, options);
+    return navigation ? (options: ScreenOptions) => navigation.setOptions(options) : null;
   }, [navigation, routeKey, setSlotOptions]);
 }
 

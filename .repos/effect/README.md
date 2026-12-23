@@ -92,6 +92,9 @@ This monorepo contains the core `effect` package alongside integration packages 
 | [`@effect/atom-react`](packages/atom/react)                           | React bindings for Effect Atom                           | [docs](https://effect.website/docs/v4/api/atom-react)              |
 | [`@effect/atom-solid`](packages/atom/solid)                           | SolidJS bindings for Effect Atom                         | [docs](https://effect.website/docs/v4/api/atom-solid)              |
 | [`@effect/atom-vue`](packages/atom/vue)                               | Vue bindings for Effect Atom                             | [docs](https://effect.website/docs/v4/api/atom-vue)                |
+| [`@effect/ui-devtools`](packages/ui/devtools)                         | Inspector, overlay and MCP server for `effect/ui` apps   | [docs](https://effect.website/docs/v4/api/ui-devtools)             |
+| [`@effect/ui-native`](packages/ui/native)                             | React Native host for `effect/ui` (experimental)         | [docs](https://effect.website/docs/v4/api/ui-native)               |
+| [`@effect/ui-opentui`](packages/ui/opentui)                           | OpenTUI terminal host for `effect/ui` (experimental)     | [docs](https://effect.website/docs/v4/api/ui-opentui)              |
 | [`@effect/opentelemetry`](packages/opentelemetry)                     | [OpenTelemetry](https://opentelemetry.io) integration    | [docs](https://effect.website/docs/v4/api/opentelemetry)           |
 | [`@effect/vitest`](packages/vitest)                                   | Helpers for testing with [Vitest](https://vitest.dev)    | [docs](https://effect.website/docs/v4/api/vitest)                  |
 | [`@effect/docgen`](packages/tools/docgen)                             | Documentation generator for Effect projects              | [docs](https://effect.website/docs/v4/api/docgen)                  |

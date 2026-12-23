@@ -1,29 +1,21 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
-  DEFAULT_SERVER_SETTINGS,
   scheduledTaskThreadMode,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RuntimeMode,
   type ScheduledTask,
+  type ScheduledTaskSendMode,
   type ScheduledTaskThreadMode,
-  type ServerConfig,
-  type ServerProviderModel,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { buildModelOptions, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
 
 export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
@@ -38,6 +30,7 @@ export type ScheduledTaskDraft = {
   readonly modelSelectionIsExplicit: boolean;
   readonly schedule: ScheduleDraft;
   readonly threadMode: ScheduledTaskThreadMode;
+  readonly sendMode: ScheduledTaskSendMode;
   readonly workspace: ScheduledTaskWorkspace;
   readonly baseRef: string;
   readonly checkoutPath: string;
@@ -95,31 +88,6 @@ export function withImplicitFastModeSelection(
   return options === selection.options ? selection : { ...selection, options };
 }
 
-function defaultableSelection(
-  config: ServerConfig | null,
-  selection: ModelSelection | null | undefined,
-  projectId: ProjectId | null,
-): ModelSelection | null {
-  if (!selection) return null;
-  return isModelSelectionUnavailable(config, selection, projectId) ? null : selection;
-}
-
-export function scheduledTaskDefaultModel(
-  config: ServerConfig | null,
-  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
-): ModelSelection | null {
-  const settings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
-  const projectId = project?.id ?? null;
-  const configured = resolveProjectSettings(settings, projectId, project).settings
-    .defaultModelSelection;
-  const preferred =
-    defaultableSelection(config, configured, projectId) ??
-    defaultableSelection(config, settings.defaultModelSelection, projectId);
-  if (preferred) return preferred;
-  const options = buildModelOptions(config, null, projectId);
-  return options.find((option) => option.isDefault)?.selection ?? options[0]?.selection ?? null;
-}
-
 export function resolveWorktreeBranchLabel(
   input: {
     readonly branchName: string | null;
@@ -154,6 +122,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.coalesceWindowSeconds,
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
     draft.threadMode,
+    draft.sendMode,
     draft.workspace,
     draft.baseRef,
     draft.checkoutPath,
@@ -169,18 +138,6 @@ export function hasScheduledTaskDraftChanges(
   current: ScheduledTaskDraft,
 ): boolean {
   return draftSignature(initial) !== draftSignature(current);
-}
-
-export function moveDraftToThread(
-  draft: ScheduledTaskDraft,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
-): ScheduledTaskDraft {
-  return {
-    ...draft,
-    threadId: thread.id,
-    projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-  };
 }
 
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
@@ -237,6 +194,7 @@ export function createDraft(
     modelSelectionIsExplicit: false,
     schedule: DEFAULT_SCHEDULE,
     threadMode: "new_thread",
+    sendMode: "queue",
     workspace: "worktree",
     baseRef: "",
     checkoutPath: "",
@@ -258,6 +216,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     modelSelectionIsExplicit: true,
     schedule: scheduleDraftForTask(task),
     threadMode: scheduledTaskThreadMode(task),
+    sendMode: task.sendMode,
     ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
     runtimeMode: task.runtimeMode,
@@ -272,6 +231,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["prompt"],
   ["enabled"],
   ["runtimeMode"],
+  ["sendMode"],
   ["gateScript"],
   ["modelSelection", "modelSelectionIsExplicit"],
 ];
@@ -285,9 +245,9 @@ const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["intervalMinutes"],
   ["signature"],
   ["maxDeliveryAgeMinutes"],
-  ["replayKey"],
-  ["coalesceKey"],
-  ["coalesceWindowSeconds"],
+  ["replayKey", "savedReplayKey"],
+  ["coalesceKey", "savedCoalesceKey"],
+  ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
   ["filters", "savedFilters"],
 ];
 
@@ -298,6 +258,7 @@ type Rebased<T> = { readonly base: T; readonly local: T };
 /**
  * A group follows the server until the user changes one of its fields. Its base stays behind from
  * then on, so a later server value that happens to match the user's does not release the group.
+ * A kept group's `saved*` field still follows the server: it decides what the save sends.
  */
 function rebaseFields<T extends object>(
   groups: FieldGroups<T>,
@@ -307,7 +268,13 @@ function rebaseFields<T extends object>(
 ): Rebased<T> {
   let rebased = { base, local };
   for (const keys of groups) {
-    if (keys.some((key) => !sameValue(base[key], local[key]))) continue;
+    if (keys.some((key) => !sameValue(base[key], local[key]))) {
+      const baseline = keys.find((key) => String(key).startsWith("saved"));
+      if (baseline !== undefined) {
+        rebased = { base: rebased.base, local: { ...rebased.local, [baseline]: remote[baseline] } };
+      }
+      continue;
+    }
     if (keys.every((key) => sameValue(base[key], remote[key]))) continue;
     for (const key of keys) {
       rebased = {

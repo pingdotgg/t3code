@@ -1,4 +1,5 @@
-import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
+import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts/ipc";
+import rasterizeScript from "./rasterizeFavicon.js?raw";
 
 export const MAX_FAVICON_RESPONSE_BYTES = 100_000;
 const MAX_FAVICON_CANDIDATES = 8;
@@ -203,6 +204,14 @@ function decodeInlineFaviconPayload(payload: string): Buffer | null {
   return decoded.subarray(0, outputOffset);
 }
 
+function trimAsciiSpaces(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function parseInlineFavicon(
   url: string,
 ): { readonly buffer: Buffer; readonly mime: string } | null {
@@ -213,7 +222,7 @@ function parseInlineFavicon(
   const parameters = match[2]
     ?.split(";")
     .filter(Boolean)
-    .map((parameter) => parameter.toLowerCase());
+    .map((parameter) => trimAsciiSpaces(parameter).toLowerCase());
   const payload = match[3];
   if (!mime || !parameters || !payload) return null;
   const base64 = parameters.at(-1) === "base64";
@@ -222,8 +231,15 @@ function parseInlineFavicon(
   let buffer: Buffer;
   try {
     if (base64) {
-      const encoded = decodeInlineFaviconPayload(payload)?.toString("latin1");
-      if (!encoded || !/^[a-z0-9+/]*={0,2}$/i.test(encoded) || encoded.length % 4 === 1) {
+      const encoded = decodeInlineFaviconPayload(payload.split("#", 1)[0] ?? "")
+        ?.toString("latin1")
+        .replace(/[\t\n\f\r ]+/g, "");
+      if (
+        !encoded ||
+        !/^[a-z0-9+/]*={0,2}$/i.test(encoded) ||
+        encoded.length % 4 === 1 ||
+        (encoded.endsWith("=") && encoded.length % 4 !== 0)
+      ) {
         return null;
       }
       buffer = Buffer.from(encoded, "base64");
@@ -599,46 +615,15 @@ async function rasterizeFavicon(
     return { kind: "completed", value: null };
   }
 
-  const payload = buffer.toString("base64");
-  const blobType = mime ?? "";
-  const scale = Math.min(32 / dimensions.width, 32 / dimensions.height);
-  const decodeWidth = Math.max(1, Math.round(dimensions.width * scale));
-  const decodeHeight = Math.max(1, Math.round(dimensions.height * scale));
-  const drawX = (32 - decodeWidth) / 2;
-  const drawY = (32 - decodeHeight) / 2;
-  const code = `
-    (() => {
-      const rasterize = async () => {
-        try {
-          const source = Uint8Array.from(atob("${payload}"), (char) => char.charCodeAt(0));
-          const bitmap = await createImageBitmap(new Blob([source], { type: "${blobType}" }), {
-            resizeWidth: ${decodeWidth},
-            resizeHeight: ${decodeHeight},
-            resizeQuality: "high",
-          });
-          try {
-            if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width * bitmap.height > ${MAX_FAVICON_SOURCE_PIXELS}) {
-              return null;
-            }
-            const canvas = new OffscreenCanvas(32, 32);
-            const context = canvas.getContext("2d");
-            if (!context) return null;
-            context.drawImage(bitmap, ${drawX}, ${drawY}, ${decodeWidth}, ${decodeHeight});
-            const blob = await canvas.convertToBlob({ type: "image/png" });
-            const output = new Uint8Array(await blob.arrayBuffer());
-            let binary = "";
-            for (const byte of output) binary += String.fromCharCode(byte);
-            return "data:image/png;base64," + btoa(binary);
-          } finally {
-            bitmap.close();
-          }
-        } catch {
-          return null;
-        }
-      };
-      return rasterize();
-    })()
-  `;
+  const code = rasterizeScript.replace("__options__", () =>
+    JSON.stringify({
+      payload: buffer.toString("base64"),
+      blobType: mime ?? "",
+      width: dimensions.width,
+      height: dimensions.height,
+      maxPixels: MAX_FAVICON_SOURCE_PIXELS,
+    }),
+  );
 
   const execution = webContents.executeJavaScriptInIsolatedWorld(FAVICON_RASTER_WORLD_ID, [
     { code },

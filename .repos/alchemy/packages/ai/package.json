@@ -1,0 +1,194 @@
+{
+  "name": "@alchemy.run/ai",
+  "version": "2.0.0-beta.88",
+  "description": "What Alchemy's AI harnesses share: models, tools, skills, MCP servers and sandboxes, declared once and run on any harness.",
+  "keywords": [
+    "agents",
+    "ai",
+    "alchemy",
+    "effect",
+    "harness"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/ai"
+  },
+  "files": [
+    "lib",
+    "src",
+    "skills"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Anthropic": "./src/Anthropic/index.ts",
+    "./Archil": "./src/Archil/index.ts",
+    "./Boat": "./src/Boat/index.ts",
+    "./Cloudflare": "./src/Cloudflare/index.ts",
+    "./Daytona": "./src/Daytona/index.ts",
+    "./E2B": "./src/E2B/index.ts",
+    "./EffectCluster": "./src/EffectCluster/index.ts",
+    "./Modal": "./src/Modal/index.ts",
+    "./OpenAI": "./src/OpenAI/index.ts",
+    "./Rivet": "./src/Rivet/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./Anthropic": {
+        "types": "./lib/Anthropic/index.d.ts",
+        "bun": "./src/Anthropic/index.ts",
+        "worker": "./src/Anthropic/index.ts",
+        "default": "./lib/Anthropic/index.js"
+      },
+      "./Archil": {
+        "types": "./lib/Archil/index.d.ts",
+        "bun": "./src/Archil/index.ts",
+        "worker": "./src/Archil/index.ts",
+        "default": "./lib/Archil/index.js"
+      },
+      "./Boat": {
+        "types": "./lib/Boat/index.d.ts",
+        "bun": "./src/Boat/index.ts",
+        "worker": "./src/Boat/index.ts",
+        "default": "./lib/Boat/index.js"
+      },
+      "./Cloudflare": {
+        "types": "./lib/Cloudflare/index.d.ts",
+        "bun": "./src/Cloudflare/index.ts",
+        "worker": "./src/Cloudflare/index.ts",
+        "default": "./lib/Cloudflare/index.js"
+      },
+      "./Daytona": {
+        "types": "./lib/Daytona/index.d.ts",
+        "bun": "./src/Daytona/index.ts",
+        "worker": "./src/Daytona/index.ts",
+        "default": "./lib/Daytona/index.js"
+      },
+      "./E2B": {
+        "types": "./lib/E2B/index.d.ts",
+        "bun": "./src/E2B/index.ts",
+        "worker": "./src/E2B/index.ts",
+        "default": "./lib/E2B/index.js"
+      },
+      "./EffectCluster": {
+        "types": "./lib/EffectCluster/index.d.ts",
+        "bun": "./src/EffectCluster/index.ts",
+        "worker": "./src/EffectCluster/index.ts",
+        "default": "./lib/EffectCluster/index.js"
+      },
+      "./Modal": {
+        "types": "./lib/Modal/index.d.ts",
+        "bun": "./src/Modal/index.ts",
+        "worker": "./src/Modal/index.ts",
+        "default": "./lib/Modal/index.js"
+      },
+      "./OpenAI": {
+        "types": "./lib/OpenAI/index.d.ts",
+        "bun": "./src/OpenAI/index.ts",
+        "worker": "./src/OpenAI/index.ts",
+        "default": "./lib/OpenAI/index.js"
+      },
+      "./Rivet": {
+        "types": "./lib/Rivet/index.d.ts",
+        "bun": "./src/Rivet/index.ts",
+        "worker": "./src/Rivet/index.ts",
+        "default": "./lib/Rivet/index.js"
+      },
+      "./internal/*": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "worker": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-codemode": "1.5.0",
+    "acorn": "8.18.0"
+  },
+  "devDependencies": {
+    "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/boat": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/daytona": "workspace:*",
+    "@alchemy.run/e2b": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/modal": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
+    "@effect/ai-anthropic": "catalog:",
+    "@effect/ai-openai": "catalog:",
+    "@types/bun": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/boat": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/daytona": "workspace:*",
+    "@alchemy.run/e2b": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/modal": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
+    "@effect/ai-anthropic": "catalog:",
+    "@effect/ai-openai": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/archil": {
+      "optional": true
+    },
+    "@alchemy.run/boat": {
+      "optional": true
+    },
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/daytona": {
+      "optional": true
+    },
+    "@alchemy.run/e2b": {
+      "optional": true
+    },
+    "@alchemy.run/effect-cluster": {
+      "optional": true
+    },
+    "@alchemy.run/modal": {
+      "optional": true
+    },
+    "@alchemy.run/rivet": {
+      "optional": true
+    },
+    "@effect/ai-anthropic": {
+      "optional": true
+    },
+    "@effect/ai-openai": {
+      "optional": true
+    }
+  }
+}

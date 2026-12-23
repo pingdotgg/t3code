@@ -2,21 +2,23 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -28,7 +30,7 @@ import {
   selectInheritedBackgroundTurnItems,
 } from "./RunExecutionService.ts";
 
-type Event = ProviderAdapter.ProviderAdapterV2Event;
+type Event = ProviderAdapter.ProviderAdapterEvent;
 type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
 
 const driver = ProviderDriverKind.make("codex");
@@ -89,6 +91,44 @@ const providerTurn = (input: {
     startedAt: at,
     completedAt: null,
   },
+});
+
+it("checkpoints only counters of an unviewed running turn and flushes the latest before settlement", () => {
+  const usage = makeTurnUsageCheckpoints();
+  const root = identityFor("usage");
+  const first = providerTurn({
+    id: ProviderTurnId.make("turn"),
+    providerThreadId: root.providerThreadId,
+    runAttemptId: root.attemptId,
+    status: "running",
+  });
+  assert(first.type === "provider_turn.updated");
+  const update = (usedTokens: number, model = "original") => ({
+    ...first,
+    providerTurn: {
+      ...first.providerTurn,
+      model,
+      tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(at) },
+    },
+  });
+  assert.isFalse(usage.offer(update(1), 0, false).hold);
+  assert.isTrue(usage.offer(update(2), 1, false).hold);
+  const deadline = usage.dueAt();
+  assert.isTrue(usage.offer(update(3), 2, false).hold);
+  assert.isUndefined(usage.takeDue(deadline - 1));
+  assert.deepEqual(usage.takeDue(deadline), update(3));
+  assert.isFalse(usage.offer(update(4), deadline + 1, true).hold);
+  assert.isFalse(usage.offer(update(5, "changed"), deadline + 2, false).hold);
+  assert.isTrue(usage.offer(update(6, "changed"), deadline + 3, false).hold);
+  assert.deepEqual(
+    usage.offer(
+      { ...first, providerTurn: { ...first.providerTurn, status: "interrupted" } },
+      deadline + 4,
+      false,
+    ).flush,
+    update(6, "changed"),
+  );
+  assert.isUndefined(usage.finish());
 });
 
 const assistantMessage = (threadId: ThreadId, runId: RunId | null): Event => ({
