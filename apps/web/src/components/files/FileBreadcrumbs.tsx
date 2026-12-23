@@ -136,7 +136,9 @@ function BreadcrumbMenuContent(props: {
       <MenuGroup key={props.directoryPath}>
         {entriesQuery.isPending && entriesQuery.data === null ? (
           <MenuItem disabled>
-            <Spinner />
+            <span className="-mx-0.5 shrink-0 opacity-80 max-sm:[&_svg]:size-4.5">
+              <Spinner size="md" tone="muted" />
+            </span>
             <T>Loading folder…</T>
           </MenuItem>
         ) : entriesQuery.error && entriesQuery.data === null ? (

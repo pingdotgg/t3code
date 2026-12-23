@@ -150,7 +150,7 @@ export function PullRequestGuideTab({
   const banner =
     stale || failure !== null || running ? (
       <Alert variant={running ? "info" : "warning"}>
-        {running ? <Spinner /> : <TriangleAlertIcon />}
+        {running ? <Spinner size="md" /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
             gt`Rewriting this guide. You will be told when the new one is ready.`

@@ -287,6 +287,13 @@ export function pullRequestCheckStatusLabel(
 
 export function PullRequestCheckStatusIcon({ status }: { status: PullRequestCheckStatus }) {
   const presentation = CHECK_STATUS_PRESENTATION[status];
+  if (status === "pending") {
+    return (
+      <span className={cn("shrink-0", presentation.toneClassName)}>
+        <Spinner aria-hidden size="sm" />
+      </span>
+    );
+  }
   return (
     <presentation.Icon
       aria-hidden
