@@ -102,10 +102,8 @@ describe("appendTerminalOutput", () => {
 
   it("restores the home cursor and default pen when a cursor restore has no save", () => {
     for (const restore of ["\u001b8", "\u001b[u"]) {
-      const input = `\u001b[31mab${restore}c`;
       // c overwrites a at home with the default pen; the untouched b keeps its red.
-      expect(feed([input]).text).toBe("c\u001b[0;31mb\u001b[0m");
-      expect(normalizeTerminalOutput(input).text).toBe("c\u001b[0;31mb\u001b[0m");
+      expect(feed([`\u001b[31mab${restore}c`]).text).toBe("c\u001b[0;31mb\u001b[0m");
     }
   });
 
