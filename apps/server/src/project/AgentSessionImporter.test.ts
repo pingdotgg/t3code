@@ -509,6 +509,16 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+it.effect("the import result tells a session over a limit from an unreadable one", () =>
+  Effect.gen(function* () {
+    const limit = yield* makeImporter([{ _tag: "Skipped", reason: "limit" }]);
+    const unreadable = yield* makeImporter([{ _tag: "Skipped", reason: "unreadable" }]);
+    const limitResult = yield* limit.run;
+    expect(limitResult).toMatchObject({ importedCount: 0, skippedCount: 1 });
+    expect(limitResult).not.toEqual(yield* unreadable.run);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect(
   "retries failed commits and runtime persistence without replaying committed history",
   () =>
