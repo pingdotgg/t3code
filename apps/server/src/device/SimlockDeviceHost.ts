@@ -1,5 +1,5 @@
 /**
- * Alpha: devices leased from a Simlock gateway the user runs. Opening a device
+ * Devices leased from a Simlock gateway the user runs. Opening a device
  * takes a lease through the gateway's agent-device front, so agents drive it
  * with the same session; closing it returns the device to the pool. A lease
  * left by a crashed server ends one TTL after its last renewal.
