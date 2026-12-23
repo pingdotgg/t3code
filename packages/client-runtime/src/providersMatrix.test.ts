@@ -100,6 +100,26 @@ describe("provider accounts across environments", () => {
       "Claude (mac) | on | none | none",
       "Claude (mini) | none | on | none",
     ]);
+    // An endpoint that couldn't be read fits one account, or either of two that differ by it.
+    const proxied = { ...maya, endpoint: "https://proxy.example.com" };
+    const unread = { ...maya, endpointUnknown: true };
+    expect(
+      claudeRows([
+        environment("mac", [{ auth: unread }]),
+        environment("mini", [{ auth: proxied }]),
+      ]),
+    ).toEqual(["Claude | on | on"]);
+    expect(
+      claudeRows([
+        environment("mac", [{ auth: unread }]),
+        environment("mini", [{ auth: proxied }]),
+        environment("box", [{ auth: maya }]),
+      ]),
+    ).toEqual([
+      "Claude (mini) | none | on | none",
+      "Claude (box) | none | none | on",
+      "Claude (mac) | on | none | none",
+    ]);
   });
 
   it("matches added accounts by name and account", () => {
@@ -137,5 +157,14 @@ describe("provider accounts across environments", () => {
     // Signed in to another account there meanwhile, it is no longer this page's.
     expect(visit(offline("mac"), environment("mini", [{ auth: work }]))).toBeNull();
     expect(visit(mac, environment("mini", [{ auth: work }]))).toEqual(["mac"]);
+
+    // Opened while the endpoint couldn't be read, it learns it and then holds on to it.
+    const endpoint = "https://proxy.example.com";
+    const unread = environment("mac", [{ auth: { ...maya, endpointUnknown: true } }]);
+    page = openProviderPage(rowsOf(unread)[0]!.key);
+    expect(visit(unread)).toEqual(["mac"]);
+    expect(visit(environment("mac", [{ auth: { ...maya, endpoint } }]))).toEqual(["mac"]);
+    expect(visit(unread)).toEqual(["mac"]);
+    expect(visit(mac)).toBeNull();
   });
 });

@@ -120,27 +120,32 @@ export interface ProviderAccountRow extends MatrixRow {
 interface Account {
   readonly email: string | undefined;
   readonly workspace: string | undefined;
-  readonly endpoint: string | undefined;
+  /** Null without a custom one; undefined while that couldn't be read. */
+  readonly endpoint: string | null | undefined;
 }
 
 /** Who an instance is signed in as, or null when its provider doesn't say. */
 function accountOf(provider: ServerProvider | undefined): Account | null {
   if (provider === undefined || provider.auth.status === "unauthenticated") return null;
-  const { email, workspaceId, endpoint } = provider.auth;
+  const { email, workspaceId, endpoint, endpointUnknown } = provider.auth;
   return email === undefined && workspaceId === undefined && endpoint === undefined
     ? null
-    : { email: email?.toLowerCase(), workspace: workspaceId, endpoint };
+    : {
+        email: email?.toLowerCase(),
+        workspace: workspaceId,
+        endpoint: endpoint ?? (endpointUnknown === true ? undefined : null),
+      };
 }
 
 /** False when any part both report differs, such as two workspaces of one email. */
 const accountsAgree = (left: Account, right: Account): boolean => {
-  const same = (a: string | undefined, b: string | undefined) => a !== undefined && a === b;
-  const differ = (a: string | undefined, b: string | undefined) =>
+  const same = (a: string | null | undefined, b: string | null | undefined) => a != null && a === b;
+  const differ = (a: string | null | undefined, b: string | null | undefined) =>
     a !== undefined && b !== undefined && a !== b;
   return (
-    left.endpoint === right.endpoint &&
     !differ(left.email, right.email) &&
     !differ(left.workspace, right.workspace) &&
+    !differ(left.endpoint, right.endpoint) &&
     (same(left.email, right.email) ||
       same(left.workspace, right.workspace) ||
       same(left.endpoint, right.endpoint))
@@ -151,7 +156,7 @@ const accountsAgree = (left: Account, right: Account): boolean => {
 const mergeAccounts = (left: Account, right: Account): Account => ({
   email: left.email ?? right.email,
   workspace: left.workspace ?? right.workspace,
-  endpoint: left.endpoint,
+  endpoint: left.endpoint === undefined ? right.endpoint : left.endpoint,
 });
 
 interface Match {
@@ -181,8 +186,11 @@ function matchAccounts(cells: ReadonlyArray<ProviderCell>): ReadonlyArray<Match>
     return account === null ? [] : [{ cell, account }];
   });
   const detail = ({ email, workspace, endpoint }: Account) =>
-    [email, workspace, endpoint].filter((part) => part !== undefined).length;
-  // The fullest accounts first, so one that names only an email can tell when two rows would fit.
+    (workspace === undefined ? 0 : 4) +
+    (email === undefined ? 0 : 2) +
+    (endpoint === undefined ? 0 : 1);
+  // The fullest accounts first, so one that names only an email, or whose endpoint couldn't be
+  // read, can tell when two rows would fit.
   for (const { cell, account } of [...known].sort(
     (left, right) => detail(right.account) - detail(left.account),
   )) {
