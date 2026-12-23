@@ -1,19 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  EnvironmentId,
-  EventId,
-  OrchestratorMcpFailure,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId } from "@t3tools/contracts/device";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -28,9 +22,16 @@ import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { TestClock } from "effect/testing";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
