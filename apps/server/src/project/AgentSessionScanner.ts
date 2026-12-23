@@ -1413,8 +1413,13 @@ export const make = Effect.gen(function* () {
   const readCwd = Effect.fn("AgentSessionScanner.readCwd")(function* (
     source: AgentSessionSource,
     transcript: TranscriptCandidate,
-    budget: MetadataReadBudget,
+    scanBudget: MetadataReadBudget,
+    originBudget: MetadataReadBudget,
   ) {
+    let budget = scanBudget;
+    // A Claude cwd whose record may still name T3 Code as its origin. It stands when the rest
+    // of the record cannot be read.
+    let provisionalCwd: string | null = null;
     if (transcript.identity.size === 0) return null;
     if (
       budget.bytesRemaining === 0 ||
@@ -1444,7 +1449,7 @@ export const make = Effect.gen(function* () {
                 });
               }
             };
-            // Returning at cwd spares reading the rest of a record, such as an image, once cwd is seen.
+            // Returning early spares reading the rest of a record, such as an image.
             // Pi uses a small header, which must be complete before its cwd is trusted.
             let topLevelCwd: string | null = null;
             let topLevelEntrypoint: string | null = null;
@@ -1509,9 +1514,12 @@ export const make = Effect.gen(function* () {
                     record.decoder.decode(chunk.subarray(start, end), { stream: true }),
                   );
                   if (topLevelCwd !== null) {
-                    if (!reserveRecord()) return null;
-                    // Claude puts entrypoint just before cwd, so the origin is known here.
-                    return cwdUnlessT3Owned(source, topLevelCwd, topLevelEntrypoint);
+                    if (provisionalCwd === null && !reserveRecord()) return null;
+                    if (source !== "claudeAgent" || topLevelEntrypoint !== null || newline !== -1) {
+                      return cwdUnlessT3Owned(source, topLevelCwd, topLevelEntrypoint);
+                    }
+                    provisionalCwd = topLevelCwd;
+                    budget = originBudget;
                   }
                 }
                 if (newline === -1) return undefined;
@@ -1562,7 +1570,10 @@ export const make = Effect.gen(function* () {
           }),
         ),
       ),
-    ).pipe(Effect.orElseSucceed(() => null));
+    ).pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.map((cwd) => cwd ?? provisionalCwd),
+    );
   });
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
@@ -2015,7 +2026,7 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
     budget: MetadataReadBudget,
-    importedOriginBudget: MetadataReadBudget,
+    originBudget: MetadataReadBudget,
     importedByFile: ReadonlyMap<
       string,
       ReadonlyArray<{ readonly cwd: string; readonly source: AgentSessionImportSource }>
@@ -2045,16 +2056,16 @@ export const make = Effect.gen(function* () {
           imported.source.provider === source &&
           sameTranscriptIdentity(imported.source, transcript.identity),
       )?.cwd;
-      // T3 Code's own Claude sessions could be imported before they were left out. The check has
-      // its own budget, so imported transcripts never keep the scan from reaching older ones.
+      // T3 Code's own Claude sessions could be imported before they were left out. Reads that only
+      // look for the origin have their own budget, so they never keep the scan from older transcripts.
       if (
         importedCwd !== undefined &&
         source === "claudeAgent" &&
-        (yield* readCwd(source, transcript, importedOriginBudget)) === false
+        (yield* readCwd(source, transcript, originBudget, originBudget)) === false
       ) {
         continue;
       }
-      const rolloutCwd = importedCwd ?? (yield* readCwd(source, transcript, budget));
+      const rolloutCwd = importedCwd ?? (yield* readCwd(source, transcript, budget, originBudget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;

@@ -391,13 +391,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
-        // Claude writes entrypoint right before cwd, here after a message that may be large.
-        // Older transcripts carry no entrypoint.
-        const session = (sessionId: string, entrypoint: string | null, request: string) => {
+        // Claude writes entrypoint right before cwd, after a message that may be large, but does
+        // not document the order. Older transcripts carry no entrypoint.
+        const session = (
+          sessionId: string,
+          entrypoint: string | null,
+          request: string,
+          cwdFirst: boolean,
+        ) => {
           const origin = entrypoint === null ? {} : { entrypoint };
+          const message = { role: "user", content: request };
           return `${JSON.stringify({
             type: "user",
-            message: { role: "user", content: request },
+            ...(cwdFirst ? { cwd: workspace, message } : { message }),
             ...origin,
             cwd: workspace,
             sessionId,
@@ -414,19 +420,20 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         // Imported before T3 Code's own sessions were left out, or the user's own.
         const imports: Array<AgentSessionImportSource> = [];
-        for (const [index, [sessionId, entrypoint, request]] of (
+        for (const [index, [sessionId, entrypoint, request, cwdFirst = false]] of (
           [
             ["own", "cli", "Fix the project"],
             ["own-long", "cli", longRequest],
             ["older", null, "Fix the project"],
             ["t3-short", "t3-code", "Sweep the hero section"],
             ["t3-long", "t3-code", longRequest],
-          ] as const
+            ["t3-cwd-first", "t3-code", longRequest, true],
+          ] as ReadonlyArray<readonly [string, string | null, string, boolean?]>
         ).entries()) {
           const filePath = path.join(claudeHomePath, "projects", "-slug", `${sessionId}.jsonl`);
           yield* writeTranscript({
             filePath,
-            contents: session(sessionId, entrypoint, request),
+            contents: session(sessionId, entrypoint, request, cwdFirst),
             mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
           });
           const stats = yield* fileSystem.stat(filePath);
