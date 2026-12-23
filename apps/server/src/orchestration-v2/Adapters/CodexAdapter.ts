@@ -37,6 +37,7 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
+  codexSystemProxyBypass,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -2296,8 +2297,11 @@ export const openCodexAppServerClient: (
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
+  const baseEnvironment = codexAppServerEnvironment(input.environment);
+  const systemProxyBypass = codexSystemProxyBypass(baseEnvironment, yield* HostProcess.Platform);
   const environment = {
-    ...codexAppServerEnvironment(input.environment),
+    ...baseEnvironment,
+    ...systemProxyBypass.environment,
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
   };
   const binaryPath = input.settings.binaryPath || "codex";
@@ -2309,7 +2313,7 @@ export const openCodexAppServerClient: (
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args,
+    args: [...args, ...systemProxyBypass.args],
     env: environment,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
