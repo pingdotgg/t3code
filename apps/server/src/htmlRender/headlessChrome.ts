@@ -547,7 +547,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     const readText = send(
       "Runtime.evaluate",
       {
-        expression: String.raw`(document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 65536)`,
+        // A non-rendered body falls back to raw text, including script source.
+        expression: String.raw`document.documentElement.checkVisibility() &&
+          document.body && getComputedStyle(document.body).display !== "none"
+          ? document.body.innerText.replace(/\s+/g, " ").trim().slice(0, 65536)
+          : ""`,
         returnByValue: true,
         timeout: TEXT_READ_TIMEOUT_MS,
       },
