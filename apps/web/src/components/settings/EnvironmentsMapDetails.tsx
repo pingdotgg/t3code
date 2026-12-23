@@ -574,7 +574,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   const gt = useGT();
   const m = useMessages();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
-  const { phase } = environment.connection;
+  const { phase, signInMissing } = environment.connection;
   if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -583,9 +583,13 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
         size="xs"
         variant="outline"
         disabled={phase === "connecting"}
-        onClick={() => void retryNow(environment.environmentId)}
+        onClick={
+          signInMissing
+            ? () => window.location.reload()
+            : () => void retryNow(environment.environmentId)
+        }
       >
-        {gt("Reconnect")}
+        {signInMissing ? gt("Reload") : gt("Reconnect")}
       </Button>
     </div>
   );

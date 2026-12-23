@@ -128,6 +128,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
+const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
@@ -184,6 +185,7 @@ export const make = Effect.gen(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
   const tokenLock = yield* Semaphore.make(1);
+  const startedAt = yield* Clock.monotonicTimeNanos;
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
     EnvironmentId,
@@ -311,12 +313,20 @@ export const make = Effect.gen(function* () {
     });
 
   // A missing identity before the attempt captures one means the cloud session
-  // is still loading, not a sign-out. Only a captured identity that goes away
-  // or changes is evidence of one.
+  // has not loaded, not a sign-out, so both errors stay transient and retry.
+  // Only a captured identity that goes away or changes is evidence of one.
   const sessionPending = () =>
     new ConnectionTransientError({
       reason: "session-pending",
       ...translatableDetail(msg("Waiting for the AgentVela Connect sign-in to load.")),
+    });
+
+  const signInMissing = () =>
+    new ConnectionTransientError({
+      reason: "session-pending",
+      hop: "device",
+      failureCause: "sign_in_missing",
+      ...translatableDetail(msg("The AgentVela Connect sign-in did not load.")),
     });
 
   const assertSession = Effect.fnUntraced(function* (
@@ -435,7 +445,8 @@ export const make = Effect.gen(function* () {
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
-      return yield* sessionPending();
+      const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
+      return yield* elapsed < CLOUD_SESSION_LOAD_GRACE_NANOS ? sessionPending() : signInMissing();
     }
     const identity = session.value;
     const thumbprint = yield* signer.thumbprint.pipe(
