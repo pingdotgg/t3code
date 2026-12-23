@@ -431,9 +431,10 @@ function resolveLinuxSandboxArgs(electronBinaryPath) {
   return ["--no-sandbox"];
 }
 
-function resolveElectronPath() {
-  const electronBinaryPath = resolveElectronBinaryPath();
+await ensureElectronRuntime();
+const electronBinaryPath = NodeModule.createRequire(import.meta.url)("electron");
 
+function resolveElectronPath() {
   if (hostPlatform !== "darwin") {
     return electronBinaryPath;
   }
@@ -449,23 +450,11 @@ export function resolveElectronLaunchCommand(args = []) {
   };
 }
 
-function resolveElectronBinaryPath({
-  ensureRuntime = ensureElectronRuntime,
-  createRequire = NodeModule.createRequire,
-  moduleUrl = import.meta.url,
-} = {}) {
-  ensureRuntime();
-
-  const require = createRequire(moduleUrl);
-  return require("electron");
-}
-
 export function resolveDevProtocolClient() {
   if (hostPlatform !== "darwin" || !isDevelopment) {
     return null;
   }
 
-  const electronBinaryPath = resolveElectronBinaryPath();
   const launcherBinaryPath = buildMacLauncher(electronBinaryPath);
   return {
     appBundlePath: NodePath.resolve(launcherBinaryPath, "..", "..", ".."),

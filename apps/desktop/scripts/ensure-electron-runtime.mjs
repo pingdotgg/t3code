@@ -11,10 +11,7 @@ const require = NodeModule.createRequire(import.meta.url);
 const hostPlatform = NodeOS.platform();
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
 const hostArch = NodeOS.arch();
-const intelZip =
-  hostPlatform === "darwin" && hostArch === "x64"
-    ? await downloadIntelElectron(require("electron/package.json").version)
-    : undefined;
+const isIntelMac = hostPlatform === "darwin" && hostArch === "x64";
 
 function getPlatformPath() {
   switch (hostPlatform) {
@@ -178,7 +175,7 @@ function resetRuntime(electronDir) {
   NodeFS.rmSync(NodePath.join(electronDir, "path.txt"), { force: true });
 }
 
-export function ensureElectronRuntime() {
+export async function ensureElectronRuntime() {
   const electronPackageJsonPath = require.resolve("electron/package.json");
   const electronPackageJson = JSON.parse(NodeFS.readFileSync(electronPackageJsonPath, "utf8"));
   const electronDir = NodePath.dirname(electronPackageJsonPath);
@@ -190,11 +187,12 @@ export function ensureElectronRuntime() {
 
   // Upstream and the Metal build report the same version.
   const metalMarker = NodePath.join(electronDir, "dist", intelElectronSha256);
-  if (intelZip && (!NodeFS.existsSync(metalMarker) || needsInstall())) {
+  if (isIntelMac && (!NodeFS.existsSync(metalMarker) || needsInstall())) {
+    const intelZip = await downloadIntelElectron(electronPackageJson.version);
     resetRuntime(electronDir);
     runChecked("ditto", ["-x", "-k", intelZip, NodePath.join(electronDir, "dist")]);
     NodeFS.writeFileSync(metalMarker, "");
-  } else if (!intelZip && needsInstall()) {
+  } else if (!isIntelMac && needsInstall()) {
     resetRuntime(electronDir);
     if (!installFromElectronCache(electronDir) || needsInstall()) {
       resetRuntime(electronDir);
@@ -220,12 +218,12 @@ export function ensureElectronRuntime() {
   return electronPath;
 }
 
-export function setup() {
-  ensureElectronRuntime();
+export async function setup() {
+  await ensureElectronRuntime();
 }
 
 // `file://${argv[1]}` never matches on Windows (drive letters need `file:///C:/`).
 if (process.argv[1] && NodeURL.pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const electronPath = ensureElectronRuntime();
+  const electronPath = await ensureElectronRuntime();
   process.stdout.write(`${electronPath}\n`);
 }
