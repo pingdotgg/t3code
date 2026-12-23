@@ -48,7 +48,7 @@ import { withSpanAttributes } from "../observability.ts";
 
 import {
   alertForActivityRows,
-  alertForFirstResult,
+  alertForLiveActivity,
   alertForTerminalAggregate,
   alertForTransitions,
   rowPhasesChanged,
@@ -93,6 +93,7 @@ export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
   | ApnsDeliveryJobClaimInFlight
+  | AgentActivityRows.AgentActivityRowListPersistenceError
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
@@ -261,21 +262,13 @@ function chooseLiveActivityDelivery(input: {
         aggregate: nextAggregate,
         alert: input.replay
           ? null
-          : (alertForTransitions({
+          : alertForLiveActivity({
               previousAggregate,
               nextAggregate,
               preferences,
               nowMs: input.nowMs,
-            }).alert ??
-            (previousAggregate === null && state
-              ? alertForFirstResult({
-                  nextAggregate,
-                  preferences,
-                  nowMs: input.nowMs,
-                  isPublished: (row) =>
-                    row.environmentId === state.environmentId && row.threadId === state.threadId,
-                })
-              : null)),
+              state,
+            }),
       }
     : "suppressed";
 }
@@ -595,12 +588,6 @@ const make = Effect.gen(function* () {
         }
         return alertRows;
       }),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
-          cause,
-          userId: input.userId,
-        }).pipe(Effect.as(null)),
-      ),
     );
   });
 
@@ -658,7 +645,6 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
-    let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
         {
@@ -668,6 +654,10 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
+    // A claim lasts as long as the job, so a failed row read must happen before the claim.
+    const alertRows = aggregate
+      ? yield* currentAlertRows({ userId: input.target.user_id, aggregate })
+      : null;
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: null,
@@ -696,9 +686,6 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    const alertRows = aggregate
-      ? yield* currentAlertRows({ userId: input.target.user_id, aggregate })
-      : null;
     if (aggregate && !alertRows) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -706,34 +693,32 @@ const make = Effect.gen(function* () {
       });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
-    if (alert) {
-      const queuedAlert = alert;
+    const queuedAlert = input.alert;
+    let alert: ApnsLiveActivityAlert | null = null;
+    if (queuedAlert && aggregate && alertRows) {
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      const nextAggregate = aggregate && alertRows ? { ...aggregate, activities: alertRows } : null;
-      alert =
-        !preferences?.notificationsEnabled || !nextAggregate
-          ? null
-          : (alertForTransitions({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-            }).alert ??
-            (previousAggregate === null
-              ? alertForFirstResult({
-                  nextAggregate,
-                  preferences,
-                  nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
-                })
-              : null));
+      // Registration can erase the baseline between enqueue and delivery. Recheck only the
+      // contributing rows, so a replay cannot announce other results already on the card.
+      const activities = previousAggregate
+        ? alertRows
+        : alertRows.filter((row) => {
+            if (queuedAlert.rowIndexes) {
+              return queuedAlert.rowIndexes.includes(aggregate.activities.indexOf(row));
+            }
+            // Pre-upgrade jobs only identified a first result by its text.
+            if (row.phase !== "completed" && row.phase !== "failed") return false;
+            const rendered = alertForActivityRows([row]);
+            return rendered?.title === queuedAlert.title && rendered.body === queuedAlert.body;
+          });
+      alert = preferences?.notificationsEnabled
+        ? alertForTransitions({
+            previousAggregate: previousAggregate ?? { activities: [] },
+            nextAggregate: { ...aggregate, activities },
+            preferences,
+            nowMs: now.epochMilliseconds,
+          }).alert
+        : null;
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.

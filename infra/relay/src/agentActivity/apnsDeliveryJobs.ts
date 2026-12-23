@@ -41,6 +41,8 @@ export const ApnsNotificationPayload = Schema.Struct({
 export type ApnsNotificationPayload = typeof ApnsNotificationPayload.Type;
 
 export const ApnsLiveActivityAlert = Schema.Struct({
+  // Positions in this signed job's aggregate. Older jobs carry only the rendered text.
+  rowIndexes: Schema.optional(Schema.Array(Schema.Int)),
   title: Schema.String,
   body: Schema.String,
 });

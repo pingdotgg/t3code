@@ -1,6 +1,7 @@
 import type {
   RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
+  RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
@@ -26,7 +27,7 @@ type TransitionInput = {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
 
-function rowKey(row: RelayAgentActivityAggregateRow): string {
+function rowKey(row: RelayAgentActivityAggregateRow | RelayAgentActivityState): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
@@ -142,32 +143,34 @@ export function alertForTransitions(input: TransitionInput & { readonly nowMs: n
   return { activities, alert };
 }
 
-export function alertForNewlyTerminal(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
-): AgentActivityAlert | null {
-  return alertForActivityRows(terminalTransitionRows(input));
-}
-
-/**
- * Without a delivered baseline, only the row that was just published is known to be a new result;
- * the others may have alerted already.
- */
-export function alertForFirstResult(
-  input: Omit<TransitionInput, "previousAggregate"> & {
+export function alertForLiveActivity(
+  input: TransitionInput & {
     readonly nowMs: number;
-    readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
+    readonly state: RelayAgentActivityState | null | undefined;
   },
-): AgentActivityAlert | null {
-  return alertForNewlyTerminal({
-    previousAggregate: { activities: [] },
-    nextAggregate: {
-      ...input.nextAggregate,
-      activities: input.nextAggregate.activities.filter(input.isPublished),
-    },
-    preferences: input.preferences,
-    nowMs: input.nowMs,
-    includeUnobserved: true,
+) {
+  let nextAggregate = input.nextAggregate;
+  // With no baseline, only the just-published result is known to be new.
+  if (!input.previousAggregate) {
+    if (!input.state) return null;
+    const published = rowKey(input.state);
+    nextAggregate = {
+      ...nextAggregate,
+      activities: nextAggregate.activities.filter(
+        (row) => (row.phase === "completed" || row.phase === "failed") && rowKey(row) === published,
+      ),
+    };
+  }
+  const { alert, activities } = alertForTransitions({
+    ...input,
+    previousAggregate: input.previousAggregate ?? { activities: [] },
+    nextAggregate,
   });
+  if (!alert) return null;
+  return {
+    ...alert,
+    rowIndexes: activities.map((row) => input.nextAggregate.activities.indexOf(row)),
+  };
 }
 
 export function alertForTerminalAggregate(input: {
