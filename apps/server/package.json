@@ -39,7 +39,7 @@
     "@betteroffice/docx": "0.7.1",
     "@betteroffice/pptx": "0.7.1",
     "@betteroffice/xlsx": "0.7.1",
-    "@cursor/sdk": "1.5.2",
+    "@cursor/sdk": "1.7.0",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",

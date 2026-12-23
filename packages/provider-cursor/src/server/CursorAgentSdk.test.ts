@@ -1,4 +1,4 @@
-import type { ListRunsOptions } from "@cursor/sdk";
+import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
@@ -65,9 +65,11 @@ const cursorSdkMock = vi.hoisted(() => {
     send,
     close: agentClose,
   }));
+  const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
   const resume = vi.fn(async () => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
+    resumeTurn,
     close: agentClose,
   }));
   const listRuns = vi.fn(async (_agentId: string, options?: ListRunsOptions) => {
@@ -96,6 +98,7 @@ const cursorSdkMock = vi.hoisted(() => {
     create,
     listRuns,
     resume,
+    resumeTurn,
     runOperations,
     runCancel,
     runSteer,
@@ -189,6 +192,7 @@ describe("CursorAgentSdkRunner", () => {
 
       // Cursor's conversation holds a run's request only once that run saved its own checkpoint.
       assert.isFalse(yield* session.runCheckpointed!());
+      yield* Effect.promise(() => platform.store.markRunStarting(agent.agentId, run.runId));
       yield* Effect.promise(() =>
         platform.store.patchCheckpoint(agent.agentId, run.runId, {
           blobId: "checkpoint-1",
@@ -199,6 +203,9 @@ describe("CursorAgentSdkRunner", () => {
       yield* Effect.promise(() =>
         platform.store.markRunTerminal(agent.agentId, run.runId, { status: "CANCELLED" }),
       );
+      // This run predates resume metadata. Reaching model validation needs no Cursor account.
+      const resumeFailure = yield* session.send({ message: "", resume: true }).pipe(Effect.flip);
+      assert.match(String(resumeFailure.cause), /local SDK agents require an explicit `model`/i);
       const followUp = yield* Effect.promise(() =>
         platform.store.createFollowUpRun(agent.agentId, {}),
       );
@@ -302,7 +309,7 @@ describe("CursorAgentSdkRunner", () => {
     }),
   );
 
-  it.effect("retries a resumed send after cancelling its abandoned local run", () =>
+  it.effect("recovers abandoned sends and leaves native resume conflicts to the SDK", () =>
     Effect.gen(function* () {
       cursorSdkMock.runOperations.length = 0;
       cursorSdkMock.listRuns.mockClear();
@@ -326,6 +333,12 @@ describe("CursorAgentSdkRunner", () => {
         ),
       });
       assert.deepStrictEqual(cursorSdkMock.runOperations, []);
+      const busy = new Error("Agent agent-cursor-agent-sdk-test already has active run");
+      cursorSdkMock.resumeTurn.mockRejectedValueOnce(busy);
+      const failure = yield* session.send({ message: "", resume: true }).pipe(Effect.flip);
+      assert.strictEqual(failure.cause, busy);
+      assert.deepStrictEqual(cursorSdkMock.runOperations, []);
+
       const run = yield* session.send({ message: "continue" });
       yield* run.wait;
 
@@ -389,14 +402,12 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an agent's background shells and reports each start and end in order", () =>
+  it.effect("reports only the current agent’s background shell starts and exits in order", () =>
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
         let complete: (completion: object) => void = () => {};
         const abort = vi.fn();
-        const kept: unknown = (
-          Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function
-        )({
+        (Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function)({
           conversationId,
           command: "sleep 60",
           shell: {
@@ -406,7 +417,7 @@ describe("CursorAgentSdkRunner", () => {
             onComplete: (listener: typeof complete) => (complete = listener),
           },
         });
-        return { kept, abort, complete: (completion: object) => complete(completion) };
+        return { abort, complete: (completion: object) => complete(completion) };
       };
       const events: Array<object> = [];
       const stops: Array<() => void> = [];
@@ -436,13 +447,12 @@ describe("CursorAgentSdkRunner", () => {
 
       const killed = start("agent-cursor-agent-sdk-test", 10);
       const finished = start("agent-cursor-agent-sdk-test", 20);
-      const foreign = start("agent-someone-else", 30);
+      start("agent-someone-else", 30);
       killed.complete({ code: null, aborted: true });
       finished.complete({ code: 3, aborted: false, outputPath: "/terminals/20.txt" });
       yield* Deferred.await(reported);
       stops[0]!();
 
-      assert.deepStrictEqual([killed.kept, finished.kept, foreign.kept], [true, true, false]);
       assert.strictEqual(killed.abort.mock.calls.length, 1);
       const shell = (id: string, pid: number) => ({ id, pid, command: "sleep 60" });
       assert.deepStrictEqual(events, [

@@ -13,6 +13,7 @@ Each Cursor instance keeps its own login separate from your Cursor editor or CLI
 ## Capabilities and limits
 
 - Supports streaming text, reasoning, tool activity, plans, image attachments, mid-turn text steering (steers with attachments or mode changes restart the run), and **Edit from here** / checkpoint rewind (rewinding to the first message starts a fresh session).
+- **Rules**: Cursor reads `AGENTS.md`, `CLAUDE.md`, and `.cursor/rules` from the project and from every folder above it, including your home folder when the project is inside it.
 - **Subagents**: Cursor `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Cursor session.
 - **Cloud agents**: Not yet supported—runs operate locally in your AgentVela workspace.

@@ -126,18 +126,20 @@ export interface CursorAgentSdkOpenInput {
   readonly agentId?: string;
   readonly storeCwd?: string;
   readonly environment?: Readonly<Record<string, string>>;
-  readonly options: AgentOptions;
+  // Credential callbacks cannot cross the worker boundary.
+  readonly options: Omit<AgentOptions, "apiKey"> & { readonly apiKey?: string };
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
 
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
-  readonly options?: Omit<SendOptions, "onDelta">;
+  readonly options?: Omit<SendOptions, "onDelta" | "signal">;
+  readonly startSignal?: AbortSignal;
   readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
-  /** Runs `agent.resume()`: Cursor's ResumeAction from the latest checkpoint, with no message. */
+  /** Continues the interrupted turn without sending a message. */
   readonly resume?: boolean;
   /**
    * Runs, in order, when a background shell this agent starts from now on starts and when it
@@ -545,8 +547,7 @@ function listeningForStartupPhases<A>(listener: (phase: string) => void, start: 
   return startupPhaseListener.run(listener, start);
 }
 
-// The SDK kills an agent's background shells when its run ends and reports their exit to no one.
-// The @cursor/sdk patch offers each new one to this hook; true keeps it past the run.
+// The SDK keeps shells alive between turns but only the patch exposes their handles to T3.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
 
@@ -558,7 +559,7 @@ function listenForBackgroundShells(
   hooks[BACKGROUND_SHELL_HOOK] ??= ({ conversationId, command, shell }: CursorBackgroundShell) => {
     const notify =
       typeof conversationId === "string" ? backgroundShellListeners.get(conversationId) : undefined;
-    if (notify === undefined) return false;
+    if (notify === undefined) return;
     const ref = {
       id: String(shell.id),
       pid: typeof shell.pid === "number" ? shell.pid : undefined,
@@ -574,7 +575,6 @@ function listenForBackgroundShells(
         outputPath: typeof completion.outputPath === "string" ? completion.outputPath : undefined,
       }),
     );
-    return true;
   };
   backgroundShellListeners.set(agentId, listener);
 }
@@ -827,10 +827,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return callbackChain;
           };
 
-          const startSdkRun = () => {
+          const startSdkRun = (signal: AbortSignal) => {
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
+              signal: sendInput.startSignal
+                ? AbortSignal.any([signal, sendInput.startSignal])
+                : signal,
               onDelta: async ({ update }) => {
                 if (!callbacksReady) {
                   pendingUpdates.push(update);
@@ -840,26 +843,32 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               },
             };
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
-            if (agent.resume === undefined) {
+            if (agent.resumeTurn === undefined) {
               throw new Error("This Cursor SDK agent cannot resume.");
             }
-            return agent.resume(options);
+            return agent.resumeTurn(options);
           };
           const onStartupPhase = sendInput.onStartupPhase;
           const startRun = () =>
             Effect.tryPromise({
-              try: () =>
+              try: (signal) =>
                 onStartupPhase === undefined
-                  ? startSdkRun()
-                  : listeningForStartupPhases((phase) => {
-                      void Effect.runPromiseWith(context)(onStartupPhase(phase));
-                    }, startSdkRun),
+                  ? startSdkRun(signal)
+                  : listeningForStartupPhases(
+                      (phase) => {
+                        void Effect.runPromiseWith(context)(onStartupPhase(phase));
+                      },
+                      () => startSdkRun(signal),
+                    ),
               catch: (cause) =>
                 runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),
             });
           const run = yield* startRun().pipe(
             Effect.catchIf(
-              (error) => abandonedRunRecoveryAvailable && isActiveRunConflict(error.cause),
+              (error) =>
+                sendInput.resume !== true &&
+                abandonedRunRecoveryAvailable &&
+                isActiveRunConflict(error.cause),
               (error) =>
                 Effect.gen(function* () {
                   abandonedRunRecoveryAvailable = false;
