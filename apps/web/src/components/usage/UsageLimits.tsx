@@ -18,6 +18,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  resetCreditChoiceExpired,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -291,6 +292,10 @@ export function useResetCredit(environmentId: EnvironmentId) {
   const redeem = async () => {
     setConfirming(false);
     if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (resetCreditChoiceExpired(choice, Date.now())) {
+      setStatus(m(OUTCOME_TEXT.noCredit));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });

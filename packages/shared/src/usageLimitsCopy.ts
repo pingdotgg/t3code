@@ -166,6 +166,7 @@ export function resetCreditChoices(
           msg`${{ label: option.label }}: ${{ description: option.description }} This cannot be undone.`,
         ),
         availableCount: option.availableCount,
+        expiresAt: option.expiresAt,
         input: { ...input, creditId: option.creditId },
       };
     });
@@ -208,6 +209,7 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
+      expiresAt: credits.nextExpiresAt,
       input,
     },
   ];

@@ -23,6 +23,14 @@ export const ServerProviderUsageWindow = Schema.Struct({
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
+/** Credits that share one deadline, and the id that redeems them where the provider names one. */
+export const ServerProviderResetCreditGrant = Schema.Struct({
+  availableCount: NonNegativeInt,
+  expiresAt: Schema.optional(IsoDateTime),
+  creditId: Schema.optional(TrimmedNonEmptyString),
+});
+export type ServerProviderResetCreditGrant = typeof ServerProviderResetCreditGrant.Type;
+
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
@@ -30,12 +38,16 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   description: TrimmedNonEmptyString,
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
+  /** The credits behind `availableCount`, soonest to expire first, so a client drops each at its deadline. */
+  grants: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditGrant)),
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
+  /** The credits behind `availableCount`, soonest to expire first, so a client drops each at its deadline. */
+  grants: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditGrant)),
   /** Pins hub redemption to the displayed credit, including retries from another client. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */

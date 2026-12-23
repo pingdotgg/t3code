@@ -320,7 +320,7 @@ export function buildSubscriptionUsageSnapshot(
     ),
   );
   const props = subscriptionUsageProps(
-    collectLimitAccounts(presentations),
+    collectLimitAccounts(presentations, 0),
     0,
     configuredDrivers,
     maxWindowsPerProvider,

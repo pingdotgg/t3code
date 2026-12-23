@@ -343,6 +343,11 @@ const CODEX_HUB: HubProvider = {
                   ? {
                       nextCreditId: next.id,
                       nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(next.expires_at)),
+                      grants: available.map((credit) => ({
+                        availableCount: 1,
+                        creditId: credit.id,
+                        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(credit.expires_at)),
+                      })),
                     }
                   : {}),
               },

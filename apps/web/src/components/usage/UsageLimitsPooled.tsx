@@ -12,6 +12,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  nextPresentedResetCreditExpiry,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
@@ -29,6 +30,7 @@ import {
 } from "react";
 
 import { ensureLocalApi } from "../../localApi";
+import { useNowAtDeadlines } from "../../hooks/useNowAtDeadlines";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import {
@@ -838,7 +840,11 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  // `now` holds still between refreshes, so a reset credit lapsing is read off its own deadline.
+  const creditsAt = useNowAtDeadlines(now, (at) =>
+    nextPresentedResetCreditExpiry(presentations, at),
+  );
+  const pools = collectLimitPools(collectLimitAccounts(presentations, creditsAt), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);

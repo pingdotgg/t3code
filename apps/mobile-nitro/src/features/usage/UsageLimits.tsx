@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { minuteTick } from "@t3tools/client-runtime/clock";
+import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -14,6 +14,7 @@ import {
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
+  nextPresentedResetCreditExpiry,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -65,6 +66,20 @@ const IDLE_ATOM = Atom.make(undefined);
 export function useNowMinuteMs(): number {
   const minute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
   return Date.parse(`${minute}:00Z`);
+}
+
+/**
+ * The time, no earlier than `floorMs`, read again each time the deadline `next` names for it
+ * passes. For data that lapses at a known moment: it re-renders then and at no other time.
+ */
+export function useNowAtDeadlines(floorMs: number, next: (nowMs: number) => number | null): number {
+  const [readAt, setReadAt] = useState(() => Date.now());
+  const now = Math.max(floorMs, readAt);
+  const store = deadlineStore(next(now));
+  const passed = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  // Read inside the updater: the compiler caches a bare `Date.now()` in render.
+  if (passed) setReadAt(() => Date.now());
+  return now;
 }
 
 export function selectPresentations<Value>(
@@ -608,10 +623,19 @@ export function useUsageLimitBlocks(props: {
     () => (selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]),
     [selectedEnvironmentIds],
   );
+  // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
+  const creditsAt = useNowAtDeadlines(now, (at) =>
+    enabled
+      ? nextPresentedResetCreditExpiry(
+          selectPresentations(presentations, selectedEnvironmentIds),
+          at,
+        )
+      : null,
+  );
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
-    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const pools = collectLimitPools(collectLimitAccounts(selected, creditsAt), now);
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
@@ -681,6 +705,7 @@ export function useUsageLimitBlocks(props: {
     presentations,
     selectedEnvironmentIds,
     now,
+    creditsAt,
     m,
     failedLabels,
     theme.secondary,

@@ -69,6 +69,17 @@ describe("claudeResetCreditsToContract", () => {
       ["fable_a", "Fable reset", 2],
     ]);
     expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
+    // Each grant keeps its own deadline, so a client can drop one and still offer the other.
+    expect(credits?.options?.[2]?.grants).toEqual([
+      { availableCount: 1, creditId: "fable_a", expiresAt: "2027-03-09T07:59:00.000Z" },
+      { availableCount: 1, creditId: "fable_b" },
+    ]);
+    expect(credits?.grants?.map((entry) => entry.creditId)).toEqual([
+      "weekly_a",
+      "fable_a",
+      "fable_b",
+      "session_a",
+    ]);
   });
 });
 

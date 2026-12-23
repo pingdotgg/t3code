@@ -13,6 +13,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
+  nextResetCreditExpiry,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -29,6 +30,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
+import { useNowAtDeadlines } from "../usage/UsageLimits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -53,13 +55,19 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
+  // The card is read when it opens, and again as each reset credit in it lapses.
+  const readAt = useNowAtDeadlines(props.openedAt, (at) =>
+    picks.config
+      ? nextResetCreditExpiry(picks.config.providers, picks.config.usageLimitSources ?? [], at)
+      : null,
+  );
   const report =
     picks.selection && picks.config
       ? collectProviderUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
           picks.config.usageLimitSources ?? [],
-          props.openedAt,
+          readAt,
           picks.selection.model,
         )
       : null;

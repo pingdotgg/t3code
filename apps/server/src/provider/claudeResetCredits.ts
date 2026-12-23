@@ -146,6 +146,22 @@ export function claudeResetCreditsToContract(
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
   };
+  // Soonest deadline first, and undated grants last, so a client can drop each as it passes.
+  const toGrants = (grants: ReadonlyArray<typeof Grant.Type>) =>
+    grants
+      .map((grant) => {
+        const at = expiresAt(grant);
+        return {
+          availableCount: grant.resets_left,
+          creditId: grant.id,
+          ...(at ? { expiresAt: at } : {}),
+        };
+      })
+      .toSorted(
+        (a, b) =>
+          (a.expiresAt ? Date.parse(a.expiresAt) : Infinity) -
+          (b.expiresAt ? Date.parse(b.expiresAt) : Infinity),
+      );
   const byKind = new Map<ResetKind, Array<typeof Grant.Type>>();
   for (const grant of live) {
     if (grant.resets_left === 0) continue;
@@ -164,6 +180,7 @@ export function claudeResetCreditsToContract(
           ...RESET_KINDS[kind],
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
+          grants: toGrants(grants),
         },
       ];
     },
@@ -173,6 +190,7 @@ export function claudeResetCreditsToContract(
     availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
     ...(next ? { nextCreditId: next.id } : {}),
+    ...(next ? { grants: toGrants(live.filter((grant) => grant.resets_left > 0)) } : {}),
     ...(next ? { options } : {}),
   };
 }

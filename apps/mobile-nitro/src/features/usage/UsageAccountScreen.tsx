@@ -16,6 +16,8 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  nextPresentedResetCreditExpiry,
+  resetCreditChoiceExpired,
 } from "@t3tools/shared/usageLimits";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -37,7 +39,7 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
+import { selectPresentations, useNowAtDeadlines, useNowMinuteMs } from "./UsageLimits.tsx";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   reset: msg("Reset applied. Your windows have cleared."),
@@ -103,6 +105,10 @@ export function ResetCredits(props: {
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
+    if (resetCreditChoiceExpired(choice, Date.now())) {
+      setStatus(mNow(OUTCOME_TEXT.noCredit));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
@@ -182,7 +188,9 @@ export function UsageAccountScreen() {
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
-  const accounts = collectLimitAccounts(selected);
+  // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
+  const creditsAt = useNowAtDeadlines(now, (at) => nextPresentedResetCreditExpiry(selected, at));
+  const accounts = collectLimitAccounts(selected, creditsAt);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

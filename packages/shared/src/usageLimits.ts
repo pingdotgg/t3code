@@ -11,6 +11,8 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderResetCreditGrant,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -430,7 +432,130 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+const expiredAt = (at: string | undefined, now: number) =>
+  at !== undefined && Date.parse(at) <= now;
+
+/** What is left of a count, and the credit to redeem next, once the grants past their deadline are gone. */
+function liveCredits(
+  credits: {
+    readonly availableCount: number;
+    readonly grants?: ReadonlyArray<ServerProviderResetCreditGrant> | undefined;
+  },
+  next: { readonly creditId?: string | undefined; readonly expiresAt?: string | undefined },
+  now: number,
+) {
+  const { availableCount, grants } = credits;
+  if (grants === undefined) {
+    // An older server names only the next deadline, so only that one credit is known to be gone.
+    return expiredAt(next.expiresAt, now)
+      ? { availableCount: Math.max(0, availableCount - 1), grants, next: null }
+      : { availableCount, grants, next };
+  }
+  const live = grants.filter((grant) => !expiredAt(grant.expiresAt, now));
+  if (live.length === grants.length) return { availableCount, grants, next };
+  const count = (list: typeof grants) => list.reduce((sum, grant) => sum + grant.availableCount, 0);
+  const usable = live.filter((grant) => grant.availableCount > 0);
+  return {
+    availableCount: Math.max(0, availableCount - (count(grants) - count(live))),
+    grants: live,
+    next:
+      usable.find((grant) => grant.creditId !== undefined && grant.creditId === next.creditId) ??
+      usable[0] ??
+      null,
+  };
+}
+
+/**
+ * The reset credits still redeemable at `now`. A cached report outlives its credits, so every
+ * count and choice a client shows is read through this.
+ */
+function activeResetCredits(
+  credits: ServerProviderResetCredits,
+  now: number,
+): ServerProviderResetCredits {
+  const { options: reported, grants: _grants, nextCreditId, nextExpiresAt, ...rest } = credits;
+  const live = liveCredits(credits, { creditId: nextCreditId, expiresAt: nextExpiresAt }, now);
+  const options = reported?.flatMap((option) => {
+    const { grants: _optionGrants, expiresAt: _expiresAt, ...kind } = option;
+    const left = liveCredits(option, option, now);
+    // A redeemable option names its credit, and an older server does not say which one is next.
+    if (left.availableCount === 0 || left.next?.creditId === undefined) return [];
+    return [
+      {
+        ...kind,
+        creditId: left.next.creditId,
+        availableCount: left.availableCount,
+        ...(left.next.expiresAt ? { expiresAt: left.next.expiresAt } : {}),
+        ...(left.grants ? { grants: left.grants } : {}),
+      },
+    ];
+  });
+  return {
+    ...rest,
+    availableCount: live.availableCount,
+    ...(live.next?.expiresAt ? { nextExpiresAt: live.next.expiresAt } : {}),
+    ...(live.next?.creditId ? { nextCreditId: live.next.creditId } : {}),
+    ...(live.grants ? { grants: live.grants } : {}),
+    ...(options?.length ? { options } : {}),
+  };
+}
+
+function withActiveResetCredits(
+  limits: ServerProviderUsageLimits,
+  now: number,
+): ServerProviderUsageLimits {
+  return limits.resetCredits
+    ? { ...limits, resetCredits: activeResetCredits(limits.resetCredits, now) }
+    : limits;
+}
+
+/**
+ * The first reset-credit deadline after `now`, as epoch ms, or `null`. Clients re-read the time
+ * then: a clock that only ticks each minute would keep offering the credit until the next one.
+ */
+export function nextResetCreditExpiry(
+  providers: ReadonlyArray<ServerProvider>,
+  sources: UsageLimitSourceSnapshots,
+  now: number,
+): number | null {
+  const deadlines = [
+    ...providers.map((provider) => provider.usageLimits),
+    ...sources.flatMap((source) => source.accounts.map((account) => account.usageLimits)),
+  ]
+    .flatMap((limits) => {
+      const credits = limits?.resetCredits;
+      if (!credits) return [];
+      const options = credits.options ?? [];
+      return [
+        credits.nextExpiresAt,
+        ...options.map((option) => option.expiresAt),
+        ...[credits, ...options].flatMap((entry) => entry.grants ?? []).map((g) => g.expiresAt),
+      ];
+    })
+    .flatMap((at) => (at !== undefined && Date.parse(at) > now ? [Date.parse(at)] : []));
+  return deadlines.length > 0 ? Math.min(...deadlines) : null;
+}
+
+/** `nextResetCreditExpiry` across the environments a usage view shows. */
+export function nextPresentedResetCreditExpiry(
+  presentations: LimitPresentations,
+  now: number,
+): number | null {
+  const deadlines = [...presentations.values()].flatMap((presentation) => {
+    const next = nextResetCreditExpiry(
+      presentation.serverConfig?.providers ?? [],
+      presentation.serverConfig?.usageLimitSources ?? [],
+      now,
+    );
+    return next === null ? [] : [next];
+  });
+  return deadlines.length > 0 ? Math.min(...deadlines) : null;
+}
+
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  now: number,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -521,7 +646,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits: withActiveResetCredits(provider.usageLimits, now),
       });
     }
   }
@@ -537,6 +662,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const limits = withActiveResetCredits(account.usageLimits, now);
+        const creditId = limits.resetCredits?.nextCreditId;
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
@@ -546,17 +673,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           accentColor: undefined,
           environments: [],
           sourceLabel,
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
+          redeem: creditId
+            ? { environmentId, input: { sourceId: source.id, accountId: account.id, creditId } }
             : null,
-          limits: account.usageLimits,
+          limits,
         });
       }
     }
@@ -993,8 +1113,14 @@ export interface ResetCreditChoice {
   readonly actionLabel: string;
   readonly confirmDescription: string;
   readonly availableCount: number;
+  /** When the credit this choice redeems lapses, for the check a confirmation makes before sending. */
+  readonly expiresAt?: string | undefined;
   readonly input: ProviderConsumeResetCreditInput;
 }
+
+/** A confirmation can outlive its credit; the timer that hides the choice may be late or asleep. */
+export const resetCreditChoiceExpired = (choice: ResetCreditChoice, now: number) =>
+  expiredAt(choice.expiresAt, now);
 
 export type ResetCountdown =
   | { readonly kind: "now" }
@@ -1162,7 +1288,7 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const snapshot = { provider, limits: provider.usageLimits };
+    const snapshot = { provider, limits: withActiveResetCredits(provider.usageLimits, now) };
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
@@ -1212,15 +1338,16 @@ export function collectProviderUsageLimits(
         (a, b) =>
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
-    const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
+    const hubActive = hubCredits?.account.usageLimits.resetCredits
+      ? activeResetCredits(hubCredits.account.usageLimits.resetCredits, now)
+      : undefined;
+    const hubCreditId = hubActive?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!credits ||
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
           Date.parse(credits.limits.checkedAt));
-    const shownCredits = showHubCredits
-      ? hubCredits.account.usageLimits.resetCredits
-      : credits?.limits.resetCredits;
+    const shownCredits = showHubCredits ? hubActive : credits?.limits.resetCredits;
     const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,
@@ -1247,23 +1374,19 @@ export function collectProviderUsageLimits(
     for (const account of matching) {
       const key = resolveKey(account);
       if (key && nativeAccountKeys.has(key)) continue;
+      const limits = withActiveResetCredits(account.usageLimits, now);
+      const creditId = limits.resetCredits?.nextCreditId;
       accounts.push({
         id: `${source.id}:${account.id}`,
         driver: account.driver,
         label: `${source.label} · ${hubAccountName(account)}`,
         sourceLabel: "CLI Proxy",
-        ...(account.usageLimits.resetCredits?.nextCreditId
-          ? {
-              resetCreditInput: {
-                sourceId: source.id,
-                accountId: account.id,
-                creditId: account.usageLimits.resetCredits.nextCreditId,
-              },
-            }
+        ...(creditId
+          ? { resetCreditInput: { sourceId: source.id, accountId: account.id, creditId } }
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: withOrderedWindows(account.driver, account.usageLimits),
+        limits: withOrderedWindows(account.driver, limits),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {

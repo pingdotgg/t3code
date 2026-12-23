@@ -5,7 +5,8 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { deadlineStore } from "@t3tools/client-runtime/clock";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -90,4 +91,47 @@ it.each([
     default: await popoverBadge(/12% left/, "12%"),
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
+});
+
+it("stops counting a reset credit at its deadline, before the next refresh", async () => {
+  const expiresAt = "2026-01-01T00:00:20.000Z";
+  const account = claude("claudeAgent", 40, "2026-01-03T00:00:00.000Z");
+  const providers = [
+    {
+      ...account,
+      usageLimits: {
+        checkedAt: account.checkedAt,
+        windows: account.usageLimits?.windows ?? [],
+        resetCredits: {
+          availableCount: 1,
+          nextExpiresAt: expiresAt,
+          grants: [{ availableCount: 1, expiresAt }],
+        },
+      },
+    },
+  ];
+  using clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  const banked = () => screen.getByRole("button", { name: /1 reset credit banked/ }).elements();
+  await expect.poll(() => banked().length).toBeGreaterThan(0);
+
+  // `now` is still the last refresh; only the credit's own deadline passes.
+  const deadline = deadlineStore(Date.parse(expiresAt));
+  clock.mockReturnValue(Date.parse(expiresAt));
+  deadline.refresh();
+  await expect.poll(() => banked().length).toBe(0);
 });

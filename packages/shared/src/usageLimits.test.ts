@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageLimits,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -16,6 +17,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  nextPresentedResetCreditExpiry,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -299,7 +301,7 @@ describe("pools", () => {
         },
       ],
     ]);
-    const accounts = collectLimitAccounts(input);
+    const accounts = collectLimitAccounts(input, 0);
     expect(accounts).toHaveLength(1);
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
@@ -347,7 +349,7 @@ describe("pools", () => {
         },
       ],
     ]);
-    const accounts = collectLimitAccounts(input);
+    const accounts = collectLimitAccounts(input, 0);
     expect(accounts).toHaveLength(1);
     expect(accounts[0]?.environments).toEqual([
       { environmentId: "env-a", label: "Laptop" },
@@ -364,7 +366,7 @@ describe("pools", () => {
       entry: { target: { label: "Desktop" } },
       serverConfig: { providers: [differentKey] },
     });
-    expect(collectLimitAccounts(input)).toHaveLength(2);
+    expect(collectLimitAccounts(input, 0)).toHaveLength(2);
 
     input.set(EnvironmentId.make("env-a"), {
       ...laptop,
@@ -380,7 +382,7 @@ describe("pools", () => {
         ],
       },
     });
-    expect(collectLimitAccounts(input)).toHaveLength(1);
+    expect(collectLimitAccounts(input, 0)).toHaveLength(1);
   });
 
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
@@ -421,7 +423,7 @@ describe("pools", () => {
         },
       ],
     ]);
-    const [account] = collectLimitAccounts(input);
+    const [account] = collectLimitAccounts(input, 0);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
@@ -452,9 +454,64 @@ describe("pools", () => {
         { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [fresh] } },
       ],
     ]);
-    const [account] = collectLimitAccounts(input);
+    const [account] = collectLimitAccounts(input, 0);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
+  });
+
+  it("drops each reset credit at its deadline and redeems the next one", () => {
+    const first = "2026-09-03T03:33:20.000Z";
+    const second = "2026-09-04T00:00:00.000Z";
+    const hub = (resetCredits: NonNullable<ServerProviderUsageLimits["resetCredits"]>) =>
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                {
+                  ...source,
+                  accounts: [
+                    {
+                      id: "codex-a.json",
+                      driver: ProviderDriverKind.make("codex"),
+                      usageLimits: { checkedAt, windows: [window], resetCredits },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]);
+    const banked = hub({
+      availableCount: 2,
+      nextCreditId: "a",
+      nextExpiresAt: first,
+      grants: [
+        { availableCount: 1, creditId: "a", expiresAt: first },
+        { availableCount: 1, creditId: "b", expiresAt: second },
+      ],
+    });
+    const at = (input: ReturnType<typeof hub>, time: number) => {
+      const [account] = collectLimitAccounts(input, time);
+      return [
+        account?.limits.resetCredits?.availableCount,
+        account?.redeem && "creditId" in account.redeem.input
+          ? account.redeem.input.creditId
+          : null,
+        account?.limits.resetCredits?.nextExpiresAt,
+        nextPresentedResetCreditExpiry(input, time),
+      ];
+    };
+    expect(at(banked, Date.parse(first) - 1)).toEqual([2, "a", first, Date.parse(first)]);
+    expect(at(banked, Date.parse(first))).toEqual([1, "b", second, Date.parse(second)]);
+    expect(at(banked, Date.parse(second))).toEqual([0, null, undefined, null]);
+    // An older server names only the next deadline, so only that credit is known to be gone.
+    const older = hub({ availableCount: 2, nextCreditId: "a", nextExpiresAt: first });
+    expect(at(older, Date.parse(first))).toEqual([1, null, undefined, null]);
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
@@ -492,7 +549,7 @@ describe("pools", () => {
         },
       ],
     ]);
-    const accounts = collectLimitAccounts(input);
+    const accounts = collectLimitAccounts(input, 0);
     expect(accounts.map((account) => account.key)).toEqual([
       "env-a:business",
       "env-a:personal",
@@ -525,7 +582,7 @@ describe("pools", () => {
         },
       ],
     ]);
-    expect(collectLimitAccounts(sameFile).map((account) => account.key)).toEqual([
+    expect(collectLimitAccounts(sameFile, 0).map((account) => account.key)).toEqual([
       "env-a:hub:a.json:ws-1",
       "env-b:hub:a.json:ws-2",
     ]);
@@ -561,7 +618,7 @@ describe("pools", () => {
         ],
       ]);
     const unrelated = provider({ instanceId: ProviderInstanceId.make("codex-2") });
-    expect(collectLimitAccounts(withOther(unrelated)).map((account) => account.key)).toEqual([
+    expect(collectLimitAccounts(withOther(unrelated), 0).map((account) => account.key)).toEqual([
       "env-a:codex",
     ]);
     const unreadable = provider({
@@ -570,7 +627,7 @@ describe("pools", () => {
       auth: { ...native.auth, workspaceId: "org-b" },
       usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
     });
-    expect(collectLimitAccounts(withOther(unreadable)).map((account) => account.key)).toEqual([
+    expect(collectLimitAccounts(withOther(unreadable), 0).map((account) => account.key)).toEqual([
       "env-a:codex",
       "env-a:hub:claude.json",
     ]);
@@ -622,7 +679,7 @@ describe("pools", () => {
           },
         ],
       ]);
-      const accounts = collectLimitAccounts(input);
+      const accounts = collectLimitAccounts(input, 0);
       expect(accounts).toHaveLength(count);
       expect(accounts[0]?.displayName).toBe("claude-team-seat");
     },
@@ -715,6 +772,7 @@ describe("pools", () => {
               },
             ],
           ]),
+          0,
         ),
         now,
       )[0]?.windows ?? [];
@@ -810,6 +868,7 @@ describe("pools", () => {
             },
           ],
         ]),
+        0,
       ),
       now,
     );
@@ -876,14 +935,14 @@ describe("pools", () => {
         },
       ],
     ]);
-    const pools = collectLimitPools(collectLimitAccounts(input), now);
+    const pools = collectLimitPools(collectLimitAccounts(input, 0), now);
     expect(pools.map((pool) => [pool.driver, pool.accounts.length])).toEqual([
       ["claudeAgent", 2],
       ["codex", 1],
     ]);
     const [session, week] = pools[0]!.windows;
     const untimed = collectLimitPools(
-      collectLimitAccounts(input).map((account) =>
+      collectLimitAccounts(input, 0).map((account) =>
         account.key === "env-a:hub:b"
           ? {
               ...account,
@@ -914,7 +973,7 @@ describe("pools", () => {
     // Codex reports `primary` for both its five-hour and (on Go) monthly window.
     const mixed = collectLimitPools(
       [
-        ...collectLimitAccounts(input),
+        ...collectLimitAccounts(input, 0),
         {
           key: "go",
           driver: claude,
@@ -1186,6 +1245,41 @@ describe("/usage-limits", () => {
       accountId: "oss",
       creditId: "oss-credit",
     });
+  });
+
+  it("keeps a reset kind's later grant when its first one expires", () => {
+    const first = "2026-09-03T12:00:10.000Z";
+    const later = "2026-09-05T00:00:00.000Z";
+    const kind = { label: "Weekly reset", description: "Refills your weekly limit." };
+    const grants = [
+      { availableCount: 1, creditId: "w1", expiresAt: first },
+      { availableCount: 1, creditId: "w2", expiresAt: later },
+    ];
+    const claude = provider({
+      usageLimits: {
+        ...limits,
+        resetCredits: {
+          availableCount: 2,
+          nextCreditId: "w1",
+          nextExpiresAt: first,
+          grants,
+          options: [{ ...kind, creditId: "w1", availableCount: 2, expiresAt: first, grants }],
+        },
+      },
+    });
+    const credits = (time: number) =>
+      collectProviderUsageLimits(claude.instanceId, [claude], [], time)?.accounts[0]?.limits
+        .resetCredits;
+    expect(credits(Date.parse(first) - 1)?.options?.[0]).toMatchObject({
+      creditId: "w1",
+      availableCount: 2,
+    });
+    expect(credits(Date.parse(first))).toMatchObject({
+      availableCount: 1,
+      nextCreditId: "w2",
+      options: [{ ...kind, creditId: "w2", availableCount: 1, expiresAt: later }],
+    });
+    expect(credits(Date.parse(later))).toEqual({ availableCount: 0, grants: [] });
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

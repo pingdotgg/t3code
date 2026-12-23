@@ -14,6 +14,7 @@ import {
   usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
+  nextPresentedResetCreditExpiry,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -23,7 +24,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
-import { useNowMinuteMs } from "../../lib/clock";
+import { useNowAtDeadlines, useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
@@ -555,15 +556,20 @@ export function UsageLimitsSection({
   readonly wide?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    tabActive,
   );
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
+  const creditsAt = useNowAtDeadlines(now, (at) =>
+    tabActive ? nextPresentedResetCreditExpiry(selected, at) : null,
+  );
+  const pools = collectLimitPools(collectLimitAccounts(selected, creditsAt), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -744,7 +750,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
+  // `now` advances by the minute; a reset credit lapsing is read off its own deadline.
+  const creditsAt = useNowAtDeadlines(now, (at) => nextPresentedResetCreditExpiry(selected, at));
+  const accounts = collectLimitAccounts(selected, creditsAt);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

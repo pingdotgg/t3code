@@ -19,6 +19,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   resetCountdown,
+  resetCreditChoiceExpired,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
@@ -276,6 +277,10 @@ export function ResetCredits(props: {
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (resetCreditChoiceExpired(choice, Date.now())) {
+      setStatus(m(OUTCOME_TEXT.noCredit));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });

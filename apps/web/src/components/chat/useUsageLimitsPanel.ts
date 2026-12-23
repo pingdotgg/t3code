@@ -8,8 +8,13 @@ import type {
   ServerProvider,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  nextResetCreditExpiry,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
+import { useNowAtDeadlines } from "../../hooks/useNowAtDeadlines";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
@@ -63,15 +68,13 @@ export function useUsageLimitsPanel(input: {
     useAtomValue(
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
+  // The report is read when the panel opens, and again as each reset credit in it lapses.
+  const reportNow = useNowAtDeadlines(activePanel?.now ?? 0, (at) =>
+    activePanel === null ? null : nextResetCreditExpiry(liveProviders, sources, at),
+  );
   const report =
     activePanel !== null && providerInstanceId !== null
-      ? collectProviderUsageLimits(
-          providerInstanceId,
-          liveProviders,
-          sources,
-          activePanel.now,
-          model,
-        )
+      ? collectProviderUsageLimits(providerInstanceId, liveProviders, sources, reportNow, model)
       : null;
   const banner =
     report !== null && activePanel !== null
