@@ -4,7 +4,7 @@ import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   HTML_RENDER_PROBE_SETTLE_MS,
-  htmlRenderFrameHeight,
+  htmlRenderFitHeight,
   htmlRenderHeightFollower,
   htmlRenderResult,
   htmlRenderThemeFragment,
@@ -107,7 +107,7 @@ export function GuestHtmlRender({
     <div
       ref={boxRef}
       style={{
-        height: htmlRenderFrameHeight(reference, width, contentHeight),
+        height: htmlRenderFitHeight(reference, width, contentHeight),
       }}
     >
       <iframe
