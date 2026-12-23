@@ -621,8 +621,12 @@ export async function openEpub(archive: JSZip) {
   if (!archive.file("META-INF/container.xml")) throw new PreviewError({ code: "epub-no-package" });
   const container = parseXml(await readXmlText(archive, "META-INF/container.xml"));
   const fullPath = find(container, "rootfile")[0]?.attrs["full-path"] ?? "";
-  // Surrounding spaces can belong to the ZIP entry name itself.
-  const rootfile = localPath(archive, "", fullPath) ?? archiveEntryPath(archive, "", fullPath);
+  // OCF full-path names a ZIP entry. A literal # or ? is part of the filename.
+  // Keep the existing URI fallback for books with encoded or relative paths.
+  const rootfile =
+    (/[#?]/.test(fullPath) ? archive.file(fullPath)?.name : undefined) ??
+    localPath(archive, "", fullPath) ??
+    archiveEntryPath(archive, "", fullPath);
   if (!rootfile) throw new PreviewError({ code: "epub-no-package" });
   const packageRoot = parseXml(await readXmlText(archive, rootfile));
   const pkg = find(packageRoot, "package")[0];
