@@ -73,6 +73,7 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import * as WorktreeIndexRefreshes from "./WorktreeIndexRefreshes.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -129,6 +130,8 @@ const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork",
   defaultValue: () => false,
 });
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
+// Refreshes outlive the checkout slots of a large task folder, so they need a limit of their own.
+const newWorktreeIndexRefreshes = Semaphore.makeUnsafe(4);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
@@ -1563,6 +1566,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
+  const firstIndexRefreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
   // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
@@ -4798,6 +4802,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
+  const copyIndex = async (indexPath: string) => {
+    const original = indexFileStamp(indexPath);
+    const copyPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshCopies}`;
+    await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
+    return { copyPath, original };
+  };
+  // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+  // Returns the saved index's stamp, or null when the index changed since the copy.
+  const swapInIndexCopy = (indexPath: string, copyPath: string, originalKey: string) => {
+    const lockPath = `${indexPath}.lock`;
+    const lock = NodeFS.openSync(lockPath, "wx");
+    try {
+      NodeFS.closeSync(lock);
+      if (indexFileStamp(indexPath).key !== originalKey) return null;
+      // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
+      NodeFS.renameSync(copyPath, indexPath);
+      return indexFileStamp(indexPath);
+    } finally {
+      NodeFS.rmSync(lockPath, { force: true });
+    }
+  };
   const saveIndexRefresh = Effect.fn("GitVcsDriver.statusDetails.saveIndexRefresh")(function* (
     cwd: string,
     indexPath: string,
@@ -4826,12 +4851,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     yield* Effect.acquireUseRelease(
       Effect.tryPromise({
-        try: async () => {
-          const original = indexFileStamp(indexPath);
-          const copyPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshCopies}`;
-          await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
-          return { copyPath, original };
-        },
+        try: () => copyIndex(indexPath),
         catch: saveFailed,
       }),
       ({ copyPath, original }) =>
@@ -4892,18 +4912,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           yield* Effect.try({
             try: () => {
-              const lockPath = `${indexPath}.lock`;
-              const lock = NodeFS.openSync(lockPath, "wx");
-              try {
-                NodeFS.closeSync(lock);
-                // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
-                if (indexFileStamp(indexPath).key === original.key) {
-                  NodeFS.renameSync(copyPath, indexPath);
-                  recordRefreshedIndexKey(indexPath, indexFileStamp(indexPath).key, recordedAtSec);
-                }
-              } finally {
-                NodeFS.rmSync(lockPath, { force: true });
-              }
+              const saved = swapInIndexCopy(indexPath, copyPath, original.key);
+              if (saved) recordRefreshedIndexKey(indexPath, saved.key, recordedAtSec);
             },
             catch: saveFailed,
           });
@@ -5226,6 +5236,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return yield* isRefreshed;
     });
+    if (!onWindowsDrive) yield* firstIndexRefreshes.settled(cwd);
     const relaxStatCheck =
       onWindowsDrive && !(yield* driveIndexReady(path.resolve(cwd, indexPath)));
     const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
@@ -10386,7 +10397,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
   // stamped in the index's own second or later ("racily clean") on each status, diff and add.
-  // T3's own git calls never rewrite a worktree's index, so refresh it once.
+  // T3's own git calls never rewrite a worktree's index, so refresh it once. Hashing a large
+  // checkout takes seconds, so by default the worktree is usable once the current second ends.
   const refreshNewWorktreeIndex = Effect.fn("refreshNewWorktreeIndex")(function* (
     worktreePath: string,
     beforeReturning: boolean,
@@ -10399,50 +10411,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "index",
       ])).trim(),
     );
-    const indexSecond = fileSystem.stat(indexPath).pipe(
-      Effect.map(({ mtime }) => Option.map(mtime, (date) => Math.floor(date.getTime() / 1000))),
-      Effect.orElseSucceed(() => Option.none<number>()),
-    );
-    // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
-    // A refresh re-reads every checked-out file, so allow five minutes outside shared permits.
-    const refresh = (env?: NodeJS.ProcessEnv) =>
-      runGit(
-        "GitVcsDriver.createWorktree.refreshIndex",
-        worktreePath,
-        ["update-index", "-q", "--refresh", "--force-write-index"],
-        { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
-      );
-    const checkoutSecond = yield* indexSecond;
-    yield* refresh();
-    const refreshedSecond = yield* indexSecond;
-    if (
-      Option.isNone(checkoutSecond) ||
-      Option.isNone(refreshedSecond) ||
-      refreshedSecond.value > checkoutSecond.value
-    ) {
-      return;
-    }
-    // The refresh finished within the checkout's second, so its index is just as racy. Wait that
-    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
-    // seconds or more means this clock does not match the file timestamps, as on a share stamped
-    // by another machine, so it cannot say when that second ends.
-    const checkoutTime = checkoutSecond.value;
-    const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
-    if (delay >= 2_000) return;
-    if (delay <= 0) return yield* refresh();
-    if (beforeReturning) {
-      yield* Effect.sleep(Duration.millis(delay));
-      return yield* refresh();
-    }
-    // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
-    // index lock while its setup script and agent run Git. So refresh a copy in the background and
-    // take the lock only to swap it in, unless Git holds it or the index changed since the copy.
-    const copyPath = `${indexPath}.t3-refresh`;
-    const lockPath = `${indexPath}.lock`;
-    const stamp = () => {
-      const info = NodeFS.statSync(indexPath);
-      return `${info.size}:${info.ino}:${info.mtimeMs}`;
-    };
     const swapFailed = (cause: unknown) =>
       new GitCommandError({
         operation: "GitVcsDriver.createWorktree.swapRefreshedIndex",
@@ -10451,32 +10419,93 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Failed to swap the refreshed worktree index.",
         cause,
       });
-    yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(delay));
-      const copied = yield* Effect.try({ try: stamp, catch: swapFailed });
-      yield* fileSystem.copyFile(indexPath, copyPath);
-      // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
-      yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
-      yield* refresh({ GIT_INDEX_FILE: copyPath });
-      // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
-      yield* Effect.try({
-        try: () => {
-          NodeFS.linkSync(copyPath, lockPath);
-          try {
-            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
-            else NodeFS.rmSync(lockPath);
-          } catch (cause) {
-            NodeFS.rmSync(lockPath, { force: true });
-            throw cause;
-          }
-        },
-        catch: swapFailed,
-      });
-    }).pipe(
-      Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
+    const stampOf = (file: string) =>
+      Effect.try({ try: () => indexFileStamp(file), catch: swapFailed });
+    const secondOf = (stamp: { readonly mtimeNs: bigint }) =>
+      Number(stamp.mtimeNs / 1_000_000_000n);
+    // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
+    // A refresh re-reads every checked-out file, so allow five minutes outside shared permits.
+    const refresh = (config: readonly string[] = [], env?: NodeJS.ProcessEnv) =>
+      runGit(
+        "GitVcsDriver.createWorktree.refreshIndex",
+        worktreePath,
+        [...config, "update-index", "-q", "--refresh", "--force-write-index"],
+        { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
+      );
+    const checkout = yield* stampOf(indexPath);
+    const checkoutTime = secondOf(checkout);
+    // A refresh that finished within the checkout's second left its index just as racy. Wait that
+    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
+    // seconds or more means this clock does not match the file timestamps, as on a share stamped
+    // by another machine, so it cannot say when that second ends. Null when no refresh is due.
+    const delayUntilRefreshAgain = Effect.fnUntraced(function* (refreshed: {
+      readonly mtimeNs: bigint;
+    }) {
+      if (secondOf(refreshed) > checkoutTime) return null;
+      const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
+      return delay >= 2_000 ? null : Math.max(0, delay);
+    });
+    if (beforeReturning) {
+      yield* refresh();
+      const delay = yield* delayUntilRefreshAgain(yield* stampOf(indexPath));
+      if (delay !== null) yield* refresh().pipe(Effect.delay(Duration.millis(delay)));
+      return;
+    }
+    // Refresh a copy and take index.lock only to swap it in, unless Git holds it or the index
+    // changed: the setup script and agent already run Git here. Returns the swapped index's stamp.
+    const refreshCopyOf = (expected: { readonly key: string }) =>
+      Effect.acquireUseRelease(
+        Effect.tryPromise({ try: () => copyIndex(indexPath), catch: swapFailed }),
+        ({ copyPath, original }) =>
+          Effect.gen(function* () {
+            if (original.key !== expected.key) return null;
+            // Keep the checkout's timestamp so Git still re-reads the files stamped in its second.
+            yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
+            // The real index keeps its shared index until the swap, which may not happen.
+            yield* refresh(["-c", "splitIndex.sharedIndexExpire=never"], {
+              GIT_INDEX_FILE: copyPath,
+            });
+            // Setup may rewrite a file on both sides of Git's read of it. Git re-reads files stamped
+            // no earlier than the index, so stamp it just after the checkout, before any such write.
+            if (secondOf(yield* stampOf(copyPath)) > checkoutTime) {
+              yield* fileSystem.utimes(copyPath, checkoutTime + 1, checkoutTime + 1);
+            }
+            return yield* Effect.try({
+              try: () => swapInIndexCopy(indexPath, copyPath, original.key),
+              catch: swapFailed,
+            });
+          }),
+        ({ copyPath }) =>
+          Effect.forEach(
+            [copyPath, `${copyPath}.lock`],
+            (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+            { discard: true },
+          ),
+      ).pipe(newWorktreeIndexRefreshes.withPermit);
+    const firstEnded = yield* Deferred.make<void>();
+    // Git trusts a same-size edit stamped in the same second as the file it hashed, if it saves the
+    // index in a later one. So keep the worktree until no edit can get a stamp from before now. A
+    // checkout stamped ahead of this clock cannot tell when that is, so it waits for the refresh.
+    const untilEditsAreSafe = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const ended = Deferred.await(firstEnded);
+      if (checkoutTime * 1000 > now) return yield* ended;
+      yield* ended.pipe(Effect.timeoutOption(Duration.millis(1050 - (now % 1000))));
+    });
+    yield* firstIndexRefreshes.track(worktreePath, refreshCopyOf(checkout)).pipe(
+      Effect.ensuring(Deferred.succeed(firstEnded, undefined)),
+      Effect.flatMap(
+        Effect.fnUntraced(function* (refreshed) {
+          const delay = refreshed && (yield* delayUntilRefreshAgain(refreshed));
+          if (refreshed === null || delay === null) return;
+          yield* refreshCopyOf(refreshed).pipe(Effect.delay(Duration.millis(delay)));
+        }),
+      ),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
+      Effect.andThen(untilEditsAreSafe),
+      // Interrupts once the driver has shut down, but the worktree itself is complete.
+      Effect.ignoreCause,
     );
   });
 
@@ -11040,8 +11069,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     yield* updateWorktreeSubmodules(worktreePath, options);
 
-    // Before the worktree is returned: a refresh holds index.lock, so running it in the
-    // background would race the setup script's and the agent's own git commands.
     yield* refreshNewWorktreeIndex(
       worktreePath,
       options?.refreshIndexBeforeReturning === true,

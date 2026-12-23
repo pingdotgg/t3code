@@ -61,6 +61,7 @@ import {
 } from "./gitIndexStat.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import * as WorktreeIndexRefreshes from "./WorktreeIndexRefreshes.ts";
 
 export interface ExecuteGitInput {
   readonly operation: string;
@@ -196,7 +197,7 @@ export interface CreateWorktreeOptions {
   readonly fastCheckout?: boolean;
   /**
    * The caller writes the index right away, so finish the index refresh before returning instead
-   * of swapping it in later under index.lock.
+   * of swapping it in from the background under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
 }
@@ -792,6 +793,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const firstIndexRefreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -2645,7 +2647,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
-      capture.once(input).pipe(
+      firstIndexRefreshes.settled(input.cwd).pipe(
+        Effect.andThen(capture.once(input)),
         Effect.catchTags({
           StaleCaptureIndex: () => capture.once({ ...input, rebuildIndex: true }),
         }),
@@ -2654,6 +2657,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
 
     resolveCleanHead: Effect.fn("GitVcsDriver.checkpoints.resolveCleanHead")(function* (cwd) {
+      yield* firstIndexRefreshes.settled(cwd);
       // One status reads both, so a moving HEAD cannot pair one commit with another's cleanliness.
       const status = yield* execute({
         operation: "GitVcsDriver.checkpoints.resolveCleanHead",
@@ -3540,4 +3544,6 @@ export const make = Effect.gen(function* () {
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
-export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));
+export const layer = Layer.effect(GitVcsDriver, make).pipe(
+  Layer.provide([CheckoutCloner.layer, WorktreeIndexRefreshes.layer]),
+);

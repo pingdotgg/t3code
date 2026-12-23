@@ -35,6 +35,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import * as WorktreeIndexRefreshes from "../vcs/WorktreeIndexRefreshes.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -397,6 +398,7 @@ export const layer: Layer.Layer<
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const firstIndexRefreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
@@ -621,6 +623,8 @@ export const layer: Layer.Layer<
       ) {
         return;
       }
+      // Before the capture budget starts: a large new worktree can use all of it up.
+      yield* firstIndexRefreshes.settled(input.scope.cwd);
       return yield* captureScopeBaselineLocked(input);
     });
 
@@ -1128,6 +1132,10 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
+        // Also outside the budget the repositories share.
+        yield* Effect.forEach(input.scopes, (scope) => firstIndexRefreshes.settled(scope.cwd), {
+          discard: true,
+        });
         const captured = yield* Effect.forEach(
           input.scopes,
           (scope) =>
@@ -1359,4 +1367,4 @@ export const layer: Layer.Layer<
       discardRepositorySnapshots,
     } satisfies CheckpointServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(WorktreeIndexRefreshes.layer));

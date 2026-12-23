@@ -37,6 +37,7 @@ import * as Tracer from "effect/Tracer";
 import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 
 import {
+  CheckpointRef,
   GitCommandError,
   ReviewDiffPreviewInput,
   VcsRef,
@@ -54,6 +55,8 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -2840,6 +2843,205 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
       ),
     ),
   ),
+);
+
+// Holds every refresh of a private index copy until `release`, and lists what Git ran around it.
+// `held` gets an item as each of those refreshes starts.
+const withHeldIndexRefresh = <A, E, R>(
+  use: (refresh: {
+    readonly events: ReadonlyArray<string>;
+    readonly held: Queue.Dequeue<void>;
+    readonly release: Effect.Effect<unknown>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const events: string[] = [];
+    const held = yield* Queue.unbounded<void>();
+    const released = yield* Deferred.make<void>();
+    const layerSpawner = Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (delegate) =>
+        ChildProcessSpawner.make((command) =>
+          Effect.map(delegate.spawn(command), (handle) => {
+            if (!ChildProcess.isStandardCommand(command)) return handle;
+            if (command.args.includes("status") || command.args.includes("read-tree")) {
+              events.push("read");
+            }
+            if (!command.args.includes("--force-write-index")) return handle;
+            const isCopy = command.options.env?.GIT_INDEX_FILE !== undefined;
+            if (isCopy) Queue.offerUnsafe(held, undefined);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => (isCopy ? Deferred.await(released) : Effect.void)),
+                Effect.tap(() => Effect.sync(() => events.push("refreshed"))),
+              ),
+            });
+          }),
+        ),
+      ),
+    );
+    return yield* use({ events, held, release: Deferred.succeed(released, undefined) }).pipe(
+      Effect.provide(
+        Layer.fresh(
+          Layer.merge(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
+            Layer.provideMerge(VcsProcess.layer),
+            Layer.provide(layerSpawner),
+            Layer.provideMerge(layerServerConfig),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    );
+  });
+
+it.live("returns a new worktree while its checkout is still being hashed", () =>
+  withHeldIndexRefresh(({ events, held }) =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const worktrees = yield* makeTmpDir("git-worktrees-");
+      const create = (name: string) =>
+        driver.createWorktree({
+          cwd,
+          path: path.join(worktrees, name),
+          refName: initialBranch,
+          newRefName: `feature/${name}`,
+        });
+      const { worktree } = yield* create("new");
+      assert.equal(
+        events.filter((event) => event === "refreshed").length,
+        0,
+        "full index refreshes the new worktree waited for",
+      );
+
+      yield* Effect.forEach(["second", "third", "fourth", "queued", "last"], create);
+      yield* Queue.take(held).pipe(Effect.repeat({ times: 3 }));
+      assert.equal(yield* Queue.size(held), 0, "index refreshes past the limit of four");
+
+      // The refresh never ends here, so removal has to stop it, which lets a queued one start.
+      yield* driver.removeWorktree({ cwd, path: worktree.path, force: true });
+      assert.isFalse(NodeFS.existsSync(worktree.path));
+      assert.isFalse(NodeFS.existsSync(path.join(cwd, ".git/worktrees/new")));
+      yield* Queue.take(held);
+    }),
+  ),
+);
+
+it.live.each(["edited", "staged"] as const)(
+  "reads a file %s during a new worktree's index refresh",
+  (change) =>
+    withHeldIndexRefresh(({ events, release }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const checkpoints = (yield* (yield* VcsDriverRegistry.VcsDriverRegistry).get("git"))
+          .checkpoints;
+        const { worktree } = yield* driver.createWorktree({
+          cwd,
+          path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
+          refName: initialBranch,
+          newRefName: "feature/new",
+        });
+        const readme = path.join(worktree.path, "README.md");
+        const edited = NodeFS.readFileSync(readme, "utf8").replace(/\S/, "~");
+        NodeFS.writeFileSync(readme, edited);
+        const gitDir = yield* git(worktree.path, ["rev-parse", "--absolute-git-dir"]);
+        const secondOf = (file: string) => Math.floor(NodeFS.statSync(file).mtimeMs / 1000);
+        // Git may have hashed the file already, and trusts a same-size edit stamped in that second.
+        assert.isAbove(secondOf(readme), secondOf(path.join(gitDir, "index")));
+        if (change === "staged") yield* git(worktree.path, ["add", "README.md"]);
+
+        const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/new/turn/0");
+        const reads = yield* Effect.all(
+          [
+            driver.statusDetailsLocal(worktree.path),
+            checkpoints.captureCheckpoint({ cwd: worktree.path, checkpointRef }),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* release;
+        const [status] = yield* Fiber.join(reads);
+
+        assert.equal(events[0], "refreshed");
+        assert.deepEqual(
+          status.workingTree.files.map((file) => file.path),
+          ["README.md"],
+        );
+        assert.equal(yield* git(cwd, ["show", `${checkpointRef}:README.md`]), edited.trim());
+        // A swap over a newer index would lose what was staged.
+        assert.equal(
+          yield* git(worktree.path, ["diff", "--cached", "--name-only"]),
+          change === "staged" ? "README.md" : "",
+        );
+      }),
+    ),
+);
+
+it.live(
+  "sees a file rewritten on both sides of Git's read during a new worktree's index refresh",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      for (const name of ["a", "b", "z"]) NodeFS.writeFileSync(path.join(cwd, name), "old\n");
+      NodeFS.writeFileSync(path.join(cwd, ".gitattributes"), "a filter=gate\nz filter=gate\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "gated files"]);
+
+      // Git reads files in name order. Its first read of `a` and of `z` waits here, and `z` then
+      // takes a second, so Git saves the index in a later second than the writes to `b`.
+      const gates = yield* makeTmpDir("git-gates-");
+      const gate = path.join(gates, "gate.sh");
+      NodeFS.writeFileSync(
+        gate,
+        `cd '${gates}'
+if rm "$1.armed" 2>/dev/null; then
+  echo > "$1.reached"
+  read -r _ < "$1.go"
+  [ "$1" = a ] || sleep 1
+fi
+cat
+`,
+      );
+      for (const name of ["a", "z"]) {
+        NodeFS.writeFileSync(path.join(gates, `${name}.armed`), "");
+        NodeChildProcess.execFileSync("mkfifo", [`${name}.reached`, `${name}.go`], { cwd: gates });
+      }
+      yield* git(cwd, ["config", "filter.gate.clean", `sh '${gate}' %f`]);
+      const reached = (name: string) =>
+        Effect.promise(() => NodeFS.promises.readFile(path.join(gates, `${name}.reached`)));
+      const pass = (name: string) =>
+        Effect.promise(() => NodeFS.promises.writeFile(path.join(gates, `${name}.go`), "\n"));
+
+      const { worktree } = yield* driver.createWorktree({
+        cwd,
+        path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
+        refName: initialBranch,
+        newRefName: "feature/new",
+      });
+      const rewritten = path.join(worktree.path, "b");
+      yield* reached("a");
+      NodeFS.writeFileSync(rewritten, "old\n");
+      yield* pass("a");
+      yield* reached("z");
+      NodeFS.writeFileSync(rewritten, "new\n");
+      yield* pass("z");
+
+      const status = yield* driver.statusDetailsLocal(worktree.path);
+      assert.deepEqual(
+        status.workingTree.files.map((file) => file.path),
+        ["b"],
+      );
+      yield* git(worktree.path, ["add", "b"]);
+      assert.equal(yield* git(worktree.path, ["show", ":b"]), "new");
+    }).pipe(Effect.provide(layerTest)),
 );
 
 // regression: #18537 the fetch before creating a worktree outgrew the 30s default
