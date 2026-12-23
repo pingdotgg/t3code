@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -136,6 +136,7 @@ export function PullRequestEditScreen() {
         title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}

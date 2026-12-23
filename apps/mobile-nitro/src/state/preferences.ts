@@ -1,17 +1,14 @@
 import { T3Voice } from "app-t3voice";
-import { Atom } from "effect/reactivity";
-import { Platform } from "nitro-ui-core";
+import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { setAndroidNavigationStyle } from "../ui/uikit.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   type Preferences,
 } from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -48,16 +45,6 @@ function systemLocales(): ReadonlyArray<string> {
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
 
-function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
-  if (Platform.OS !== "android") return;
-  try {
-    const manufacturer = t3Platform().deviceManufacturer();
-    setAndroidNavigationStyle(resolveAndroidNavigationStyle(preference, manufacturer));
-  } catch {
-    // Non-fatal on stub or non-Android runtimes.
-  }
-}
-
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
  * file is small and read synchronously, so the first render already has the saved shelves,
@@ -76,7 +63,6 @@ export function loadPreferences(): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-  applyAndroidNav(preferences.androidNavigationStyle);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
@@ -93,9 +79,6 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
-  }
-  if (patch.androidNavigationStyle !== undefined) {
-    applyAndroidNav(patch.androidNavigationStyle);
   }
   writes = writes
     .catch(() => undefined)

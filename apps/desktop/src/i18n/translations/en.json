@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
+  "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": ["Switching will close ", ["runningApp"], ". Commands in local terminals will stop, and running agents may be interrupted."],
+  "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
+  "bc6141a0927f0417": [["runningApp"], " will close after this message. Open ", ["requestedApp"], " yourself to continue."],
   "64e0499bb84f2dbc": "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
@@ -8,58 +14,30 @@
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Downloading ",
-    ["version"],
-    ". T3 Code restarts when the download is done."
-  ],
-  "0bd4046617777107": [
-    "Downloading ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). T3 Code restarts when the download is done."
-  ],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " started correctly on this computer. Download it and install it to go back."
-  ],
-  "518893f91e445430": ["Download ", ["version"]],
-  "60372d4553a730fd": "Get a different version from the releases page.",
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."],
+  "542df728e6d87def": "Check the releases page for updates.",
   "c53bda742e62e95f": "Open releases",
   "d9798df2bfdb7606": "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
+  "1b72f23fba113a64": "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "c92718b6fe31d19d": "T3 Code could not start",
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
-  "c7854618856ecd2f": [
-    "Version ",
-    ["version"],
-    ". T3 Code tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "c7854618856ecd2f": ["Version ", ["version"], ". T3 Code tries again in the background. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "1f0546c43b56fda7": "T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "c3833e8fb4e7d79b": "Falling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "f2fcf18e12c0e62e": "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "f8a451b31416092a": [
-    "The T3 Code background service is using this T3 home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+  "f0c0472d40ded9c8": [
+    "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `",
+    ["flag"],
+    "` to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "d330689bf4d09b3c": [
-    "The T3 Code background service is using this T3 home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
+  "da633553704329ef": ["The T3 Code background service is using this T3 home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."],
+  "8d2a42527fff502b": ["The T3 Code background service is using this T3 home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."],
   "57a607f86f2e172e": [
     "Another T3 Code server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
     ["pid"],
@@ -122,6 +100,7 @@
   "5fc83e63e028cfed": "Browser preview",
   "9a977b37cce7d9ea": "Unnamed passkey",
   "8cfcc2b2943aae3e": "Choose a passkey",
+  "1cf3eda3c00343a1": "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "You're up to date!",
@@ -142,17 +121,7 @@
   "2a756fa33474e953": "Restart",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
-  "e370358afa225f8f": [
-    "This ",
-    ["build"],
-    " build can't update from the ",
-    ["saved"],
-    " track on its own. Switch the update track back to ",
-    ["build"],
-    ", or use Review beside Update track to retry the switch to ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["This ", ["build"], " build can't update from the ", ["saved"], " track on its own. Switch the update track back to ", ["build"], ", or use Review beside Update track to retry the switch to ", ["saved"], "."],
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",
@@ -217,5 +186,8 @@
   "699e785bd8e7ccee": "Copy Email Address",
   "7b82ecc522028dbb": "Copy Image",
   "a99041bf11de0677": "Desktop config",
-  "4188ef53a7b02ef1": "Images"
+  "4188ef53a7b02ef1": "Images",
+  "c38ec1ad5100c82e": "Manual update required",
+  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+  "9836bb67559ddebc": "Open downloads"
 }

@@ -1,6 +1,6 @@
 {
   "name": "@effect/atom-vue",
-  "version": "4.1.6",
+  "version": "4.2.0",
   "type": "module",
   "license": "MIT",
   "description": "Vue bindings for the Effect Atom modules",

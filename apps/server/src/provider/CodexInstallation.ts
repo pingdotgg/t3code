@@ -1,9 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
-import {
-  ProviderDriverKind,
-  type ProviderInstallState,
-  type ServerProviderCompatibilityAdvisory,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -25,10 +23,12 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
-import { makeProtectedReleases } from "./providerBinaryPaths.ts";
 import * as ServerConfig from "../config.ts";
 import {
   isLauncherExecutable,
@@ -175,16 +175,12 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      return yield* makeCodexInstallation({
-        baseDir: config.baseDir,
-        protectedReleases: yield* makeProtectedReleases,
-      });
+      return yield* makeCodexInstallation({ baseDir: config.baseDir });
     }),
   );
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
-  readonly protectedReleases?: Effect.Success<typeof makeProtectedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
   readonly validate?: (
     executable: CodexExecutable,
@@ -592,9 +588,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
-    const protectedVersions = options.protectedReleases
-      ? yield* options.protectedReleases(managedDirectory)
-      : undefined;
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -602,7 +595,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       )
         continue;
       const directory = path.join(managedDirectory, entry);
-      if (leases.has(directory) || protectedVersions?.has(entry)) continue;
+      if (leases.has(directory)) continue;
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }).pipe(
@@ -1003,7 +996,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           source: "managed",
         }) satisfies ProviderInstallState,
     );
-    // A raised bundled pin is a startup upgrade, independent of optional background update checks.
+    // A supported older runtime still resolves, so a raised pin needs its own update.
     if (asset && compareSemverVersions(installed.version, asset.version) < 0)
       yield* start.pipe(Effect.ignore);
   }).pipe(

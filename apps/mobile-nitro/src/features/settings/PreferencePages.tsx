@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -222,6 +222,34 @@ export function ChatScreen() {
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg("Opening threads"))}>
+        <ToggleRow
+          title={m(msg("Open threads at your last message"))}
+          description={m(
+            msg(
+              "Show your last message at the top with the reply below it, instead of jumping to the end.",
+            ),
+          )}
+          value={preferences.openThreadsAtLastUserMessage}
+          disabled={!preferencesLoaded}
+          onChange={(openThreadsAtLastUserMessage) =>
+            void savePreferences({ openThreadsAtLastUserMessage })
+          }
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("Attachments"))}>
+        <ToggleRow
+          title={m(msg("Resize image attachments"))}
+          description={m(
+            msg(
+              "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+            ),
+          )}
+          value={preferences.resizeImageAttachments}
+          disabled={!preferencesLoaded}
+          onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow
           title={m(msg("Streaming haptics"))}

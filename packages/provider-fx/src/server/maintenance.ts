@@ -13,7 +13,7 @@ import {
   resolveMiseProviderMaintenance,
   type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FX_DRIVER_KIND } from "./constants.ts";
 
 /** The stable release `fx upgrade` and fx's setup script install. */
 const FX_LATEST_RELEASE_URL = "https://releases.fx.sh/latest.txt";
@@ -30,9 +30,16 @@ export const fetchLatestFxVersion = Effect.fn("fetchLatestFxVersion")(function* 
   );
 });
 
-// fx after 0.0.13 needs Darwin 24, but its updater does not check the host version.
-export const supportsLatestFx = (platform: NodeJS.Platform, kernelRelease: string) =>
-  platform !== "darwin" || Number.parseInt(kernelRelease, 10) >= 24;
+// fx after 0.0.13 needs Darwin 24, but neither its installer nor its updater checks the host version.
+const supportsLatestFx = Effect.fnUntraced(function* (platform: NodeJS.Platform) {
+  return platform !== "darwin" || Number.parseInt(yield* HostProcess.KernelRelease, 10) >= 24;
+});
+
+/** Whether fx's own setup script leaves a CLI that runs here. fx has no Windows build. */
+export const supportsFxInstall = Effect.gen(function* () {
+  const platform = yield* HostProcess.Platform;
+  return platform !== "win32" && (yield* supportsLatestFx(platform));
+});
 
 export const makeFxMaintenance = (
   lookupLatestVersion: Effect.Effect<string | null>,
@@ -40,7 +47,7 @@ export const makeFxMaintenance = (
   resolve: Effect.fn("FxMaintenance.resolve")(function* (context) {
     const input = { provider: FX_DRIVER_KIND, packageName: null };
     const manualOnly = makeManualOnlyProviderMaintenanceCapabilities(input);
-    if (context === null || !supportsLatestFx(context.platform, yield* HostProcess.KernelRelease)) {
+    if (context === null || !(yield* supportsLatestFx(context.platform))) {
       return manualOnly;
     }
     // fx has no mise registry tool, so a mise-owned install stays manual-only.

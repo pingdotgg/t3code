@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -26,12 +26,12 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
     credentialKey: `muse:${authPath ?? "default"}`,
-    runtime: Effect.succeed({ binaryPath: options.binaryPath, environment: options.environment }),
+    binaryPath: options.binaryPath,
+    environment: options.environment,
     cwd: options.cwd,
     methods: [{ id: "meta", name: "Meta account", login: Effect.succeed({ args: ["login"] }) }],
     isSignedIn: () => login.pipe(Effect.map((auth) => auth.status !== "unauthenticated")),
-    logoutCommands: () =>
-      Effect.succeed([{ args: ["logout"], detail: "Muse Code could not sign out." }]),
+    logoutCommands: Effect.succeed([{ args: ["logout"], detail: "Muse Code could not sign out." }]),
     onChanged: options.onChanged,
   });
 });

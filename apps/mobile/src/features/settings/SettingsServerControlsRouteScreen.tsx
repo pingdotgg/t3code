@@ -1,25 +1,26 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  requiredScopesForServerSettingsPatch,
-} from "@t3tools/contracts";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { AppText as Text } from "../../components/ui/AppText";
-import {
+  codexMcpToolApprovalKey,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type AgentFeedbackMode,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
-  type ThreadEnvMode,
-  type WorktreeSubmodules,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { AppText as Text } from "../../components/ui/AppText";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -31,12 +32,13 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
@@ -48,7 +50,13 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -193,13 +201,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const providerManageEnvironments = useEnvironmentsWithScope(
-    selectedTargets,
-    AuthProvidersManageScope,
-  );
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -218,9 +223,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
-  const canManageProviders =
-    targets.length > 0 &&
-    targets.every((target) => providerManageEnvironments.has(target.environment.environmentId));
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -231,6 +233,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const rememberedApprovals =
+    props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const write = (patch: ServerSettingsPatch) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
@@ -240,13 +245,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       };
       return;
     }
-    const requiredScopes = requiredScopesForServerSettingsPatch(patch);
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
-        requiredScopes.every((scope) =>
-          readEnvironmentScope(target.environment.environmentId, scope),
-        ),
+        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     )
       return;
@@ -287,6 +289,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       setPendingWrites((count) => count - 1);
     });
   };
+  const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -299,9 +302,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     m,
   );
   const disabledFor = (key: string) =>
-    !(key === "autoUpdateManagedHarnesses" ? canManageProviders : canWriteSettings) ||
-    pendingWrites > 0 ||
-    !hasConnectedSelection ||
+    disabled ||
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
@@ -319,9 +320,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       >
         {!hasConnectedSelection || reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
-            {projectSelected
-              ? gt`Select a project with a checkout on a connected environment.`
-              : gt`Use the filter above to select a connected environment.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : projectSelected
+                ? gt`Select a project with a checkout on a connected environment.`
+                : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (
           <>
@@ -409,6 +412,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="text.bubble"
+                      label={gt`Suggest next prompt`}
+                      subtitle={managedSubtitle(
+                        "promptSuggestionsEnabled",
+                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
+                      )}
+                      value={uniform("promptSuggestionsEnabled")}
+                      disabled={disabledFor("promptSuggestionsEnabled")}
+                      onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <SettingsSection title={gt`Preview browser`}>
                   <SettingsSwitchRow
                     icon="globe"
@@ -423,6 +441,98 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {rememberedApprovals.length > 0 ? (
+                  <SettingsSection>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: approvalsOpen }}
+                      accessibilityLabel={[
+                        m(T3_TOOLS_TITLE),
+                        m(alwaysAllowedCount(rememberedApprovals.length)),
+                      ].join(", ")}
+                      className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-60"
+                      onPress={() => setApprovalsOpen(!approvalsOpen)}
+                    >
+                      <SymbolView
+                        name="wrench.and.screwdriver"
+                        size={22}
+                        tintColorClassName="accent-icon"
+                      />
+                      <Text textRole="body" className="flex-1 text-foreground">
+                        {m(T3_TOOLS_TITLE)}
+                      </Text>
+                      <Text
+                        textRole="footnote"
+                        className="max-w-[40%] text-right text-foreground-muted"
+                      >
+                        {m(alwaysAllowedCount(rememberedApprovals.length))}
+                      </Text>
+                      <SymbolView
+                        name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                        size={16}
+                        tintColorClassName="accent-chevron"
+                      />
+                    </Pressable>
+                    {approvalsOpen ? (
+                      <>
+                        {rememberedApprovals.map((entry) => {
+                          const { approval, environmentId, detail } = entry;
+                          const disabled = !writableEnvironments.has(environmentId);
+                          return (
+                            <View
+                              key={JSON.stringify([
+                                environmentId,
+                                codexMcpToolApprovalKey(approval),
+                              ])}
+                              className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
+                            >
+                              <View className="min-w-0 flex-1 gap-1 py-3">
+                                <Text textRole="body" className="text-foreground">
+                                  {approval.tool}
+                                </Text>
+                                <Text textRole="footnote" className="text-foreground-muted">
+                                  {detail}
+                                </Text>
+                              </View>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                                className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
+                                disabled={disabled}
+                                onPress={() =>
+                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
+                                }
+                              >
+                                <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Reset all`}
+                          className="min-h-[48px] items-center justify-center border-t border-border-subtle px-4 active:opacity-60 disabled:opacity-45"
+                          disabled={
+                            !rememberedApprovals.every(({ environmentId }) =>
+                              writableEnvironments.has(environmentId),
+                            )
+                          }
+                          onPress={() =>
+                            void writeSettings(
+                              targets,
+                              revokeToolApprovalWrites(rememberedApprovals),
+                            )
+                          }
+                        >
+                          <Text
+                            textRole="body"
+                            className="text-danger-foreground"
+                          >{gt`Reset all`}</Text>
+                        </Pressable>
+                      </>
+                    ) : null}
+                  </SettingsSection>
+                ) : null}
               </>
             ) : null}
 
@@ -573,21 +683,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
-                      icon="arrow.down.circle"
-                      label={gt`Auto-update managed CLIs`}
-                      subtitle={managedSubtitle(
-                        "autoUpdateManagedHarnesses",
-                        projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Update CLIs that T3 Code installed when no thread is using them.`,
-                      )}
-                      value={uniform("autoUpdateManagedHarnesses")}
-                      disabled={disabledFor("autoUpdateManagedHarnesses")}
-                      onValueChange={(value) => write({ autoUpdateManagedHarnesses: value })}
-                    />
-                  </View>
-                  <View className="border-t border-border-subtle">
-                    <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
                       subtitle={managedSubtitle(
@@ -615,12 +710,99 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected ? (
+                  <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
+                ) : null}
               </>
             ) : null}
           </>
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  {
+    mode: "on-request",
+    label: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
+  },
+  {
+    mode: "auto",
+    label: msg("Automatic"),
+    description: msg("Agents also report T3 Code problems they hit on their own."),
+  },
+];
+
+/** One choice list per connected machine that offers it, since each machine's own setting decides. */
+function AgentFeedbackSection({
+  targets,
+  writable,
+}: {
+  readonly targets: readonly SettingsTarget[];
+  readonly writable: ReadonlySet<EnvironmentId>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const supported = targets.filter(
+    (environment) => environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "agentFeedback update",
+    reportFailure: true,
+  });
+  if (supported.length === 0) return null;
+  return (
+    <View className="gap-3">
+      {supported.map((environment) => {
+        const policy = environment.serverConfig.managedPolicy;
+        const managed = isManagedSettingPath(policy, "agentFeedback");
+        const mode = environment.serverConfig.settings.agentFeedback.mode;
+        return (
+          <SettingsSection
+            key={environment.environmentId}
+            title={
+              targets.length === 1
+                ? gt`Agent feedback`
+                : gt`Agent feedback · ${{ label: environment.label }}`
+            }
+            {...(managed
+              ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
+              : {})}
+          >
+            {AGENT_FEEDBACK_CHOICES.map((choice, index) => (
+              <SettingsChoiceRow
+                key={choice.mode}
+                label={m(choice.label)}
+                description={m(choice.description)}
+                selected={mode === choice.mode}
+                separated={index > 0}
+                disabled={managed || !writable.has(environment.environmentId)}
+                onPress={() =>
+                  void updateSettings({
+                    environmentId: environment.environmentId,
+                    input: { patch: { agentFeedback: { mode: choice.mode } } },
+                  })
+                }
+              />
+            ))}
+          </SettingsSection>
+        );
+      })}
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
+          outline of recent turns. Turn on Include the conversation there to add the messages of the
+          turns the report is about.
+        </T>
+      </Text>
+    </View>
   );
 }
 

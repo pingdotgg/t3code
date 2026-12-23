@@ -1,8 +1,6 @@
-import type {
-  ModelCapabilities,
-  ProviderDriverKind,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -85,7 +83,7 @@ export function applyCatalogDefault(
   const requestedSlug = catalog?.defaultChatModel;
   if (requestedSlug === undefined) return models;
   const slug =
-    models.find((model) => model.slug === requestedSlug)?.slug ??
+    models.find((model) => !model.isCustom && model.slug === requestedSlug)?.slug ??
     (matching?.family === undefined
       ? undefined
       : models.find(

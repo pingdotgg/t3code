@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../../test/render";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
@@ -40,6 +41,15 @@ function conversationScroller(height: number) {
   return timeline;
 }
 
+/** After a garbage collection, a pop-out's event recreates the root as its own window's class. */
+function moveToPopoutRealm(root: ShadowRoot) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  Object.setPrototypeOf(root, view.ShadowRoot.prototype);
+  return { [Symbol.dispose]: () => frame.remove() };
+}
+
 describe("workspace area focus", () => {
   it("cycles in workspace order in both directions, independent of DOM order", () => {
     using fixture = setup();
@@ -59,6 +69,26 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(sidebar.button);
     fixture.controller.move(-1);
     expect(document.activeElement).toBe(panel.button);
+  });
+
+  it("returns to an editor whose shadow root belongs to a pop-out's window", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.textContent = "const a = 1;";
+    const host = document.createElement("div");
+    panel.element.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.append(editor);
+    using _popout = moveToPopoutRealm(root);
+
+    editor.focus();
+    fixture.controller.move(-1);
+    expect(document.activeElement).toBe(composer.button);
+    fixture.controller.move(1);
+    expect(host.shadowRoot!.activeElement).toBe(editor);
   });
 
   it("skips hidden, inert, and maximized-away areas", () => {
@@ -159,6 +189,28 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("waits for the selected tab's content while a kept document panel stays mounted", () => {
+    using fixture = setup();
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    const kept = document.createElement("div");
+    kept.setAttribute("data-right-panel-kept-surface", "");
+    kept.inert = true;
+    kept.append(document.createElement("button"));
+    // A file panel still loading its chunk has a wrapper and nothing in it.
+    const loading = document.createElement("div");
+    loading.setAttribute("data-right-panel-kept-surface", "");
+    content.append(kept, loading);
+    panel.element.append(content);
+    expect(fixture.controller.focus("panel")).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    const loaded = document.createElement("button");
+    loading.append(loaded);
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(kept.contains(document.activeElement)).toBe(false);
+  });
+
   it("focuses a side chat's message input when the panel opens on it", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);
@@ -180,6 +232,96 @@ describe("workspace area focus", () => {
     // F6 from the message input moves on to the panel's own controls.
     expect(fixture.controller.move(1)).toBe(true);
     expect(document.activeElement).toBe(bringBack);
+  });
+
+  it("visits a side chat's areas in the panel's place in the cycle", () => {
+    using fixture = setup();
+    const sidebar = fixture.area("sidebar", 0);
+    const conversation = fixture.area("conversation", 1);
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 4);
+    const pane = panel.element.appendChild(document.createElement("div"));
+    const sideConversation = fixture.area("conversation", 1, pane);
+    const sideComposer = fixture.area("composer", 2, pane);
+    const terminal = fixture.area("terminal", 5);
+    const cycle = [
+      sidebar.button,
+      conversation.element,
+      composer.button,
+      sideConversation.element,
+      sideComposer.button,
+      panel.button,
+      terminal.button,
+    ];
+    sidebar.button.focus();
+    for (const expected of [...cycle.slice(1), sidebar.button]) {
+      fixture.controller.move(1);
+      expect(document.activeElement).toBe(expected);
+    }
+    for (const expected of cycle.toReversed()) {
+      fixture.controller.move(-1);
+      expect(document.activeElement).toBe(expected);
+    }
+  });
+
+  it("leaves lost focus to a requested panel that is still loading", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const surface = document.createElement("div");
+    surface.dataset.rightPanelSurfaceContent = "";
+    panel.element.append(surface);
+    const visited = vi.fn();
+    composer.button.addEventListener("focus", visited);
+
+    panel.button.focus();
+    fixture.controller.request({ area: "panel" });
+    panel.button.remove();
+    vi.advanceTimersByTime(100);
+    expect(visited).not.toHaveBeenCalled();
+
+    const loaded = document.createElement("button");
+    surface.append(loaded);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.activeElement).toBe(loaded);
+  });
+
+  it("recovers focus lost during a request once the request times out", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const details = fixture.area("details", 3);
+
+    details.button.focus();
+    fixture.controller.request({ area: "panel" });
+    details.button.remove();
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect([composer.element, details.element]).toContain(
+      document.activeElement?.closest("[data-workspace-area]"),
+    );
+  });
+
+  it("recovers focus lost during a request when a key press cancels the request", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const details = fixture.area("details", 3);
+
+    details.button.focus();
+    fixture.controller.request({ area: "panel" });
+    details.button.remove();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.activeElement).toBe(document.body);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect([composer.element, details.element]).toContain(
+      document.activeElement?.closest("[data-workspace-area]"),
+    );
   });
 
   it("waits for a requested area to mount", async () => {

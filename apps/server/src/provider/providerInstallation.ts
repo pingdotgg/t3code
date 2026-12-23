@@ -1,16 +1,14 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
-import { hasBinaryPath, providerBinaryPaths } from "./providerBinaryPaths.ts";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+  ProviderSetupError,
+} from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { supportsFxInstall } from "@t3tools/provider-fx/server";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import { vendorCliBinary, type VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +21,6 @@ import * as Stream from "effect/Stream";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
-import * as FxInstallation from "./FxInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -36,8 +33,9 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
-const FX = ProviderDriverKind.make("fx");
 const KIRO = ProviderDriverKind.make("kiro");
+const FX = ProviderDriverKind.make("fx");
+const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
@@ -65,7 +63,6 @@ export class ProviderInstallation extends Context.Service<
 type InstallationError =
   | AntigravityInstallation.AntigravityInstallationError
   | CodexInstallation.CodexInstallationError
-  | FxInstallation.FxInstallationError
   | VendorCliInstallation.VendorCliInstallationError;
 
 /** One instance's installer: T3's managed download, or the vendor's own script. */
@@ -84,7 +81,6 @@ interface InstallRoute {
 const make = Effect.fn("makeProviderInstallation")(function* () {
   const antigravityInstallation = yield* AntigravityInstallation.AntigravityInstallation;
   const codexInstallation = yield* CodexInstallation.CodexInstallation;
-  const fxInstallation = yield* FxInstallation.FxInstallation;
   const vendorInstallation = yield* VendorCliInstallation.VendorCliInstallation;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry.ProviderRegistry;
@@ -206,11 +202,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
     if (
-      driver !== ANTIGRAVITY &&
-      driver !== CODEX &&
-      driver !== CLAUDE &&
-      driver !== FX &&
-      driver !== KIRO
+      (driver !== ANTIGRAVITY &&
+        driver !== CODEX &&
+        driver !== CLAUDE &&
+        driver !== KIRO &&
+        driver !== FX) ||
+      (driver === FX && !(yield* supportsFxInstall))
     ) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -260,21 +257,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       }
       return { driver, route: vendorRoute("claudeAgent", env) };
     }
-    if (driver === KIRO) {
-      const config = entry?.config;
-      const binaryPath = hasBinaryPath(config) ? config.binaryPath.trim() : "";
-      if (refuseCustomExecutable && binaryPath && binaryPath !== "kiro-cli") {
+    if (driver === KIRO || driver === FX) {
+      const vendorDriver = driver === KIRO ? "kiro" : "fx";
+      const binaryPath = hasBinaryPath(entry?.config) ? entry.config.binaryPath.trim() : "";
+      if (refuseCustomExecutable && binaryPath && binaryPath !== vendorCliBinary(vendorDriver)) {
         return yield* customExecutable();
       }
-      return { driver, route: vendorRoute("kiro", env) };
-    }
-    if (driver === FX) {
-      const config = entry?.config;
-      const binaryPath = hasBinaryPath(config) ? config.binaryPath.trim() : "";
-      if (refuseCustomExecutable && binaryPath && binaryPath !== "fx") {
-        return yield* customExecutable();
-      }
-      return { driver, route: managedRoute(fxInstallation) };
+      return { driver, route: vendorRoute(vendorDriver, env) };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),
@@ -341,6 +330,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     ["claudeAgent", CLAUDE],
     ["codex", CODEX],
     ["kiro", KIRO],
+    ["fx", FX],
   ] as const) {
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,
@@ -391,12 +381,24 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       });
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");
-    const protectedPaths = yield* providerBinaryPaths(entries).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    const protectedPaths = yield* Effect.forEach(
+      Object.values(entries),
+      Effect.fnUntraced(function* (entry) {
+        if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) {
+          return [];
+        }
+        const binaryPath = entry.config.binaryPath.trim();
+        const resolved = yield* resolveCommandPath(binaryPath, {
+          env: yield* mergeProviderInstanceEnvironment(entry.environment),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        return resolved === null ? [binaryPath] : [binaryPath, resolved];
+      }),
     );
     const state = yield* route
-      .remove(protectedPaths)
+      .remove(protectedPaths.flat())
       .pipe(Effect.mapError(failure(input.instanceId)));
     yield* refreshDriverInstances(driver);
     return state;

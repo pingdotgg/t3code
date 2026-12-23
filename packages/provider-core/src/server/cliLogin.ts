@@ -1,8 +1,5 @@
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as NodeUtil from "node:util";
@@ -10,7 +7,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -169,6 +165,8 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
       yield* respond(() => process.write("\r")).pipe(Effect.ignore);
     }
     if (detected && shown?.url === detected.url && shown.userCode === detected.userCode) return;
+    // A spinner (Kiro) pushes the code, then the page, out of the transcript while the login waits.
+    if (shown && (!detected || (shown.url === detected.url && !detected.userCode))) return;
     shown = detected;
     if (detected?.userCode) {
       return yield* input.context.setInteraction({
@@ -235,8 +233,6 @@ export const runCliCommand = Effect.fn("runCliCommand")(function* (
   ).pipe(Effect.timeoutOption(timeoutMs), Effect.orElseSucceed(Option.none));
 });
 
-export type CliRuntime = { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv };
-
 interface CliLoginMethod {
   readonly id: string;
   readonly name: string;
@@ -251,16 +247,14 @@ interface CliLoginMethod {
 export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly credentialKey: string;
-  readonly runtime: Effect.Effect<CliRuntime, never, Scope.Scope>;
+  readonly binaryPath: string;
+  readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly methods: ReadonlyArray<CliLoginMethod>;
   readonly isSignedIn: (
     methodId: string,
-    runtime: CliRuntime,
   ) => Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner>;
-  readonly logoutCommands: (
-    runtime: CliRuntime,
-  ) => Effect.Effect<
+  readonly logoutCommands: Effect.Effect<
     ReadonlyArray<{ readonly args: ReadonlyArray<string>; readonly detail: string }>,
     ProviderSetupError,
     ChildProcessSpawner.ChildProcessSpawner
@@ -298,16 +292,15 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
           operation: "start",
           detail: "The provider did not advertise this sign-in method.",
         });
-      const runtime = yield* options.runtime;
       const login = yield* method.login.pipe(withSpawner);
       yield* runCliLogin({
         instanceId,
         pty: pty.value,
         login: {
-          command: runtime.binaryPath,
+          command: options.binaryPath,
           args: login.args,
           cwd: options.cwd,
-          env: runtime.environment,
+          env: options.environment,
         },
         context,
         detectSignIn: login.terminalInstructions === undefined,
@@ -315,7 +308,7 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
       }).pipe(Effect.scoped);
       yield* context.verifying;
       const signedIn = yield* options
-        .isSignedIn(methodId, runtime)
+        .isSignedIn(methodId)
         .pipe(withSpawner, Effect.ensuring(refresh));
       if (!signedIn)
         return yield* new ProviderSetupError({
@@ -324,32 +317,26 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
           detail: "The provider did not save a sign-in for this method.",
         });
     }),
-    // Hold one managed runtime across all credential checks and logout commands.
-    logout: Effect.fn("CliLogin.logout")(
-      function* (stopSessions) {
-        const runtime = yield* options.runtime;
-        const commands = yield* options.logoutCommands(runtime);
-        if (commands.length === 0)
-          return yield* new ProviderSetupError({
-            instanceId,
-            operation: "logout",
-            detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
-          });
-        yield* stopSessions;
-        yield* Effect.forEach(
-          commands,
-          ({ args, detail }) =>
-            runCliCommand(runtime.binaryPath, args, runtime.environment).pipe(
-              Effect.filterOrFail(
-                (result) => Option.exists(result, (output) => output.code === 0),
-                () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
-              ),
+    logout: Effect.fn("CliLogin.logout")(function* (stopSessions) {
+      const commands = yield* options.logoutCommands;
+      if (commands.length === 0)
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "logout",
+          detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
+        });
+      yield* stopSessions;
+      yield* Effect.forEach(
+        commands,
+        ({ args, detail }) =>
+          runCliCommand(options.binaryPath, args, options.environment).pipe(
+            Effect.filterOrFail(
+              (result) => Option.exists(result, (output) => output.code === 0),
+              () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
             ),
-          { discard: true },
-        ).pipe(Effect.ensuring(refresh));
-      },
-      Effect.scoped,
-      withSpawner,
-    ),
+          ),
+        { discard: true },
+      ).pipe(Effect.ensuring(refresh));
+    }, withSpawner),
   });
 });

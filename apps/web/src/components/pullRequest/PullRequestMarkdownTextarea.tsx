@@ -1,10 +1,9 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestDetailView,
   PullRequestRef,
   PullRequestReferenceCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
@@ -129,7 +128,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
         <PullRequestActorAvatar actor={actor} className="size-5" />
         <span className="truncate font-medium">{actor.login}</span>
         {actor.name && actor.name !== actor.login ? (
-          <span className="min-w-0 truncate text-muted-foreground">{actor.name}</span>
+          <span dir="auto" className="min-w-0 truncate text-muted-foreground">
+            {actor.name}
+          </span>
         ) : null}
       </>
     );
@@ -218,6 +219,7 @@ export function PullRequestMarkdownTextarea({
     flushSync(() => onValueChange(next.text));
     element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
+    if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };
 
   return (
@@ -317,7 +319,8 @@ export function PullRequestMarkdownTextarea({
                   aria-selected={index === activeIndex}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                    index === activeIndex && "bg-accent text-accent-foreground",
+                    index === activeIndex &&
+                      "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                   onMouseMove={() => {
                     if (index !== activeIndex) setHighlight({ query: trigger?.query ?? "", index });

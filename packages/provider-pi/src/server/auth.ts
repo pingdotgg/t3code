@@ -1,4 +1,5 @@
-import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -78,7 +79,8 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
     credentialKey: `pi:${options.agentDir}`,
-    runtime: Effect.succeed({ binaryPath: command, environment }),
+    binaryPath: command,
+    environment,
     cwd: options.cwd,
     methods: PI_ACCOUNT_LOGINS.map(({ id, name }) => ({
       id,
@@ -101,7 +103,7 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
         ),
       ),
     onChanged: options.onChanged,
-    logoutCommands: Effect.fn("PiAuth.logoutCommands")(function* () {
+    logoutCommands: Effect.gen(function* () {
       const commands = [];
       const canLogout = yield* Effect.cached(hasShellLogin);
       for (const { id, name } of PI_ACCOUNT_LOGINS) {

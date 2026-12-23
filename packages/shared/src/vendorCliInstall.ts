@@ -24,6 +24,12 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
     posix: "curl -fsSL https://cli.kiro.dev/install | bash",
     windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
   },
+  fx: {
+    binary: "fx",
+    posix: "curl -fsSL https://fx.sh/setup.sh | bash",
+    // fx has no Windows build, so T3 Code never offers this install there.
+    windows: "",
+  },
 } as const;
 
 export type VendorCliInstallDriver = keyof typeof VENDOR_CLI_INSTALL_COMMANDS;
@@ -68,6 +74,7 @@ function vendorCliInstallDirectory(
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;
   switch (driver) {
     case "claudeAgent":
+    case "fx":
       return `${profile}\\.local\\bin`;
     case "codex":
       return `${localAppData}\\Programs\\OpenAI\\Codex\\bin`;

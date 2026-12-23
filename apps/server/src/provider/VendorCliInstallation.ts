@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -84,6 +85,7 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
   codex: "Codex",
   antigravity: "Antigravity",
   kiro: "Kiro CLI",
+  fx: "fx",
 };
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
@@ -161,6 +163,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     codex: yield* SubscriptionRef.make(idle("codex")),
     antigravity: yield* SubscriptionRef.make(idle("antigravity")),
     kiro: yield* SubscriptionRef.make(idle("kiro")),
+    fx: yield* SubscriptionRef.make(idle("fx")),
   } satisfies Record<VendorCliInstallDriver, SubscriptionRef.SubscriptionRef<ProviderInstallState>>;
   // The one install running per driver. While it runs, its operation is the driver's state.
   const running = new Map<

@@ -71,19 +71,60 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("api.dev.localhost:3000#my section")).toBe(
       "http://api.dev.localhost:3000/#my%20section",
     );
+    expect(resolveAddressBarInput("app.localhost/hello world")).toBe(
+      "http://app.localhost/hello%20world",
+    );
+    expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
   });
 
-  it.each(["localhost:3000 is not responding", "-a.localhost:3000/hello world"])(
-    "searches for text with spaces that only resembles an address: %s",
+  it("opens addresses with credentials directly", () => {
+    expect(resolveAddressBarInput("https://alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("//alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("alice@example.com:8080")).toBe(
+      "https://alice@example.com:8080/",
+    );
+    expect(resolveAddressBarInput("alice@example.com/docs")).toBe("https://alice@example.com/docs");
+    expect(resolveAddressBarInput("alice@example.com\\docs")).toBe(
+      "https://alice@example.com/docs",
+    );
+    expect(resolveAddressBarInput("alice@intranet\\report.pdf")).toBe(
+      "https://alice@intranet/report.pdf",
+    );
+    expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
+    expect(resolveAddressBarInput("alice@app.localhost")).toBe("http://alice@app.localhost/");
+    expect(resolveAddressBarInput("alice@dev_box.localhost")).toBe(
+      "http://alice@dev_box.localhost/",
+    );
+    expect(resolveAddressBarInput("alice@café.localhost")).toBe(
+      "http://alice@xn--caf-dma.localhost/",
+    );
+    expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
+  });
+
+  it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
+    "searches for a bare email address: %s",
     (input) => {
       expect(resolveAddressBarInput(input)).toBe(
         `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
       );
     },
   );
+
+  it.each([
+    "localhost:3000 is not responding",
+    "-a.localhost:3000/hello world",
+    "10.0.0.0/8 vs 172.16.0.0/12",
+    "16:9/4:3 ratio",
+  ])("searches for text with spaces that only resembles an address: %s", (input) => {
+    expect(resolveAddressBarInput(input)).toBe(
+      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+    );
+  });
 
   it("searches for text that is not an address", () => {
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");

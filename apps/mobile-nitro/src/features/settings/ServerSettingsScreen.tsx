@@ -1,23 +1,29 @@
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
+  type AgentFeedbackMode,
+  type ProjectScopedServerSettingKey,
+  type ResponseStreamingMode,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  requiredScopesForServerSettingsPatch,
-  type EnvironmentId,
-  type ProjectScopedServerSettingKey,
-  type ResponseStreamingMode,
-  type RuntimeMode,
-  type ServerSettings,
-  type ServerSettingsPatch,
-  type ThreadEnvMode,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -27,7 +33,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -434,7 +444,8 @@ export function ServerSettingsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectSelected = selectedProjectKey !== null;
   const projectMembers = projectSelected
@@ -462,13 +473,10 @@ export function ServerSettingsScreen() {
     targets.every((target) =>
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
-  const canManageProviders =
-    targets.length > 0 &&
-    targets.every((target) =>
-      readEnvironmentScope(target.environment.environmentId, AuthProvidersManageScope),
-    );
   const pending = pendingWrites > 0;
-
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const rememberedApprovals =
+    page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const executeWrites = (
     writes: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -515,13 +523,10 @@ export function ServerSettingsScreen() {
       };
       return;
     }
-    const requiredScopes = requiredScopesForServerSettingsPatch(patch);
     if (
       targets.length === 0 ||
       !targets.every((target) =>
-        requiredScopes.every((scope) =>
-          readEnvironmentScope(target.environment.environmentId, scope),
-        ),
+        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     ) {
       return;
@@ -554,11 +559,13 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
-        <SettingsPage>
+        <SettingsPage lazy>
           <Note>
-            {projectSelected
-              ? m(msg("Select a project with a checkout on a connected environment."))
-              : m(msg("Connect an environment to change its settings."))}
+            {scopeConfigPending
+              ? m(msg("Loading…"))
+              : projectSelected
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Connect an environment to change its settings."))}
           </Note>
         </SettingsPage>
       </View>
@@ -572,7 +579,7 @@ export function ServerSettingsScreen() {
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
-    !(key === "autoUpdateManagedHarnesses" ? canManageProviders : canWrite) ||
+    !canWrite ||
     pending ||
     managed(key) !== undefined ||
     (projectSelected &&
@@ -669,7 +676,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
-      <SettingsPage>
+      <SettingsPage lazy>
         {canWrite ? null : (
           <Note>
             {m(
@@ -718,6 +725,19 @@ export function ServerSettingsScreen() {
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
+            {projectSelected ? null : (
+              <GroupedSection>
+                {toggle(
+                  "promptSuggestionsEnabled",
+                  m(msg("Suggest next prompt")),
+                  m(
+                    msg(
+                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            )}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(
                 "enableAgentBrowserAccess",
@@ -812,6 +832,59 @@ export function ServerSettingsScreen() {
           </>
         ) : null}
 
+        {rememberedApprovals.length > 0 ? (
+          <GroupedSection>
+            <GroupedRow
+              icon="wrench.and.screwdriver"
+              title={m(T3_TOOLS_TITLE)}
+              detail={m(alwaysAllowedCount(rememberedApprovals.length))}
+              accessory={
+                <Icon
+                  name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                  size={14}
+                  color={theme.chevron}
+                />
+              }
+              onPress={() => setApprovalsOpen(!approvalsOpen)}
+            />
+            {approvalsOpen
+              ? rememberedApprovals.map((entry) => {
+                  const { approval, environmentId, detail } = entry;
+                  return (
+                    <GroupedRow
+                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
+                      title={approval.tool}
+                      subtitle={detail}
+                      accessory={
+                        <Button
+                          label={m(msg("Revoke"))}
+                          tone="secondary"
+                          disabled={
+                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+                          }
+                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                        />
+                      }
+                    />
+                  );
+                })
+              : null}
+            {approvalsOpen ? (
+              <GroupedRow
+                title={m(msg("Reset all"))}
+                tint={theme.danger}
+                disabled={
+                  pending ||
+                  !rememberedApprovals.every(({ environmentId }) =>
+                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                  )
+                }
+                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+              />
+            ) : null}
+          </GroupedSection>
+        ) : null}
+
         {page === "source-control" ? (
           <>
             {!projectSelected && firstTarget !== null ? (
@@ -902,7 +975,6 @@ function MaintenanceSections(props: {
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
-      | "autoUpdateManagedHarnesses"
       | "continueThreadsAfterServerUpdate"
       | "keepAwakeWhileAgentsWork",
     title: string,
@@ -911,6 +983,11 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const feedback = props.projectSelected
+    ? []
+    : props.targets.filter(
+        (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
+      );
   return (
     <>
       {props.projectSelected ? null : (
@@ -938,11 +1015,6 @@ function MaintenanceSections(props: {
           ),
         )}
         {props.toggle(
-          "autoUpdateManagedHarnesses",
-          m(msg("Auto-update managed CLIs")),
-          m(msg("Update CLIs that T3 Code installed when no thread is using them.")),
-        )}
-        {props.toggle(
           "continueThreadsAfterServerUpdate",
           m(msg("Continue after restart")),
           m(msg("Resume interrupted threads after an update or restart.")),
@@ -957,6 +1029,80 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {feedback.map((entry) => (
+        <AgentFeedbackSection
+          key={`feedback:${entry.environmentId}`}
+          environment={entry}
+          single={props.targets.length === 1}
+        />
+      ))}
+      {feedback.length === 0 ? null : (
+        <Note key="feedback-note">
+          {m(
+            msg(
+              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+            ),
+          )}
+        </Note>
+      )}
     </>
+  );
+}
+
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  {
+    mode: "on-request",
+    title: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
+  },
+  {
+    mode: "auto",
+    title: msg("Automatic"),
+    description: msg("Agents also report T3 Code problems they hit on their own."),
+  },
+];
+
+function AgentFeedbackSection(props: {
+  readonly environment: SettingsTarget;
+  readonly single: boolean;
+}) {
+  const { environment } = props;
+  const m = useMessages();
+  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
+  const policy = environment.serverConfig.managedPolicy;
+  const managed = isManagedSettingPath(policy, "agentFeedback");
+  const mode = environment.serverConfig.settings.agentFeedback.mode;
+  return (
+    <GroupedSection
+      title={
+        props.single
+          ? m(msg("Agent feedback"))
+          : m(msg`Agent feedback · ${{ label: environment.label }}`)
+      }
+      {...(managed
+        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
+        : {})}
+    >
+      {AGENT_FEEDBACK_CHOICES.map((choice) => (
+        <ChoiceRow
+          key={choice.mode}
+          title={m(choice.title)}
+          description={m(choice.description)}
+          selected={mode === choice.mode}
+          disabled={managed || !writable}
+          onPress={() =>
+            void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+              environmentId: environment.environmentId,
+              input: { patch: { agentFeedback: { mode: choice.mode } } },
+            })
+          }
+        />
+      ))}
+    </GroupedSection>
   );
 }

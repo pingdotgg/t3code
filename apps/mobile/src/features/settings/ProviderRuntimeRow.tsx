@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  isProviderCheckPending,
   isProviderInstallActive,
   providerInstallAction,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -8,15 +9,14 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ServerProvider } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -29,6 +29,7 @@ export function ProviderRuntimeRow(props: {
 }) {
   const { environment, provider } = props;
   const gt = useGT();
+  const m = useMessages();
   const target = {
     environmentId: environment.environmentId,
     input: { instanceId: provider.instanceId },
@@ -72,28 +73,53 @@ export function ProviderRuntimeRow(props: {
               : `v${installation.installedVersion}`
             : provider.installed
               ? gt`Installed`
-              : gt`Not installed`;
+              : isProviderCheckPending(provider)
+                ? gt`Checking…`
+                : gt`Not installed`;
 
   return (
-    <View className="flex-row items-center gap-2 border-t border-border-subtle/60 px-4 py-2.5">
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text textRole="footnote" className="text-foreground">
-          <T>Runtime</T>
-        </Text>
-        <Text accessibilityLiveRegion="polite" textRole="caption" className="text-foreground-muted">
-          {status}
-        </Text>
-        {error ? (
-          <Text textRole="caption" className="text-danger-foreground">
-            {error}
-          </Text>
-        ) : null}
-      </View>
+    <>
+      <ListRowLayout
+        label={gt`Runtime`}
+        description={error ?? status}
+        accessory={
+          action === "cancel" && installation?.operationId ? (
+            <ControlPill
+              variant="pill"
+              label={gt`Cancel`}
+              disabled={pending}
+              onPress={() => {
+                const operationId = installation.operationId;
+                if (operationId) {
+                  void run(() =>
+                    cancelInstall({ ...target, input: { ...target.input, operationId } }),
+                  );
+                }
+              }}
+            />
+          ) : action !== null && action !== "cancel" ? (
+            <ControlPill
+              variant={action === "update" ? "primary" : "pill"}
+              label={
+                action === "update"
+                  ? gt`Update`
+                  : action === "reinstall"
+                    ? gt`Reinstall`
+                    : action === "retry"
+                      ? gt`Retry`
+                      : gt`Install`
+              }
+              disabled={pending}
+              onPress={() => void run(() => startInstall(target))}
+            />
+          ) : undefined
+        }
+      />
       {installation?.canRemove && !active ? (
-        <ControlPill
+        <ListActionRow
           icon="trash"
-          variant="danger"
-          accessibilityLabel={gt`Remove downloaded runtime`}
+          tone="danger"
+          label={gt`Remove downloaded runtime`}
           disabled={pending}
           onPress={() =>
             Dialog.alert(
@@ -111,34 +137,6 @@ export function ProviderRuntimeRow(props: {
           }
         />
       ) : null}
-      {action === "cancel" && installation?.operationId ? (
-        <ControlPill
-          variant="pill"
-          label={gt`Cancel`}
-          disabled={pending}
-          onPress={() => {
-            const operationId = installation.operationId;
-            if (operationId) {
-              void run(() => cancelInstall({ ...target, input: { ...target.input, operationId } }));
-            }
-          }}
-        />
-      ) : action !== null && action !== "cancel" ? (
-        <ControlPill
-          variant={action === "update" ? "primary" : "pill"}
-          label={
-            action === "update"
-              ? gt`Update`
-              : action === "reinstall"
-                ? gt`Reinstall`
-                : action === "retry"
-                  ? gt`Retry`
-                  : gt`Install`
-          }
-          disabled={pending}
-          onPress={() => void run(() => startInstall(target))}
-        />
-      ) : null}
-    </View>
+    </>
   );
 }

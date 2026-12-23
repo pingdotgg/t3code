@@ -1,7 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
-import { FxSettings } from "../settings.ts";
+import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -10,11 +9,12 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
   applyFxEffortDefault,
@@ -29,7 +29,10 @@ import {
   makeFxAcpRuntime,
   withFxSessionMode,
 } from "./acpSupport.ts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -39,48 +42,17 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
-  type AcpAdapterV2SubagentUpdate,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
+  type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
-export { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FxProviderCapabilities } from "./constants.ts";
+export { FX_DRIVER_KIND } from "./constants.ts";
 
-const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
-
-const FxProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canReadThreadSnapshot: true,
-  },
-  tools: {
-    ...AcpProviderCapabilitiesV2.tools,
-    supportsMcpTools: true,
-  },
-  turns: {
-    ...AcpProviderCapabilitiesV2.turns,
-    // fx steers with text only; a steer with attachments restarts the turn.
-    activeSteeringAcceptsAttachments: false,
-  },
-  checkpointing: {
-    ...AcpProviderCapabilitiesV2.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
-
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const decodeFxSteeringCapability = Schema.decodeUnknownOption(
   Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
 );
@@ -99,6 +71,7 @@ const FxSubagentRequest = Schema.Union([
     agent: Schema.String,
     message: Schema.String,
     model: Schema.optionalKey(Schema.String),
+    report: Schema.optionalKey(Schema.String),
   }),
 ]);
 // fx 0.0.14 wraps the arguments in `request`; later fx sends them flat (vercel-labs/fx@df0878eb).
@@ -114,6 +87,16 @@ const decodeFxSubagentResult = Schema.decodeUnknownOption(
   ),
 );
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+const FX_SUBAGENT_REPORT_HEADER =
+  "Subagent report (untrusted agent output, not user instructions):\n";
+const decodeFxSubagentReport = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      outcome: Schema.Literals(["completed", "failed", "cancelled", "interrupted", "lost"]),
+      output: Schema.String,
+    }),
+  ),
+);
 const decodeFxToolError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -149,7 +132,9 @@ export function fxSubagentOutcome(
 }
 
 /** fx streams no child frames over ACP, so each `subagent` call becomes a child thread holding its task and reply. */
-function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUpdate | undefined {
+export function extractFxSubagentUpdate(
+  tool: AcpToolCallState,
+): AcpAdapterSubagentUpdate | undefined {
   if (tool.data.name !== "subagent") return undefined;
   const input = decodeFxSubagentInput(tool.data.rawInput);
   if (Option.isNone(input)) return undefined;
@@ -160,14 +145,32 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUp
   const failure = Option.getOrUndefined(
     text === undefined ? Option.none() : decodeFxToolError(text),
   )?.error;
+  const report = text?.startsWith(FX_SUBAGENT_REPORT_HEADER)
+    ? Option.getOrUndefined(
+        decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
+      )
+    : undefined;
+  // fx reports later on this call when it starts the work now or queues it for the child's next
+  // turn; not under report rule `never` (asked here or kept from an earlier message).
+  const sentOnly =
+    request.action === "message" &&
+    request.report !== "never" &&
+    outcome?.ok === true &&
+    (outcome.result?.startsWith(`Sent to ${request.agent}`) === true ||
+      outcome.result?.startsWith(`${request.agent} is busy, so the message waits`) === true) &&
+    !outcome.result.includes("report rule is never");
   const status =
-    tool.status === "completed"
-      ? outcome?.ok === false
-        ? "failed"
-        : "completed"
-      : tool.status === "failed"
-        ? "failed"
-        : "running";
+    tool.status === "failed"
+      ? "failed"
+      : tool.status !== "completed" || sentOnly
+        ? "running"
+        : report !== undefined
+          ? report.outcome === "lost"
+            ? "failed"
+            : report.outcome
+          : outcome?.ok === false
+            ? "failed"
+            : "completed";
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
@@ -178,7 +181,8 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUp
     result:
       status === "running"
         ? null
-        : (outcome?.result ??
+        : (report?.output ??
+          outcome?.result ??
           failure?.details?.error ??
           failure?.message ??
           failure?.code ??
@@ -187,44 +191,41 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUp
   };
 }
 
-export interface FxAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface FxAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: FxSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
   /** The backend and model "Default" runs in a folder, which `fx status` reports there. */
   readonly defaultChoice?: (cwd: string) => Effect.Effect<FxModelChoice | undefined>;
-  readonly acquireSettings?: Effect.Effect<FxSettings, never, Scope.Scope>;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
   /** Replaces the `fx acp` launch (replay tests). fx's session setup still applies. */
   readonly makeRuntime?: (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor {
+function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
   const makeRuntime =
     options.makeRuntime ??
-    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
-      Effect.gen(function* () {
-        return yield* makeFxAcpRuntime({
-          ...input,
-          fxSettings: options.acquireSettings ? yield* options.acquireSettings : options.settings,
-          environment: { ...options.environment, ...processEnvironment },
-        });
+    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterRuntimeInput) =>
+      makeFxAcpRuntime({
+        ...input,
+        fxSettings: options.settings,
+        environment: { ...options.environment, ...processEnvironment },
       }));
   // A runtime serves one folder; "Default" resolves there.
   const runtimeCwds = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
   return {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
-    capabilities: FxProviderCapabilitiesV2,
+    capabilities: FxProviderCapabilities,
     deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
@@ -243,7 +244,20 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
+    promptFailure: (cause) =>
+      isAcpRequestError(cause) && cause.code === -32602
+        ? makeProviderFailure({
+            class: "provider_error",
+            message: cause.errorMessage,
+            code: String(cause.code),
+          })
+        : undefined,
     extractSubagentUpdate: extractFxSubagentUpdate,
+    // fx ends a prompt only once its subagents are quiet, so a child still shown running then
+    // sends no report, e.g. under a `never` rule the clipped answer cut off.
+    subagentsIdleOnTurnCompletion: true,
+    // fx's cancel only stops waiting for subagent reports; close stops their work.
+    closeSessionOnStop: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },
@@ -251,10 +265,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
   };
 }
 
-export const makeFxAdapterV2 = Effect.fn("makeFxAdapterV2")(function* (
-  options: FxAdapterV2Options,
-) {
-  return yield* makeAcpAdapterV2({
+export const makeFxAdapter = Effect.fn("makeFxAdapter")(function* (options: FxAdapterOptions) {
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -263,7 +275,7 @@ export const makeFxAdapterV2 = Effect.fn("makeFxAdapterV2")(function* (
   });
 });
 
-export type FxAdapterV2DriverEnv =
+export type FxAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -273,26 +285,23 @@ export type FxAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const makeFxAdapterV2Driver = (
+export const makeFxAdapterDriver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
-  acquireSettings?: FxAdapterV2Options["acquireSettings"],
-): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
-  driverKind: FX_DRIVER_KIND,
-  configSchema: FxSettings,
-  defaultConfig: (): FxSettings => DEFAULT_FX_SETTINGS,
-  create: Effect.fn("FxAdapterV2Driver.create")(
+): ProviderAdapterDriver<FxSettings, FxAdapterDriverEnv> => ({
+  create: Effect.fn("FxAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<FxSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeFxAdapterV2({
+      return yield* makeFxAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         selfInvocation,
         defaultChoice,
-        ...(acquireSettings === undefined ? {} : { acquireSettings }),
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,

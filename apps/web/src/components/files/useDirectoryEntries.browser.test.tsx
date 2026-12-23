@@ -1,9 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useEffect } from "react";
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
@@ -213,4 +215,30 @@ it("reads a folder that failed while unreachable again once a new session is up"
     appAtomRegistry.set(mocks.connectedSession, 2);
   });
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
+});
+
+it("reads again the listings a new explorer joins that a closed one left pending", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="closed" />, { router: false });
+  await act(async () => {
+    void state.view.load("src");
+  });
+  await screen.rerender(<state.Probe key="reopened" />);
+  await act(async () => {
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src"]);
+
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/a.ts", kind: "file" } as const;
+  const added = { path: "src/b.ts", kind: "file" } as const;
+  await state.settle(0, [folder]);
+  await state.settle(1, [known]);
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", "", "src"]);
+  await state.settle(2, [folder]);
+  await state.settle(3, [known, added]);
+  expect(state.calls).toHaveLength(4);
+  expect(state.view.entries).toEqual([folder, known, added]);
+  expect(state.view.isPending).toBe(false);
 });
