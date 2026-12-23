@@ -584,15 +584,16 @@ export function projectComposerContextForProvider(input: {
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
-      isExample(occurrence)
-        ? occurrence.source
-        : formatComposerContextProviderMarker(
-            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-            occurrence.label,
-            occurrence.contextId,
-          ),
-    ),
+    replaceComposerContextReferences(input.text, (occurrence) => {
+      if (isExample(occurrence)) return occurrence.source;
+      const record = recordsById.get(occurrence.contextId);
+      return formatComposerContextProviderMarker(
+        record?.kind ?? occurrence.kind,
+        // A tab attached again after it navigated has a newer title than its first chip.
+        record?.kind === "browser-tab" ? record.label : occurrence.label,
+        occurrence.contextId,
+      );
+    }),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
