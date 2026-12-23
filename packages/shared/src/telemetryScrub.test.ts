@@ -151,7 +151,7 @@ describe("extractAppStackFrames", () => {
     const failure = (text: string) => Object.assign(new TypeError(message), { stack: text });
     const frames = stack.slice(stack.indexOf("    at handler"));
     // Safari and Firefox write only frames.
-    const safari = frames
+    const safari = `parse@[native code]\n${frames}`
       .replace(/^\s+at .* \((?:<anonymous>|index \d+)\)$/gmu, "map@[native code]")
       .replace(/^\s+at .*\(|^\s+at async |^\s+at /gmu, "run@")
       .replaceAll(")", "");

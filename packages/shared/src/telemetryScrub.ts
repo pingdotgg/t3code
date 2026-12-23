@@ -170,6 +170,7 @@ const STACK_LOCATION = /^(?:at (?:async )?(?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?:
 // Frames without a file, such as `at Array.map (<anonymous>)` or Safari's `map@[native code]`.
 const OTHER_FRAME =
   /^(?:at (?:.+ \()?(?:<anonymous>|native|index \d+)\)?|[^\s@]*@\[native code\])$/u;
+const isFrame = (line: string) => STACK_LOCATION.test(line) || OTHER_FRAME.test(line);
 // The shapes ingest keeps: a workspace source file or a bundle chunk.
 const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
@@ -186,14 +187,13 @@ export function extractAppStackFrames(error: unknown, maxFrames = 8): Array<stri
   const messageAt = message === "" ? -1 : stack.indexOf(message);
   if (messageAt !== -1) {
     stack = stack.slice(messageAt + message.length);
-  } else if (message !== "" && !STACK_LOCATION.test(stack.split("\n", 1)[0]!.trim())) {
+  } else if (message !== "" && !isFrame(stack.split("\n", 1)[0]!.trim())) {
     // A V8 header whose message we cannot find: its lines cannot be told from frames.
     return [];
   }
   const lines = stack.split("\n").map((line) => line.trim().replaceAll("\\", "/"));
   while (lines.at(-1) === "") lines.pop();
-  const first =
-    lines.findLastIndex((line) => !STACK_LOCATION.test(line) && !OTHER_FRAME.test(line)) + 1;
+  const first = lines.findLastIndex((line) => !isFrame(line)) + 1;
   const frames: Array<string> = [];
   for (const line of lines.slice(first)) {
     if (frames.length >= maxFrames) break;
