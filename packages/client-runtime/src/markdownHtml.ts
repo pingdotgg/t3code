@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
+import { splitMarkdownStreamBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 export const markdownParser = unified()
@@ -101,7 +102,10 @@ function attribute(tag: string, name: string): string | null {
 }
 
 function markdownDestination(url: string): string {
-  const normalized = url.replace(/[\r\n]/g, "");
+  // A trailing backslash would escape the closing ">".
+  const normalized = url
+    .replace(/[\r\n]/g, "")
+    .replace(/\\+$/, (slashes) => "%5C".repeat(slashes.length));
   const escaped = normalized.replace(/&/g, isWindowsAbsolutePath(normalized) ? "&amp;" : "\\&");
   return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
@@ -155,7 +159,7 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   tags.forEach((tag, index) => {
     if (tag[1] !== "/") {
       const href = attribute(tag, "href")?.trim();
-      open.push({ index, href: href && /^(?:https?|mailto):/i.test(href) ? href : undefined });
+      open.push({ index, href: href && /^(?:https?:\/\/|mailto:)/i.test(href) ? href : undefined });
       return;
     }
     const opening = open.pop();
@@ -405,11 +409,49 @@ export function markdownHasHtml(markdown: string): boolean {
   return holdsHtml(parseMarkdownSource(markdown));
 }
 
+// The name must end like a tag's, so `i<n;` in a loop is not one.
+const UNFINISHED_TAG =
+  /<(?:!(?:-(?:-(?:(?!-->)[\s\S])*)?)?|\/?(?:[a-z][\w:-]*(?:[\s/](?:[^<>"']|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?)?)?)$/i;
+
+/** A streaming reply without the HTML tag or comment still being written at its end. */
+export function withoutUnfinishedHtmlTag(markdown: string): string {
+  const comment = markdown.lastIndexOf("<!--");
+  let start = -1;
+  // Only a comment that opens its line runs past a blank line.
+  if (comment !== -1 && !markdown.includes("-->", comment) && isLineStart(markdown, comment)) {
+    start = comment;
+  } else {
+    const paragraph = markdown.lastIndexOf("\n\n") + 1;
+    const tag = UNFINISHED_TAG.exec(markdown.slice(paragraph));
+    if (tag) start = paragraph + tag.index;
+  }
+  if (start === -1) return markdown;
+  const blocks = splitMarkdownStreamBlocks(markdown);
+  const offset = blocks && start >= blocks.finishedLength ? blocks.finishedLength : 0;
+  const [bom, source] = splitLeadingBom(markdown.slice(offset));
+  const at = start - offset - bom.length;
+  const inCode = (node: MarkdownNode): boolean =>
+    node.position!.start.offset! <= at &&
+    node.position!.end.offset! > at &&
+    (node.type === "code" ||
+      node.type === "inlineCode" ||
+      ("children" in node && node.children.some(inCode)));
+  return parseMarkdownSource(source).children.some(inCode) ? markdown : markdown.slice(0, start);
+}
+
+/** What a line in the block at `start` begins with to stay in its quotes and list items. */
+function containerPrefix(source: string, start: number): string {
+  return source
+    .slice(source.lastIndexOf("\n", start - 1) + 1, start)
+    .replace(/\[[ x]\][ \t]+$/i, "")
+    .replace(/[^>\t]/g, " ");
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
-  const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
+  const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean, prefix: string) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     const children: readonly MarkdownNode[] = node.children;
@@ -419,6 +461,7 @@ export function markdownWithHtml(markdown: string): string {
       node.type === "blockquote" ||
       node.type === "listItem"
     );
+    const container = node.type === "blockquote" || node.type === "listItem";
     const childTags = new Map<MarkdownNode, RegExpExecArray[]>();
     const siblingTags = phrasing
       ? children.flatMap((child) => {
@@ -448,11 +491,12 @@ export function markdownWithHtml(markdown: string): string {
       }
       if (child.type !== "html") {
         if (anchors) anchors.lineEnd = child.type === "break";
-        visit(child, inTableCell, linkLabel);
+        const inner = container && start !== undefined ? containerPrefix(source, start) : prefix;
+        visit(child, inTableCell, linkLabel, inner);
         continue;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
-      const content = markdownHtmlContent(child.value, {
+      let content = markdownHtmlContent(child.value, {
         anchors,
         ruby,
         inTableCell,
@@ -460,12 +504,16 @@ export function markdownWithHtml(markdown: string): string {
         tags: childTags.get(child),
       });
       if (start === undefined || end === undefined) continue;
+      // A list item that opens with a blank line would end there.
+      if (container) content = content.trimStart();
+      const lineStart = container ? containerPrefix(source, start) : prefix;
+      if (lineStart) content = content.replace(/\n/g, `\n${lineStart}`);
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
       edits.push({ start, end, content });
     }
   };
-  visit(parseMarkdownSource(markdown), false, false);
+  visit(parseMarkdownSource(markdown), false, false, "");
   return applyMarkdownEdits(markdown, edits);
 }

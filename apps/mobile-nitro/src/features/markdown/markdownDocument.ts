@@ -1032,43 +1032,48 @@ function plainText(node: MarkdownNode): string {
   return node.type === "break" ? " " : "value" in node ? node.value : "";
 }
 
-/**
- * Converted HTML as Android's line-based renderer reads it: a link is one line with a flat label,
- * a destination is literal, and the line after a break repeats its quote marker or item indent.
- */
+/** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
 function markdownForAndroid(markdown: string): string {
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
-  const visit = (node: MarkdownNode, prefix: string) => {
+  const visit = (node: MarkdownNode) => {
     const start = node.position?.start.offset ?? 0;
     const end = node.position?.end.offset ?? 0;
     const written = source.slice(start, end);
-    if (node.type === "break") {
-      if (prefix && !/^(?: {2}|\t| ?>)/.test(source.slice(end, end + 2)))
-        edits.push({ start: end, end, content: prefix });
-    } else if (node.type === "image") {
+    if (node.type === "image") {
       edits.push({ start, end, content: written.replace(/\\&/g, "&") });
-    } else if (node.type === "link" && written.endsWith(">)") && written.includes("](<")) {
-      const label = plainText(node).replace(/\s+/g, " ").trim();
-      const destination = written.slice(written.lastIndexOf("](<")).replace(/\\&|&amp;/g, "&");
-      const escaped = label.replace(/[\\[\]`|]/g, "\\$&");
-      // A link with no words would show its markup, so only an image in it stays.
-      if (label) edits.push({ start, end, content: `[${escaped}${destination}` });
-      else if (node.children.some((child) => child.type === "image"))
-        node.children.forEach((child) => visit(child, prefix));
-      else edits.push({ start, end, content: "" });
-    } else if ("children" in node) {
-      const marker = node.type === "blockquote" ? "> " : node.type === "listItem" ? "  " : "";
-      node.children.forEach((child) => visit(child, prefix + marker));
+      return;
     }
+    const image = "children" in node && node.children.some((child) => child.type === "image");
+    if (node.type === "link" && written.includes("](") && (image || written.endsWith(">)"))) {
+      const words = plainText(node).replace(/\s+/g, " ").trim();
+      // An image without a name leaves the address, and a link with nothing in it goes.
+      const label = (words || (image ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
+      const destination = written.slice(written.lastIndexOf("](")).replace(/\\&|&amp;/g, "&");
+      edits.push({ start, end, content: label && `[${label}${destination}` });
+    } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(parseMarkdownSource(markdown), "");
+  visit(parseMarkdownSource(markdown));
+  return applyMarkdownEdits(markdown, edits);
+}
+
+/** Block by block, so a finished block reads the same whatever HTML follows it. */
+function markdownWithAndroidHtml(markdown: string): string {
+  const html = markdownWithHtml(markdown);
+  if (html === markdown) return markdown;
+  const [, source] = splitLeadingBom(markdown);
+  const edits = parseMarkdownSource(markdown).children.flatMap((node): MarkdownEdit[] => {
+    const start = source.lastIndexOf("\n", node.position!.start.offset! - 1) + 1;
+    const end = node.position!.end.offset!;
+    const block = source.slice(start, end);
+    const converted = markdownWithHtml(block);
+    return converted === block ? [] : [{ start, end, content: markdownForAndroid(converted) }];
+  });
   return applyMarkdownEdits(markdown, edits);
 }
 
 function markdownWithNativeHtml(text: string, nativeAutolinks: boolean): string {
-  const html = markdownWithHtml(text);
-  const markdown = nativeAutolinks || html === text ? html : markdownForAndroid(html);
+  const markdown = nativeAutolinks ? markdownWithHtml(text) : markdownWithAndroidHtml(text);
   // remark leaves an `<img>` whose attribute holds a table's `|` as text.
   return HTML_IMAGE.test(markdown) ? markdownWithHtmlImages(markdown) : markdown;
 }

@@ -422,6 +422,14 @@ it.each([
   ['<a href="https://x.dev">`a]b` &amp; c</a>', "[a\\]b & c](<https://x.dev>)"],
   ['<a href="https://x.dev"><img src="a.png" alt="Build"></a>', "[Build](<https://x.dev>)"],
   ['before <a href="https://x.dev"></a>after', "before after"],
+  ['<a href="https://x.dev"><img src="/tmp/a.png"></a>', "[https://x.dev](<https://x.dev>)"],
+  ['<a href="https://x.dev/a\\">one</a> two', "[one](<https://x.dev/a%5C>) two"],
 ])("writes the HTML in %j for Android's line-based renderer", (markdown, expected) => {
   expect(preparedMarkdown(markdown, false)).toBe(expected);
+});
+
+it("prepares a finished block the same whatever HTML follows it", () => {
+  const finished = "[one\\&two](<https://x.dev/?a=1\\&b=2>)\n\n";
+  for (const later of ["plain", "a <kbd>b</kbd>", "<p>block</p>"])
+    expect(preparedMarkdown(finished + later, false).startsWith(finished)).toBe(true);
 });

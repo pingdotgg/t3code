@@ -4,6 +4,7 @@ import {
   markdownHtmlContent,
   markdownWithHtml,
   type MarkdownNode,
+  withoutUnfinishedHtmlTag,
 } from "@t3tools/client-runtime/markdown-html";
 import {
   markdownForNativeParsing,
@@ -147,8 +148,24 @@ describe("HTML in native Markdown", () => {
     ]);
   });
 
+  it.each([
+    ["> <h2>A</h2><ul><li>b</li></ul>", "blockquote"],
+    ["- <h2>A</h2><p>b</p>", "list"],
+  ])("keeps the HTML blocks of %j inside it", (markdown, type) => {
+    expect(parseMarkdownDocument(markdownWithHtml(markdown)).children).toMatchObject([{ type }]);
+  });
+
+  it("holds back a tag that is still being written, but no code or prose", () => {
+    const reply = 'Press <kbd class="x">Ctrl</kbd><!-- a > b --> now';
+    for (let end = 1; end <= reply.length; end += 1)
+      expect(markdownWithHtml(withoutUnfinishedHtmlTag(reply.slice(0, end)))).not.toMatch(/[<>]/);
+    for (const kept of ["```html\n<div class=", "`<div` and", "a < b", "i<n;"])
+      expect(withoutUnfinishedHtmlTag(kept)).toBe(kept);
+  });
+
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
+    expect(markdownWithHtml('Run <a href="https:x.dev">this</a> now')).toBe("Run this now");
   });
 });
 

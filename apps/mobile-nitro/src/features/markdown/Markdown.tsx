@@ -1,3 +1,4 @@
+import { withoutUnfinishedHtmlTag } from "@t3tools/client-runtime/markdown-html";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -74,11 +75,16 @@ function preparedForRenderer(
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
+  streaming = false,
 ) {
   if (variant === "forge") {
     return { preparedText: markdownWithoutFileLinks(text, Platform.OS === "ios"), fileLinks: "" };
   }
-  const preparedText = preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  const preparedText = preparedMarkdown(
+    streaming ? withoutUnfinishedHtmlTag(text) : text,
+    Platform.OS === "ios",
+    windowsDrivePaths,
+  );
   return { preparedText, fileLinks: markdownLinksJson(preparedText, fileLinkColor(theme)) };
 }
 
@@ -260,6 +266,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     theme,
     props.variant,
     props.windowsDrivePaths,
+    props.streaming,
   );
   const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
