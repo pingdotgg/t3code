@@ -1,8 +1,10 @@
-import { m } from "~/i18n/messages";
+import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
+  appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
+  isAppleWebKit,
   type SpeechPlayback,
   type SpokenWord,
 } from "@t3tools/client-runtime/read-aloud";
@@ -20,7 +22,7 @@ function systemPlayback(
   if (!("speechSynthesis" in window))
     throw new Error("System voices are not available in this browser.");
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = speed;
+  utterance.rate = isAppleWebKit(navigator.userAgent) ? appleSystemSpeechRate(speed) : speed;
   if (language !== "auto") utterance.lang = language;
   utterance.voice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
   let done: () => void = () => {};
@@ -145,7 +147,7 @@ export const readAloudController = createReadAloudController(
         measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
     };
   },
-  m,
+  getMessages,
   prepareReadAloudMath,
 );
 

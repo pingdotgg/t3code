@@ -1,5 +1,5 @@
-import { m } from "../../i18n/messages";
 import {
+  appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
   type SpeechPlayback,
@@ -8,14 +8,15 @@ import {
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
-import { getLocale } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import { getLocale, getMessages } from "gt-react-native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
 import * as Speech from "expo-speech";
 import * as Option from "effect/Option";
 import { AppState, Platform } from "react-native";
-import type { EnvironmentId, ReadAloudSettings } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentSession } from "../../state/session";
@@ -60,7 +61,7 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
       Speech.speak(text.slice(start), {
         ...(settings.voice ? { voice: settings.voice } : {}),
         ...(settings.language !== "auto" ? { language: settings.language } : {}),
-        rate: settings.speed,
+        rate: Platform.OS === "ios" ? appleSystemSpeechRate(settings.speed) : settings.speed,
         useApplicationAudioSession: true,
         onBoundary: (event: { charIndex: number }) => {
           if (current !== generation) return;
@@ -291,6 +292,6 @@ export const readAloudController = createReadAloudController(
       levels: (listener) => timedWords().followLevels(listener),
     };
   },
-  m,
+  getMessages,
   prepareReadAloudMath,
 );

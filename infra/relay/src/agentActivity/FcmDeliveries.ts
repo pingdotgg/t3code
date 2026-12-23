@@ -112,6 +112,24 @@ export function androidAlertForAggregate(input: {
   };
 }
 
+// Most Android devices have both alerts and the ongoing card turned off. Processing such a job
+// would only re-read the device and stop, so skip it unless it must clear a card or replay.
+function showsNothing(input: {
+  readonly target: LiveActivities.TargetRow;
+  readonly state: RelayAgentActivityState | null;
+  readonly replay?: boolean;
+}) {
+  return Option.match(decodePreferences(input.target.preferences_json), {
+    onNone: () => true,
+    onSome: (preferences) =>
+      !preferences.notificationsEnabled &&
+      !preferences.liveActivitiesEnabled &&
+      input.state !== null &&
+      input.replay !== true &&
+      !input.target.last_aggregate_json,
+  });
+}
+
 export class FcmDeliveries extends Context.Service<
   FcmDeliveries,
   {
@@ -149,6 +167,7 @@ const make = Effect.gen(function* () {
   return FcmDeliveries.of({
     enqueue: Effect.fn("relay.fcm.enqueue")(function* (input) {
       if (input.target.platform !== "android" || !input.target.push_token) return null;
+      if (showsNothing(input)) return null;
       if (!config.fcmServiceAccount) {
         yield* Effect.logWarning("Android notifications are not configured for this relay");
         return {

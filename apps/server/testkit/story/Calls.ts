@@ -60,6 +60,7 @@ export const make = (quiescence: QuiescenceTracker) => {
   let seq = 0;
   const buckets: Buckets = {
     openSession: [],
+    ensureThread: [],
     resumeThread: [],
     resumeTurn: [],
     startTurn: [],
