@@ -78,6 +78,16 @@ function wallClockAsUtc(date: Date): Date {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
 }
 
+// Another language's formatter keeps the host's 12- or 24-hour clock.
+function hostHourCycle(
+  timestampFormat: TimestampFormat,
+  locale: string | undefined,
+): Intl.DateTimeFormatOptions {
+  if (timestampFormat !== "locale" || locale === timestampLocale) return {};
+  const { hourCycle } = getTimestampFormatter(timestampFormat, false).resolvedOptions();
+  return hourCycle === undefined ? {} : { hourCycle };
+}
+
 const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getTimestampFormatter(
@@ -92,13 +102,9 @@ function getTimestampFormatter(
     return cachedFormatter;
   }
 
-  const hourCycle =
-    timestampFormat === "locale" && locale !== timestampLocale
-      ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
-      : undefined;
   const formatter = new Intl.DateTimeFormat(locale, {
     ...getTimestampFormatOptions(timestampFormat, includeSeconds),
-    ...(hourCycle === undefined ? {} : { hourCycle }),
+    ...hostHourCycle(timestampFormat, locale),
     timeZone,
   });
   timestampFormatterCache.set(cacheKey, formatter);
@@ -191,30 +197,40 @@ export function formatShortTimestamp(
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
-const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
+const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
-export function formatDateTimeTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
+export function formatDateTimeTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  locale = timestampLocale,
+): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
-  let formatter = dateTimeFormatterCache.get(timestampFormat);
+  const cacheKey = `${timestampFormat}:${locale ?? ""}`;
+  let formatter = dateTimeFormatterCache.get(cacheKey);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(timestampLocale, {
+    formatter = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: "UTC",
       ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+      ...hostHourCycle(timestampFormat, locale),
     });
-    dateTimeFormatterCache.set(timestampFormat, formatter);
+    dateTimeFormatterCache.set(cacheKey, formatter);
   }
   return formatter.format(wallClockAsUtc(date));
 }
 
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
-export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFormat): string {
+export function formatTimeOfDay(
+  timeOfDay: string,
+  timestampFormat: TimestampFormat,
+  locale?: string,
+): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
   if (!match) return timeOfDay;
   // Default-zone formatters run in UTC, so the host zone cannot shift the wall time.
-  return getTimestampFormatter(timestampFormat, false).format(
+  return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(
     Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
   );
 }

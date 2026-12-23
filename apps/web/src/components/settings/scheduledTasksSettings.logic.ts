@@ -53,7 +53,7 @@ export function scheduleLabel(
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
     return resolve(
-      msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
+      msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat, locale) }}`,
     );
   }
   if (schedule.type === "interval") {
@@ -65,7 +65,7 @@ export function scheduleLabel(
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
     .toSorted((a, b) => a - b);
-  const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
+  const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat, locale);
   const zone = scheduleTimeZoneLabel(timeZone, runAt);
   if (weekdays.length === 0 || weekdays.length === 7) {
     return zone === undefined

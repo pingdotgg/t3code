@@ -89,6 +89,7 @@ import {
   type Msg,
 } from "gt-react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -954,7 +955,7 @@ function ScheduledTaskRow({
   readonly onEdit: () => void;
 }) {
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const gt = useGT();
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),

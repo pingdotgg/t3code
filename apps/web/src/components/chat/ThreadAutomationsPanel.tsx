@@ -22,6 +22,7 @@ import {
 
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
@@ -51,10 +52,11 @@ function taskScheduleLine(
   timestampFormat: TimestampFormat,
   timeZone: string | undefined,
   resolve: MessageResolver,
+  locale: string | undefined,
 ) {
   return (
     <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
+      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve, locale)}
       {task.blockedByPolicy !== undefined ? (
         ` · ${task.blockedByPolicy}`
       ) : task.enabled && task.nextRunAt !== null ? (
@@ -97,6 +99,7 @@ export function ThreadAutomationsPanel(props: {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
@@ -207,7 +210,7 @@ export function ThreadAutomationsPanel(props: {
                     {task.title}
                   </p>
                   <p className="text-muted-foreground">
-                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
                   </p>
                 </>
               }
@@ -220,7 +223,7 @@ export function ThreadAutomationsPanel(props: {
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
