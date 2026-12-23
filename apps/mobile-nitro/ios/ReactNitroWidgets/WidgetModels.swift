@@ -175,7 +175,6 @@ struct SubscriptionUsageText: Codable, Hashable, Sendable {
   var percentUsed: String?
   var windowPercentLeft: String?
   var left: String?
-  var used: String?
   var notApplicable: String?
   var openApp: String?
   var noLimits: String?
@@ -183,7 +182,6 @@ struct SubscriptionUsageText: Codable, Hashable, Sendable {
   var tapToConnect: String?
   var providerAccessibility: String?
   var windowAccessibility: String?
-  var windowAccessibilityUsed: String?
   var moreInApp: [String: String]?
 }
 

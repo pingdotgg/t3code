@@ -181,6 +181,27 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const gap = timed.reduce((sum, t) => sum + t.used - t.elapsed * 100, 0) / timed.length;
     return gap > 5 ? " ↗" : gap < -5 ? " ↘" : " →";
   };
+  // Longer translations of "left" and "used" need a wider column. Every row shares it so the bars
+  // stay aligned, and the bar keeps at least 110 dp.
+  const estimateWideMetricWidth = (remaining: number, suffix: string) => {
+    let total = `${displayPercent(remaining)}`.length * 10 + 19;
+    for (let i = 0; i < suffix.length; i += 1) total += suffix.charCodeAt(i) > 0x2e7f ? 11 : 6;
+    return total;
+  };
+  const wideLabelWidth = Math.min(
+    Math.max(labelWidth, contentWidth - 118),
+    Math.max(
+      labelWidth,
+      ...shown.map((line) =>
+        line.type === "window"
+          ? estimateWideMetricWidth(
+              line.window.remaining,
+              `${metricSuffix}${paceArrow(line.window.accounts ?? [])}`,
+            )
+          : 0,
+      ),
+    ),
+  );
 
   const segment = (
     account: WidgetLimitAccount,
@@ -447,7 +468,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     }
     return (
       <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
-        <Column modifiers={[width(labelWidth)]}>
+        <Column modifiers={[width(wideLabelWidth)]}>
           <Text color={colors.muted} maxLines={1} style={{ fontSize: 10 }}>
             {label}
           </Text>
@@ -464,7 +485,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Row>
         </Column>
         <Spacer modifiers={[width(8)]} />
-        {bar(line, contentWidth - labelWidth - 8, rowBarHeight, true)}
+        {bar(line, contentWidth - wideLabelWidth - 8, rowBarHeight, true)}
       </Row>
     );
   };

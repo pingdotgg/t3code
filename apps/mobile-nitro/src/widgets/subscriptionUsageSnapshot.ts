@@ -22,7 +22,6 @@ export interface SubscriptionUsageText {
   readonly percentUsed: string;
   readonly windowPercentLeft: string;
   readonly left: string;
-  readonly used: string;
   readonly notApplicable: string;
   readonly openApp: string;
   readonly noLimits: string;
@@ -30,7 +29,6 @@ export interface SubscriptionUsageText {
   readonly tapToConnect: string;
   readonly providerAccessibility: string;
   readonly windowAccessibility: string;
-  readonly windowAccessibilityUsed: string;
   readonly moreInApp: Readonly<Record<string, string>>;
 }
 
@@ -205,7 +203,6 @@ function subscriptionUsageText(
       msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
     ),
     left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
-    used: resolve(msg({ context: "follows a bold percentage, as in 40% used" })`used`),
     notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
     openApp: resolve(msg`Open ${{ app: "T3" }}`),
     noLimits: resolve(msg("No subscription limits available.")),
@@ -218,10 +215,6 @@ function subscriptionUsageText(
     windowAccessibility: resolve(
       // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
-    ),
-    windowAccessibilityUsed: resolve(
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
-      msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ used: "{used}" }} percent used. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
     ),
     moreInApp: Object.fromEntries(
       Array.from({ length: maxHiddenWindows }, (_, index) => [

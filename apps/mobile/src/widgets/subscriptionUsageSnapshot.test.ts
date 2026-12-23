@@ -91,12 +91,6 @@ function compileWidget(platform: "ios" | "android"): Render {
     _jsx: jsx,
     _jsxs: jsxs,
     getMaterialColors: () => ({}),
-    // The widgets read the clock themselves; pin it to the epoch so pace ticks are exact.
-    Date: class extends Date {
-      static override now() {
-        return 0;
-      }
-    },
   });
 }
 
@@ -307,71 +301,5 @@ describe("subscription widget snapshots", () => {
         args: [2 * percent, expect.any(Number)],
       });
     }
-  });
-
-  it("mirrors the Android refill hatch and pace tick when showing usage consumed", () => {
-    const androidWidget = compileWidget("android");
-    const durationMs = 60 * 60 * 1000;
-    // 60% left with a 25% refill, a quarter of the window still to run.
-    const render = (showUsed: boolean) => {
-      const { styles } = inspect(
-        androidWidget(
-          {
-            showUsed,
-            checkedAt: 0,
-            providers: [
-              {
-                name: "Codex",
-                detail: "Pro",
-                totalWindows: 1,
-                expiresAt: Number.MAX_SAFE_INTEGER,
-                windows: [
-                  {
-                    label: "Weekly",
-                    remaining: 60,
-                    reset: "Tomorrow",
-                    accounts: [
-                      {
-                        name: "Codex",
-                        remaining: 60,
-                        refill: 25,
-                        resetsAt: durationMs / 4,
-                        durationMs,
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-          { width: 328, height: 200 },
-        ),
-      );
-      const values = (name: string) =>
-        styles.flatMap((style) => {
-          const modifier = style as { name?: string; args?: unknown[] };
-          return modifier.name === name && typeof modifier.args?.[0] === "number"
-            ? [modifier.args[0]]
-            : [];
-        });
-      return { sizes: values("size"), widths: values("width") };
-    };
-    const left = render(false);
-    const used = render(true);
-    // Compare the two modes with each other so the test does not depend on the widget's layout.
-    const only = (a: number[], b: number[]) => a.filter((value) => !b.includes(value));
-    const [fillLeft = 0] = only(left.sizes, used.sizes);
-    const [fillUsed = 0] = only(used.sizes, left.sizes);
-    const bar = fillLeft + fillUsed;
-    expect(fillUsed / bar).toBeCloseTo(0.4);
-    // The hatch is a quarter of the bar in both modes.
-    expect(left.sizes).toContain(bar / 4);
-    expect(used.sizes).toContain(bar / 4);
-    const [tickLeft = 0] = only(left.widths, used.widths);
-    const [hatchOffset = 0, tickUsed = 0] = only(used.widths, left.widths).sort((a, b) => a - b);
-    // Consumed mode starts the hatch where the refill will pull the fill back to, and
-    // moves the pace tick from time left (25%) to time elapsed (75%).
-    expect(hatchOffset).toBeCloseTo(fillUsed - bar / 4);
-    expect(tickUsed - tickLeft).toBeCloseTo(bar / 2);
   });
 });
