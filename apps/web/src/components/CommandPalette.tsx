@@ -533,7 +533,8 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
-  const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
+  const setHighlightedItemValue = (value: string | null) =>
+    highlight.setState({ value, hoveredValue: null });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
@@ -3702,6 +3703,8 @@ function OpenCommandPaletteDialog(props: {
       key={`${viewStack.length}-${browseGeneration}-${isBrowsing}-${newProjectFlow ? "new-project" : (addProjectCloneFlow?.step ?? "none")}`}
       aria-label={gt`Command palette`}
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
+      // Where Enter submits the input, only the keyboard may pick a row for it to open instead.
+      highlightItemOnHover={autoHighlightsFirstRow}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
@@ -3804,10 +3807,21 @@ function OpenCommandPaletteDialog(props: {
           keybindings={keybindings}
           onExecuteItem={executeItem}
           onHoverItem={(value) => {
+            if (!autoHighlightsFirstRow) {
+              if (highlight.getState().hoveredValue !== value) {
+                highlight.setState({ hoveredValue: value });
+              }
+              return;
+            }
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;
             highlightItem(value);
             markSearchInteracted();
+          }}
+          onLeaveItem={() => {
+            if (highlight.getState().hoveredValue !== null) {
+              highlight.setState({ hoveredValue: null });
+            }
           }}
           {...(addProjectCloneFlow?.step === "repository"
             ? {

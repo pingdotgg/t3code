@@ -33,7 +33,12 @@ import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "./ThreadSearchMat
 import { PickerRowContent } from "./ui/picker-row-content";
 
 /** Kept outside React state so moving the highlight renders two rows, not the whole palette. */
-export const createPaletteHighlight = () => createStore(() => ({ value: null as string | null }));
+export const createPaletteHighlight = () =>
+  createStore(() => ({
+    value: null as string | null,
+    /** Pointer row in views where Enter submits the input. Shown only without a keyboard row. */
+    hoveredValue: null as string | null,
+  }));
 
 type PaletteHighlight = ReturnType<typeof createPaletteHighlight>;
 
@@ -129,6 +134,7 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
   onHoverItem?: (value: string) => void;
+  onLeaveItem?: () => void;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -138,6 +144,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
   const onHoverItem = useStableCallback((value: string) => props.onHoverItem?.(value));
+  const onLeaveItem = useStableCallback(() => props.onLeaveItem?.());
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -186,6 +193,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               isPending={props.pendingItemValue === row.item.value}
               onExecuteItem={onExecuteItem}
               onHoverItem={onHoverItem}
+              onLeaveItem={onLeaveItem}
             />
           )
         }
@@ -330,6 +338,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
   onHoverItem?: (value: string) => void;
+  onLeaveItem?: () => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(
@@ -362,6 +371,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
       onMouseMove={() => {
         if (!props.isActive) props.onHoverItem?.(props.item.value);
       }}
+      onMouseLeave={props.onLeaveItem}
       onMouseDown={(event) => {
         event.preventDefault();
       }}
@@ -404,6 +414,9 @@ function HighlightableResultRow({
 }: Omit<ComponentProps<typeof CommandPaletteResultRow>, "isActive"> & {
   highlight: PaletteHighlight;
 }) {
-  const isActive = useStore(highlight, ({ value }) => value === row.item.value);
+  const isActive = useStore(
+    highlight,
+    ({ value, hoveredValue }) => (value ?? hoveredValue) === row.item.value,
+  );
   return <CommandPaletteResultRow {...row} isActive={isActive} />;
 }
