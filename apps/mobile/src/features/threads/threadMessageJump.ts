@@ -1,4 +1,5 @@
-import type { AssistantCitation, MessageId } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 
 // A palette message result opens its thread at that message. The thread
 // screen reads the request while it shows that thread, and finishes it once

@@ -1,4 +1,4 @@
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";

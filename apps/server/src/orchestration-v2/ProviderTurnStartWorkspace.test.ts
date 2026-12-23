@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -352,6 +352,9 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    // Initialize Git in the Scratch root gives its threads a branch.
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "main" })));
     const outside = path.join(workspaceRoot, "notes");
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));

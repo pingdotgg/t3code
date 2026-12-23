@@ -5,11 +5,13 @@ import {
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
-  type AdvertisedEndpoint,
-  type AdvertisedEndpointProvider,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type {
+  AdvertisedEndpoint,
+  AdvertisedEndpointProvider,
+} from "@t3tools/contracts/remoteAccess";
 import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -74,9 +76,15 @@ const isUsableLanIpv4Address = (address: string): boolean =>
   !isBenchmarkingAddressHost(address) &&
   !isTailscaleIpv4Address(address);
 
-// Private bridges and VM adapters are fallbacks; host bridges can carry the real LAN address.
 const HOST_ONLY_INTERFACE =
   /^(bridge\d|utun|ipsec|ppp|tun|tap|wg|docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|VirtualBox|VMware)/;
+
+// Hyper-V external switches also use vEthernet and can carry the host's LAN address.
+const isHostOnlyInterface = (name: string): boolean =>
+  HOST_ONLY_INTERFACE.test(name) ||
+  name === "vEthernet (Default Switch)" ||
+  name === "vEthernet (WSL)" ||
+  name === "vEthernet (WSL (Hyper-V firewall))";
 
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
@@ -105,8 +113,8 @@ const resolveLanAdvertisedHost = (
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
   return preferred?.address ?? null;
 };
@@ -255,13 +263,6 @@ export const DesktopServerExposureSetModeError = Schema.Union([
   DesktopServerExposureModePersistenceError,
 ]);
 export type DesktopServerExposureSetModeError = typeof DesktopServerExposureSetModeError.Type;
-
-export const DesktopServerExposureError = Schema.Union([
-  DesktopServerExposureNoNetworkAddressError,
-  DesktopServerExposureModePersistenceError,
-  DesktopTailscaleServePersistenceError,
-]);
-export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
 export interface DesktopServerExposureBackendConfig {
   readonly port: number;

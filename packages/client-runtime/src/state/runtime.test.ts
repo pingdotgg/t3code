@@ -1,18 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type PreviewEvent,
-  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +25,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -2377,6 +2378,43 @@ describe("environment query lifecycle", () => {
       yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
       expect(yield* read).toBe(4);
       expect(executions).toBe(4);
+    }),
+  );
+
+  it.effect("stops interval polling while only an idle reader above it keeps the query built", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let executions = 0;
+      const trigger = Atom.make(0).pipe(Atom.keepAlive);
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: trigger, refreshIntervalMs: 1_000 },
+      );
+      // Pull request readers wrap their query like this to keep local patches across a remount.
+      const reader = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(5 * 60_000));
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, reader);
+
+      const first = registry.mount(reader);
+      const second = registry.mount(reader);
+      expect(yield* read).toBe(1);
+
+      first();
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(2);
+
+      second();
+      vi.advanceTimersByTime(4_000);
+      registry.set(trigger, 1);
+      expect(executions).toBe(2);
+
+      const remount = registry.mount(reader);
+      yield* Effect.addFinalizer(() => Effect.sync(remount));
+      expect(yield* read).toBe(3);
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(4);
     }),
   );
 

@@ -1,8 +1,8 @@
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type {
-  AssistantCitation,
   OrchestrationMessageContext,
   ResponseContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 

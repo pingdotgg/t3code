@@ -1,4 +1,5 @@
-import { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
