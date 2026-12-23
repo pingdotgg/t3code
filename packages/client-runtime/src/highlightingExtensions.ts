@@ -27,6 +27,28 @@ setCustomExtension("edn", "clojure");
 setCustomExtension("mustache", "handlebars");
 setCustomExtension("csx", "csharp");
 
+// XML formats Pierre maps to no language, so their diffs and previews showed as plain text.
+for (const extension of [
+  "svg",
+  "csproj",
+  "fsproj",
+  "vbproj",
+  "props",
+  "targets",
+  "nuspec",
+  "resx",
+  "xaml",
+  "plist",
+  "storyboard",
+  "xib",
+  "xsd",
+  "wsdl",
+  "kml",
+  "gpx",
+]) {
+  setCustomExtension(extension, "xml");
+}
+
 // Extensions are matched case-sensitively, so MAIN.PY or DATA.JSON would show as plain text.
 const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
 for (const [extension, language] of Object.entries(knownExtensions)) {
