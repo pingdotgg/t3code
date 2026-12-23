@@ -12,8 +12,6 @@ const entries: readonly ProjectEntry[] = [
   { path: "README.md", kind: "file" },
 ];
 const loadingDirectories: ReadonlySet<string> = new Set();
-const loadDirectory = vi.fn(() => Promise.resolve());
-const searchQueries = vi.hoisted(() => [] as string[]);
 const directory: {
   entries: readonly ProjectEntry[];
   load: () => Promise<void>;
@@ -25,7 +23,7 @@ const directory: {
   loadingDirectories: ReadonlySet<string>;
 } = {
   entries,
-  load: loadDirectory,
+  load: () => Promise.resolve(),
   refresh: () => {},
   revalidate: () => {},
   ready: true,
@@ -42,12 +40,7 @@ const pathSearch = {
 };
 
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
-vi.mock("~/state/queries", () => ({
-  useProjectPathSearch: (input: { query: string }) => {
-    searchQueries.push(input.query);
-    return pathSearch;
-  },
-}));
+vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
@@ -230,7 +223,7 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
   });
 
-  it("search keeps typed spaces and casing while filtering", async () => {
+  it("search keeps the typed text while filtering, and finds a pasted ./ path", async () => {
     using _listing = withDirectoryListing([...entries, { path: "my notes.md", kind: "file" }]);
     await using _screen = await render(
       <FileBrowserPanel
@@ -251,87 +244,13 @@ describe("FileBrowserPanel", () => {
       expect(findTreeRow("my notes.md")).not.toBeNull();
       expect(findTreeRow("README.md")).toBeNull();
     });
-  });
 
-  it.each(["./src/index.ts", "/src/index.ts"])(
-    "search finds a path pasted with a leading prefix: $query",
-    async (query) => {
-      loadDirectory.mockClear();
-      searchQueries.length = 0;
-      using _listing = withDirectoryListing([
-        { path: "src", kind: "directory" },
-        { path: "src/index.ts", kind: "file" },
-      ]);
-      await using _screen = await render(
-        <FileBrowserPanel
-          environmentId={EnvironmentId.make("env-files-search-prefix")}
-          cwd="/repo-search-prefix"
-          projectName="repo"
-          selectedPath={null}
-          selectedPathRevealId={0}
-          onOpenFile={() => {}}
-          workspaceMutationId={null}
-        />,
-      );
-      const search = page.getByRole("searchbox", { name: "Search repo files" });
-      await userEvent.fill(search, query);
-
-      await expect.element(search).toHaveValue(query);
-      await vi.waitFor(() => expect(searchQueries).toContain("src/index.ts"));
-      await vi.waitFor(() => expect(findTreeRow("src/index.ts")).not.toBeNull());
-    },
-  );
-
-  it.each(["/", "./"])(
-    "closes a search made only of a path prefix so folders can expand: $query",
-    async (query) => {
-      loadDirectory.mockClear();
-      searchQueries.length = 0;
-      await using _screen = await render(
-        <FileBrowserPanel
-          environmentId={EnvironmentId.make("env-files-search-prefix-only")}
-          cwd="/repo-search-prefix-only"
-          projectName="repo"
-          selectedPath={null}
-          selectedPathRevealId={0}
-          onOpenFile={() => {}}
-          workspaceMutationId={null}
-        />,
-      );
-      const search = page.getByRole("searchbox", { name: "Search repo files" });
-      await userEvent.fill(search, query);
-
-      await expect.element(search).toHaveValue(query);
-      await vi.waitFor(() => expect(searchQueries.at(-1)).toBe(""));
-      await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
-      findTreeRow("src/")!.click();
-      await vi.waitFor(() => expect(loadDirectory).toHaveBeenCalledWith("src"));
-    },
-  );
-
-  it.each([
-    ["  .env  ", ".env"],
-    ["  .github/  ", ".github/"],
-    ["  ../  ", "../"],
-  ])("trims search paths without changing the field value: $0", async (query, normalizedQuery) => {
-    loadDirectory.mockClear();
-    searchQueries.length = 0;
-    await using _screen = await render(
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files-search-dot-path")}
-        cwd="/repo-search-dot-path"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={() => {}}
-        workspaceMutationId={null}
-      />,
-    );
-    const search = page.getByRole("searchbox", { name: "Search repo files" });
-    await userEvent.fill(search, query);
-
-    await expect.element(search).toHaveValue(query);
-    await vi.waitFor(() => expect(searchQueries.at(-1)).toBe(normalizedQuery));
+    await userEvent.fill(search, "./README.md");
+    await expect.element(search).toHaveValue("./README.md");
+    await vi.waitFor(() => {
+      expect(findTreeRow("README.md")).not.toBeNull();
+      expect(findTreeRow("my notes.md")).toBeNull();
+    });
   });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {

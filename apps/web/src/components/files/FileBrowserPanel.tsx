@@ -151,7 +151,7 @@ function buildTreeEntries(
   query: string,
 ) {
   const result = new Map(directoryEntries.map((entry) => [entry.path, entry]));
-  if (query.trim() && !searchPending) {
+  if (query && !searchPending) {
     for (const entry of searchEntries) {
       if (!result.has(entry.path)) result.set(entry.path, entry);
       const segments = entry.path.split("/");
@@ -216,11 +216,7 @@ export default function FileBrowserPanel({
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
-    {
-      environmentId,
-      cwd: hostFolder ? null : cwd,
-      query: normalizedQuery.trim().slice(0, 256),
-    },
+    { environmentId, cwd: hostFolder ? null : cwd, query: normalizedQuery.slice(0, 256) },
     200,
     undefined,
     messages,
@@ -544,7 +540,7 @@ export default function FileBrowserPanel({
   };
   const handleSearchValueChange = (value: string) => {
     const normalizedValue = normalizeFileSearchQuery(value);
-    if (normalizedValue.trim().length === 0) search.close();
+    if (normalizedValue.length === 0) search.close();
     else search.setValue(normalizedValue);
     setQuery(value);
   };
@@ -555,14 +551,14 @@ export default function FileBrowserPanel({
   };
   const handleRefresh = () => {
     refreshDirectories();
-    if (normalizedQuery.trim()) pathSearch.refresh();
+    if (normalizedQuery) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {
       refreshDirectories();
-      if (normalizedQuery.trim()) pathSearch.refresh();
+      if (normalizedQuery) pathSearch.refresh();
     },
     resourceKey: `files:${environmentId}:${cwd}`,
   });
@@ -599,7 +595,7 @@ export default function FileBrowserPanel({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
-    if (expandAll && !normalizedQuery.trim())
+    if (expandAll && !normalizedQuery)
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
   }, [expandableDirectoryPaths, expandAll, model, normalizedQuery]);
 
@@ -741,7 +737,7 @@ export default function FileBrowserPanel({
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
       ) : null}
-      {normalizedQuery.trim() && pathSearch.truncated && !pathSearch.isPending ? (
+      {normalizedQuery && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>
         </div>

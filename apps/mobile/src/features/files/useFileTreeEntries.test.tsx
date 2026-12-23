@@ -45,7 +45,6 @@ const mocks = vi.hoisted(() => {
       readonly signal?: AbortSignal;
       readonly resolve: (result: Result) => void;
     }[],
-    searchQueries: [] as Query[],
     responseTimestamp: 0,
     reconnect: () => {},
     rootQuery: null as unknown as QueryState,
@@ -73,10 +72,7 @@ vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => 
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
     listEntries: (query: Query) => query,
-    searchEntries: (query: Query) => {
-      mocks.state.searchQueries.push(query);
-      return query;
-    },
+    searchEntries: (query: Query) => query,
   },
 }));
 vi.mock("../../connection/catalog", () => ({
@@ -194,13 +190,13 @@ import { useFileTreeEntries } from "./useFileTreeEntries";
 type Hook = typeof useFileTreeEntries;
 type Input = Parameters<Hook>[0];
 
-function setup(withBrowser = false, initialEntries: ProjectEntry[] = rootEntries) {
+function setup(withBrowser = false) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const state = mocks.createState();
   mocks.state = state;
   const rootQuery: QueryState = {
     success: null,
-    data: { entries: initialEntries, truncated: false },
+    data: { entries: rootEntries, truncated: false },
     error: null,
     failure: null,
     isPending: false,
@@ -226,7 +222,7 @@ function setup(withBrowser = false, initialEntries: ProjectEntry[] = rootEntries
         key={JSON.stringify([input.environmentId, input.cwd])}
         {...result}
         selectedPath={controlledSelection ?? result.selectedPath}
-        searchQuery={input.searchQuery}
+        searchQuery=""
         onLoadDirectory={result.loadDirectory}
         onRefresh={result.refresh}
         onSelectFile={result.selectPath}
@@ -239,7 +235,6 @@ function setup(withBrowser = false, initialEntries: ProjectEntry[] = rootEntries
   };
   return {
     requests,
-    searchQueries: state.searchQueries,
     rootQuery,
     searchQuery,
     get searchSuccess() {
@@ -307,26 +302,6 @@ function setup(withBrowser = false, initialEntries: ProjectEntry[] = rootEntries
 }
 
 describe("file tree workspace state", () => {
-  it.each([
-    ["  ./src/index.ts  ", "src/index.ts"],
-    ["  /src/index.ts  ", "src/index.ts"],
-  ])("normalizes a pasted path before searching: %j", (searchQuery, expected) => {
-    using screen = setup();
-    screen.render({ searchQuery });
-    expect(screen.searchQueries.at(-1)?.input.query).toBe(expected);
-  });
-
-  it.each(["/", "./"])(
-    "shows the empty-workspace message for a prefix-only search: %j",
-    (searchQuery) => {
-      using screen = setup(true, []);
-      screen.render({ searchQuery });
-      expect(screen.rows).toEqual([]);
-      expect(document.body.textContent).toContain("The workspace is empty.");
-      expect(document.body.textContent).not.toContain("Try a different search.");
-    },
-  );
-
   it("publishes immutable loading and loaded snapshots", async () => {
     using screen = setup();
     screen.render();

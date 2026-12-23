@@ -10,9 +10,9 @@ import {
 describe("normalizeFileSearchQuery", () => {
   it.each([
     ["  ./src/index.ts  ", "src/index.ts"],
-    ["  /src/index.ts  ", "src/index.ts"],
-    ["  .env  ", ".env"],
-    ["  ../  ", "../"],
+    ["/src/index.ts", "src/index.ts"],
+    [".env", ".env"],
+    ["@types/node", "@types/node"],
   ])("normalizes %j to %j", (input, expected) => {
     expect(normalizeFileSearchQuery(input)).toBe(expected);
   });

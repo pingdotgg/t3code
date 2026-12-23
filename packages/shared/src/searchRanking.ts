@@ -42,9 +42,12 @@ export function normalizeSearchQuery(
     : trimmed.toLowerCase();
 }
 
-/** Normalize a file path search while preserving the field's casing. */
+/**
+ * Drops the prefix of a pasted path. File trees match the rest literally, so unlike
+ * PATH_QUERY_PREFIX_PATTERN this keeps the "@" of "@types".
+ */
 export function normalizeFileSearchQuery(input: string): string {
-  return input.trim().replace(/^(?:\.\/|\/)+/, "");
+  return input.trim().replace(/^(?:\.?\/)+/, "");
 }
 
 function isSurrogatePairAt(value: string, index: number, unit: number): boolean {
