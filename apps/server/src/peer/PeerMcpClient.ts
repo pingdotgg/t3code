@@ -123,7 +123,7 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 }) {}
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
+export const fromLinkError = (error: PeerLinkError) =>
   error.reason === "unreachable"
     ? transportFailure.unreachable(error.message)
     : new OrchestratorMcpFailure({

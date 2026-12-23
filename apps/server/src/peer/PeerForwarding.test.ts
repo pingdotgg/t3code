@@ -979,6 +979,24 @@ it.effect("turns auto-settle off or on there only when that environment can", ()
       }
       expect((yield* Ref.get(seen)).stops).toEqual([]);
 
+      // A box that does not answer fails as a forwarded call would: nothing was sent, and why.
+      const answering = yield* Ref.get(b.descriptor);
+      yield* Ref.set(b.descriptor, {
+        ...answering,
+        environmentId: EnvironmentId.make("environment-elsewhere"),
+      });
+      const unreachable = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        action: "disable_auto_settle",
+      });
+      expect(failureOf(unreachable)).toMatchObject({
+        code: "orchestration_error",
+        message: expect.stringContaining("the call did not run there"),
+      });
+      yield* Ref.set(b.descriptor, answering);
+      expect((yield* Ref.get(seen)).stops).toEqual([]);
+
       // Work another link started is fenced before the peer is looked up, so it learns nothing
       // about which environments are linked here or what they are called.
       for (const environmentId of [box.environmentId, "env:unknown"]) {

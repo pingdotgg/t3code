@@ -286,7 +286,10 @@ const make = Effect.gen(function* () {
     const { action } = params as { readonly action?: unknown };
     if (action !== "disable_auto_settle" && action !== "enable_auto_settle") return;
     yield* forwardingCaller(scope);
-    const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    // Fails as the forwarded call would, so an unreachable peer still says nothing was sent.
+    const peer = yield* links
+      .resolve(environmentId)
+      .pipe(Effect.mapError(PeerMcpClient.fromLinkError));
     if (peer.capabilities.mcpThreadAutoSettleActions === true) return;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
