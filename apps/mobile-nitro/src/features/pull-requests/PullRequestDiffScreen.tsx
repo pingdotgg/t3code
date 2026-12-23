@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
