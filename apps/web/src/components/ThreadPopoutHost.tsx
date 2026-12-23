@@ -145,7 +145,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
-    (blockedWhileHiding && unlistedThread != null && unlistedThread.archivedAt !== null) ||
+    (live && blockedWhileHiding && unlistedThread !== undefined) ||
     resolveThreadRouteRenderState({
       bootstrapComplete: live,
       serverThreadExists: shell !== null,
