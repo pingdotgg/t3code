@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
 import * as Sqlite from "./Sqlite.ts";
@@ -32,6 +33,7 @@ const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-sto
 const storageLayer = (file: boolean) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provideMerge(file ? Sqlite.layerConfig : Sqlite.layerMemory),
     Layer.provideMerge(testConfig),
     Layer.provide(NodeServices.layer),
@@ -86,6 +88,7 @@ const reclaimLayer = (
 ) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(Layer.succeed(DatabaseStorage.ServerRestart, restart)),
     Layer.provide(
       Layer.effectDiscard(
