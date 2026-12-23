@@ -18,7 +18,6 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { lastRequestedBranch } from "./requestedBranch.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
@@ -129,6 +128,22 @@ export function shouldRefreshPullRequestStatus(input: {
   return true;
 }
 
+// What git prints when `checkout` or `switch` leaves HEAD on a branch, or detaches it.
+const GIT_SWITCH_REPORT =
+  /^(?:(?:Switched to (?:a new |and reset )?branch|Already on) '(.+)'|Note: switching to '.+'\.)\r?$/gm;
+
+/**
+ * The branch git last reported putting HEAD on in these command outputs, oldest first. Null when
+ * it reported none, or last reported a detached HEAD.
+ */
+export function lastSwitchedBranch(outputs: ReadonlyArray<string>): string | null {
+  let branch: string | null = null;
+  for (const output of outputs) {
+    for (const report of output.matchAll(GIT_SWITCH_REPORT)) branch = report[1] ?? null;
+  }
+  return branch;
+}
+
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -141,23 +156,22 @@ export const layerObserver = Layer.effect(
     const eventSink = yield* EventSink.EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-    // The project folder is shared, so a thread follows a checkout only when its own run asked
-    // for it: another thread or a terminal may have moved the folder while this one only read.
+    // The project folder is shared, so a thread follows a checkout only when its own run made
+    // it: another thread or a terminal may have moved the folder while this one only read.
     const followAgentCheckout = Effect.fn("RunFinalizationService.followAgentCheckout")(
       function* (input: {
-        readonly cwd: string;
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly from: string;
         readonly to: string;
       }) {
-        // Only the run's last request counts: after `git checkout b` then `git checkout a`, a
+        // Git's own report is the evidence, not the command text: a checkout that was skipped,
+        // declined or only quoted prints nothing. The last report counts: after `b` then `a`, a
         // folder found on `b` was moved by someone else.
-        const requested = lastRequestedBranch(
-          yield* projections.getRunBranchSwitchCommands(input.threadId, input.runId),
-          input.cwd,
+        const switched = lastSwitchedBranch(
+          yield* projections.getRunBranchSwitchOutputs(input.threadId, input.runId),
         );
-        if (requested !== input.to) return false;
+        if (switched !== input.to) return false;
         return yield* threadCommands.withLock(
           input.threadId,
           Effect.gen(function* () {
@@ -267,8 +281,10 @@ export const layerObserver = Layer.effect(
             thread.branch !== null &&
             local.refName !== null &&
             thread.branch !== local.refName &&
+            // A thread back on the default branch keeps its branch, and with it the merged or
+            // closed pull request that is only kept while the two still match.
+            !local.isDefaultRef &&
             (yield* followAgentCheckout({
-              cwd,
               threadId,
               runId,
               from: thread.branch,

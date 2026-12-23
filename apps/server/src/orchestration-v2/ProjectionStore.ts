@@ -907,8 +907,11 @@ export interface ProjectionStoreV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
-  /** The commands a run completed without failing that may mention `checkout` or `switch`, oldest first. */
-  readonly getRunBranchSwitchCommands: (
+  /**
+   * The output, oldest first, of the run's commands that mention `checkout` or `switch` and whose
+   * output holds git's report of a branch switch.
+   */
+  readonly getRunBranchSwitchOutputs: (
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
@@ -9912,22 +9915,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
-    const getRunBranchSwitchCommands: ProjectionStoreV2Shape["getRunBranchSwitchCommands"] = (
+    const getRunBranchSwitchOutputs: ProjectionStoreV2Shape["getRunBranchSwitchOutputs"] = (
       threadId,
       runId,
     ) =>
-      // The text match comes first so that only the few rows that can matter are parsed as JSON.
-      sql<{ input: string }>`
-        SELECT json_extract(payload_json, '$.input') AS input
+      // The match on the stored text comes first, so JSON is parsed only for the rare rows with
+      // git's own words in them.
+      sql<{ output: string }>`
+        SELECT json_extract(payload_json, '$.output') AS output
         FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} AND run_id = ${runId}
-          AND type = 'command_execution' AND status = 'completed'
-          AND (instr(payload_json, 'checkout') > 0 OR instr(payload_json, 'switch') > 0)
+        WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'command_execution'
+          AND (instr(payload_json, 'Switched to ') > 0 OR instr(payload_json, 'Already on ') > 0)
           AND json_extract(payload_json, '$.toolNonExecutionKind') IS NULL
-          AND COALESCE(json_extract(payload_json, '$.exitCode'), 0) = 0
+          AND (
+            instr(json_extract(payload_json, '$.input'), 'checkout') > 0
+            OR instr(json_extract(payload_json, '$.input'), 'switch') > 0
+          )
+          AND json_type(payload_json, '$.output') = 'text'
         ORDER BY ordinal ASC
       `.pipe(
-        Effect.map((rows) => rows.map((row) => row.input)),
+        Effect.map((rows) => rows.map((row) => row.output)),
         Effect.mapError(controlReadError(threadId)),
       );
     // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
@@ -14846,7 +14853,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
-      getRunBranchSwitchCommands: readOnReader(getRunBranchSwitchCommands),
+      getRunBranchSwitchOutputs: readOnReader(getRunBranchSwitchOutputs),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),

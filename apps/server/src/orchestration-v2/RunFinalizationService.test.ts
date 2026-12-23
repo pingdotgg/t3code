@@ -42,7 +42,6 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import { lastRequestedBranch } from "./requestedBranch.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
 
 const threadId = ThreadId.make("thread:finalization");
@@ -283,7 +282,7 @@ it.effect.each([
   }),
 );
 
-const layerObserverOnBranch = (refName: string) => {
+const layerObserverOnBranch = (refName: string, isDefaultRef = false) => {
   const vcsStatus = Layer.effect(
     VcsStatusBroadcaster.VcsStatusBroadcaster,
     Effect.map(VcsStatusBroadcaster.make, (real) =>
@@ -293,7 +292,7 @@ const layerObserverOnBranch = (refName: string) => {
           Effect.succeed({
             isRepo: true,
             hasPrimaryRemote: true,
-            isDefaultRef: false,
+            isDefaultRef,
             refName,
             hasWorkingTreeChanges: false,
             workingTree: { files: [], insertions: 0, deletions: 0 },
@@ -357,13 +356,19 @@ it.live("a project-folder thread follows the branch its agent checked out during
       },
     });
 
-    yield* run("switch", "feature/b");
+    const switched = yield* run("switch", "feature/b");
     const sink = yield* EventSink.EventSinkV2;
     const checkout = makeTurnItem(
       threadId,
       TurnItemId.make("item:checkout"),
       DateTime.add(now, { minutes: 1 }),
-      { type: "command_execution", runId, input: "git switch feature/b", startedAt: now },
+      {
+        type: "command_execution",
+        runId,
+        input: "git switch feature/b",
+        output: switched.stderr,
+        startedAt: now,
+      },
     );
     yield* sink.write({
       events: [
@@ -384,15 +389,76 @@ it.live("a project-folder thread follows the branch its agent checked out during
   }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch("feature/b"))),
 );
 
+const switchedTo = (branch: string) => `Switched to branch '${branch}'\n`;
+
 it.live.each([
-  { label: "only read the branch", commands: [{ input: "git diff feature/b" }] },
   {
-    label: "went back to its own branch afterwards",
-    commands: [{ input: "git checkout feature/b" }, { input: "git checkout feature/a" }],
+    label: "follows its own checkout after reading files that mention a switch",
+    refName: "feature/b",
+    commands: [
+      { input: "git checkout feature/b", output: switchedTo("feature/b") },
+      { input: "sed -n 1,80p src/components/ui/switch.tsx", output: "switch (action.type) {\n" },
+      {
+        input: 'git diff "$(git merge-base main HEAD)" HEAD -- src/checkout/cart.ts',
+        output: "+  switch (action.type) {\n",
+      },
+    ],
+    expected: "feature/b",
   },
-  { label: "failed to check it out", commands: [{ input: "git switch feature/b", exitCode: 1 }] },
   {
-    label: "had its checkout declined",
+    label: "follows a checkout chained with shell the server cannot read",
+    refName: "feature/b",
+    commands: [
+      {
+        input: 'git checkout feature/b; echo "exit: $?"',
+        output: `${switchedTo("feature/b")}exit: 0\n`,
+      },
+    ],
+    expected: "feature/b",
+  },
+  {
+    label: "follows a checkout whose command then failed",
+    refName: "feature/b",
+    commands: [
+      {
+        input: "git checkout feature/b && pnpm test",
+        output: `${switchedTo("feature/b")}1 failed\n`,
+        exitCode: 1,
+        status: "failed" as const,
+      },
+    ],
+    expected: "feature/b",
+  },
+  {
+    label: "keeps its branch when its agent only read the other branch",
+    refName: "feature/b",
+    commands: [{ input: "git diff feature/b", output: "+Switched to branch 'feature/b'\n" }],
+    expected: "feature/a",
+  },
+  {
+    label: "keeps its branch when its agent went back to it",
+    refName: "feature/b",
+    commands: [
+      { input: "git checkout feature/b", output: switchedTo("feature/b") },
+      { input: "git checkout -", output: switchedTo("feature/a") },
+    ],
+    expected: "feature/a",
+  },
+  {
+    label: "keeps its branch when its agent's checkout failed",
+    refName: "feature/b",
+    commands: [
+      {
+        input: "git switch feature/b",
+        output: "error: Your local changes would be overwritten by checkout\n",
+        exitCode: 1,
+      },
+    ],
+    expected: "feature/a",
+  },
+  {
+    label: "keeps its branch when its agent's checkout was declined",
+    refName: "feature/b",
     commands: [
       {
         input: "/bin/bash -lc 'git checkout feature/b'",
@@ -400,98 +466,109 @@ it.live.each([
         toolNonExecutionKind: "declined",
       },
     ],
+    expected: "feature/a",
   },
   {
-    label: "was told its completed checkout did not run",
-    commands: [{ input: "git checkout feature/b", toolNonExecutionKind: "declined" }],
+    label: "keeps its branch when a fallback checkout did not run",
+    refName: "feature/b",
+    commands: [
+      {
+        input: "git show-ref --verify --quiet refs/heads/feature/b || git checkout -b feature/b",
+        output: "",
+      },
+    ],
+    expected: "feature/a",
   },
   {
-    label: "wrote the checkout into a file",
-    commands: [{ input: "cat > README.md <<'EOF'\ngit checkout feature/b\nEOF" }],
+    label: "keeps its branch when its agent wrote the checkout into a file",
+    refName: "feature/b",
+    commands: [{ input: "cat > README.md <<'EOF'\ngit checkout feature/b\nEOF", output: "" }],
+    expected: "feature/a",
   },
-])(
-  "a project-folder thread keeps its branch when another thread moved the folder and its agent $label",
-  ({ commands }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const now = yield* DateTime.now;
-      const switcher = ThreadId.make("thread:finalization-switcher");
-      const switcherRun = RunId.make("run:finalization-switcher");
-      const sink = yield* EventSink.EventSinkV2;
-      yield* sink.write({
-        events: [
-          threadCreatedEvent(
-            "evt:reader",
-            makeThread(threadId, now, { branch: "feature/a", worktreePath: null }),
-            now,
-          ),
-          threadCreatedEvent(
-            "evt:switcher",
-            makeThread(switcher, now, { branch: "feature/a", worktreePath: null }),
-            now,
-          ),
+  {
+    label: "keeps its branch when its agent went back to the default branch",
+    refName: "main",
+    isDefaultRef: true,
+    commands: [
+      {
+        input: "gh pr merge 2 --squash && git checkout main && git pull",
+        output: `${switchedTo("main")}Already up to date.\n`,
+      },
+    ],
+    expected: "feature/a",
+  },
+])("a project-folder thread $label", ({ commands, refName, isDefaultRef, expected }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const now = yield* DateTime.now;
+    // Another thread in the same folder whose agent made the checkout.
+    const switcher = ThreadId.make("thread:finalization-switcher");
+    const switcherRun = RunId.make("run:finalization-switcher");
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          "evt:reader",
+          makeThread(threadId, now, { branch: "feature/a", worktreePath: null }),
+          now,
+        ),
+        threadCreatedEvent(
+          "evt:switcher",
+          makeThread(switcher, now, { branch: "feature/a", worktreePath: null }),
+          now,
+        ),
+        turnItemUpdatedEvent(
+          "evt:switcher-checkout",
+          makeTurnItem(switcher, TurnItemId.make("item:switcher-checkout"), now, {
+            type: "command_execution",
+            runId: switcherRun,
+            input: `git checkout ${refName}`,
+            output: switchedTo(refName),
+          }),
+        ),
+        ...commands.map((command, index) =>
           turnItemUpdatedEvent(
-            "evt:switcher-checkout",
-            makeTurnItem(switcher, TurnItemId.make("item:switcher-checkout"), now, {
+            `evt:reader-command:${index}`,
+            makeTurnItem(threadId, TurnItemId.make(`item:reader-command:${index}`), now, {
               type: "command_execution",
-              runId: switcherRun,
-              input: "git checkout feature/b",
+              runId,
+              ordinal: index + 1,
+              ...command,
             }),
           ),
-          ...commands.map((command, index) =>
-            turnItemUpdatedEvent(
-              `evt:reader-command:${index}`,
-              makeTurnItem(threadId, TurnItemId.make(`item:reader-command:${index}`), now, {
-                type: "command_execution",
-                runId,
-                ordinal: index + 1,
-                ...command,
-              }),
-            ),
-          ),
-        ],
-      });
+        ),
+      ],
+    });
 
-      const observer = yield* RunFinalization.RunFinalizationObserver;
-      yield* observer.refresh({ cwd, threadId: switcher, runId: switcherRun });
-      yield* observer.refresh({ cwd, threadId, runId });
+    const observer = yield* RunFinalization.RunFinalizationObserver;
+    yield* observer.refresh({ cwd, threadId: switcher, runId: switcherRun });
+    yield* observer.refresh({ cwd, threadId, runId });
 
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      assert.equal((yield* projections.getThreadShell(switcher))?.branch, "feature/b");
-      assert.equal((yield* projections.getThreadShell(threadId))?.branch, "feature/a");
-    }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch("feature/b"))),
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    assert.equal(
+      (yield* projections.getThreadShell(switcher))?.branch,
+      isDefaultRef ? "feature/a" : refName,
+    );
+    assert.equal((yield* projections.getThreadShell(threadId))?.branch, expected);
+  }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch(refName, isDefaultRef))),
 );
 
 it.effect.each([
-  [["git checkout feature/b"], "feature/b"],
-  [["git switch -c feature/b origin/main"], "feature/b"],
-  [['/bin/zsh -lc "cd /repo && git fetch && git checkout -q feature/b 2>&1"'], "feature/b"],
-  [["/bin/bash -lc 'git checkout feature/b'"], "feature/b"],
-  [["git -C /repo -c advice.detachedHead=false checkout 'feature/b'"], "feature/b"],
-  [["git stash; git checkout feature/b >/dev/null 2>&1 || git checkout -b feature/b"], "feature/b"],
-  [["git checkout feature/b", "git diff main", "git checkout feature/b -- README.md"], "feature/b"],
-  [["git checkout feature/b", "git checkout -p feature/a"], "feature/b"],
-  [["git checkout feature/b && git checkout -"], "-"],
-  [["git checkout -b other feature/b"], "other"],
-  [["git checkout feature/b", "git checkout feature/a"], "feature/a"],
-  [["git diff feature/b"], null],
-  [["git checkout feature/b -- README.md"], null],
-  [["cat > README.md <<'EOF'\ngit checkout feature/b\nEOF"], null],
-  [["echo 'run this:\ngit checkout feature/b'"], null],
-  [['git commit -m "docs; git checkout feature/b"'], null],
-  [["git checkout feature/b", "git log --oneline # then checkout"], null],
-  [["git checkout feature/b", "gh pr checkout 12"], null],
-  [["git checkout feature/b", "git switch --detach feature/a"], null],
-  [["git checkout feature/b", "cd sub && git checkout feature/a"], null],
-  [["git checkout feature/b", "(git checkout feature/a)"], null],
-  [['git checkout "$BRANCH"'], null],
-  [["git checkout $(git branch --show-current)"], null],
-  [["git -C /elsewhere checkout feature/b"], null],
-  [["cd /elsewhere && git checkout feature/b"], null],
-  [['bash -c "bash -c \'bash -c \\"git checkout feature/b\\"\'"'], null],
-] as const)("reads the branch %j last asks for", ([commands, expected]) =>
+  [["Switched to branch 'feature/b'\n"], "feature/b"],
+  [["Switched to a new branch 'feature/b'\n"], "feature/b"],
+  [["Switched to and reset branch 'feature/b'\r\n"], "feature/b"],
+  [["Already on 'feature/b'\nYour branch is up to date with 'origin/feature/b'.\n"], "feature/b"],
+  [["M\tREADME.md\nSwitched to branch 'feature/b'"], "feature/b"],
+  [[switchedTo("feature/b"), switchedTo("feature/a")], "feature/a"],
+  [[`${switchedTo("feature/a")}${switchedTo("feature/b")}`], "feature/b"],
+  [[switchedTo("feature/b"), "Note: switching to 'v1.0'.\n\nHEAD is now at 1a2b3c4 x\n"], null],
+  [["+Switched to branch 'feature/b'\n"], null],
+  [["it said: Switched to branch 'feature/b'\n"], null],
+  [["Switched to branch 'feature/b' or so\n"], null],
+  [[], null],
+] as const)("reads the branch git last reported in %j", ([outputs, expected]) =>
   Effect.sync(() => {
-    assert.equal(lastRequestedBranch(commands, "/repo"), expected);
+    assert.equal(RunFinalization.lastSwitchedBranch(outputs), expected);
   }),
 );
