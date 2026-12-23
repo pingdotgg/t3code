@@ -1,11 +1,9 @@
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts";
 import { mSource, msg, type M } from "gt-i18n";
 
-export type ProviderStatusKey = "disabled" | "error" | "neutral" | "ready" | "warning";
+import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
 
-/** What the server reports for a provider before its first check finishes. */
-export const isProviderCheckPending = (provider: ServerProvider): boolean =>
-  !provider.installed && provider.status === "warning" && provider.auth.status === "unknown";
+export type ProviderStatusKey = "disabled" | "error" | "neutral" | "ready" | "warning";
 
 /** The server names a custom endpoint in English; other auth labels are product or plan names. */
 export function providerAuthLabel(

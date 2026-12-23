@@ -1,4 +1,4 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/provider-status";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   ClaudeSettings,
   CodexSettings,
