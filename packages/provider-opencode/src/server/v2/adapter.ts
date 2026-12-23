@@ -1038,6 +1038,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.asVoid,
       );
     });
+    // Closing stops the timer, and events sent while closing are still saved.
+    yield* Effect.addFinalizer(flushPendingText);
     const settleSteer = (state: ThreadState, turn: ActiveTurn, id: string) => {
       const steer = turn.steers.get(id);
       if (steer === undefined) return;
