@@ -89,9 +89,9 @@ it.layer(layerTest)("CursorDriver", (it) => {
         const cache = path.join(home, ".cursor", "plugins", "cache", "cursor-public");
         for (const name of ["demo", "disabled"]) {
           const root = path.join(cache, name, "revision");
-          yield* fs.makeDirectory(path.join(root, "skills", name), { recursive: true });
+          yield* fs.makeDirectory(root, { recursive: true });
           yield* fs.writeFileString(path.join(root, ".cache-complete"), "");
-          yield* fs.writeFileString(path.join(root, "skills", name, "SKILL.md"), "Demo");
+          yield* fs.writeFileString(path.join(root, "SKILL.md"), "Demo");
         }
         const requests: Array<{ url: string; authorization: string | undefined }> = [];
         const client = HttpClient.make((request) => {

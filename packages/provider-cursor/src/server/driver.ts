@@ -6,6 +6,7 @@ import {
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -169,9 +170,15 @@ export const CursorDriver: ProviderDriver<
         ? Effect.succeed([])
         : auth.requireApiKey.pipe(
             Effect.flatMap(readCursorEnabledPlugins),
+            Effect.tapError((error) =>
+              Effect.logDebug("Cursor plugin lookup unavailable", {
+                instanceId,
+                reason: error._tag,
+              }),
+            ),
             Effect.provideService(HttpClient.HttpClient, httpClient),
           ),
-      "30 seconds",
+      (exit) => (Exit.isSuccess(exit) ? "30 seconds" : "3 seconds"),
     );
     const readEnabledPlugins = enabledPlugins.pipe(Effect.orElseSucceed(() => []));
 
