@@ -1,7 +1,9 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
@@ -290,10 +292,20 @@ export const make = Effect.gen(function* () {
         Effect.map((pullRequest) => pullRequest.location),
       );
       const pending = pendingLocations.get(key);
-      // A read that failed or was interrupted under another request is retried here.
+      // A read that failed or was interrupted under another request is retried here, unless Azure
+      // asked for a pause.
       return pending === undefined
         ? ownRead
-        : Deferred.await(pending).pipe(Effect.catchCause(() => ownRead));
+        : Deferred.await(pending).pipe(
+            Effect.catchCauseIf(
+              (cause) =>
+                Option.match(Cause.findErrorOption(cause), {
+                  onNone: () => true,
+                  onSome: isNotRateLimit,
+                }),
+              () => ownRead,
+            ),
+          );
     });
 
   const readPolicies = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>

@@ -231,6 +231,7 @@ const make = Effect.gen(function* () {
           Effect.fnUntraced(function* (response) {
             const json = (response.headers["content-type"] ?? "").includes("application/json");
             const at = yield* Clock.currentTimeMillis;
+            const retryAt = retryAtFromHeader(response.headers["retry-after"], at);
             // A refused credential answers 401, or 203 with a sign-in page.
             if (response.status === 401 || (response.status < 300 && !json)) {
               if (
@@ -240,10 +241,9 @@ const make = Effect.gen(function* () {
               ) {
                 refusals.set(organization, { until: at + ORGANIZATION_RETRY_MS, by: refusedBy });
               }
-              return Option.none<string>();
+              if (response.status !== 401 || retryAt === undefined) return Option.none<string>();
             }
             if (response.status < 200 || response.status >= 300) {
-              const retryAt = retryAtFromHeader(response.headers["retry-after"], at);
               if (response.status !== 429 && retryAt === undefined) return Option.none<string>();
               return yield* new AzureDevOpsRestRateLimitError({ status: response.status, retryAt });
             }
@@ -269,10 +269,7 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.timeoutOrElse({ duration: REQUEST_TIMEOUT_MS, orElse: () => Effect.succeedNone }),
-        Effect.catchIf(
-          (error) => error._tag !== "AzureDevOpsRestRateLimitError",
-          () => Effect.succeedNone,
-        ),
+        Effect.catchTags({ HttpClientError: () => Effect.succeedNone }),
       );
     },
   );

@@ -516,11 +516,9 @@ const make = Effect.gen(function* () {
     });
 
   // Both transports share the readPolicies span and count raw rows before filtering.
-  const readPolicyPages = Effect.fnUntraced(function* (
+  const readPolicyPages = Effect.fnUntraced(function* <E>(
     cwd: string,
-    readPage: (
-      skip: number,
-    ) => Effect.Effect<AzureDevOpsPolicyCheckPage, AzureDevOpsPullRequestCliError>,
+    readPage: (skip: number) => Effect.Effect<AzureDevOpsPolicyCheckPage, E>,
   ) {
     const checks: PullRequestCheck[] = [];
     const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
@@ -668,10 +666,7 @@ const make = Effect.gen(function* () {
         );
       }).pipe(
         Effect.asSome,
-        Effect.catchIf(
-          (error) => error._tag !== "AzureDevOpsRestRateLimitError",
-          () => Effect.succeedNone,
-        ),
+        Effect.catchTags({ AzureDevOpsPullRequestReadError: () => Effect.succeedNone }),
       );
       if (Option.isSome(viaRest)) return viaRest.value;
     }

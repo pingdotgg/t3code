@@ -177,7 +177,7 @@ it.effect("falls back on HTTP 403 without suppressing other reads", () => {
 });
 
 it.effect.each([
-  { status: 429, retryAfter: "120", retryAt: 120_000 },
+  { status: 401, retryAfter: "120", retryAt: 120_000 },
   { status: 429, retryAfter: undefined, retryAt: undefined },
   { status: 503, retryAfter: "120", retryAt: 120_000 },
 ])(

@@ -433,6 +433,45 @@ describe("getChangeRequest", () => {
       }),
   );
 
+  it.effect("shares a throttled pull request read with the conversation waiting on it", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const release = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.sync(() => {
+                reads += 1;
+              }).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(
+                  new AzureDevOpsRest.AzureDevOpsRestRateLimitError({
+                    status: 429,
+                    retryAt: 120_000,
+                  }),
+                ),
+              ),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+      const detail = yield* Effect.forkChild(Effect.flip(provider.getChangeRequest(input)), {
+        startImmediately: true,
+      });
+      const activity = yield* Effect.forkChild(
+        Effect.flip(provider.getChangeRequestActivity(input)),
+        { startImmediately: true },
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      const throttled = { reason: "rate-limited", retryAt: 120_000 };
+      expect(yield* Fiber.join(detail)).toMatchObject(throttled);
+      expect(yield* Fiber.join(activity)).toMatchObject(throttled);
+      expect(reads).toBe(1);
+    }),
+  );
+
   it.effect("fetches iterations, policy checks, and labels concurrently after reading the PR", () =>
     Effect.gen(function* () {
       const iterationsStarted = yield* Deferred.make<void>();
