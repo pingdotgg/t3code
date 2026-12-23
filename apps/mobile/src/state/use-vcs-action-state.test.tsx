@@ -13,6 +13,8 @@ vi.mock("expo-haptics", () => ({
   notificationAsync: mocks.notificationAsync,
 }));
 
+vi.mock("../lib/appState", () => ({ useAppForeground: () => true }));
+
 vi.mock("./vcs", async () => {
   const { Atom } = await import("effect/reactivity");
   const idle = Atom.make({ isRunning: false });

@@ -11,6 +11,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */
@@ -167,6 +168,10 @@ const roleInstructions = {
 
 // Keep all task-specific text after the shared and per-role cache prefixes.
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput, context = ""): string {
+  // Providers run a native slash command only when the prompt starts with one.
+  if (SLASH_COMMAND_PATTERN.test(input.task.trimStart())) {
+    return input.task;
+  }
   const role = input.role ?? "general";
   const brief =
     input.userRequest === undefined

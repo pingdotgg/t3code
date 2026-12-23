@@ -32,6 +32,7 @@ import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { openThreadFromNotification } from "../coordinator/coordinatorNavigation";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
+import { textDirection } from "../../textDirection";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -179,7 +180,9 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
       <KindExplanations kinds={kinds} pressure={null} machineName={null} />
       {props.strained.map((entry) => (
         <section key={entry.environmentId} className="mt-3 border-t border-border/60 pt-2">
-          <p className="truncate text-xs font-medium">{entry.label}</p>
+          <p dir="auto" className="truncate text-xs font-medium">
+            {entry.label}
+          </p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
               {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
@@ -257,11 +260,15 @@ function HostPressureAgentRow(props: {
   return (
     <li className="flex min-w-0 items-center gap-2 text-xs">
       {threadRef === null ? (
-        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate">
+          {name}
+        </span>
       ) : (
         <span className="min-w-0 flex-1 truncate *:max-w-full">
           <InlineButton onClick={() => openThreadFromNotification(navigate, threadRef)}>
-            <span className="truncate">{name}</span>
+            <span dir={textDirection(name)} className="truncate">
+              {name}
+            </span>
           </InlineButton>
         </span>
       )}

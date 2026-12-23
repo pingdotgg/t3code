@@ -672,6 +672,195 @@ it.live(
     ),
 );
 
+const launchInExistingTaskFolder = <E>(
+  prefix: string,
+  run: (folder: {
+    readonly projectPath: string;
+    readonly api: string;
+    readonly branch: string;
+    readonly current: (cwd: string) => Effect.Effect<string>;
+  }) => Effect.Effect<
+    void,
+    E,
+    ThreadLaunch.ThreadLaunchService | ThreadManagement.ThreadManagementService
+  >,
+) =>
+  withGitRepo(prefix, ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const folders = yield* TaskFolders.TaskFolders;
+        const branch = "t3/aaaa1111";
+        const plan = yield* folders.plan({ projectId });
+        assert(plan !== null);
+        const { taskFolder } = yield* folders.create({
+          plan,
+          branch,
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const current = (cwd: string) =>
+          git.execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] }).pipe(
+            Effect.map(({ stdout }) => stdout.trim()),
+            Effect.orDie,
+          );
+        yield* run({
+          projectPath: taskFolder.projectPath,
+          api: taskFolder.repositories[0]!.worktreePath,
+          branch,
+          current,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+it.live("an existing task folder moves every checkout and its threads to the new branch", () =>
+  launchInExistingTaskFolder("launch-existing-folder-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const siblingId = ThreadId.make("thread:api-sibling");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("sibling:create"),
+        threadId: siblingId,
+        projectId,
+        title: "API",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: api,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-folder",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(projectPath), "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(
+        (yield* threads.getThreadProjection(siblingId)).thread.branch,
+        "generated-branch",
+      );
+    }),
+  ),
+);
+
+it.live("a thread on one checkout of a task folder renames only that checkout", () =>
+  launchInExistingTaskFolder("launch-existing-nested-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-nested",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: api, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(yield* current(projectPath), branch);
+    }),
+  ),
+);
+
+it.live("a chosen thread or task title names the branch without asking a model", () =>
+  withGitRepo("launch-title-branch-", ({ repo }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const workspace = { type: "worktree", baseRef: "main" } as const;
+      const launch = Effect.fnUntraced(function* (name: string, title: string) {
+        const launched = yield* launches.launch({
+          ...launchInput({
+            command: `command:launch:${name}`,
+            thread: `thread:${name}`,
+            message: "Fix the login redirect",
+            workspace,
+          }),
+          title,
+          titleRenamed: true,
+        });
+        return yield* preparationSettled(launched.threadId);
+      });
+      const parent = yield* launch("first", "Expired sessions");
+      assert.equal(parent.thread.branch, "t3/expired-sessions");
+      assert.equal(
+        (yield* launch("second", "Expired sessions")).thread.branch,
+        "t3/expired-sessions-1",
+      );
+      // The start of the prompt was not chosen, so the model still names it.
+      assert.equal((yield* launch("prompt", "Fix the login")).thread.branch, "generated-branch");
+
+      const delegate = Effect.fnUntraced(function* (name: string, title?: string) {
+        const run = parent.runs[0]!;
+        const commandId = CommandId.make(`command:delegate:${name}`);
+        const { storedEvents } = yield* threads.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: parent.thread.id,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Check how long a session lasts",
+          ...(title === undefined ? {} : { title }),
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: workspace,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const child = storedEvents.flatMap(({ event }) =>
+          event.type === "run.created" ? [event.payload] : [],
+        )[0]!;
+        yield* launches.prepareRun({ commandId, threadId: child.threadId, runId: child.id });
+        return (yield* preparationSettled(child.threadId)).thread.branch;
+      });
+      assert.equal(yield* delegate("titled", "Session length"), "t3/session-length");
+      assert.equal(yield* delegate("untitled"), "generated-branch-1");
+    }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer)),
+  ),
+);
+
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

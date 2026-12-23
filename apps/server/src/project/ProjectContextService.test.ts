@@ -1202,14 +1202,14 @@ it.effect(
 );
 
 it.effect(
-  "migrates pre-173 databases cleanly and enforces strict 0-token isolation for archived memories",
+  "migrates pre-187 databases cleanly and enforces strict 0-token isolation for archived memories",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 172 });
-      const projectId = ProjectId.make("project-mig-173");
+      yield* runMigrations({ toMigrationInclusive: 186 });
+      const projectId = ProjectId.make("project-mig-187");
 
-      // Seed an active memory and a previously archived+pinned memory under schema 172.
+      // Seed an active memory and a previously archived+pinned memory under schema 186.
       yield* sql`
         INSERT INTO project_memories
           (id, project_id, category, title, content, status, pinned, revision, source_json, updated_by_json, created_at, updated_at)
@@ -1218,9 +1218,9 @@ it.effect(
           ('pmem_legacy_archived', ${projectId}, 'convention', 'Archived legacy', 'SECRET_ARCHIVED_LEGACY', 'archived', 1, 2, '{"kind":"user"}', '{"kind":"user"}', '2026-10-01T00:00:00.000Z', '2026-10-15T00:00:00.000Z')
       `;
 
-      // Upgrade to head (173) and verify backfill + defaults.
+      // Upgrade to head (187) and verify backfill + defaults.
       const applied = yield* runMigrations();
-      expect(applied).toEqual([[173, "ProjectMemoryLifecycleAndHygiene"]]);
+      expect(applied).toEqual([[187, "ProjectMemoryLifecycleAndHygiene"]]);
 
       const service = yield* ProjectContextService.ProjectContextService;
       const snapshot = yield* service.get(projectId);

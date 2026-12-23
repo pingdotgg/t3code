@@ -1,3 +1,4 @@
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import type {
   EnvironmentContextRecord,
   EnvironmentId,
@@ -9,6 +10,7 @@ import type {
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { mSource, msg, part, plural } from "gt-react";
 
 import {
@@ -27,8 +29,10 @@ import {
 import { elementContextToPreviewAnnotation } from "~/lib/elementContext";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import { randomUUID } from "~/lib/utils";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import type { PromptStashEntry } from "../../promptStashStore";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { modelMentionKey } from "./ModelMentionChip";
 
 /** Maximum back-row cards directly exposed above the front composer. */
 export const MAX_VISIBLE_STASH_CARDS = 3;
@@ -50,7 +54,7 @@ export const STASH_CARD_LEAVE_GRACE_MS = 80;
 export const FRONT_COMPOSER_Z_INDEX = 10;
 
 const SNIPPET_MAX_CHARS = 90;
-const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const NO_MODEL_KEYS: ReadonlySet<string> = new Set();
 
 interface VisibleStashCardsPartition {
   readonly visible: ReadonlyArray<PromptStashEntry>;
@@ -131,6 +135,7 @@ export function missingStashImageCount(entry: PromptStashEntry): number {
 
 interface StashCardPresentation {
   readonly singleLine: string;
+  readonly direction: TextDirection | undefined;
   readonly previewText: string;
   readonly hasText: boolean;
   readonly imageCount: number;
@@ -139,25 +144,23 @@ interface StashCardPresentation {
   readonly pendingImageCount: number;
 }
 
-function formatStashEntryPlainText(entry: PromptStashEntry): string {
+function formatStashEntryPlainText(
+  entry: PromptStashEntry,
+  modelKeys: ReadonlySet<string> = NO_MODEL_KEYS,
+): string {
+  // Only a model the composer draws as a chip reads as its slug, as in the thread's title.
   return assistantCitationsToPlainText(
-    composerFileLinksToPlainText(
-      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    composerModelMentionsToPlainText(
+      composerFileLinksToPlainText(
+        replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+      ),
+      (_source, { instanceId, model }) =>
+        modelKeys.has(modelMentionKey(instanceId, model)) ? model : undefined,
     ),
   );
 }
 
-export function stashEntrySnippet(
-  entry: PromptStashEntry,
-  resolve: MessageResolver = mSource,
-): string {
-  const trimmed = formatStashEntryPlainText(entry).trim().replace(/\s+/g, " ");
-  if (trimmed.length > 0) {
-    if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
-    const end =
-      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
-    return `${trimmed.slice(0, end).trimEnd()}…`;
-  }
+function stashAttachmentSummary(entry: PromptStashEntry, resolve: MessageResolver): string {
   const imageCount =
     entry.attachments.length + missingStashImageCount(entry) + (entry.pendingImageCount ?? 0);
   const fileCount = entry.files?.length ?? 0;
@@ -197,24 +200,53 @@ export function stashEntrySnippet(
       );
 }
 
+/**
+ * The row shows a prompt on one line, but its direction is read before the line breaks go:
+ * a tilde fence is only a fence at the start of a line.
+ */
+export function stashEntrySnippet(
+  entry: PromptStashEntry,
+  resolve: MessageResolver = mSource,
+  modelKeys: ReadonlySet<string> = NO_MODEL_KEYS,
+): { readonly text: string; readonly direction: TextDirection | undefined } {
+  const lines = formatStashEntryPlainText(entry, modelKeys)
+    .trim()
+    .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "));
+  if (lines.length > 0) {
+    const trimmed = lines.replaceAll("\n", " ");
+    if (trimmed.length <= SNIPPET_MAX_CHARS) {
+      return { text: trimmed, direction: markdownProseDirection(lines, { flatten: true }) };
+    }
+    const end = graphemePrefix(trimmed, SNIPPET_MAX_CHARS).length;
+    return {
+      text: `${trimmed.slice(0, end).trimEnd()}…`,
+      direction: markdownProseDirection(lines.slice(0, end), { flatten: true }),
+    };
+  }
+  const text = stashAttachmentSummary(entry, resolve);
+  return { text, direction: markdownProseDirection(text) };
+}
+
 export function buildStashCardPresentation(
   entry: PromptStashEntry,
   resolve: MessageResolver = mSource,
+  modelKeys: ReadonlySet<string> = NO_MODEL_KEYS,
 ): StashCardPresentation {
-  const rawPlain = formatStashEntryPlainText(entry);
+  const rawPlain = formatStashEntryPlainText(entry, modelKeys);
   const previewText = rawPlain
     .replace(/\r\n?/g, "\n")
     .trim()
     .replace(/\n{3,}/g, "\n\n");
   const hasText = previewText.length > 0;
-  const singleLine = stashEntrySnippet(entry, resolve);
+  const snippet = stashEntrySnippet(entry, resolve, modelKeys);
   const missingImages = missingStashImageCount(entry);
   const pendingImageCount = entry.pendingImageCount ?? 0;
   const imageCount = entry.attachments.length + missingImages + pendingImageCount;
   const fileCount = entry.files?.length ?? 0;
   return {
-    singleLine,
-    previewText: hasText ? previewText : singleLine,
+    singleLine: snippet.text,
+    direction: snippet.direction,
+    previewText: hasText ? previewText : snippet.text,
     hasText,
     imageCount,
     fileCount,

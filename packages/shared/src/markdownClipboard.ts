@@ -1,3 +1,4 @@
+import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
@@ -189,15 +190,19 @@ function serializeListItem(
   ].join("\n");
 }
 
+/** A list number as browsers read it: one that does not fit 32 bits is ignored. */
+function listNumber(attribute: string | null): number | null {
+  const number = Number.parseInt(attribute ?? "", 10);
+  return (number | 0) === number ? number : null;
+}
+
 /** A list's items with the numbers an ordered list shows: from `start`, reset by each `value`. */
-function numberedListItems(list: Element): { item: Element; number: number }[] {
-  const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
-  let next = Number.isNaN(start) ? 1 : start;
+export function numberedListItems(list: Element): { item: Element; number: number }[] {
+  let next = listNumber(list.getAttribute("start")) ?? 1;
   return [...list.children]
     .filter((child) => child.tagName === "LI")
     .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
+      next = listNumber(item.getAttribute("value")) ?? next;
       return { item, number: next++ };
     });
 }
@@ -244,6 +249,8 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
 /** A summary's text, with 10<sup>6</sup> kept apart from 106 as copied prose keeps it. */
 function summaryText(node: Node | null): string | undefined {
   if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
+  // Marked here and written as <br> after escaping, so "Logs<br>12 files" is not "Logs12 files".
+  if (node.nodeName === "BR") return CELL_LINE_BREAK;
   const text = [...node.childNodes].map((child) => summaryText(child) ?? "").join("");
   return elementScriptNumber(node as Element, text) ?? text;
 }
@@ -255,7 +262,7 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>")}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -342,7 +349,11 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
-export function restorePastedMarkdownLinks(plain: string, html: string): string {
+export function restorePastedMarkdownLinks(
+  plain: string,
+  html: string,
+  dropUsuallyHidden = false,
+): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
   // Template contents stay inert, including resources and custom elements.
   const template = document.createElement("template");
@@ -350,6 +361,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const fragment = template.content;
   const destinations = new Map<Node, string>();
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  if (dropUsuallyHidden) {
+    const usuallyHidden = 'title:not([style*="display"]), noscript, desc, metadata';
+    for (const element of fragment.querySelectorAll(usuallyHidden)) element.remove();
+  }
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
@@ -413,7 +428,12 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
         }
       }
       if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) return plain;
+      if (match?.[0] !== character[0]) {
+        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+          ? restorePastedMarkdownLinks(plain, html, true)
+          : plain;
+      }
       start ??= match.index;
       end = match.index + 1;
     }
@@ -962,20 +982,6 @@ const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
-/**
- * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
- * distinct from 109 in plain text. Anything else returns null.
- */
-export function scriptNumber(tagName: string, text: string): string | null {
-  const tag = tagName.toLowerCase();
-  if ((tag !== "sup" && tag !== "sub") || !/^[+−-]?\d+$/u.test(text)) return null;
-  const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
-  return text
-    .replace("+", plus)
-    .replace(/[−-]/u, minus)
-    .replace(/\d/gu, (digit) => digits[Number(digit)]!);
-}
-
 /** Linked footnotes and other markup inside <sup> or <sub> are left alone. */
 function elementScriptNumber(element: Element, text: string): string | null {
   return element.children.length ? null : scriptNumber(element.tagName, text);
@@ -989,6 +995,10 @@ function preformattedCellText(text: string): string {
     .replaceAll(" ", "\u00a0");
 }
 
+const imageLabelEnds = new WeakMap<string[], number>();
+// The number each ordered list item shows, set when its list is reached.
+const listItemNumbers = new WeakMap<Element, number>();
+
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
 function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
   for (const child of node.childNodes) {
@@ -999,7 +1009,22 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
-    if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
+    if (element.tagName === "IMG") {
+      const alt = element.getAttribute("alt");
+      if (alt && !isSkippedElement(element, true) && !element.hasAttribute("hidden")) {
+        // Adjacent badges are separate labels, not "buildcoverage"; an empty one adds nothing.
+        const end = imageLabelEnds.get(parts);
+        const adjacent = end !== undefined && parts.slice(end).every((part) => part === "");
+        parts.push(adjacent ? ` ${alt}` : alt);
+        imageLabelEnds.set(parts, parts.length);
+      }
+      continue;
+    }
+    // A details summary renders as its toggle button, yet its text is what the cell shows.
+    const kept =
+      element.hasAttribute("data-markdown-copy") ||
+      element.hasAttribute("data-markdown-details-summary");
+    if (isSkippedElement(element, true) && !kept) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));
       continue;
@@ -1017,7 +1042,9 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     const scripted = elementScriptNumber(element, element.textContent ?? "");
     if (scripted !== null) {
-      parts.push(scripted);
+      parts.push(
+        preformatted ? preformattedCellText(scripted) : scripted.replaceAll("\u00a0", CELL_NBSP),
+      );
       continue;
     }
     if (element.tagName === "BR") {
@@ -1034,6 +1061,26 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     if (element.tagName === "CODE") {
       // Inline code is verbatim too: repeated spaces can be the value being copied.
       collectHtmlCellText(element, parts, true);
+      continue;
+    }
+    if (element.tagName === "OL") {
+      // Lettered, reversed and nested lists (lower-alpha in chat) and task items (the checkbox
+      // replaces the marker) do not show these numbers.
+      const shown =
+        !["type", "reversed"].some((name) => element.hasAttribute(name)) &&
+        !element.parentElement?.closest("ol");
+      for (const { item, number } of numberedListItems(element)) {
+        if (shown && !item.classList.contains("task-list-item")) listItemNumbers.set(item, number);
+        else listItemNumbers.delete(item);
+      }
+    }
+    const number = listItemNumbers.get(element);
+    if (number !== undefined) {
+      // As in the Markdown copy, an item keeps its number, before any paragraph it starts with.
+      const item: string[] = [];
+      collectHtmlCellText(element, item, preformatted);
+      const text = item.join("").replace(/^[\u0001 \t\n\r\f]+/, "");
+      parts.push(CELL_BLOCK_EDGE, `${number}. ${text}`, CELL_BLOCK_EDGE);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.
@@ -1200,6 +1247,12 @@ function sanitizedHtmlFrom(container: Element): string {
   }
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
+  }
+  // A details summary renders as its toggle button, which is dropped below with other controls.
+  for (const summary of container.querySelectorAll("[data-markdown-details-summary]")) {
+    const paragraph = document.createElement("p");
+    paragraph.append(...summary.childNodes);
+    summary.replaceWith(paragraph);
   }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (

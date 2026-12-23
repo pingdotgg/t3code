@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ArrowUpIcon, BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -5,11 +7,13 @@ import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } fro
 import { RelativeTime } from "../RelativeTime";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 import { missingStashImageCount, stashEntrySnippet } from "./composerStashDeck.logic";
+import { modelMentionKeysAtom } from "./ModelMentionChip";
+
+export { stashEntrySnippet };
 
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 
@@ -50,6 +54,7 @@ function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormEleme
 
 /** Window capture gives the open menu priority over composer key handlers. */
 export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
+  environmentId?: EnvironmentId | null;
   entries: ReadonlyArray<PromptStashEntry>;
   stashShortcutLabel: string | null;
   composerFormRef: RefObject<HTMLFormElement | null>;
@@ -69,6 +74,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     onDelete,
     onClose,
   } = props;
+  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId ?? ""));
   const view = useOwnerWindow();
   const gt = useGT();
   const m = useMessages();
@@ -252,7 +258,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
             </ComposerBanner.Row>
           ) : (
             entries.map((entry) => {
-              const snippet = stashEntrySnippet(entry, m);
+              const { text: snippet, direction } = stashEntrySnippet(entry, m, modelKeys);
               return (
                 <ComposerBanner.Row
                   render={<li />}
@@ -277,7 +283,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                       type="button"
                       className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring"
                       data-stash-restore={entry.id}
-                      dir={markdownProseDirection(snippet)}
+                      dir={direction}
                       aria-label={gt`Restore stashed prompt: ${{ snippet }}`}
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => onRestore(entry)}

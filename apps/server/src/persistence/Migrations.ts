@@ -486,26 +486,56 @@ const migrationEntries = [
     "ProviderThreadNativeIdIndex",
     () => import("./Migrations/164_ProviderThreadNativeIdIndex.ts"),
   ],
-  [165, "ProjectInstructions", () => import("./Migrations/165_ProjectInstructions.ts")],
-  [166, "ProjectMemories", () => import("./Migrations/166_ProjectMemories.ts")],
-  [167, "ProjectLibrary", () => import("./Migrations/167_ProjectLibrary.ts")],
-  [168, "CoordinatorRollover", () => import("./Migrations/168_CoordinatorRollover.ts")],
-  [169, "ProjectContextDeliveries", () => import("./Migrations/169_ProjectContextDeliveries.ts")],
-  [170, "WorktreeRepositories", () => import("./Migrations/170_WorktreeRepositories.ts")],
+  [165, "ProviderTurnUsageIndex", () => import("./Migrations/165_ProviderTurnUsageIndex.ts")],
+  [
+    166,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/166_PendingMergeBackTransferIndex.ts"),
+  ],
+  [167, "RemoteDelegatedTaskIndex", () => import("./Migrations/167_RemoteDelegatedTaskIndex.ts")],
+  [168, "TurnPlanningIndexes", () => import("./Migrations/168_TurnPlanningIndexes.ts")],
+  [169, "LiveWindowReadIndexes", () => import("./Migrations/169_LiveWindowReadIndexes.ts")],
+  [170, "TaskFolderBaseBranch", () => import("./Migrations/170_TaskFolderBaseBranch.ts")],
   [
     171,
-    "ProjectionThreadsWatchdogIndex",
-    () => import("./Migrations/171_ProjectionThreadsWatchdogIndex.ts"),
+    "DeletedThreadWorktreeIndex",
+    () => import("./Migrations/171_DeletedThreadWorktreeIndex.ts"),
   ],
   [
     172,
-    "ProgressiveContextInjection",
-    () => import("./Migrations/172_ProgressiveContextInjection.ts"),
+    "PullRequestWatchCandidateIndex",
+    () => import("./Migrations/172_PullRequestWatchCandidateIndex.ts"),
+  ],
+  [173, "RemoteResultIndex", () => import("./Migrations/173_RemoteResultIndex.ts")],
+  [174, "DeletedThreadIndex", () => import("./Migrations/174_DeletedThreadIndex.ts")],
+  [175, "RunProviderInstanceIndex", () => import("./Migrations/175_RunProviderInstanceIndex.ts")],
+  [176, "WorkflowStepThreadIndexes", () => import("./Migrations/176_WorkflowStepThreadIndexes.ts")],
+  [
+    177,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
+  ],
+  [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "ProjectInstructions", () => import("./Migrations/179_ProjectInstructions.ts")],
+  [180, "ProjectMemories", () => import("./Migrations/180_ProjectMemories.ts")],
+  [181, "ProjectLibrary", () => import("./Migrations/181_ProjectLibrary.ts")],
+  [182, "CoordinatorRollover", () => import("./Migrations/182_CoordinatorRollover.ts")],
+  [183, "ProjectContextDeliveries", () => import("./Migrations/183_ProjectContextDeliveries.ts")],
+  [184, "WorktreeRepositories", () => import("./Migrations/184_WorktreeRepositories.ts")],
+  [
+    185,
+    "ProjectionThreadsWatchdogIndex",
+    () => import("./Migrations/185_ProjectionThreadsWatchdogIndex.ts"),
   ],
   [
-    173,
+    186,
+    "ProgressiveContextInjection",
+    () => import("./Migrations/186_ProgressiveContextInjection.ts"),
+  ],
+  [
+    187,
     "ProjectMemoryLifecycleAndHygiene",
-    () => import("./Migrations/173_ProjectMemoryLifecycleAndHygiene.ts"),
+    () => import("./Migrations/187_ProjectMemoryLifecycleAndHygiene.ts"),
   ],
 ] as const;
 
@@ -514,8 +544,16 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139, 149, 153,
-  161, 163,
+  161, 163, 165, 168,
 ]);
+
+// The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
+// a large database. Under one, a remote update refuses a large database with it pending. Move this
+// to a newer migration that rebuilds indexes over every turn item, event, or message.
+export const LATEST_DEADLINE_BREAKING_MIGRATION_ID = 139;
+
+// Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
+export const migrationPrefetchBytes = (availableBytes: number) => Math.floor(availableBytes * 0.75);
 
 // SQLite skips overflow pages during index builds, defeating filesystem read-ahead.
 // Closing another descriptor here would drop SQLite's POSIX locks. Only a child opens the file.
@@ -551,11 +589,10 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
       return;
     }
 
-    // Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
     const available = yield* HostProcess.AvailableMemoryBytes;
     const count = Math.min(
       Math.ceil(db.bytes / (4 * MiB)),
-      Math.floor((available() * 0.75) / (4 * MiB)),
+      Math.floor(migrationPrefetchBytes(available()) / (4 * MiB)),
     );
     if (count < 1) return;
     // exitCode scopes each child to its read so a failure stops the other readers before migrations run.
@@ -607,12 +644,13 @@ export function checkMigrationHistory(
         "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
     };
   }
-  // Legacy Mod v0.1.16 databases used ids 136..141; clear only those ledger rows before running
-  // upstream 136..164 and idempotent Mod 165..170 without touching Mod tables or data.
+  // Legacy Mod databases used ids 136..141 (v0.1.16) or 165..173 (v0.1.17/v0.1.18-20261221);
+  // clear only those ledger rows before running upstream migrations and idempotent Mod 179..187
+  // without touching Mod tables or data.
   const history =
     throughId < FIRST_LEGACY_MOD_MIGRATION_ID
       ? afterPreview
-      : reconciledLegacyModHistory(afterPreview);
+      : reconciledLegacyModHistory(afterPreview, throughId);
   if (history === null) {
     return {
       reason:
@@ -707,7 +745,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   if (legacyMod) {
-    yield* reconcileLegacyModMigrations();
+    yield* reconcileLegacyModMigrations(toMigrationInclusive);
   }
   const pending = migrationEntries.filter(
     ([id]) =>

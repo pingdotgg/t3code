@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -25,7 +26,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { ApprovalText } from "./ApprovalText";
 import type { ChildPendingThreadSource } from "./ChildThreadUserInputs";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
@@ -37,10 +38,12 @@ function ChildApproval({
   entry,
   parentEnvironmentId,
   onInspectThread,
+  onOpenThread,
 }: {
   entry: ChildThreadApproval;
   parentEnvironmentId: EnvironmentId | null;
   onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  onOpenThread?: ((threadId: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
   const isRemote =
     parentEnvironmentId !== null && entry.thread.environmentId !== parentEnvironmentId;
@@ -52,6 +55,13 @@ function ChildApproval({
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
+  const childLink = onOpenThread ? (
+    <InlineButton onClick={() => onOpenThread(entry.thread.threadId, entry.thread.environmentId)}>
+      {entry.title}
+    </InlineButton>
+  ) : (
+    entry.title
+  );
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
@@ -60,7 +70,7 @@ function ChildApproval({
       <div className="mb-2 flex items-center gap-2">
         <p className="min-w-0 flex-1 truncate font-medium">
           <T>
-            Approval needed from <Var>{entry.title}</Var>
+            Approval needed from <Var>{childLink}</Var>
           </T>
         </p>
         {isRemote ? (
@@ -140,10 +150,12 @@ function ExtraThreadApprovalLoader({
   source,
   parentEnvironmentId,
   onInspectThread,
+  onOpenThread,
 }: {
   readonly source: ChildPendingThreadSource;
   readonly parentEnvironmentId: EnvironmentId | null;
   readonly onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly onOpenThread?: ((threadId: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(source.thread));
   const approvals = pending?.approvals ?? [];
@@ -164,6 +176,7 @@ function ExtraThreadApprovalLoader({
           }}
           parentEnvironmentId={parentEnvironmentId}
           onInspectThread={onInspectThread}
+          onOpenThread={onOpenThread}
         />
       ))}
     </>
@@ -174,10 +187,12 @@ export function ChildThreadApprovals({
   threadRef,
   extraPendingThreads = EMPTY_EXTRA_PENDING_THREADS,
   onInspectThread,
+  onOpenThread,
 }: {
   threadRef: ScopedThreadRef | null;
   extraPendingThreads?: ReadonlyArray<ChildPendingThreadSource> | undefined;
   onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  onOpenThread?: ((threadId: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   const coveredThreadKeys = new Set(approvals.map((entry) => scopedThreadKey(entry.thread)));
@@ -198,6 +213,7 @@ export function ChildThreadApprovals({
           entry={entry}
           parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
+          onOpenThread={onOpenThread}
         />
       ))}
       {extraApprovalSources.map((source) => (
@@ -206,6 +222,7 @@ export function ChildThreadApprovals({
           source={source}
           parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
+          onOpenThread={onOpenThread}
         />
       ))}
     </div>

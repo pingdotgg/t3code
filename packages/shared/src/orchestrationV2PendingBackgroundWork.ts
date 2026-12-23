@@ -27,14 +27,6 @@ const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "compaction",
 ]);
 
-const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
-  "cancelled",
-  "completed",
-  "failed",
-  "interrupted",
-  "rolled_back",
-]);
-
 // waiting is completed work awaiting checkpoints; exclude rolled_back entirely because provider threads are not run-tied.
 const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "cancelled",
@@ -43,8 +35,6 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
   "interrupted",
   "waiting",
 ]);
-
-void TERMINAL_RUN_STATUSES;
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
 
@@ -204,15 +194,6 @@ function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
   return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
 }
 
-function isLatestRunSettledForBackgroundWait(
-  latestRun: PendingBackgroundWorkRun | null | undefined,
-): boolean {
-  if (latestRun === undefined || latestRun === null) {
-    return false;
-  }
-  return SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(latestRun.status);
-}
-
 function isPersistentDynamicToolInput(input: unknown): boolean {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return false;
@@ -326,7 +307,7 @@ export function derivePendingBackgroundWork(input: {
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
+  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
   }
 
@@ -339,7 +320,19 @@ export function derivePendingBackgroundWork(input: {
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+      if (task.taskId.length === 0) {
+        continue;
+      }
+      const existing = byTaskId.get(task.taskId);
+      if (existing !== undefined) {
+        if (
+          existing.kind === "subagent" &&
+          task.kind === "subagent" &&
+          existing.childThreadId === undefined &&
+          task.childThreadId != null
+        ) {
+          byTaskId.set(task.taskId, { ...existing, childThreadId: task.childThreadId });
+        }
         continue;
       }
       const { description: rawDescription, ...named } = task;
@@ -357,7 +350,23 @@ export function derivePendingBackgroundWork(input: {
   const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
+    const existing = byTaskId.get(taskId);
+    if (existing !== undefined) {
+      if (
+        existing.kind === "subagent" &&
+        item.type === "subagent" &&
+        existing.childThreadId === undefined &&
+        !remoteChildKeyByTaskId.has(taskId)
+      ) {
+        if (item.childThreadId != null) {
+          byTaskId.set(taskId, { ...existing, childThreadId: item.childThreadId });
+        } else {
+          const childKey = subagentChildKey(item);
+          if (childKey !== null) {
+            remoteChildKeyByTaskId.set(taskId, childKey);
+          }
+        }
+      }
       continue;
     }
 
