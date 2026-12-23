@@ -1,19 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AcpRegistryOperationError,
+  type AcpRegistryConfigurableProvider,
+  type AcpRegistrySession,
+} from "@t3tools/contracts/acpRegistry";
+import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
-import type {
-  AcpRegistryConfigurableProvider,
-  AcpRegistrySession,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

@@ -1,11 +1,8 @@
 // Keeps a client's sockets to linked environments open while the client is away.
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import {
-  AuthOrchestrationOperateScope,
-  type AuthSessionId,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   decodeHeldFrame,
   encodeHeldFrame,
@@ -27,7 +24,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";

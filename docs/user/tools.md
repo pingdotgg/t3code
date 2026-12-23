@@ -68,11 +68,12 @@ agent like any other key:
 }
 ```
 
-With **Settings → Labs → MCP gateway** on, T3 Code signs in to such servers itself, and every agent
-that gets your servers reaches them through T3 Code, which keeps the sign-in out of the agent's
-config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+T3 Code signs in to such servers itself through its MCP gateway, and every agent that gets your
+servers reaches them through T3 Code, which keeps the sign-in out of the agent's config. If an agent
+was already signed in to a server you added here, sign in once more in T3 Code. To leave sign-in to
+an agent, keep the server in that agent's own config instead.
 
-The gateway can also start command servers on demand in Claude sessions. The first session
+The gateway also starts your T3 Code command servers on demand in Claude sessions. The first session
 starts the server and saves the tool list Claude receives. Later sessions in the same project,
 including other worktrees, see those tools immediately and start the server on first use.
 Changing the server or its environment can require a new list. Servers that return a list
@@ -85,18 +86,14 @@ to get a new list. Each session has its own process, so the server can ask for c
 when it starts. If a connected server exits, the next call starts a new process. If startup
 fails, open the command palette and select **Restart agent session**, or start a new thread.
 
-This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
-manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
-in Claude settings, Claude handles startup. The same applies when launch flags change which
-servers or settings Claude loads. Claude starts user commands with variable references so
-expanded values stay off disk. For other user commands, T3 Code keeps Claude's startup rules
-in a private settings file until Claude exits.
+Servers Claude loads from its own config start as Claude starts them; add one to T3 Code to start it
+on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
+your settings allow or deny specific servers, your project sets `env` in Claude settings, or launch
+flags change which servers or settings Claude loads.
 
-Project and plugin servers stay with Claude. A subagent that uses the exact same command and
-arguments as a user server can lose access to that command.
-For these servers, or for one that must start right away to watch files or open a port, turn on
-**Start with every Claude session** in Settings → Tools. This applies to every server with the
-same name across all projects in the environment.
+If a server must start right away, such as to watch files or open a port, edit it in Settings → Tools
+and turn on **Start with every Claude session**. This applies to every server with the same name
+across all projects in the environment.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
