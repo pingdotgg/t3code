@@ -4950,17 +4950,22 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
         );
 }
 
+const isClaudeCommandResult = Schema.is(
+  Schema.Struct({
+    stdout: Schema.String,
+    persistedOutputSize: Schema.optional(Schema.Int),
+    persistedOutputPath: Schema.optional(Schema.String),
+  }),
+);
+
 function claudeSavedOutput(output: ClaudeNativeToolOutput) {
-  if (output.type !== "structured_tool_use_result") return {};
-  const value = output.value;
-  if (typeof value !== "object" || value === null) return {};
-  const stdout = Reflect.get(value, "stdout");
-  if (typeof stdout !== "string") return {};
-  const size = Reflect.get(value, "persistedOutputSize");
-  if (typeof size === "number" && size <= Buffer.byteLength(stdout)) return {};
-  const path = Reflect.get(value, "persistedOutputPath");
-  if (typeof path === "string" && path.trim()) return { savedOutputPath: path };
-  return typeof size === "number" ? { savedOutputPath: null } : {};
+  if (output.type !== "structured_tool_use_result" || !isClaudeCommandResult(output.value)) {
+    return {};
+  }
+  const { stdout, persistedOutputSize: size, persistedOutputPath: path } = output.value;
+  if (size !== undefined && size <= Buffer.byteLength(stdout)) return {};
+  if (path?.trim()) return { savedOutputPath: path };
+  return size !== undefined ? { savedOutputPath: null } : {};
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {

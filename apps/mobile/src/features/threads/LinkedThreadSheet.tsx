@@ -113,19 +113,21 @@ function ActivityRow(props: {
             ? gt`Output is no longer available.`
             : gt`Loading output…`;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      disabled={!activity.canExpand}
-      onPress={() => setOpen(!open)}
-      className="active:opacity-70"
-    >
-      <Text
-        numberOfLines={open ? undefined : 1}
-        className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        className={open ? "min-h-[44px] justify-center active:opacity-70" : "active:opacity-70"}
       >
-        {activity.summary}
-      </Text>
+        <Text
+          numberOfLines={open ? undefined : 1}
+          className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+        >
+          {activity.summary}
+        </Text>
+      </Pressable>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -148,7 +150,7 @@ function ActivityRow(props: {
           <Button size="compact" tone="secondary" label={gt`Try again`} onPress={fetched.refresh} />
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
