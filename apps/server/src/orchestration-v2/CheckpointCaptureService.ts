@@ -283,6 +283,8 @@ export const layer: Layer.Layer<
           const settledStatus =
             stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
           const settlesRun = legacyWaiting || stopRequest !== undefined;
+          // The run ended when its terminal was written, however late this capture commits.
+          const endedAt = currentRun.completedAt ?? capturedAt;
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
@@ -369,7 +371,7 @@ export const layer: Layer.Layer<
                         rootNode,
                         providerThread,
                         reason: stopRequest.message,
-                        completedAt: capturedAt,
+                        completedAt: endedAt,
                       }),
                     },
                   ]),
@@ -385,7 +387,7 @@ export const layer: Layer.Layer<
                   ? {
                       ...runWithoutDelegatedCompletion,
                       status: settledStatus,
-                      completedAt: capturedAt,
+                      completedAt: endedAt,
                       checkpointId: checkpoint.id,
                     }
                   : { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id },
@@ -404,7 +406,7 @@ export const layer: Layer.Layer<
                       payload: {
                         ...rootNode,
                         status: settledStatus,
-                        completedAt: capturedAt,
+                        completedAt: endedAt,
                         checkpointScopeId: scope.id,
                       },
                     },
