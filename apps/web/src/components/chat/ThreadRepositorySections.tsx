@@ -116,6 +116,8 @@ const RepositorySection = memo(function RepositorySection(props: {
     >
       <SharedTooltipTrigger
         side="left"
+        // Rows sit 8px inside the card; clear its edge instead of overlapping it.
+        sideOffset={16}
         render={
           <ThreadDetailsControl
             size="sm"
@@ -127,7 +129,14 @@ const RepositorySection = memo(function RepositorySection(props: {
                   "aria-controls": expanded ? bodyId : undefined,
                   onClick: () => props.onToggle(props.sectionKey),
                 }
-              : { render: <div tabIndex={0} /> })}
+              : {
+                  role: "group",
+                  "aria-label": detail
+                    ? gt`${{ label: props.name }}: ${{ value: detail }}`
+                    : props.name,
+                  className: "cursor-default [&:active:not([aria-haspopup])]:scale-100",
+                  render: <div tabIndex={0} />,
+                })}
           />
         }
         label={
