@@ -70,6 +70,9 @@ const makeFakeConnection = (
             data: [],
           });
         }
+        if (request.method === "GET" && url.pathname === "/api/session/active") {
+          return json({ data: {} });
+        }
         const makeSession = (id: string, directory: string) => ({
           id,
           title: "",
