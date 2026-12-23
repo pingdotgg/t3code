@@ -14,6 +14,7 @@ export interface OfficeFileSource {
   readonly sizeBytes?: number;
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
+  readonly onLoad?: () => void;
 }
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;

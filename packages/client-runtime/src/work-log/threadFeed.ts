@@ -43,6 +43,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
+  latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
@@ -3140,9 +3141,10 @@ function appendToolGroupRows(
   locale: string | undefined,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
-  const latestActiveActivity = activities.findLast(
-    (activity) =>
-      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+  const latestActiveActivity = latestRunningWork(activities, (activity) =>
+    isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId
+      ? activity.workEntry
+      : null,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
