@@ -1,5 +1,6 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
