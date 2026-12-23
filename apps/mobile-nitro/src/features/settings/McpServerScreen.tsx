@@ -12,8 +12,11 @@ import {
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
+  settleToolFormSave,
+  startToolFormSave,
   toggleToolFormEnvironment,
   toolFormEnvironmentProblem,
+  toolFormFixedNote,
 } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -61,7 +64,8 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const { id, mode, draft, choice } = editor;
   const saving = choice.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
-  const { listed, chosen, waiting, startup } = targets;
+  const { listed, chosen, waiting, startup, fixed } = targets;
+  const fixedNote = toolFormFixedNote(targets);
   const several = listed.length > 1;
   const environmentProblem = toolFormEnvironmentProblem(targets, editor.attempted && !saving, m);
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
@@ -113,24 +117,15 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
     }
     patchMcpServerEditor(id, {
       attempted: true,
-      choice: {
-        ...choice,
-        saving: new Set(chosen.map(({ environmentId }) => environmentId)),
-        attempt: null,
-      },
+      choice: startToolFormSave(choice, chosen),
     });
     const outcome = await saveMcpServerEditor(editor, chosen);
-    const saved = new Set([
-      ...targets.reached,
-      ...outcome.saved.map(({ environmentId }) => environmentId),
-    ]);
+    const next = settleToolFormSave(choice, draft, targets.reached, outcome);
     if (outcome.failed.length === 0 && waiting.length === 0) {
-      finish(saved);
+      finish(next.saved);
       return;
     }
-    patchMcpServerEditor(id, {
-      choice: { ...choice, saved, saving: new Set(), attempt: { draft, outcome } },
-    });
+    patchMcpServerEditor(id, { choice: next });
     setScrollTo({ key: environmentSection });
   };
 
@@ -164,13 +159,13 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <ChoiceRow
               title={m(msg("Command"))}
               selected={!http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "stdio" })}
             />
             <ChoiceRow
               title={m(msg("URL"))}
               selected={http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "http" })}
             />
           </GroupedSection>
@@ -212,7 +207,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             defaultValue={draft.name}
             verbatim
             placeholder="my-server"
-            disabled={saving || mode.kind === "edit"}
+            disabled={fixed || mode.kind === "edit"}
             onChange={(name) => update({ name })}
           />
           {http ? (
@@ -221,7 +216,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               label={m(msg("URL"))}
               defaultValue={draft.url}
               verbatim
-              disabled={saving}
+              disabled={fixed}
               placeholder="https://"
               onChange={(url) => update({ url })}
             />
@@ -231,7 +226,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               label={m(msg("Command"))}
               defaultValue={draft.command}
               verbatim
-              disabled={saving}
+              disabled={fixed}
               placeholder="npx"
               onChange={(command) => update({ command })}
             />
@@ -243,6 +238,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             title={m(msg("Environments"))}
             separated
             problem={environmentProblem}
+            {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
           >
             {listed.map(({ environment: { environmentId, label }, picked, saved, blocked }) => (
               <ChoiceRow
@@ -275,7 +271,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <FieldRow
               defaultValue={draft.args}
               verbatim
-              disabled={saving}
+              disabled={fixed}
               multiline
               onChange={(args) => update({ args })}
             />
@@ -294,7 +290,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               title={entry.name.trim() || m(msg("Unnamed"))}
               detail={entry.sensitive ? m(msg("Secret")) : entry.value}
               chevron
-              disabled={saving}
+              disabled={fixed}
               {...(problem?.field === "variable" && problem.id === entry.id
                 ? { tint: theme.danger }
                 : {})}
@@ -304,7 +300,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           <ActionRow
             icon="plus"
             title={http ? m(msg("Add header")) : m(msg("Add variable"))}
-            disabled={saving}
+            disabled={fixed}
             onPress={() => {
               const added = newVariableDraft();
               updateMcpServerDraft(id, ({ variables }) => ({ variables: [...variables, added] }));
@@ -317,7 +313,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <ToggleRow
               title={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={saving || startup === "locked"}
+              disabled={fixed || startup === "locked"}
               onChange={(eager) => update({ eager })}
             />
           </GroupedSection>
@@ -352,13 +348,13 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <ChoiceRow
               title={m(msg("Automatic"))}
               selected={!draft.oauth.manual}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => updateOauth({ manual: false })}
             />
             <ChoiceRow
               title={m(msg("Manual"))}
               selected={draft.oauth.manual}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => updateOauth({ manual: true })}
             />
             {draft.oauth.manual
@@ -368,7 +364,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Client ID"))}
                     defaultValue={draft.oauth.clientId}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     onChange={(clientId) => updateOauth({ clientId })}
                   />,
                   <FieldRow
@@ -376,9 +372,11 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Client secret"))}
                     secret
                     stored={draft.oauth.secretSaved}
-                    placeholder={m(msg("Only if the client has one"))}
+                    placeholder={
+                      draft.oauth.secretRequired ? "" : m(msg("Only if the client has one"))
+                    }
                     defaultValue={draft.oauth.clientSecret}
-                    disabled={saving}
+                    disabled={fixed}
                     onChange={(clientSecret) => updateOauth({ clientSecret })}
                   />,
                   <FieldRow
@@ -386,7 +384,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Issuer"))}
                     defaultValue={draft.oauth.issuer}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     placeholder="https://"
                     onChange={(issuer) => updateOauth({ issuer })}
                   />,
@@ -395,7 +393,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Token endpoint"))}
                     defaultValue={draft.oauth.tokenEndpoint}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     placeholder="https://"
                     onChange={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
                   />,

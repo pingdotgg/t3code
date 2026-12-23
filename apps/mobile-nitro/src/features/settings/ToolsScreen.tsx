@@ -1,15 +1,15 @@
 import {
+  ADDED_SIGN_IN_LIMIT_MS,
+  addedServerReport,
   gatewayOffNote,
   refreshToolsEnvironment,
   toolAddLock,
   toolRowNote,
   toolsLoading,
-  type ToolRow,
   type ToolsEnvironment,
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { offersMcpSignIn } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
@@ -24,12 +24,12 @@ import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { McpServerIcon } from "../../ui/McpServerIcon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
+import { isMcpSignInSheetOpen, openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
-import { useTools } from "./tools.ts";
+import { useTools, useToolsEnvironment } from "./tools.ts";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -49,8 +49,9 @@ export function ToolsScreen() {
     addable.length > 0 || online[0] === undefined || online[0].settings === null
       ? null
       : toolAddLock(online[0], projectSelected);
-  const open = (serverKey: string) => navigation.push("ToolsServer", { serverKey });
-  const onAdded = useAddedServerSignIn(rows, open);
+  const open = (serverKey: string, everywhere = false) =>
+    navigation.push("ToolsServer", { serverKey, everywhere });
+  const onAdded = useAddedServerSignIn(environments, open);
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
   return (
     <View layout={{ flex: 1 }}>
@@ -141,34 +142,44 @@ export function UnreadToolsSection(props: {
 /**
  * Signs in to a server that was just added at an address, once its environment reports that it
  * offers one. Added to several, its page opens instead, where each environment signs in by itself.
+ * A sign-in the user has open, or a screen they moved on to, is never interrupted.
  */
 export function useAddedServerSignIn(
-  rows: ReadonlyArray<ToolRow>,
-  openServer: (key: string) => void,
+  shown: ReadonlyArray<ToolsEnvironment>,
+  openServer: (key: string, everywhere: boolean) => void,
 ) {
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [added, setAdded] = useState<{
     readonly name: string;
     readonly environmentId: EnvironmentId;
   } | null>(null);
-  const cell = rows
-    .find((row) => row.key === added?.name)
-    ?.cells.find(({ environment }) => environment.environmentId === added?.environmentId);
-  const reported = cell?.gateway !== undefined;
-  const offers = cell?.gateway !== undefined && offersMcpSignIn(cell.gateway);
   const [signIn, setSignIn] = useState<typeof added>(null);
-  if (added !== null && reported) {
+  const environment = useToolsEnvironment(added?.environmentId ?? null);
+  const report = added === null ? "waiting" : addedServerReport(environment, added.name);
+  if (added !== null && report !== "waiting") {
     setAdded(null);
-    if (offers) setSignIn(added);
+    if (report === "sign-in") setSignIn(added);
   }
   useEffect(() => {
-    if (signIn === null) return;
+    if (added === null) return;
+    const timer = setTimeout(() => setAdded(null), ADDED_SIGN_IN_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [added]);
+  useEffect(() => {
+    if (signIn === null || !navigation.isFocused() || isMcpSignInSheetOpen()) return;
     openMcpSignInSheet({
       environmentId: signIn.environmentId,
       target: { gateway: true, server: signIn.name },
     });
-  }, [signIn]);
+  }, [signIn, navigation]);
   return (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
-    if (environmentIds.length === 1) setAdded({ name, environmentId: environmentIds[0]! });
-    else openServer(name);
+    if (environmentIds.length === 1) {
+      setAdded({ name, environmentId: environmentIds[0]! });
+      return;
+    }
+    openServer(
+      name,
+      environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
+    );
   };
 }

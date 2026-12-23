@@ -59,22 +59,30 @@ import { UnreadToolsSection } from "./UnreadToolsSection";
 /** One MCP server: how each environment runs it, and what can be done with it there. */
 export function SettingsToolsServerRouteScreen({
   route,
-}: StaticScreenProps<{ readonly serverKey: string }>) {
+}: StaticScreenProps<{
+  readonly serverKey: string;
+  /** Shows it past the Settings filter, after it was added to an environment the filter hides. */
+  readonly everywhere?: boolean;
+}>) {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const tools = useTools();
+  const everywhere = route.params.everywhere === true;
+  const tools = useTools(everywhere);
   const row = tools.rows.find((entry) => entry.key === route.params.serverKey);
   // Keeps the title while the page slides away after Remove.
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
   const [form, setForm] = useState<McpServerForm | null>(null);
-  const openServer = (serverKey: string) => {
-    if (serverKey !== route.params.serverKey) {
-      pushSettingsPage(navigation, "SettingsToolsServer", { serverKey });
+  const openServer = (serverKey: string, all = everywhere) => {
+    if (serverKey !== route.params.serverKey || (all && !everywhere)) {
+      pushSettingsPage(navigation, "SettingsToolsServer", {
+        serverKey,
+        everywhere: all || everywhere,
+      });
     }
   };
-  const signIn = useAddedServerSignIn(tools.rows, openServer);
+  const signIn = useAddedServerSignIn(tools.environments, form !== null, openServer);
   return (
     <SettingsScreen title={name ?? gt`MCP server`}>
       <ScrollView
@@ -132,12 +140,23 @@ function ServerSections(props: {
   const [busy, setBusy] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const single = environments.length === 1;
 
-  const whileBusy = async (targets: ReadonlyArray<ToolsEnvironment>, work: () => Promise<void>) => {
-    const ids = targets.map(({ environmentId }) => environmentId);
-    setBusy((current) => new Set([...current, ...ids]));
-    await work();
-    setBusy((current) => new Set([...current].filter((id) => !ids.includes(id))));
-  };
+  // Each try is busy by itself: Try again starts another long after the first returned.
+  const run = (
+    targets: ReadonlyArray<ToolsEnvironment>,
+    write: Parameters<typeof runToolWrite>[1],
+    done?: () => void,
+  ) =>
+    void runToolWrite(
+      targets,
+      async (left) => {
+        const ids = left.map(({ environmentId }) => environmentId);
+        setBusy((current) => new Set([...current, ...ids]));
+        const outcome = await write(left);
+        setBusy((current) => new Set([...current].filter((id) => !ids.includes(id))));
+        return outcome;
+      },
+      done,
+    );
   const add = (targets: ReadonlyArray<ToolsEnvironment>) => {
     const environmentIds = targets.map(({ environmentId }) => environmentId);
     const source = toolAddSource(row, environmentIds);
@@ -146,12 +165,10 @@ function ServerSections(props: {
       props.onForm({ mode: source, environmentIds });
       return;
     }
-    void whileBusy(targets, () =>
-      runToolWrite(
-        targets,
-        (left) => addCopiedServer(source, left, toolCommands),
-        () => props.onAdded(source.name, environmentIds),
-      ),
+    run(
+      targets,
+      (left) => addCopiedServer(source, left, toolCommands),
+      () => props.onAdded(source.name, environmentIds),
     );
   };
   const perform = (action: ToolAction, cell: ToolCell) => {
@@ -160,9 +177,7 @@ function ServerSections(props: {
     const session = cell.failures.find((failure) => failure.signIn);
     if (isToolWriteAction(action)) {
       const write = () =>
-        void whileBusy([environment], () =>
-          runToolWrite([environment], () => writeToolAction(action, row, [cell], toolCommands)),
-        );
+        run([environment], () => writeToolAction(action, row, [cell], toolCommands));
       if (action === "remove") confirmRemoval([cell], [], write);
       else write();
       return;
@@ -231,9 +246,7 @@ function ServerSections(props: {
   const agents = toolAgents(row);
   const removal = toolRemoval(row, projectSelected);
   const shownEnvironments = sortMatrixEnvironments(row, environments).filter(
-    (environment) =>
-      row.project === undefined ||
-      row.cells.some((cell) => cell.environment.environmentId === environment.environmentId),
+    (environment) => row.project === undefined || row.states.has(environment.environmentId),
   );
   const locks = row.cells.flatMap((cell) => {
     const { lock } = toolCellActions(row, cell, projectSelected);
@@ -408,20 +421,18 @@ function ServerSections(props: {
                 removal.cells,
                 [...removal.kept, ...environments.filter((environment) => !environment.online)],
                 () =>
-                  void whileBusy(targets, () =>
-                    runToolWrite(
-                      targets,
-                      (left) =>
-                        writeToolAction(
-                          "remove",
-                          row,
-                          removal.cells.filter((cell) => left.includes(cell.environment)),
-                          toolCommands,
-                        ),
-                      () => {
-                        if (removal.clearsRow) props.onRemoved();
-                      },
-                    ),
+                  run(
+                    targets,
+                    (left) =>
+                      writeToolAction(
+                        "remove",
+                        row,
+                        removal.cells.filter((cell) => left.includes(cell.environment)),
+                        toolCommands,
+                      ),
+                    () => {
+                      if (removal.clearsRow) props.onRemoved();
+                    },
                   ),
               );
             }}

@@ -505,6 +505,14 @@ export function buildToolRows(
           states.set(environment.environmentId, state);
         }
       }
+      // A checkout whose settings haven't arrived may have the server too.
+      for (const { group, project: checkout } of checkouts) {
+        const environment = online.find((entry) => entry.environmentId === checkout.environmentId);
+        if (group.key !== project?.key || environment?.settings !== null) continue;
+        if (!states.has(environment.environmentId)) {
+          states.set(environment.environmentId, { kind: "unknown", failed: false });
+        }
+      }
       const transports = cells.flatMap(
         ({ config, copies }) => config?.transport ?? copies.flatMap((copy) => copy.transport ?? []),
       );
@@ -878,14 +886,19 @@ async function writeAgentNames(
   { save }: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
   let result: AtomCommandResult<unknown, unknown> | RefusedWrite = GONE;
+  // An older server takes the whole list, and its settings lag a write, so each builds on the last.
+  let current = settings?.disabledAgentMcpServers ?? [];
   for (const name of names) {
     result = agentMcpServerUpdates
       ? await save({ setAgentMcpServerOff: { name, off } })
       : await writeAgentMcpServerOff(
           environmentId,
-          settings?.disabledAgentMcpServers ?? [],
+          current,
           { server: name, off },
-          (disabledAgentMcpServers) => save({ disabledAgentMcpServers }),
+          (disabledAgentMcpServers) => {
+            current = disabledAgentMcpServers;
+            return save({ disabledAgentMcpServers });
+          },
         );
     if (result._tag === "Failure") return result;
   }
@@ -1094,6 +1107,41 @@ export const toggleToolFormEnvironment = (
   return { ...choice, picked };
 };
 
+export const startToolFormSave = (
+  choice: ToolFormChoice,
+  environments: ReadonlyArray<ToolsEnvironment>,
+): ToolFormChoice => ({
+  ...choice,
+  saving: new Set(environments.map(({ environmentId }) => environmentId)),
+});
+
+/** Records a save. Environments an earlier try left in doubt stay so until they're reached. */
+export function settleToolFormSave(
+  choice: ToolFormChoice,
+  draft: McpServerDraft,
+  reached: ReadonlySet<EnvironmentId>,
+  outcome: EnvironmentWriteOutcome<ToolsEnvironment>,
+): ToolFormChoice {
+  const saved = new Set([...reached, ...outcome.saved.map(({ environmentId }) => environmentId)]);
+  const failed = new Set(outcome.failed.map(({ environment }) => environment.environmentId));
+  const earlier =
+    choice.attempt !== null && sameSave(draft, choice.attempt.draft)
+      ? choice.attempt.outcome.failed.filter(
+          ({ environment: { environmentId } }) =>
+            !saved.has(environmentId) && !failed.has(environmentId),
+        )
+      : [];
+  return {
+    ...choice,
+    saved,
+    saving: new Set(),
+    attempt: {
+      draft,
+      outcome: { saved: outcome.saved, failed: [...outcome.failed, ...earlier] },
+    },
+  };
+}
+
 const sameSave = (left: McpServerDraft, right: McpServerDraft) =>
   left.name.trim() === right.name.trim() &&
   JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
@@ -1164,6 +1212,9 @@ export function toolFormTargets(
   const chosen = missing.flatMap(({ blocked, environment }) =>
     blocked === null ? [environment] : [],
   );
+  const startups = (
+    listed.some((entry) => entry.picked) ? listed.filter((entry) => entry.picked) : listed
+  ).map(({ environment }) => mcpStartupChoice(environment.policy));
   const failed = (attempt?.outcome.failed ?? []).filter(
     ({ environment: { environmentId } }) =>
       picked.has(environmentId) && !reached.has(environmentId),
@@ -1178,17 +1229,19 @@ export function toolFormTargets(
     complete: attempt !== null && saving.size === 0 && missing.length === 0 && reached.size > 0,
     /** The last one arrived without another save, so the form can close by itself. */
     landed: landed.length > 0,
+    /** Some environments have this draft, so a changed one would leave them different. */
+    fixed: saving.size > 0 || reached.size > 0,
     failure:
-      failed.length === 0
+      failed.length === 0 || saving.size > 0
         ? null
         : {
             failed,
             saved: listed.flatMap(({ saved, environment }) => (saved ? [environment] : [])),
           },
-    /** Null while no chosen environment lets the user pick how a command starts. */
-    startup: chosen.every(({ policy }) => mcpStartupChoice(policy) === null)
+    /** Null while no picked environment lets the user choose how a command starts. */
+    startup: startups.every((startup) => startup === null)
       ? null
-      : chosen.some(({ policy }) => mcpStartupChoice(policy) === "locked")
+      : startups.includes("locked")
         ? ("locked" as const)
         : ("editable" as const),
     // An environment that is only disconnected may still have the server.
@@ -1203,6 +1256,14 @@ export function toolFormTargets(
 }
 
 export type ToolFormTargets = ReturnType<typeof toolFormTargets>;
+
+/** Why the form's fields no longer change, once an environment has what they say. */
+export const toolFormFixedNote = ({ reached, listed }: ToolFormTargets): string | null =>
+  reached.size > 0 && listed.length > 1
+    ? msg(
+        "The details stay the same until every chosen environment has them. Edit them afterwards.",
+      )
+    : null;
 
 /** What keeps the form from saving where it was meant to, or what the last save missed. */
 export function toolFormEnvironmentProblem(
@@ -1401,3 +1462,19 @@ export const toolsLoading = (environments: ReadonlyArray<ToolsEnvironment>) =>
         (gateway.data === null && gateway.failure === null) ||
         (canManage && agents.data === null && agents.failure === null)),
   );
+
+/** Whether a server just added to an environment asks for a sign-in; waits for its first report. */
+export function addedServerReport(
+  environment: ToolsEnvironment | undefined,
+  name: string,
+): "waiting" | "sign-in" | "none" {
+  if (environment === undefined || !environment.online || environment.gateway.failure !== null) {
+    return "none";
+  }
+  const server = environment.gateway.data?.servers.find((entry) => entry.name === name);
+  if (server === undefined) return "waiting";
+  return offersMcpSignIn(server) ? "sign-in" : "none";
+}
+
+/** How long a sign-in may follow the save that asked for it before it would come as a surprise. */
+export const ADDED_SIGN_IN_LIMIT_MS = 30_000;

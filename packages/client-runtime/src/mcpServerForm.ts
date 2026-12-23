@@ -56,6 +56,8 @@ export interface McpOAuthDraft {
   readonly clientSecret: string;
   /** The environment holds a secret for this client, which clients never see. */
   readonly secretSaved: boolean;
+  /** A copied client had a secret, which stays where it was saved, so it's asked for again. */
+  readonly secretRequired?: boolean;
   readonly issuer: string;
   readonly tokenEndpoint: string;
 }
@@ -88,7 +90,7 @@ export function initialDraft(
       return {
         ...draft,
         variables: draft.variables.map(({ savedAs: _savedAs, ...variable }) => variable),
-        oauth: { ...draft.oauth, secretSaved: false },
+        oauth: { ...draft.oauth, secretSaved: false, secretRequired: draft.oauth.secretSaved },
       };
     }
   }
@@ -163,7 +165,7 @@ export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
   | {
-      readonly field: "issuer" | "tokenEndpoint" | "clientId";
+      readonly field: "issuer" | "tokenEndpoint" | "clientId" | "clientSecret";
       readonly reason: "invalid" | "missing";
     }
   | {
@@ -186,6 +188,8 @@ export function draftProblemCopy(problem: McpServerDraftProblem): string {
         : msg("Enter an http:// or https:// URL.");
     case "clientId":
       return msg("Enter the client ID you registered.");
+    case "clientSecret":
+      return msg("Enter the client secret again. It stays on the environment that has it.");
     case "issuer":
     case "tokenEndpoint":
       return msg("Enter an http:// or https:// URL.");
@@ -213,6 +217,7 @@ export function draftProblemSection(
     case "variable":
       return "variables";
     case "clientId":
+    case "clientSecret":
     case "issuer":
     case "tokenEndpoint":
       return "client";
@@ -252,6 +257,9 @@ export function draftProblem(
     const { oauth } = draft;
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
+      if (oauth.secretRequired === true && oauth.clientSecret.length === 0) {
+        return { field: "clientSecret", reason: "missing" };
+      }
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;

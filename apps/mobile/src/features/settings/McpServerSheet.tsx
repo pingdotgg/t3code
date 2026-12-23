@@ -16,9 +16,12 @@ import {
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
   saveServerDraftTo,
+  settleToolFormSave,
+  startToolFormSave,
   toggleToolFormEnvironment,
   toolFormChoice,
   toolFormEnvironmentProblem,
+  toolFormFixedNote,
   toolFormDraft,
   toolFormTargets,
   toolNames,
@@ -66,7 +69,8 @@ export function McpServerSheet(props: {
   const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
-  const { listed, chosen, waiting, startup } = targets;
+  const { listed, chosen, waiting, startup, fixed } = targets;
+  const fixedNote = toolFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
   const environmentProblem = toolFormEnvironmentProblem(targets, attempted && !saving, m);
   const taken = takenServerNames(mode, toolNames(chosen));
@@ -123,26 +127,19 @@ export function McpServerSheet(props: {
       showSection(draftProblemSection(found));
       return;
     }
-    setChoice({
-      ...choice,
-      saving: new Set(chosen.map(({ environmentId }) => environmentId)),
-      attempt: null,
-    });
+    setChoice(startToolFormSave(choice, chosen));
     const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
       configOf(
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.mcpServers ?? {},
         name,
       ),
     );
-    const saved = new Set([
-      ...targets.reached,
-      ...outcome.saved.map(({ environmentId }) => environmentId),
-    ]);
+    const next = settleToolFormSave(choice, draft, targets.reached, outcome);
     if (outcome.failed.length === 0 && waiting.length === 0) {
-      finish(saved);
+      finish(next.saved);
       return;
     }
-    setChoice({ ...choice, saved, saving: new Set(), attempt: { draft, outcome } });
+    setChoice(next);
     showSection(environmentSection);
   };
 
@@ -205,13 +202,13 @@ export function McpServerSheet(props: {
             <ListChoiceRow
               label={gt`Command`}
               selected={!http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "stdio" })}
             />
             <ListChoiceRow
               label={gt`URL`}
               selected={http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "http" })}
             />
           </ListSection>
@@ -251,7 +248,7 @@ export function McpServerSheet(props: {
               value={draft.name}
               keyboard="verbatim"
               placeholder="my-server"
-              disabled={saving || mode.kind === "edit"}
+              disabled={fixed || mode.kind === "edit"}
               onChangeText={(name) => update({ name })}
             />
             {http ? (
@@ -260,7 +257,7 @@ export function McpServerSheet(props: {
                 label={gt`URL`}
                 value={draft.url}
                 keyboard="url"
-                disabled={saving}
+                disabled={fixed}
                 placeholder="https://"
                 onChangeText={(url) => update({ url })}
               />
@@ -270,7 +267,7 @@ export function McpServerSheet(props: {
                 label={gt`Command`}
                 value={draft.command}
                 keyboard="verbatim"
-                disabled={saving}
+                disabled={fixed}
                 placeholder="npx"
                 onChangeText={(command) => update({ command })}
               />
@@ -283,7 +280,12 @@ export function McpServerSheet(props: {
               sectionTops.current.set("environments", nativeEvent.layout.y);
             }}
           >
-            <ListSection title={gt`Environments`} separated problem={environmentProblem}>
+            <ListSection
+              title={gt`Environments`}
+              separated
+              problem={environmentProblem}
+              {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
+            >
               {listed.map(({ environment, picked, saved, blocked }) => (
                 <ListChoiceRow
                   key={environment.environmentId}
@@ -321,7 +323,7 @@ export function McpServerSheet(props: {
               accessibilityLabel={gt`Arguments`}
               value={draft.args}
               keyboard="verbatim"
-              disabled={saving}
+              disabled={fixed}
               multiline
               onChangeText={(args) => update({ args })}
             />
@@ -346,14 +348,14 @@ export function McpServerSheet(props: {
                 tone={
                   problem?.field === "variable" && problem.id === entry.id ? "danger" : "default"
                 }
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => setVariableId(entry.id)}
               />
             ))}
             <ListActionRow
               icon="plus"
               label={http ? gt`Add header` : gt`Add variable`}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => {
                 const added = newVariableDraft();
                 update({ variables: [...draft.variables, added] });
@@ -367,7 +369,7 @@ export function McpServerSheet(props: {
             <ListToggleRow
               label={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={saving || startup === "locked"}
+              disabled={fixed || startup === "locked"}
               onValueChange={(eager) => update({ eager })}
             />
           </ListSection>
@@ -394,13 +396,13 @@ export function McpServerSheet(props: {
               <ListChoiceRow
                 label={gt`Automatic`}
                 selected={!draft.oauth.manual}
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => updateOauth({ manual: false })}
               />
               <ListChoiceRow
                 label={gt`Manual`}
                 selected={draft.oauth.manual}
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => updateOauth({ manual: true })}
               />
               {draft.oauth.manual
@@ -410,7 +412,7 @@ export function McpServerSheet(props: {
                       label={gt`Client ID`}
                       value={draft.oauth.clientId}
                       keyboard="verbatim"
-                      disabled={saving}
+                      disabled={fixed}
                       onChangeText={(clientId) => updateOauth({ clientId })}
                     />,
                     <ListInputRow
@@ -418,10 +420,10 @@ export function McpServerSheet(props: {
                       label={gt`Client secret`}
                       secret
                       stored={draft.oauth.secretSaved}
-                      placeholder={gt`Only if the client has one`}
+                      placeholder={draft.oauth.secretRequired ? "" : gt`Only if the client has one`}
                       value={draft.oauth.clientSecret}
                       saving={saving}
-                      disabled={saving}
+                      disabled={fixed}
                       onChangeText={(clientSecret) => updateOauth({ clientSecret })}
                     />,
                     <ListInputRow
@@ -429,7 +431,7 @@ export function McpServerSheet(props: {
                       label={gt`Issuer`}
                       value={draft.oauth.issuer}
                       keyboard="url"
-                      disabled={saving}
+                      disabled={fixed}
                       placeholder="https://"
                       onChangeText={(issuer) => updateOauth({ issuer })}
                     />,
@@ -438,7 +440,7 @@ export function McpServerSheet(props: {
                       label={gt`Token endpoint`}
                       value={draft.oauth.tokenEndpoint}
                       keyboard="url"
-                      disabled={saving}
+                      disabled={fixed}
                       placeholder="https://"
                       onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
                     />,

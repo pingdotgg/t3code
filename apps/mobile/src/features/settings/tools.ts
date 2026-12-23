@@ -38,9 +38,21 @@ export function useAllToolsEnvironments() {
   );
 }
 
-/** The environments and projects the Settings filter counts, and their servers as one list. */
-export function useTools() {
-  const { selectedIds, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
+/** One environment, whatever the filter shows; none while there is nothing to wait for. */
+export function useToolsEnvironment(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    toolsEnvironmentsAtom(JSON.stringify(environmentId === null ? [] : [environmentId])),
+  )[0];
+}
+
+/**
+ * The environments and projects the Settings filter counts, and their servers as one list.
+ * `everywhere` leaves the filter out, for a server just added past it.
+ */
+export function useTools(everywhere = false) {
+  const { projectGroups, ...filter } = useSettingsEnvironmentFilter();
+  const selectedIds = everywhere ? null : filter.selectedIds;
+  const selectedProjectKey = everywhere ? null : filter.selectedProjectKey;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const all = useAtomValue(
     toolsEnvironmentsAtom(JSON.stringify(matrixEnvironmentIds(presentations, selectedIds))),
