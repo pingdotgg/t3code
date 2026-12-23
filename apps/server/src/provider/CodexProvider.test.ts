@@ -21,6 +21,7 @@ import {
   codexRoutesSpendNativeQuota,
   codexSupportedRuntimeModes,
   makeCodexSkillsProbe,
+  probeCodexSkillsForCwd,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
@@ -181,6 +182,33 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect("lists a thread's tracked folder skills after its own", () =>
+  Effect.gen(function* () {
+    const { helpers, spawner } = makeFakeCodexAppServers();
+    const input = {
+      binaryPath: "codex",
+      homePath: "/home-a",
+      cwd: "/alpha",
+      extraRoots: ["/beta"],
+      environment: {},
+    };
+    const probe = yield* makeCodexSkillsProbe().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const names = (skills: ReadonlyArray<{ readonly name: string }>) =>
+      skills.map((skill) => skill.name);
+    const expected = ["skill-in-/alpha", "skill-in-/beta"];
+    assert.deepStrictEqual(names(yield* probe(input)), expected);
+    const managed = yield* probeCodexSkillsForCwd(input).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    assert.deepStrictEqual(names(managed), expected);
+    assert.deepStrictEqual(helpers[0]!.requests, [
+      { cwds: ["/alpha", "/beta"], forceReload: true },
+    ]);
+  }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
 );
 
 it.effect("closing the provider stops a probed Codex during or after the probe", () =>

@@ -39,6 +39,7 @@ import {
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
+  listCodexThreadSkills,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -69,6 +70,7 @@ import {
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -4697,9 +4699,59 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        /**
+         * The instructions of tracked-folder skills a message names. Codex loads skills for the
+         * thread's cwd alone, and its `skills/extraRoots/set` would add them to every thread here.
+         */
+        const trackedSkillInput = Effect.fn("CodexAdapter.trackedSkillInput")(function* (
+          text: string,
+          turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runtimePolicy">,
+        ) {
+          const { cwd, workspace } = turn.runtimePolicy;
+          const extraRoots = workspace?.extraRoots ?? [];
+          if (cwd === null || extraRoots.length === 0 || text.search(SKILL_MENTION_PATTERN) < 0) {
+            return [];
+          }
+          const { tracked } = yield* listCodexThreadSkills(client, {
+            cwd,
+            extraRoots,
+            forceReload: true,
+          }).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not list the skills of a Codex thread's folders.", {
+                cause,
+              }).pipe(Effect.as({ tracked: [] })),
+            ),
+          );
+          const disabled = (yield* mcpSessions.read(turn.threadId))?.tools?.disabledSkills ?? [];
+          const usable = tracked.filter((skill) => skill.enabled && !disabled.includes(skill.name));
+          const named = new Set(
+            Array.from(matchInlineSkills(text, usable), (match) => match.skill),
+          );
+          return yield* Effect.forEach(named, (skill) =>
+            fileSystem.readFileString(skill.path).pipe(
+              Effect.map((instructions) => [
+                {
+                  type: "text" as const,
+                  // Not Codex's own bare `<skill>` tag, which marks a message as not the user's.
+                  text: `<skill name="${skill.name}" location="${skill.path}">\n${instructions}\n</skill>`,
+                },
+              ]),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read a skill for Codex.", {
+                  path: skill.path,
+                  cause,
+                }).pipe(Effect.as([])),
+              ),
+            ),
+          ).pipe(Effect.map((items) => items.flat()));
+        });
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
+          turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runtimePolicy">,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
@@ -4718,6 +4770,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               text,
             });
           }
+          inputItems.push(...(yield* trackedSkillInput(message.text, turn)));
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
           let decodedAudioBytes = 0;
@@ -9241,6 +9294,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      turnInput,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -9545,6 +9599,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    turnInput,
                   )
                 : Effect.succeed([]),
             );
@@ -10073,7 +10128,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model, turnInput),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10083,7 +10138,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      turnInput,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -10136,6 +10195,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                activeTurn.input,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.

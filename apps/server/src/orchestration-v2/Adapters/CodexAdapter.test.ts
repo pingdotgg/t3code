@@ -936,6 +936,65 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
+  it.effect("sends the instructions of a tracked folder's skill with the message naming it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-skill-" });
+      const skillPath = `${folder}/SKILL.md`;
+      yield* fs.writeFileString(skillPath, "Follow the release steps.");
+      const skill = (name: string, path: string, scope = "repo") => ({
+        name,
+        path,
+        scope,
+        description: "",
+        enabled: true,
+      });
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "tracked-folder-skill",
+        runtimePolicy: { cwd: "/work/app", workspace: { folders: [], extraRoots: [folder] } },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: [
+                    {
+                      cwd: "/work/app",
+                      errors: [],
+                      skills: [skill("review", "/work/app/SKILL.md")],
+                    },
+                    {
+                      cwd: folder,
+                      errors: [],
+                      skills: [skill("release", skillPath), skill("review", skillPath)],
+                    },
+                  ],
+                })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Hello");
+      yield* thread.turn("Use $review then $release, and $release again");
+      const inputs = controller
+        .requests()
+        .filter((request) => request.method === "turn/start")
+        .map((request) => (request.params as { readonly input: unknown }).input);
+      assert.deepEqual(inputs, [
+        [{ type: "text", text: "Hello" }],
+        [
+          { type: "text", text: "Use $review then $release, and $release again" },
+          {
+            type: "text",
+            text: `<skill name="release" location="${skillPath}">\nFollow the release steps.\n</skill>`,
+          },
+        ],
+      ]);
+      // The app-server is shared, so its skill roots must stay as they are.
+      const methods = controller.requests().map((request) => request.method);
+      assert.equal(methods.filter((method) => method === "skills/list").length, 1);
+      assert.notInclude(methods, "skills/extraRoots/set");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {

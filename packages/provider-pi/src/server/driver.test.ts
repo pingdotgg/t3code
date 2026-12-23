@@ -131,6 +131,23 @@ const create = (config: Partial<PiSettings> = {}, enabled = true) =>
   });
 
 it.layer(layerTest)("PiDriver workspace discovery", (it) => {
+  it.effect("launches discovery with the skills of a tracked folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pi-tracked-" });
+      const skills = path.join(folder, ".agents", "skills");
+      yield* fs.makeDirectory(skills, { recursive: true });
+      const { spawner, launches } = yield* makePiSpawner();
+      const instance = yield* create({ launchArgs: "--approve" }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      yield* instance.snapshotForCwd!("/first", [folder]);
+      const launch = launches.find((candidate) => candidate.options.cwd === "/first");
+      assert.includeMembers([...launch!.args], ["--skill", skills]);
+    }),
+  );
+
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();

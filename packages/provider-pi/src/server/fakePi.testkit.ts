@@ -628,11 +628,17 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     readonly instanceId?: ProviderInstanceId;
     readonly forkFake?: FakePi;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly launchArgs?: string;
     readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
-  const config = { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] };
+  const config = {
+    enabled: true,
+    binaryPath: "pi",
+    launchArgs: options.launchArgs ?? "",
+    customModels: [],
+  };
   const spawner =
     options.spawner ??
     (options.forkFake === undefined

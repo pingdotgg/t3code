@@ -83,6 +83,7 @@ import {
   type PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
+import { piTrackedSkillArgs } from "./trackedSkills.ts";
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
@@ -472,6 +473,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
+      const sessionLaunchArgs = [
+        ...resolvedLaunchArgs.args,
+        ...(yield* piTrackedSkillArgs(
+          resolvedLaunchArgs.args,
+          options.environment,
+          input.runtimePolicy.workspace?.extraRoots ?? [],
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )),
+      ];
       // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
       const stateSessionFile = (stateData: unknown) => {
         const file = recordString(stateData, "sessionFile");
@@ -502,7 +514,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
-            launchArgs: resolvedLaunchArgs.args,
+            launchArgs: sessionLaunchArgs,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: {
               ...options.environment,
@@ -3321,7 +3333,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         readonly environment?: NodeJS.ProcessEnv;
       }) {
         const launch = buildPiRpcLaunch({
-          launchArgs: resolvedLaunchArgs.args,
+          launchArgs: sessionLaunchArgs,
           shortLived: true,
           ...(copyInput.liveLike === true
             ? {

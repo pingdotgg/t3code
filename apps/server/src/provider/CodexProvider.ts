@@ -506,15 +506,55 @@ function appendCustomCodexModels(
   return providerModelsFromSettings(models, customModels, fallbackCapabilities);
 }
 
+type CodexSkillMetadata = CodexSchema.V2SkillsListResponse["data"][number]["skills"][number];
+
 function parseCodexSkillsListResponse(
   response: CodexSchema.V2SkillsListResponse,
   cwd: string,
 ): ReadonlyArray<ServerProviderSkill> {
   const matchingEntry = response.data.find((entry) => entry.cwd === cwd);
-  const skills = matchingEntry
-    ? matchingEntry.skills
-    : response.data.flatMap((entry) => entry.skills);
+  return parseCodexSkills(
+    matchingEntry ? matchingEntry.skills : response.data.flatMap((entry) => entry.skills),
+  );
+}
 
+/**
+ * The skills Codex loads for a thread in `cwd`, and those its tracked folders add. Codex itself
+ * never loads the added ones, so a turn that names one has to carry it. `cwd` wins a shared name.
+ */
+export const listCodexThreadSkills = Effect.fn("listCodexThreadSkills")(function* (
+  client: Pick<CodexClient.CodexAppServerClient["Service"], "request">,
+  input: {
+    readonly cwd: string;
+    readonly extraRoots?: ReadonlyArray<string> | undefined;
+    readonly forceReload?: boolean;
+  },
+) {
+  const extraRoots = (input.extraRoots ?? []).filter((root) => root !== input.cwd);
+  const { data } = yield* client.request("skills/list", {
+    cwds: [input.cwd, ...extraRoots],
+    ...(input.forceReload === true ? { forceReload: true } : {}),
+  });
+  const own = parseCodexSkillsListResponse(
+    { data: data.filter((entry) => !extraRoots.includes(entry.cwd)) },
+    input.cwd,
+  );
+  const names = new Set(own.map((skill) => skill.name));
+  const tracked: CodexSkillMetadata[] = [];
+  for (const skill of extraRoots.flatMap(
+    (root) => data.find((entry) => entry.cwd === root)?.skills ?? [],
+  )) {
+    // User and system skills repeat under every folder.
+    if (skill.scope !== "repo" || names.has(skill.name)) continue;
+    names.add(skill.name);
+    tracked.push(skill);
+  }
+  return { own, tracked: parseCodexSkills(tracked) };
+});
+
+function parseCodexSkills(
+  skills: ReadonlyArray<CodexSkillMetadata>,
+): ReadonlyArray<ServerProviderSkill> {
   return skills.map((skill) => {
     const shortDescription =
       skill.shortDescription ?? skill.interface?.shortDescription ?? undefined;
@@ -929,14 +969,15 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  const { own, tracked } = yield* listCodexThreadSkills(client, input);
+  return [...own, ...tracked];
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -1002,13 +1043,14 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
+    readonly extraRoots?: ReadonlyArray<string> | undefined;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, ...rest } = input;
-    const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
+    const { cwd, extraRoots, ...rest } = input;
+    const { own, tracked } = yield* helper.withClient(rest, (client) =>
+      listCodexThreadSkills(client, { cwd, extraRoots, forceReload: true }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
+    return [...own, ...tracked];
   });
 });
 

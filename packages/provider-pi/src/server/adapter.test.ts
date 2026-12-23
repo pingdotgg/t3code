@@ -166,6 +166,7 @@ interface OpenPiOptions {
   readonly fake?: FakePi;
   readonly forkFake?: FakePi;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+  readonly launchArgs?: string;
   readonly model?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
@@ -184,6 +185,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
+    ...(options.launchArgs === undefined ? {} : { launchArgs: options.launchArgs }),
     ...(offers === undefined
       ? {}
       : { continuationRequests: { offer: (req) => Queue.offer(offers, req).pipe(Effect.asVoid) } }),
@@ -295,6 +297,22 @@ const wasDispatched = Effect.fn("PiTest.wasDispatched")(function* (
   yield* offer.dispatchIfCurrent!(Effect.sync(() => void (committed = true)));
   return committed;
 });
+
+piTest(
+  "launches Pi with the skills of the thread's tracked folders",
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pi-tracked-" });
+    const skills = `${folder}/.agents/skills`;
+    yield* fs.makeDirectory(skills, { recursive: true });
+    const { fake } = yield* openPiSession({
+      launchArgs: "--approve",
+      runtimePolicy: { workspace: { folders: [], extraRoots: [folder] } },
+    });
+    const { args } = fake.lastSpawn();
+    assert.equal(args[args.indexOf("--skill") + 1], skills);
+  }),
+);
 
 describe("PiAdapter", () => {
   piTest(
