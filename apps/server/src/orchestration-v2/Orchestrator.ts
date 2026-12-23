@@ -1844,6 +1844,21 @@ function dispatchProviderThread(
     : conversationProviderThread(projection);
 }
 
+/** The schedule's private session that asked a question, while its answer can still continue it. */
+function askingScheduledSession(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "runs" | "turnItems">,
+  providerThreadId: ProviderThreadId | null | undefined,
+  answerInstanceId: ModelSelection["instanceId"],
+): OrchestrationV2ProviderThread | undefined {
+  const asking = projection.providerThreads.find((candidate) => candidate.id === providerThreadId);
+  return asking !== undefined &&
+    asking.providerInstanceId === answerInstanceId &&
+    startedByScheduledFreshRun(projection, asking) &&
+    !providerThreadPredatesBoundary(asking, contextBoundaryOrdinal(projection))
+    ? asking
+    : undefined;
+}
+
 /** Threads with no started run (imported, or reserved by another queued run) never cross it. */
 function providerThreadPredatesBoundary(
   providerThread: Pick<OrchestrationV2ProviderThread, "firstRunOrdinal">,
@@ -3224,7 +3239,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext && queuedMessage.scheduledTaskId === undefined
           ? pendingForkTransferForThread(projection)
           : undefined;
-      const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
+      const activeProviderThread =
+        (queuedMessage.id.startsWith("async-answer:")
+          ? askingScheduledSession(
+              projection,
+              storedProviderThread.id,
+              queuedRun.providerInstanceId,
+            )
+          : undefined) ?? dispatchProviderThread(projection, queuedMessage, freshContext);
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
       const retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(projection);
@@ -8645,7 +8667,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    options?: { readonly preserveQueueHold: boolean },
+    options?: {
+      readonly preserveQueueHold: boolean;
+      readonly askingProviderThreadId?: ProviderThreadId | null;
+    },
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -9151,6 +9176,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
+    const askingSession = askingScheduledSession(
+      projection,
+      options?.askingProviderThreadId,
+      modelSelection.instanceId,
+    );
+    // A turn on another session never saw the question, so the answer waits for its own.
+    if (askingSession !== undefined && dispatchMode.type === "steer_active") {
+      const { targetRunId } = dispatchMode;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      if (target?.providerThreadId !== askingSession.id) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     // A scheduled steer-or-start send never stops, restarts or skips the turn it would join.
     // Decided under the thread lock, so a request or model switch since the scheduler's read counts.
     const unattended = command.scheduledTaskId !== undefined && command.deliveryIntent === "auto";
@@ -9531,11 +9569,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const activeProviderThread = dispatchProviderThread(
-      projection,
-      { ...command, delegatedCompletion },
-      freshContext,
-    );
+    const activeProviderThread =
+      askingSession ??
+      dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
@@ -14062,7 +14098,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
-        yield* dispatchMessage(answer, events, effects, { preserveQueueHold: true });
+        yield* dispatchMessage(answer, events, effects, {
+          preserveQueueHold: true,
+          askingProviderThreadId: approvalTurnItem?.providerThreadId ?? null,
+        });
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;

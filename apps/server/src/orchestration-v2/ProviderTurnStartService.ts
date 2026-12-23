@@ -1948,15 +1948,24 @@ export const layer: Layer.Layer<
         firstSend = previous;
         previous = earlierRuns.pop();
       }
+      // The answer to a scheduled run's question continues that run's side session.
+      const previousSession = projection.providerThreads.find(
+        (candidate) => candidate.id === previous?.providerThreadId,
+      );
+      const previousSessionStart = projection.runs.find(
+        (candidate) => candidate.ordinal === previousSession?.firstRunOrdinal,
+      );
       const eligibleReply = (reply: typeof message) =>
         reply.createdBy === "user" &&
+        !reply.id.startsWith("async-answer:") &&
         reply.scheduledTaskId === undefined &&
         reply.notification === undefined &&
         !reply.context?.records.some((record) => record.kind === "response") &&
         !isSlashCommandMessage(reply);
       let scheduledContext = "";
       if (
-        previous?.freshContext === true &&
+        previous !== undefined &&
+        previousSessionStart?.freshContext === true &&
         previous.ordinal === firstSend.ordinal - 1 &&
         previous.status === "completed" &&
         previous.providerThreadId !== providerThread.id &&
@@ -1978,7 +1987,11 @@ export const layer: Layer.Layer<
           firstSend === followUp
             ? providerMessage
             : yield* projectionStore.getRunMessage(threadId, firstSend.id);
-        if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+        if (
+          original &&
+          eligibleReply(original) &&
+          isScheduledFreshRun(previousSessionStart, projection.turnItems)
+        ) {
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
