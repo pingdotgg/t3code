@@ -103,6 +103,12 @@ describe("delimited file previews", () => {
     ["comma file with a tab in a cell", ",", "name,notes\nAlice,a\tb"],
     ["comma file with a tab in every record", ",", "a,b\tc\n1,2\t3"],
     ["comma file under a tabbed preamble", ",", "Export\t2026\nName,City,Sales\nAl,Austin,1"],
+    [
+      "comma file under two tabbed metadata lines",
+      ",",
+      "Report\tSales\nPeriod\tJune\nName,City,Sales\nAl,Austin,1\nBo,Boston,2",
+    ],
+    ["tab file with a plain row", "\t", 'Item\tQty\nTea\t"2,\n5"\nTotal\nMilk\t1'],
     ["comma file with a tab after every cell", ",", "ID\t,Phone\t,Sum\t\n10\t,555\t,12\t"],
     ["comma file with a tab after every quoted cell", ",", '"ID"\t,"Phone"\t\n"10"\t,"555"\t'],
     ["comma file with a tab before every cell", ",", "\tID,\tPhone\n\t10,\t555"],

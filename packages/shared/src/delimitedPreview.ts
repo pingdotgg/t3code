@@ -120,17 +120,23 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
+// Metadata lines above a comma table can look like a tab-separated file, so read this many records
+// with tabs before deciding. A record without tabs that holds commas or semicolons rules tabs out.
+const TAB_RECORDS = 10;
+
 // Push text until a delimiter is returned, or finish at the end of the sample. Records are
 // compared with the header. If both counts stay consistent, a quoted field can break the tie.
-// Tabs win when they lead the header and the first data record holds one too.
+// Tabs win when they lead the header and the records after it hold them too.
 export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let headerCommas = 0;
   let headerSemicolons = 0;
   let commas = 0;
   let semicolons = 0;
-  let headerTabs = 0;
+  let tabs = 0;
   let tabPending = false;
   let tabLed = false;
+  let tabRecords = 0;
+  let withoutTabs: "," | ";" | undefined;
   let inHeader = true;
   let dataRecords = 0;
   let hasContent = false;
@@ -141,27 +147,33 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let first = true;
   let prefix = "";
 
-  const tabsLead = () => headerTabs > commas && headerTabs > semicolons;
+  const tabsLead = () => tabs > commas && tabs > semicolons;
 
-  function endRecord(): "," | ";" | undefined {
-    const content = hasContent;
-    if (content && inHeader) tabLed = tabsLead();
+  function endRecord(): "," | ";" | "\t" | undefined {
+    if (!hasContent) return;
+    if (inHeader) tabLed = tabsLead();
+    else if (tabs > 0) tabRecords++;
+    else if (tabRecords === 0 || commas > 0 || semicolons > 0) tabLed = false;
+    tabs = 0;
+    const delimiter = compareRecord();
+    withoutTabs ??= delimiter;
+    if (!tabLed) return withoutTabs;
+    if (tabRecords === TAB_RECORDS) return "\t";
+  }
+
+  function compareRecord(): "," | ";" | undefined {
     const recordCommas = commas;
     const recordSemicolons = semicolons;
     hasContent = false;
     commas = 0;
     semicolons = 0;
-    if (!content) return;
     if (inHeader) {
       inHeader = false;
       headerCommas = recordCommas;
       headerSemicolons = recordSemicolons;
-      return headerSemicolons === 0 && !tabLed ? "," : undefined;
+      return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // A data record that reaches its end holds no tab, so the header's tabs were not separators.
-    tabLed = false;
-    if (headerSemicolons === 0) return ",";
     // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
     if (recordSemicolons !== headerSemicolons)
       return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
@@ -223,18 +235,18 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         }
         const recordStart = !hasContent;
         hasContent = true;
-        if (tabPending && char !== "," && char !== ";") headerTabs++;
+        if (tabPending && char !== "," && char !== ";") tabs++;
         tabPending = false;
         if (char === '"' && (recordStart || fieldSeparator)) {
           quote = "quoted";
           continue;
         }
         if (char === "\t") {
-          if (tabLed) return "\t";
           // Some exporters pad every cell with a tab to keep Excel from reformatting it. A tab at
           // either end of the header or beside a comma or semicolon is padding, not a separator.
           tabPending = inHeader && !recordStart && fieldSeparator !== "," && fieldSeparator !== ";";
-          fieldSeparator = inHeader ? "\t" : undefined;
+          if (!inHeader) tabs++;
+          fieldSeparator = inHeader || tabLed ? "\t" : undefined;
           continue;
         }
         if (char === ",") commas++;
