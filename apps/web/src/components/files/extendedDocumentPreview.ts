@@ -928,6 +928,13 @@ const RTF_UNDERLINE_WORD =
 // Text on either side of these belongs to different paragraphs, cells or pages.
 const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 
+// LibreOffice saves ruby text as EQ \\o\\ad(\\s\\up 9(reading),base) with an empty result.
+// Breaks, notes and nested fields would change the text around the field, so they rule it out.
+const RTF_EMPTY_EQ_FIELD =
+  /^(?:\\[a-z]+-?\d*|[\s{}])*EQ (?:\\\\|(?!\\(?:fld|field|par|line|cell|nest|row|sect|column|page|footnote|chftn|shp|u(?:1[03]\D|823[23]|-5730)|'0|[\r\n]))[^])*\{\\fldrslt(?:\\[a-tv-z][\w-]*|\s|\{(?:\\[a-tv-z][\w-]*|\s)*\})*\}\s*\}/;
+const RTF_RUBY =
+  /^ *EQ (?=.*\) *$)(?:[^\\]|\\(?!o))*\\o(?:\\a[lcrd])?\(\\s\\up ?\d+\((.+?)\),(.+)\) *$/;
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -949,6 +956,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     definedStyle: undefined as RtfCharacterStyle | undefined,
     paragraph: { inTable: false } as RtfParagraph,
     lineStart: 0,
+    // Where the html of an open EQ field's code starts.
+    equationStart: undefined as number | undefined,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -1156,7 +1165,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
       if (state.paragraph.textBox) resolveLines();
       closeRtfParagraph(state.paragraph, parent.paragraph);
+      const { equationStart } = state;
       state = parent;
+      if (equationStart !== undefined && state.equationStart === undefined) {
+        const ruby = RTF_RUBY.exec(html.slice(equationStart).replaceAll(/<[^>]*>/g, ""));
+        html = html.slice(0, equationStart);
+        if (ruby) run = `<ruby>${ruby[2]}<rt>${ruby[1]}</rt></ruby>`;
+      }
     } else if (char === "\\") {
       const next = source[i];
       if (next === "'") {
@@ -1254,6 +1269,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           shownEntry = dropDownChoice(i);
           const glyph = rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
+          else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
+            startParagraph();
+            state.equationStart = html.length;
+            state.skip = false;
+          }
         }
       } else if (word === "ffl" && i === shownEntry) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
