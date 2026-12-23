@@ -38,20 +38,19 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      # The tests of the packages listed here use workspaces they do not declare, so
-      # they get the full install.
+      # Only an exact workspace path gets a filtered install. Windows also accepts
+      # .\scripts or Packages/ssh/, and evals, scripts, provider-pi and ssh have tests
+      # that use workspaces they do not declare, so all of those install everything.
       - name: Resolve install filters
         id: install
         shell: bash
         env:
           PACKAGE: ${{ inputs.package }}
         run: |
-          package="${PACKAGE#./}"
-          package="${package%/}"
-          case "$package" in
-            "" | . | evals | scripts | packages/provider-pi | packages/ssh) ;;
-            *) echo "args=--filter={./$package}... --filter=@t3tools/shared... --filter=@t3tools/monorepo" >> "$GITHUB_OUTPUT" ;;
-          esac
+          if [[ "$PACKAGE" =~ ^(apps|packages|infra)/[[:lower:][:digit:]-]+$ &&
+            ! "$PACKAGE" =~ ^packages/(provider-pi|ssh)$ ]]; then
+            echo "args=--filter={./$PACKAGE}... --filter=@t3tools/shared... --filter=@t3tools/monorepo" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Vite+ and install
         uses: ./.github/actions/setup-ci-deps
