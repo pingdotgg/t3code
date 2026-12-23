@@ -166,10 +166,8 @@ export const issueLinkedThreadRecord = (
 };
 
 /** apps/server thread.delete `onlyIfUnused`: a thread a message or run reached is kept. */
-export const keptByOnlyIfUnused = (usage: {
-  readonly runs: ReadonlyArray<unknown>;
-  readonly messages: ReadonlyArray<unknown>;
-}) => usage.runs.length > 0 || usage.messages.length > 0;
+export const keptByOnlyIfUnused = (usage: { readonly runs: number; readonly messages: number }) =>
+  usage.runs > 0 || usage.messages > 0;
 
 /**
  * apps/server thread.delete's cascade: the thread's side chats, then every live thread nested under

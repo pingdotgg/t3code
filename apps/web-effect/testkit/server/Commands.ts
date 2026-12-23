@@ -531,7 +531,10 @@ export const install = (
           if (
             command.onlyIfUnused === true &&
             projection !== undefined &&
-            keptByOnlyIfUnused(projection)
+            keptByOnlyIfUnused({
+              runs: projection.runs.length,
+              messages: projection.messages.length,
+            })
           ) {
             return;
           }

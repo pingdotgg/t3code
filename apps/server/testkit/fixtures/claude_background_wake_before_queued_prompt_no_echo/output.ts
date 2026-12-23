@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertSemanticProjectionIntegrity, projectionFor } from "../shared.ts";
+import { assertSemanticProjectionIntegrity, projectionFor, runTexts } from "../shared.ts";
 import {
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
@@ -20,9 +20,7 @@ export function assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput(
         projection.messages.find((message) => message.id === candidate.userMessageId)?.text ===
         text,
     );
-    return projection.turnItems.flatMap((item) =>
-      item.runId === run?.id && item.type === "assistant_message" ? [item.text.trim()] : [],
-    );
+    return runTexts(projection, run?.id);
   };
   assert.deepEqual(repliesFor(CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT), ["B_STOPPED"]);
   assert.deepEqual(repliesFor(CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT), [
