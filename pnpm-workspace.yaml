@@ -26,7 +26,7 @@ allowBuilds:
   objc-js: false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
   onnxruntime-node: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-9a5be03e.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-0dba0a77.tgz": true
   protobufjs: false
   sharp: true
   utf-8-validate: false

@@ -675,12 +675,13 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
-    // A link's text, whose images (a linked badge) have brackets of their own. Possessive: it only ever
-    // ends at a bracket, so there is nothing to go back for.
-    private const val LINK_LABEL =
+    private const val LINK_LABEL = "(?:\\\\.|[^\\]\\\\])+"
+    // A label whose images (a linked badge) have brackets of their own. Possessive: it only ever ends
+    // at a bracket, so there is nothing to go back for.
+    private const val BADGE_LINK_LABEL =
       "(?:[^!\\]\\\\]++|!\\[[^\\[\\]]*+\\](?:\\([^()]*+\\)|\\[[^\\[\\]]*+\\])?+|!|\\\\.)++"
 
-    private const val INLINE_PATTERN =
+    private fun inlinePattern(linkLabel: String) =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
@@ -688,7 +689,7 @@ private constructor(
         // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
-        "|\\[($LINK_LABEL)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|\\[($linkLabel)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
         "|\\*\\*([^*]+)\\*\\*" +
         "|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])" +
@@ -705,18 +706,22 @@ private constructor(
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
-    private val INLINE_RE = Regex(INLINE_PATTERN)
+    private val INLINE_RE = Regex(inlinePattern(LINK_LABEL))
+    // Used only by a line that has a linked image, so no other pays for its label.
+    private val INLINE_BADGE_RE by lazy { Regex(inlinePattern(BADGE_LINK_LABEL)) }
 
     // Used only by a document that defines link references, so no other pays for these.
-    private val INLINE_REF_RE = Regex(
-      INLINE_PATTERN +
+    private fun inlineRefPattern(linkLabel: String) =
+      inlinePattern(linkLabel) +
         // 18: image alt, 19: its reference (absent or empty: the alt)
         "|!\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
-        "|\\[($LINK_LABEL)\\]\\[([^\\]]*)\\]" +
+        "|\\[($linkLabel)\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
-        "|\\[($LINK_LABEL)\\]",
-    )
+        "|\\[($linkLabel)\\]"
+
+    private val INLINE_REF_RE = Regex(inlineRefPattern(LINK_LABEL))
+    private val INLINE_REF_BADGE_RE by lazy { Regex(inlineRefPattern(BADGE_LINK_LABEL)) }
 
     private val ENTITIES = mapOf(
       "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00a0",
@@ -1615,7 +1620,12 @@ private constructor(
       val density = context.density
       val withReferences = context.references.isNotEmpty()
       var cursor = 0
-      for (match in (if (withReferences) INLINE_REF_RE else INLINE_RE).findAll(input)) {
+      val pattern = if (input.contains("[![")) {
+        if (withReferences) INLINE_REF_BADGE_RE else INLINE_BADGE_RE
+      } else {
+        if (withReferences) INLINE_REF_RE else INLINE_RE
+      }
+      for (match in pattern.findAll(input)) {
         if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context)
         val escaped = match.groups[1]?.value
         val codeText = match.groups[2]?.value
