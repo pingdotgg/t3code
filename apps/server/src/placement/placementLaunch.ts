@@ -1,4 +1,10 @@
-import type { ModelSelection, ProjectId, ServerProvider, ServerSettings } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  OrchestratorMcpTarget,
+  ProjectId,
+  ServerProvider,
+  ServerSettings,
+} from "@t3tools/contracts";
 import { placementAcceptsNewWork, placementWaitTarget } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,6 +26,13 @@ export function launchProfileId(input: {
   if (profileId === null) return null;
   return input.settings.placementProfiles[profileId] === undefined ? null : profileId;
 }
+
+/** Whether a target says what its thread runs on, and so keeps it out of the parent's profile. */
+export const targetPinsRun = (target: OrchestratorMcpTarget | undefined) =>
+  target?.driverKind !== undefined ||
+  target?.providerInstanceId !== undefined ||
+  target?.model !== undefined ||
+  target?.options !== undefined;
 
 /**
  * The account a new thread in the profile starts on now, with the entry's options. With no
