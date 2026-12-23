@@ -1,23 +1,25 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
@@ -32,6 +34,31 @@ function rememberContentHeight(attachmentId: string, height: number) {
     const oldest = measuredContentHeights.keys().next().value;
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
   }
+}
+
+function fullscreenSrc(url: string) {
+  const src = new URL(url, window.location.href);
+  src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  return src.href;
+}
+
+/** The full-screen page. One that a dropped connection left unfinished loads again afterwards. */
+function ExpandedHtmlRender(
+  props: Omit<ComponentProps<typeof HtmlRenderDialog>, "onComplete"> & {
+    readonly environmentId: EnvironmentId;
+    readonly resource: AssetResource;
+  },
+) {
+  const { environmentId, resource, ...dialog } = props;
+  const { assetUrl, reconnects } = useOpenAssetUrlState(environmentId, resource);
+  const [page, setPage] = useState({ src: props.src, reconnects });
+  const [completeSrc, setCompleteSrc] = useState<string | null>(null);
+  if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
+    setPage({ src: fullscreenSrc(assetUrl.url), reconnects });
+  }
+  return (
+    <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
+  );
 }
 
 export function HtmlRenderFrame(props: {
@@ -100,38 +127,42 @@ export function HtmlRenderFrame(props: {
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt("Open full screen")}
-                    size="icon-xs"
-                    variant="glass"
-                    onClick={async () => {
-                      const url =
-                        loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                          ? src
-                          : await refresh().catch(() => null);
-                      if (url !== null) setExpandedSrc(url);
-                      else
-                        toastManager.add({
-                          type: "error",
-                          title: gt("Page unavailable"),
-                          description: gt("Reconnect to the environment and try again."),
-                        });
-                    }}
-                  />
-                }
-              >
-                <Maximize2Icon className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="left">
-                <T>Open full screen</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  aria-label={gt`Open full screen`}
+                  size="icon-xs"
+                  variant="glass"
+                  onClick={async () => {
+                    const url =
+                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                        ? src
+                        : await refresh().catch(() => null);
+                    if (url !== null) {
+                      setExpandedSrc(fullscreenSrc(url));
+                    } else
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Page unavailable`,
+                        description: gt`Reconnect to the environment and try again.`,
+                      });
+                  }}
+                />
+              }
+              label={
+                <>
+                  <T>Open full screen</T>
+                </>
+              }
+              side="left"
+            >
+              <Maximize2Icon className="size-3.5" />
+            </SharedTooltipTrigger>
           </div>
           {expandedSrc !== null ? (
-            <HtmlRenderDialog
+            <ExpandedHtmlRender
+              environmentId={props.environmentId}
+              resource={resource}
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}

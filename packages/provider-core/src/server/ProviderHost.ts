@@ -10,6 +10,7 @@ import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
+import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
 
 export interface ProviderHostPaths {
@@ -46,6 +47,8 @@ export class ProviderHost extends Context.Service<
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;
+    /** Whether another server is running on this base directory, sharing its tools and caches. */
+    readonly isBaseDirShared?: Effect.Effect<boolean>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
@@ -58,5 +61,7 @@ export class ProviderHost extends Context.Service<
       namespace: string,
       bindingId: string,
     ) => Effect.Effect<ProviderCredentials>;
+    /** A driver declares its minimum version in the policy and asks here, not in a constant. */
+    readonly compatibility: ProviderCompatibilityLookup;
   }
 >()("@t3tools/provider-core/server/ProviderHost") {}

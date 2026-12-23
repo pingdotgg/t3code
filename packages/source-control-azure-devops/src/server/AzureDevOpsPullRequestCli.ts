@@ -24,6 +24,7 @@ import {
   decodeIterationsJson,
   decodeLabelsJson,
   decodePolicyChecksJson,
+  decodePullRequestCompletionJson,
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
@@ -31,6 +32,7 @@ import {
   type AzureDevOpsChangeEntry,
   type AzureDevOpsItemContent,
   type AzureDevOpsIteration,
+  type AzureDevOpsMergeStrategy,
   type AzureDevOpsPullRequest,
   type AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
@@ -140,6 +142,14 @@ export interface AzureDevOpsIterationChanges {
   readonly truncated: boolean;
 }
 
+export interface AzureDevOpsPolicies {
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+  /** What the target branch's policies rule out for completing the pull request. */
+  readonly forbiddenMergeStrategies: ReadonlySet<AzureDevOpsMergeStrategy>;
+}
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 export class AzureDevOpsPullRequestCli extends Context.Service<
   AzureDevOpsPullRequestCli,
   {
@@ -175,12 +185,12 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<AzureDevOpsPullRequest, AzureDevOpsPullRequestCliError>;
 
-    readonly listPolicyChecks: (input: {
+    readonly readPolicies: (input: {
       readonly cwd: string;
       readonly number: number;
       /** Azure holds builds back on a draft, which reads the same as a build about to start. */
       readonly isDraft: boolean;
-    }) => Effect.Effect<ReadonlyArray<PullRequestCheck>, AzureDevOpsPullRequestCliError>;
+    }) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>;
 
     readonly listThreads: (input: {
       readonly cwd: string;
@@ -265,17 +275,19 @@ function statusArgs(state: PullRequestListState): ReadonlyArray<string> {
   }
 }
 
-function involvementArgs(input: {
+function involvementFilters(input: {
   readonly involvement: PullRequestInvolvement;
   readonly viewer: string;
-}): ReadonlyArray<string> {
+  readonly author?: string | undefined;
+}): ReadonlyArray<readonly [option: string, value: string]> {
+  const author = input.author === undefined ? [] : [["--creator", input.author] as const];
   switch (input.involvement) {
     case "authored":
-      return ["--creator", input.viewer];
+      return [["--creator", input.viewer]];
     case "reviewing":
-      return ["--reviewer", input.viewer];
+      return [["--reviewer", input.viewer], ...author];
     case "all":
-      return [];
+      return author;
   }
 }
 
@@ -329,12 +341,55 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
+    readonly stdin?: string | undefined;
   }) =>
     azure.execute({
       cwd: input.cwd,
       args: [...input.args, "--only-show-errors", "--output", "json"],
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+      ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
     });
+
+  /**
+   * `textOption`s for one command. az has one stdin, so each further value starting with `@`
+   * goes in a file of its own, which az reads in place of the `@path` it was handed.
+   */
+  const textOptions = Effect.fn("AzureDevOpsPullRequestCli.textOptions")(function* (
+    cwd: string,
+    operation: string,
+    values: ReadonlyArray<readonly [option: string, value: string]>,
+  ) {
+    const options = values.map(([option, value]) => ({
+      option,
+      ...AzureDevOpsCli.textOption(option, value),
+    }));
+    const piped = options.find((option) => option.stdin !== undefined);
+    const filed = options.filter((option) => option.stdin !== undefined && option !== piped);
+    const readFailure = (cause: unknown) =>
+      new AzureDevOpsPullRequestReadError({ command: "az", cwd, operation, cause });
+    const directory =
+      filed.length === 0
+        ? ""
+        : yield* fileSystem
+            .makeTempDirectoryScoped({ prefix: "t3-azure-values-" })
+            .pipe(Effect.mapError(readFailure));
+    const fileOf = (option: (typeof options)[number]) => {
+      const index = filed.indexOf(option);
+      return index === -1 ? null : `${directory}/${index}`;
+    };
+    for (const option of filed) {
+      yield* fileSystem
+        .writeFileString(`${fileOf(option)}`, option.stdin ?? "")
+        .pipe(Effect.mapError(readFailure));
+    }
+    return {
+      args: options.map((option) => {
+        const file = fileOf(option);
+        return file === null ? option.arg : `${option.option}=@${file}`;
+      }),
+      stdin: piped?.stdin,
+    };
+  });
 
   /** Use the extension's credentials; `az rest` uses the default tenant. */
   const invoke = <A>(input: {
@@ -419,27 +474,32 @@ export const make = Effect.gen(function* () {
   > => {
     const remaining = input.limit - input.items.length;
     const top = remaining + 1;
-    return executeJson({
-      cwd: input.cwd,
-      maxOutputBytes: PULL_REQUEST_LIST_MAX_OUTPUT_BYTES,
-      args: [
-        "repos",
-        "pr",
-        "list",
-        ...detectArgs,
-        "--repository",
-        input.repository,
-        ...statusArgs(input.state),
-        ...involvementArgs(input),
-        ...(input.author === undefined || input.involvement === "authored"
-          ? []
-          : ["--creator", input.author]),
-        "--include-links",
-        ...(input.skip === 0 ? [] : ["--skip", String(input.skip)]),
-        "--top",
-        String(top),
-      ],
-    }).pipe(
+    // The name, viewer and author filter come from a remote, Azure and the user.
+    return textOptions(input.cwd, "listPullRequests", [
+      ["--repository", input.repository],
+      ...involvementFilters(input),
+    ]).pipe(
+      Effect.flatMap((filters) =>
+        executeJson({
+          cwd: input.cwd,
+          maxOutputBytes: PULL_REQUEST_LIST_MAX_OUTPUT_BYTES,
+          stdin: filters.stdin,
+          args: [
+            "repos",
+            "pr",
+            "list",
+            ...detectArgs,
+            ...filters.args,
+            ...statusArgs(input.state),
+            "--include-links",
+            ...(input.skip === 0 ? [] : ["--skip", String(input.skip)]),
+            "--top",
+            String(top),
+          ],
+        }),
+      ),
+      // Scoped to the one az call that reads the files.
+      Effect.scoped,
       Effect.flatMap((result) => {
         const raw = result.stdout.trim();
         if (raw.length === 0) {
@@ -488,6 +548,139 @@ export const make = Effect.gen(function* () {
       }),
     );
   };
+
+  const readPolicies: AzureDevOpsPullRequestCli["Service"]["readPolicies"] = Effect.fn(
+    "AzureDevOpsPullRequestCli.readPolicies",
+  )(function* (input) {
+    const unreadable = (cause: unknown) =>
+      new AzureDevOpsPullRequestReadError({
+        command: "az",
+        cwd: input.cwd,
+        operation: "readPolicies",
+        cause,
+      });
+    const checks: PullRequestCheck[] = [];
+    const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
+    for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
+      const result = yield* executeJson({
+        cwd: input.cwd,
+        args: [
+          "repos",
+          "pr",
+          "policy",
+          "list",
+          ...detectArgs,
+          "--id",
+          String(input.number),
+          "--top",
+          String(POLICY_EVALUATIONS_PER_PAGE),
+          "--skip",
+          String(skip),
+        ],
+      });
+      if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
+      const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
+      if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
+      checks.push(...page.success.checks);
+      for (const strategy of page.success.forbiddenMergeStrategies) {
+        forbiddenMergeStrategies.add(strategy);
+      }
+      if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
+        return { checks: sortChecks(checks), forbiddenMergeStrategies };
+      }
+    }
+    return yield* unreadable("Policy evaluations exceeded the read limit");
+  });
+
+  /**
+   * `az repos pr update` can only say squash or not, and drops a strategy already set when it
+   * completes, so a rebase goes to the REST API.
+   */
+  const rebasePullRequest = Effect.fn("AzureDevOpsPullRequestCli.rebasePullRequest")(
+    function* (input: {
+      readonly cwd: string;
+      readonly number: number;
+      readonly action: "merge" | "enable-auto-merge";
+    }) {
+      const readFailure = (cause: unknown) =>
+        new AzureDevOpsPullRequestReadError({
+          command: "az",
+          cwd: input.cwd,
+          operation: "runPullRequestAction",
+          cause,
+        });
+      const [shown, forbidden] = yield* Effect.all(
+        [
+          executeJson({
+            cwd: input.cwd,
+            args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
+          }),
+          // Unread policies leave the plain rebase, which Azure refuses where it is forbidden.
+          readPolicies({ cwd: input.cwd, number: input.number, isDraft: false }).pipe(
+            Effect.map((policies) => policies.forbiddenMergeStrategies),
+            Effect.orElseSucceed(() => new Set<AzureDevOpsMergeStrategy>()),
+          ),
+        ],
+        { concurrency: 2 },
+      );
+      const completion = decodePullRequestCompletionJson(shown.stdout.trim());
+      if (!Result.isSuccess(completion)) return yield* readFailure(completion.failure);
+      const { location, headCommit, options } = completion.success;
+      if (location === null) {
+        return yield* new AzureDevOpsPullRequestIncompleteError({
+          command: "az",
+          cwd: input.cwd,
+          number: input.number,
+        });
+      }
+      const mergeStrategy: AzureDevOpsMergeStrategy =
+        forbidden.has("rebase") && !forbidden.has("rebaseMerge") ? "rebaseMerge" : "rebase";
+      const directory = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-azure-merge-" })
+        .pipe(Effect.mapError(readFailure));
+      const request = `${directory}/${mergeStrategy}.json`;
+      yield* fileSystem
+        .writeFileString(
+          request,
+          encodeJson({
+            completionOptions: { ...options, mergeStrategy },
+            ...(input.action === "merge"
+              ? {
+                  status: "completed",
+                  ...(headCommit === null
+                    ? {}
+                    : { lastMergeSourceCommit: { commitId: headCommit } }),
+                }
+              : {}),
+          }),
+        )
+        .pipe(Effect.mapError(readFailure));
+      return yield* executeJson({
+        cwd: input.cwd,
+        args: [
+          "devops",
+          "invoke",
+          ...detectArgs,
+          "--area",
+          "git",
+          // For `pullRequests`, invoke always picks the project's route, which is read-only. It
+          // puts route values in the URL as they are, so the repository's route reaches the rest.
+          "--resource",
+          "repositories",
+          "--api-version",
+          REST_API_VERSION,
+          "--route-parameters",
+          `project=${location.project}`,
+          `repositoryId=${location.repository}/pullRequests/${input.number}`,
+          "--http-method",
+          "PATCH",
+          "--in-file",
+          request,
+        ],
+      });
+    },
+    Effect.scoped,
+  );
 
   return AzureDevOpsPullRequestCli.of({
     getViewer: Effect.fn("AzureDevOpsPullRequestCli.getViewer")(function (input) {
@@ -590,40 +783,7 @@ export const make = Effect.gen(function* () {
       );
     }),
 
-    listPolicyChecks: Effect.fn("AzureDevOpsPullRequestCli.listPolicyChecks")(function* (input) {
-      const unreadable = (cause: unknown) =>
-        new AzureDevOpsPullRequestReadError({
-          command: "az",
-          cwd: input.cwd,
-          operation: "listPolicyChecks",
-          cause,
-        });
-      const checks: PullRequestCheck[] = [];
-      for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
-        const result = yield* executeJson({
-          cwd: input.cwd,
-          args: [
-            "repos",
-            "pr",
-            "policy",
-            "list",
-            ...detectArgs,
-            "--id",
-            String(input.number),
-            "--top",
-            String(POLICY_EVALUATIONS_PER_PAGE),
-            "--skip",
-            String(skip),
-          ],
-        });
-        if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
-        const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
-        if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-        checks.push(...page.success.checks);
-        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
-      }
-      return yield* unreadable("Policy evaluations exceeded the read limit");
-    }),
+    readPolicies,
 
     listThreads: Effect.fn("AzureDevOpsPullRequestCli.listThreads")(function (input) {
       return invoke({
@@ -809,30 +969,25 @@ export const make = Effect.gen(function* () {
     ),
 
     runPullRequestAction: Effect.fn("AzureDevOpsPullRequestCli.runPullRequestAction")(
-      function (input) {
-        return azure
-          .execute({
-            cwd: input.cwd,
-            args: [
-              "repos",
-              "pr",
-              "update",
-              ...detectArgs,
-              "--id",
-              String(input.number),
-              ...actionArgs(input.action, input.mergeMethod),
-              "--only-show-errors",
-              "--output",
-              "json",
-            ],
-          })
-          .pipe(
-            // `pr update` prints the pull request it left, in the shape `pr show` prints.
-            Effect.map((result) => {
-              const decoded = decodePullRequestJson(result.stdout.trim());
-              return Result.isSuccess(decoded) ? (decoded.success ?? undefined) : undefined;
-            }),
-          );
+      function* (input) {
+        const { cwd, number, action, mergeMethod } = input;
+        const update = (args: ReadonlyArray<string>) =>
+          executeJson({
+            cwd,
+            args: ["repos", "pr", "update", ...detectArgs, "--id", String(number), ...args],
+          });
+        const rebases =
+          mergeMethod === "rebase" && (action === "merge" || action === "enable-auto-merge");
+        const rebased = rebases ? yield* rebasePullRequest({ cwd, number, action }) : undefined;
+        // Auto-complete needs the account's identity id, which `pr update` looks up. Without
+        // `--squash` it leaves the strategy just set alone.
+        const result =
+          rebased !== undefined && action === "merge"
+            ? rebased
+            : yield* update(actionArgs(action, rebases ? undefined : mergeMethod));
+        // Both print the pull request they left, in the shape `pr show` prints.
+        const decoded = decodePullRequestJson(result.stdout.trim());
+        return Result.isSuccess(decoded) ? (decoded.success ?? undefined) : undefined;
       },
     ),
 

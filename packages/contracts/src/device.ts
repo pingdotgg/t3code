@@ -245,6 +245,8 @@ export const DeviceSession = Schema.Struct({
   threadId: ThreadId,
   hostId: DeviceHostId,
   deviceId: DeviceId,
+  /** The id the device was opened by, when booting gave it another (an AVD name, a pool model). */
+  openedAs: Schema.optional(DeviceId),
   platform: DevicePlatform,
   openedAt: Schema.String,
 });

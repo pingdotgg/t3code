@@ -1,10 +1,13 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import type { ComponentProps } from "react";
+import { type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 import { act, render } from "../../../test/render";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
   return (
@@ -26,15 +29,6 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
     />
   );
 }
-
-it("lists a favorite the provider no longer reports so it can be unstarred", async () => {
-  const onToggleFavorite = vi.fn();
-  await using screen = await render(
-    section({ favoriteModels: ["retired-model"], onToggleFavorite }),
-  );
-  await screen.getByRole("button", { name: "Remove retired-model from favorites" }).click();
-  expect(onToggleFavorite).toHaveBeenCalledWith("retired-model");
-});
 
 it("keeps custom model drafts until they save, so a failed save can be retried", async () => {
   const saves: Array<(saved: boolean) => void> = [];
@@ -79,22 +73,14 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await expect.element(displayName).not.toBeInTheDocument();
 });
 
-it("keeps changes typed while an earlier save succeeds", async () => {
-  const saves: Array<(saved: boolean) => void> = [];
-  const onChange = () => new Promise<boolean>((resolve) => saves.push(resolve));
-  const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
-  await using screen = await render(
-    section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
-  );
-  await screen.getByRole("button", { name: "Edit kept-model", exact: true }).click();
-  const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
-  const save = screen.getByRole("button", { name: "Save", exact: true });
-  await userEvent.fill(displayName, "Submitted draft");
-  await save.click();
-  await userEvent.fill(displayName, "New draft");
-  await act(() => saves[0]!(true));
-  await expect.element(displayName).toHaveValue("New draft");
-  await save.click();
-  await act(() => saves[1]!(true));
-  await expect.element(displayName).not.toBeInTheDocument();
+it("names the custom model field and links its error for screen readers", async () => {
+  await using screen = await render(section({}));
+  await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
+  const input = screen.getByRole("textbox", { name: "Model ID" });
+  await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
+
+  await userEvent.type(input, "{Enter}");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
+  await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });

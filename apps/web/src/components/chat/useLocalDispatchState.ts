@@ -1,4 +1,9 @@
-import { type EnvironmentId, type MessageId, type RuntimeRequestId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type ProviderInstanceId,
+  type RuntimeRequestId,
+} from "@t3tools/contracts";
 import { useState } from "react";
 import { type ComposerSubmissionIntent } from "../../composer-logic";
 import { type SessionPhase, type Thread } from "../../types";
@@ -10,6 +15,8 @@ import {
 
 export function useLocalDispatchState(input: {
   environmentId: EnvironmentId;
+  /** The scoped route thread key, which stays the same when a draft is promoted. */
+  threadKey: string;
   activeThread: Thread | undefined;
   activeLatestRun: Thread["latestRun"] | null;
   latestUserMessageId: MessageId | null;
@@ -19,6 +26,11 @@ export function useLocalDispatchState(input: {
   threadError: string | null | undefined;
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
+  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
+  if (localDispatchThreadKey !== input.threadKey) {
+    setLocalDispatchThreadKey(input.threadKey);
+    setLocalDispatch(null);
+  }
 
   const resetLocalDispatch = () => {
     setLocalDispatch(null);
@@ -38,16 +50,19 @@ export function useLocalDispatchState(input: {
   const beginLocalDispatch = (options?: {
     preparingWorktree?: boolean;
     submissionIntent?: ComposerSubmissionIntent;
+    providerInstanceId?: ProviderInstanceId;
   }) => {
     const preparingWorktree = Boolean(options?.preparingWorktree);
     setLocalDispatch((current) => {
       const active = serverAcknowledgedLocalDispatch ? null : current;
       if (active) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
+        const providerInstanceId = options?.providerInstanceId ?? active.providerInstanceId;
         return active.preparingWorktree === preparingWorktree &&
-          active.submissionIntent === submissionIntent
+          active.submissionIntent === submissionIntent &&
+          active.providerInstanceId === providerInstanceId
           ? active
-          : { ...active, preparingWorktree, submissionIntent };
+          : { ...active, preparingWorktree, submissionIntent, providerInstanceId };
       }
       return createLocalDispatchSnapshot(input.activeThread, {
         ...options,
@@ -63,6 +78,7 @@ export function useLocalDispatchState(input: {
     localDispatchStartedAt: activeLocalDispatch?.startedAt ?? null,
     isPreparingWorktree: activeLocalDispatch?.preparingWorktree ?? false,
     isSendBusy: activeLocalDispatch !== null,
+    localDispatchProviderInstanceId: activeLocalDispatch?.providerInstanceId ?? null,
     backgroundSubmissionPending: activeLocalDispatch?.submissionIntent === "background",
   };
 }

@@ -1,18 +1,18 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   type SavedViewIdentity as SavedViewIdentitySchema,
   savedViewNameError,
+  savedViewSelection,
 } from "@t3tools/client-runtime/saved-views";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, select } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Alert } from "react-native";
-
-import { prompt as showTextInputDialog } from "../../../components/ui/Dialog";
+import * as Dialog from "../../../components/ui/Dialog";
 import type { MenuProps } from "../../../components/ui/Menu.types";
 import { uuidv4 } from "../../../lib/uuid";
 import type { Preferences } from "../../../persistence/mobile-preferences";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import { ListFilterMenu } from "./ListFilterMenu";
 
 type SavedViewIdentity = typeof SavedViewIdentitySchema.Type;
@@ -40,17 +40,17 @@ export function SavedViewsMenu<Scope extends object>({
   const gt = useGT();
   const messages = useMessages();
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom, { mode: "promise" });
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const views: ReadonlyArray<View> = AsyncResult.isSuccess(preferences)
     ? (read(preferences.value) ?? EMPTY_SAVED_VIEWS)
     : EMPTY_SAVED_VIEWS;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const selectedView =
-    views.find((view) => view.id === selectedId) ?? views.find((view) => matches(view, scope));
-  if (selectedId === null && selectedView) setSelectedId(selectedView.id);
-  const modified = selectedView !== undefined && !matches(selectedView, scope);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    matches(view, scope),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
 
   // These avoid `finally`, which the React Compiler cannot lower; every path clears `busy`.
   async function applyView(view: View) {
@@ -59,14 +59,15 @@ export function SavedViewsMenu<Scope extends object>({
       await onApply(view);
       setSelectedId(view.id);
     } catch {
-      Alert.alert(
-        gt(
-          "{list, select, pullRequest {Could not apply PR view} other {Could not apply issue view}}",
+      Dialog.alert(
+        gt`${select(
+          { list },
           {
-            list,
+            pullRequest: "Could not apply PR view",
+            other: "Could not apply issue view",
           },
-        ),
-        gt("The device could not save your filters. Try again."),
+        )}`,
+        gt`The device could not save your filters. Try again.`,
       );
     }
     setBusy(false);
@@ -74,38 +75,51 @@ export function SavedViewsMenu<Scope extends object>({
 
   async function persist(transform: (current: ReadonlyArray<View>) => ReadonlyArray<View>) {
     setBusy(true);
-    let saved = true;
-    try {
-      await savePreferences({
-        transform: (current) => write(transform(read(current) ?? EMPTY_SAVED_VIEWS)),
-      });
-    } catch {
-      Alert.alert(
-        gt(
-          "{list, select, pullRequest {Could not save PR views} other {Could not save issue views}}",
+    const saved =
+      (
+        await savePreferences({
+          transform: (current) => write(transform(read(current) ?? EMPTY_SAVED_VIEWS)),
+        })
+      )._tag === "Success";
+    if (!saved) {
+      Dialog.alert(
+        gt`${select(
+          { list },
           {
-            list,
+            pullRequest: "Could not save PR views",
+            other: "Could not save issue views",
           },
-        ),
-        gt("The device could not save your views. Try again."),
+        )}`,
+        gt`The device could not save your views. Try again.`,
       );
-      saved = false;
     }
     setBusy(false);
     return saved;
   }
 
   function editName(view?: View) {
-    showTextInputDialog({
+    Dialog.prompt({
       title: view
-        ? gt("{list, select, pullRequest {Rename PR view} other {Rename issue view}}", { list })
-        : gt("{list, select, pullRequest {Save PR view} other {Save issue view}}", { list }),
+        ? gt`${select(
+            { list },
+            {
+              pullRequest: "Rename PR view",
+              other: "Rename issue view",
+            },
+          )}`
+        : gt`${select(
+            { list },
+            {
+              pullRequest: "Save PR view",
+              other: "Save issue view",
+            },
+          )}`,
       initialValue: view?.name ?? suggestedName,
-      confirmText: gt("Save"),
+      confirmText: gt`Save`,
       onConfirm: (value) => {
         const error = savedViewNameError(value, views, view?.id, messages);
         if (error) {
-          Alert.alert(gt("Could not save view"), error);
+          Dialog.alert(gt`Could not save view`, error);
           return;
         }
         const id = view?.id ?? uuidv4();
@@ -127,12 +141,12 @@ export function SavedViewsMenu<Scope extends object>({
       title: view.name,
       state: selectedView?.id === view.id && !modified ? ("on" as const) : ("off" as const),
     })),
-    { id: "save", title: gt("Save current view…") },
+    { id: "save", title: gt`Save current view…` },
     ...(selectedView
       ? [
-          ...(modified ? [{ id: "update", title: gt("Update saved view") }] : []),
-          { id: "rename", title: gt("Rename view…") },
-          { id: "delete", title: gt("Delete view"), attributes: { destructive: true } },
+          ...(modified ? [{ id: "update", title: gt`Update saved view` }] : []),
+          { id: "rename", title: gt`Rename view…` },
+          { id: "delete", title: gt`Delete view`, attributes: { destructive: true } },
         ]
       : []),
   ];
@@ -142,13 +156,16 @@ export function SavedViewsMenu<Scope extends object>({
       label={
         selectedView
           ? `${selectedView.name}${modified ? " *" : ""}`
-          : gt("Views", { $context: "saved filter views menu" })
+          : gt({ context: "saved filter views menu" })`Views`
       }
       active={selectedView !== undefined}
-      accessibilityLabel={gt(
-        "{list, select, pullRequest {Saved pull request views} other {Saved issue views}}",
+      accessibilityLabel={gt`${select(
         { list },
-      )}
+        {
+          pullRequest: "Saved pull request views",
+          other: "Saved issue views",
+        },
+      )}`}
       actions={actions.map((action) => ({
         ...action,
         attributes: { ...action.attributes, disabled: !ready || busy },

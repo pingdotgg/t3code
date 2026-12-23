@@ -771,23 +771,12 @@ const make = Effect.gen(function* () {
     "PairingGrantStore.approveConnectRequest",
   )(function* (pairingLinkId) {
     const now = yield* DateTime.now;
-    const row = yield* pairingLinks
-      .getActiveById({ id: pairingLinkId, now })
-      .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
-    if (
-      Option.isNone(row) ||
-      row.value.requiresConnectApproval !== 1 ||
-      row.value.proofKeyThumbprint === null
-    ) {
+    const approved = yield* connectDevices
+      .trustFromActiveConnectRequest({ pairingLinkId, approvedAt: now })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
+    if (!approved) {
       return false;
     }
-    yield* connectDevices
-      .trust({
-        proofKeyThumbprint: row.value.proofKeyThumbprint,
-        client: row.value.requestedClient,
-        approvedAt: now,
-      })
-      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
     yield* emitRemoved(pairingLinkId);
     yield* emitConnectDevicesChanged;
     return true;
@@ -828,7 +817,11 @@ const make = Effect.gen(function* () {
   const revokeConnectDevice: PairingGrantStore["Service"]["revokeConnectDevice"] = Effect.fn(
     "PairingGrantStore.revokeConnectDevice",
   )(function* (proofKeyThumbprint) {
-    yield* revokeUnspentLinks({ proofKeyThumbprint, keepProofKeyThumbprint: null });
+    yield* revokeUnspentLinks({
+      proofKeyThumbprint,
+      keepProofKeyThumbprint: null,
+      includeUnbound: false,
+    });
     const removed = yield* connectDevices
       .remove(proofKeyThumbprint)
       .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
@@ -838,7 +831,12 @@ const make = Effect.gen(function* () {
 
   const revokeConnectDevicesExcept: PairingGrantStore["Service"]["revokeConnectDevicesExcept"] =
     Effect.fn("PairingGrantStore.revokeConnectDevicesExcept")(function* (keepProofKeyThumbprint) {
-      yield* revokeUnspentLinks({ proofKeyThumbprint: null, keepProofKeyThumbprint });
+      // "Revoke all others" promises every other way in is gone, so unspent codes go too.
+      yield* revokeUnspentLinks({
+        proofKeyThumbprint: null,
+        keepProofKeyThumbprint,
+        includeUnbound: true,
+      });
       const removed = yield* connectDevices
         .removeAllExcept(keepProofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));

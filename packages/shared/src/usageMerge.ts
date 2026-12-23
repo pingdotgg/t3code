@@ -43,6 +43,11 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
@@ -63,6 +68,44 @@ export interface CostQuality {
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: "complete" | "partial" | "unavailable";
+}
+
+export class CacheSavings {
+  #hasRecords = false;
+  #hasPriced = false;
+  #hasUnknown = false;
+  amount = 0;
+
+  add(bucket: UsageBucket): void {
+    this.#hasRecords ||= bucket.records > 0;
+    const cached = bucket.totals.cachedInputTokens;
+    if (cached === 0) return;
+    this.amount += bucket.cacheSavingsUsd;
+    const priced = bucket.pricedCachedInputTokens;
+    if (priced !== undefined) {
+      this.#hasPriced ||= priced > 0;
+      this.#hasUnknown ||= priced < cached;
+      return;
+    }
+    // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+    const category = bucket.categoryCostUsd;
+    const known =
+      bucket.unpricedRecords === 0 &&
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : bucket.costUsd -
+            (category.input + category.cacheRead + category.cacheWrite + category.output) <
+          1e-5);
+    this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
+    this.#hasUnknown ||= !known;
+  }
+
+  get status(): CostQuality["cacheSavingsStatus"] {
+    if (!this.#hasRecords) return "unavailable";
+    if (!this.#hasUnknown) return "complete";
+    return this.#hasPriced ? "partial" : "unavailable";
+  }
 }
 
 export interface CategoryCost {
@@ -121,8 +164,8 @@ function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
 // Sources are one directory when either their legacy key or their physicalSourceId matches.
 // physicalSourceId joins a directory read natively by Windows and through a WSL mount (path
 // and dev:ino both differ); the legacy key still joins installs whose host scopes differ.
-function sourceIdentity(
-  environments: readonly EnvironmentUsage[],
+export function sourceIdentity(
+  fingerprints: Iterable<UsageSourceFingerprint>,
 ): (fingerprint: UsageSourceFingerprint) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
@@ -132,13 +175,11 @@ function sourceIdentity(
     parent.set(key, root);
     return root;
   };
-  for (const environment of environments) {
-    for (const { fingerprint } of environment.summary.sources) {
-      if (fingerprint.physicalSourceId === undefined) continue;
-      const legacy = find(fingerprintKey(fingerprint));
-      const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
-      if (legacy !== physical) parent.set(legacy, physical);
-    }
+  for (const fingerprint of fingerprints) {
+    if (fingerprint.physicalSourceId === undefined) continue;
+    const legacy = find(fingerprintKey(fingerprint));
+    const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
+    if (legacy !== physical) parent.set(legacy, physical);
   }
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
@@ -320,6 +361,7 @@ const EMPTY_MERGED: MergedUsage = {
     modelPricedShare: 0,
     unpricedShare: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsStatus: "unavailable",
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
@@ -353,7 +395,11 @@ export function mergeUsage(
     }
   }
 
-  const sourceKey = sourceIdentity(current);
+  const sourceKey = sourceIdentity(
+    current.flatMap((environment) =>
+      environment.summary.sources.map((source) => source.fingerprint),
+    ),
+  );
   const {
     ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
@@ -369,7 +415,7 @@ export function mergeUsage(
   let reasoningTokens = 0;
   let records = 0;
   let sessions = 0;
-  let cacheSavingsUsd = 0;
+  const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -438,7 +484,7 @@ export function mergeUsage(
       const tokens = bucketTokens(bucket);
 
       costUsd += bucket.costUsd;
-      cacheSavingsUsd += bucket.cacheSavingsUsd;
+      savings.add(bucket);
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -598,7 +644,8 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
     },
     categoryCost: {
       ...categoryCost,

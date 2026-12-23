@@ -1,14 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs before the CLI's Effect runtime loads.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs before the CLI's Effect runtime loads.
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSea from "node:sea";
+import { enableRuntimeCompileCache } from "../../../scripts/lib/compile-cache.ts";
 
 export function enableCliCompileCache(): void {
   try {
-    // SEA has no separate modules to cache.
-    if (NodeSea.isSea()) return;
     const cacheRoot =
       process.env.XDG_CACHE_HOME ||
       // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
@@ -23,6 +20,6 @@ export function enableCliCompileCache(): void {
       }
       return;
     }
-    NodeModule.enableCompileCache(directory);
+    enableRuntimeCompileCache(directory);
   } catch {}
 }
