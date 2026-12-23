@@ -164,77 +164,51 @@ describe("extractAppStackFrames", () => {
     ]);
   });
 
-  it("keeps the app frames above a frame with no file", () => {
-    const root = "/Users/sam/Code/t3code/";
+  it("reads a Safari stack through its native frames", () => {
     const stack = [
-      "Error: failed",
-      // What a message shortened after its stack was captured leaves behind.
-      "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3",
-      "    at /Users/sam/Code/t3code/../../../home/test/apps/acme/src/plan.ts:1:1",
-      "    at handler (file:///Users/sam/Code/t3code/apps/server/src/ws.ts:120:14)",
-      "    at Array.map (<anonymous>)",
-      "    at new Promise (<anonymous>)",
-      "    at async Promise.all (index 0)",
-      "    at async file:///Users/sam/Code/t3code/apps/server/src/bin.ts:8:1",
-    ].join("\n");
-    const failure = (text: string) => Object.assign(new Error("failed"), { stack: text });
-    expect(extractAppStackFrames(failure(stack), 8, root)).toEqual([
-      "apps/server/src/ws.ts:120",
-      "apps/server/src/bin.ts:8",
-    ]);
-    // Where T3 Code runs from is unknown: nothing at or above the last such frame counts, and a
-    // bare async location is such a frame.
-    expect(extractAppStackFrames(failure(stack), 8, undefined)).toEqual([]);
-    const awaited = [
-      "Error: failed",
-      "    at async /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3",
-      "    at handler (file:///Users/sam/Code/t3code/apps/server/src/ws.ts:120:14)",
-      "    at async file:///Users/sam/Code/t3code/apps/server/src/bin.ts:8:1",
-    ].join("\n");
-    expect(extractAppStackFrames(failure(awaited), 8, root)).toEqual([
-      "apps/server/src/ws.ts:120",
-      "apps/server/src/bin.ts:8",
-    ]);
-    expect(extractAppStackFrames(failure(awaited), 8, undefined)).toEqual([]);
-    const quotedAsync = "Error: failed\n    at async /home/test/apps/acme/src/plan.ts:1:1";
-    for (const message of ["failed", ""]) {
-      const error = Object.assign(new Error(message), { stack: quotedAsync });
-      expect(extractAppStackFrames(error, 8, root)).toEqual([]);
-    }
-    const safari = [
       "parse@[native code]",
       "read@https://app.t3.codes/assets/index-Ab12.js:1:9920",
       "map@[native code]",
       "run@https://app.t3.codes/assets/index-Ab12.js:4:12",
     ].join("\n");
-    expect(extractAppStackFrames(failure(safari), 8, "https://app.t3.codes/")).toEqual([
+    const failure = (text: string) => Object.assign(new Error("failed"), { stack: text });
+    expect(extractAppStackFrames(failure(stack), 8, false)).toEqual([
       "assets/index-Ab12.js:1",
       "assets/index-Ab12.js:4",
     ]);
+    // A V8 stack that reached Safari holds a message: only the frames at its end are read.
+    const foreign = [
+      "Error: failed",
+      "    at https://app.t3.codes/assets/quoted.js:12:3",
+      "    at Array.map (<anonymous>)",
+      "    at https://app.t3.codes/assets/index-Ab12.js:4:12",
+    ].join("\n");
+    expect(extractAppStackFrames(failure(foreign), 8, false)).toEqual(["assets/index-Ab12.js:4"]);
+    // In V8 the first line is a header, so a native line there is message text.
+    expect(extractAppStackFrames(failure(stack), 8, true)).toEqual([]);
   });
 
-  it("finds where it runs from in a real stack", () => {
-    const quoted = "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3";
-    const [error] = [0].map(() => new Error(`failed\n${quoted}`));
-    expect(error!.stack).toContain(`${quoted}\n`);
-    error!.message = "failed";
-    const [frame, ...rest] = extractAppStackFrames(error);
-    expect(frame).toMatch(/^packages\/shared\/src\/telemetryScrub\.test\.ts:\d+$/u);
-    expect(rest.join()).not.toContain("quarterly");
-  });
-
-  it("keeps a quoted path out of a real stack that ends in a bare async location", async () => {
-    const quoted = "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3";
+  it("never reads a line a shortened message left above a V8 frame with no file", async () => {
+    // Under the folder this build runs from, and shaped like one of its files.
+    const here = /\(?(\S+)packages\/shared\/src\/telemetryScrub\.test\.ts/u.exec(
+      new Error("here").stack!,
+    )![1]!;
+    const quoted = `    at ${here}fixtures/customer/apps/acme/src/accounts/quarterly.csv:12:3`;
     const fail = async () => {
       await Promise.resolve();
       throw new Error(`failed\n${quoted}`);
     };
-    const error = await (async () => await fail())().catch((cause: Error) => cause);
-    expect(error.stack).toMatch(/\n\s+at async \S+$/u);
-    error.message = "failed";
-    const frames = extractAppStackFrames(error);
-    expect(frames[0]).toMatch(/^packages\/shared\/src\/telemetryScrub\.test\.ts:\d+$/u);
-    expect(frames.join()).not.toContain("quarterly");
+    const errors = [
+      ...[0].map(() => new Error(`failed\n${quoted}`)),
+      await (async () => await fail())().catch((cause: Error) => cause),
+    ];
+    for (const error of errors) {
+      expect(error.stack).toContain(`${quoted}\n`);
+      for (const message of ["failed", ""]) {
+        error.message = message;
+        expect(extractAppStackFrames(error).join()).not.toContain("quarterly");
+      }
+    }
   });
 });
 
