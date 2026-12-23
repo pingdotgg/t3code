@@ -29,17 +29,19 @@ export function getQuestionAnswerHistory(
     ...entry,
     parts: splitPastedSecrets(source),
   }));
-  const joined =
+  const joined = (
     answered
       .map((entry) => entry.source)
       .filter(Boolean)
       .join(" · ") ||
-    entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ");
-  const preview = joined.replace(/\s+/g, " ").trim();
+    entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ")
+  ).trim();
   return {
     entries,
-    preview: withPastedSecretNames(preview),
-    previewParts: splitPastedSecrets(preview),
+    preview: withPastedSecretNames(joined).replace(/\s+/g, " "),
+    previewParts: splitPastedSecrets(joined).map((part) =>
+      typeof part === "string" ? part.replace(/\s+/g, " ") : part,
+    ),
   };
 }
 

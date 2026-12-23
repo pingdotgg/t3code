@@ -97,5 +97,17 @@ describe("answers holding a saved key", () => {
       ["Add focused tests, ", secret],
     ]);
     expect(history.previewParts).toEqual(["Use ", secret, " here · Add focused tests, ", secret]);
+
+    // A reference the opened answer leaves as typed must not become a key in the folded one.
+    const retyped = getQuestionAnswerHistory(
+      {
+        requestId: "r",
+        answers: { q1: ` ${key}\n\nnot ${key.replace(" (", "\n(")}` },
+        attachmentsByQuestionId: {},
+      },
+      [numberedQuestion],
+    );
+    expect(retyped.previewParts).toEqual([secret, ` not ${key}`]);
+    expect(retyped.preview).toBe(`STAGING_KEY not ${key}`);
   });
 });
