@@ -1971,10 +1971,12 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The account the scheduler picks in the profile now. */
+  /** The account the scheduler picks in the profile now, with the asked options over its own. */
   const targetInProfile = Effect.fn("OrchestratorMcpService.targetInProfile")(function* (
     input: Pick<Parameters<typeof launchSelection>[0], "profileId" | "settings"> &
-      Pick<Parameters<typeof resolveTargetRechecking>[0], "parent" | "providers" | "cwd">,
+      Pick<Parameters<typeof resolveTargetRechecking>[0], "parent" | "providers" | "cwd"> & {
+        readonly options: OrchestratorMcpTarget["options"];
+      },
   ) {
     const placed = yield* launchSelection({
       profileId: input.profileId,
@@ -1988,13 +1990,21 @@ const make = Effect.gen(function* () {
         `No account in the "${input.profileId}" profile can run: each one is turned off or unavailable.`,
       );
     }
-    return yield* resolveTargetRechecking({
+    const account = { providerInstanceId: placed.instanceId, model: placed.model };
+    const target = yield* resolveTargetRechecking({
       parent: input.parent,
       target: {
-        providerInstanceId: placed.instanceId,
-        model: placed.model,
+        ...account,
         ...(placed.options === undefined ? {} : { options: placed.options }),
       },
+      providers: input.providers,
+      cwd: input.cwd,
+    });
+    if (input.options === undefined) return target;
+    // Asked options override the entry's as they override the parent's outside a profile.
+    return yield* resolveTargetRechecking({
+      parent: { thread: { ...input.parent.thread, modelSelection: target.modelSelection } },
+      target: { ...account, options: input.options },
       providers: input.providers,
       cwd: input.cwd,
     });
@@ -3455,21 +3465,11 @@ const make = Effect.gen(function* () {
           operation: "delegate-task",
         });
         const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-        const requestedTarget = yield* resolveTargetRechecking({
-          parent,
-          target: input.target,
-          providers,
-          cwd: yield* parentWorkspaceCwd(parent),
-          skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-          skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        });
         // A child in a placement profile starts on the account the scheduler picks now.
         const placementSettings = yield* serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => null),
         );
-        // A target that names a provider or model pins the child to it.
-        const pinned =
-          input.target?.providerInstanceId !== undefined || input.target?.model !== undefined;
+        const pinned = targetPinsRun(input.target);
         let requestedProfile = input.placementProfile;
         if (
           requestedProfile !== undefined &&
@@ -3504,15 +3504,24 @@ const make = Effect.gen(function* () {
                 parentProfile: placementProfileOfTags(parent.thread.tags),
                 pinned,
               });
+        const parentCwd = yield* parentWorkspaceCwd(parent);
         const target =
           childProfile === null || placementSettings === null
-            ? requestedTarget
+            ? yield* resolveTargetRechecking({
+                parent,
+                target: input.target,
+                providers,
+                cwd: parentCwd,
+                skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+                skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+              })
             : yield* targetInProfile({
                 profileId: childProfile,
                 settings: placementSettings,
                 parent,
                 providers,
-                cwd: yield* parentWorkspaceCwd(parent),
+                cwd: parentCwd,
+                options: input.target?.options,
               });
         const runtimeMode = yield* resolveRuntimeMode(
           parent.thread.runtimeMode,
@@ -3554,8 +3563,10 @@ const make = Effect.gen(function* () {
           (input.isolation === "worktree" || reviewsCopy) &&
           !isRetryOfAcceptedDelegation &&
           (yield* threadLaunch.isSingleRepository(parent.thread.projectId));
-        if (canRunElsewhere && input.target?.environmentId === undefined) {
-          const cwd = reviewsCopy ? yield* parentWorkspaceCwd(parent) : undefined;
+        // A launch on another machine takes a profile or a model with options, not both.
+        const optionsInProfile = childProfile !== null && input.target?.options !== undefined;
+        if (canRunElsewhere && !optionsInProfile && input.target?.environmentId === undefined) {
+          const cwd = reviewsCopy ? parentCwd : undefined;
           const placedTask =
             reviewsCopy && cwd === undefined
               ? null
@@ -4000,20 +4011,6 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const requestedTarget = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
               const profileId =
                 placementSettings === null || isRetryOfAcceptedCreation
                   ? null
@@ -4024,13 +4021,27 @@ const make = Effect.gen(function* () {
                     });
               const target =
                 profileId === null || placementSettings === null
-                  ? requestedTarget
+                  ? yield* resolveTargetRechecking({
+                      parent,
+                      target:
+                        committedThread === null
+                          ? request.target
+                          : {
+                              ...request.target,
+                              providerInstanceId: committedThread.modelSelection.instanceId,
+                            },
+                      providers,
+                      cwd,
+                      skipProjectEnablementFilter: isRetryOfAcceptedCreation,
+                      skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                    })
                   : yield* targetInProfile({
                       profileId,
                       settings: placementSettings,
                       parent,
                       providers,
                       cwd,
+                      options: request.target?.options,
                     });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
@@ -4799,6 +4810,6 @@ function placementTargetAsProfile(
   if (target?.providerInstanceId !== PLACEMENT_INSTANCE_ID || target.model === undefined) {
     return input;
   }
-  const { providerInstanceId: _instance, model, options: _options, ...rest } = target;
+  const { providerInstanceId: _instance, model, ...rest } = target;
   return { ...input, target: rest, placementProfile: input.placementProfile ?? model };
 }

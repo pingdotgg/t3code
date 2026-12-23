@@ -40,6 +40,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  PLACEMENT_INSTANCE_ID,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -2646,10 +2647,46 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     readonly name: string;
     readonly placementProfile?: string;
     readonly pinned?: boolean;
+    readonly target?: OrchestratorMcpTarget;
+    readonly options?: ModelSelection["options"];
     readonly tags?: ReadonlyArray<string>;
     readonly rejected?: string;
   }>([
     { name: "nothing", tags: ["placement:default"] },
+    {
+      name: "an option it sets",
+      target: { options: [{ id: "effort", value: "high" }] },
+      options: [
+        { id: "effort", value: "high" },
+        { id: "fastMode", value: true },
+      ],
+      tags: ["placement:default"],
+    },
+    {
+      name: "the options cleared",
+      target: { options: [] },
+      options: [],
+      tags: ["placement:default"],
+    },
+    {
+      name: "a profile picked as a model, with an option",
+      placementProfile: "review",
+      target: {
+        providerInstanceId: PLACEMENT_INSTANCE_ID,
+        model: "review",
+        options: [{ id: "fastMode", value: false }],
+      },
+      options: [
+        { id: "effort", value: "low" },
+        { id: "fastMode", value: false },
+      ],
+      tags: ["placement:review"],
+    },
+    {
+      name: "an option the profile's model lacks",
+      target: { options: [{ id: "reasoningEffort", value: "high" }] },
+      rejected: "Model gpt-5.5 on provider codex-placed rejected options",
+    },
     { name: "the review profile", placementProfile: "review", tags: ["placement:review"] },
     { name: "a profile named by label", placementProfile: "REVIEW", tags: ["placement:review"] },
     { name: "a model it names", pinned: true, tags: [] },
@@ -2665,14 +2702,42 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     Effect.gen(function* () {
       const driver = ProviderDriverKind.make("codex");
       const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
-      const placed = { instanceId: ProviderInstanceId.make("codex-placed"), model: "gpt-5.5" };
+      const placed = {
+        instanceId: ProviderInstanceId.make("codex-placed"),
+        model: "gpt-5.5",
+        options: [
+          { id: "effort", value: "low" },
+          { id: "fastMode", value: true },
+        ],
+      };
+      const placedProvider = providerSnapshot({ ...placed, driver });
       const entries = [{ selection: placed, enabled: true }];
       const layerTest = layerIsolatedMcpEnvironment({
         name: "mcp-delegation-placement",
         adapters: [codexInstanceId, placed.instanceId].map((id) => makeStubAdapter(id, driver)),
-        providers: [modelSelection, placed].map((account) =>
-          providerSnapshot({ ...account, driver }),
-        ),
+        providers: [
+          providerSnapshot({ ...modelSelection, driver }),
+          {
+            ...placedProvider,
+            models: placedProvider.models.map((model) => ({
+              ...model,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                  { id: "fastMode", label: "Fast", type: "boolean" },
+                ],
+              },
+            })),
+          },
+        ],
         settings: {
           providerInstances: {
             [codexInstanceId]: { driver, enabled: true },
@@ -2721,7 +2786,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         });
         const target = asked.pinned
           ? { target: { providerInstanceId: codexInstanceId, model: modelSelection.model } }
-          : {};
+          : asked.target === undefined
+            ? {}
+            : { target: asked.target };
         const delegated = service.delegateTask(scope, {
           task: "Review the change.",
           role: "review",
@@ -2747,6 +2814,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         if (!childThreadId) return yield* Effect.die("Delegation did not create a child thread");
         const child = yield* orchestrator.getThreadProjection(childThreadId);
         assert.deepEqual(child.thread.tags ?? [], asked.tags);
+        const expected = asked.pinned
+          ? modelSelection
+          : { ...placed, options: asked.options ?? placed.options };
+        assert.deepEqual(child.thread.modelSelection, expected);
 
         // `create_threads` takes no profile: its threads join this one's unless they name a model.
         if (asked.placementProfile !== undefined) return;
@@ -2756,7 +2827,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         });
         const created = yield* orchestrator.getThreadProjection(threads[0]!.threadId);
         assert.deepEqual(created.thread.tags ?? [], asked.tags);
-        assert.deepEqual(created.thread.modelSelection, asked.pinned ? modelSelection : placed);
+        assert.deepEqual(created.thread.modelSelection, expected);
       }).pipe(Effect.provide(layerTest));
     }),
   );
@@ -2910,10 +2981,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         });
         assert.lengthOf(offered, 1);
         assert.include(pinned.placement, "target.environmentId");
+
+        // A launch on another machine carries a profile or options, not both.
+        yield* service.delegateTask(scope, {
+          ...review,
+          placementProfile: "review",
+          clientRequestId: "profile",
+        });
+        yield* service.delegateTask(scope, {
+          ...review,
+          placementProfile: "review",
+          target: { options: [{ id: "effort", value: "high" }] },
+          clientRequestId: "profile-and-options",
+        });
+        assert.deepEqual(offered.slice(1), ["profile /work/parent"]);
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
-            settings: { autoPlacement: { enabled: true, weights: {}, changedAt: 1 } },
+            settings: {
+              autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+              placementProfiles: {
+                review: {
+                  label: "Review",
+                  entries: [
+                    { selection: { instanceId: codexInstanceId, model: "gpt-5.4" }, enabled: true },
+                  ],
+                },
+              },
+            },
             providers: [
               providerSnapshot({
                 instanceId: codexInstanceId,
