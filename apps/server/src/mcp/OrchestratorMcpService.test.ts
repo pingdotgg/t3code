@@ -2937,7 +2937,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  it.effect("Auto may place a review whose agent wrote out the default isolation", () =>
+  it.effect("Auto may place a review or research whose agent wrote out the default isolation", () =>
     Effect.gen(function* () {
       const offered: Array<string | undefined> = [];
       const task = makeSubagent({
@@ -2995,6 +2995,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           clientRequestId: "profile-and-options",
         });
         assert.deepEqual(offered.slice(1), ["profile /work/parent"]);
+
+        yield* service.delegateTask(scope, {
+          ...review,
+          role: "research",
+          clientRequestId: "research",
+        });
+        yield* service.delegateTask(scope, { ...review, role: "test", clientRequestId: "test" });
+        assert.deepEqual(offered.slice(2), ["research /work/parent"]);
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({

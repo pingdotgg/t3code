@@ -3438,6 +3438,7 @@ it.effect("Auto starts an agent's thread on the idle box, once for a repeated re
               startFromOrigin: true,
             },
             clientRequestId,
+            autoPlaced: true,
           },
         );
 
@@ -3448,9 +3449,8 @@ it.effect("Auto starts an agent's thread on the idle box, once for a repeated re
       const started = yield* launch("Fix the flake.", "fix");
       expect(started).toMatchObject({ environmentId: box.environmentId, projectId: "project:box" });
       const { threads } = yield* b.orchestrator.getShellSnapshot();
-      expect(threads.map(({ id, title }) => ({ id, title }))).toEqual([
-        { id: started!.threadId, title: "Fix the flake" },
-      ]);
+      expect(threads).toMatchObject([{ title: "Fix the flake", autoPlaced: true }]);
+      expect(started).toMatchObject({ threadId: threads[0]!.id });
 
       // The agent lost that answer and asks again while the box is out of reach.
       yield* a.links.unlink(box.environmentId);
