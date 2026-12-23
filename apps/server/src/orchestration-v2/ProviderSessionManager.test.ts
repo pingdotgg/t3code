@@ -6693,9 +6693,17 @@ it.effect.each([
   { keptOpen: false, archive: "succeeds" },
   { keptOpen: false, archive: "fails" },
   { keptOpen: false, archive: "hangs" },
-] as const)(
-  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive)",
-  ({ keptOpen, archive }) =>
+  { keptOpen: false, archive: "succeeds", status: "failed" },
+  { keptOpen: false, archive: "succeeds", status: "cancelled", settled: "disposed" },
+  { keptOpen: false, archive: "succeeds", status: "interrupted" },
+] as {
+  keptOpen: boolean;
+  archive: "succeeds" | "fails" | "hangs";
+  status?: "completed" | "failed" | "cancelled" | "interrupted";
+  settled?: "delivered" | "disposed";
+}[])(
+  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (%j)",
+  ({ keptOpen, archive, status = "completed", settled = "delivered" }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
@@ -6731,7 +6739,7 @@ it.effect.each([
             now,
             delegatedBy: parentThreadId,
           });
-          const taskEvent = (state: "pending" | "delivered") =>
+          const taskEvent = (state: "pending" | "delivered" | "disposed") =>
             Effect.gen(function* () {
               return {
                 id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
@@ -6756,7 +6764,7 @@ it.effect.each([
                   title: null,
                   model: null,
                   completionDelivery: { state, observedByRunId: null },
-                  status: "completed",
+                  status,
                   result: "Done.",
                   startedAt: now,
                   completedAt: now,
@@ -6764,14 +6772,14 @@ it.effect.each([
                 },
               } satisfies OrchestrationV2DomainEvent;
             });
-          if (delivery === "pending") deliverPending = yield* taskEvent("delivered");
+          if (delivery === "pending") deliverPending = yield* taskEvent(settled);
           yield* eventSink.write({
             events: [
               {
                 ...created,
                 payload: { ...created.payload, forkedFrom: { type: "node", nodeId: taskId } },
               },
-              yield* taskEvent(delivery),
+              yield* taskEvent(delivery === "pending" ? delivery : settled),
             ],
           });
           const runtime = yield* manager.open({
