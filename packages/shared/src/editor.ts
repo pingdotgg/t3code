@@ -211,7 +211,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
         candidates.push(path.join(toolbox.dir, `${command}.cmd`));
       }
-      for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {
+      // Android Studio's installer uses Program Files\Android, as JetBrains installers use JetBrains.
+      for (const directory of roots.flatMap((root) => [
+        root,
+        path.join(root, "JetBrains"),
+        path.join(root, "Android"),
+      ])) {
         const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
         for (const entry of entries) {
           if (names.some((name) => entry === name || entry.startsWith(`${name} `))) {

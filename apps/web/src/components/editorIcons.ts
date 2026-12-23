@@ -3,6 +3,7 @@ import { FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
+  AndroidStudioIcon,
   AntigravityIcon,
   CursorIcon,
   DevinIcon,
@@ -83,6 +84,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: DevinIcon,
       value: "devin",
+      kind: "brand",
+    },
+    {
+      Icon: AndroidStudioIcon,
+      value: "android-studio",
       kind: "brand",
     },
     {

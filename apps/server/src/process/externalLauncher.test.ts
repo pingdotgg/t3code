@@ -1427,8 +1427,12 @@ it.effect.skipIf(windowsHost)(
 
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
+  {
+    editor: "android-studio",
+    installPath: "Applications/Android Studio.app/Contents/MacOS/studio",
+  },
 ] as const)(
-  "discovers and launches $editor from a versioned macOS bundle",
+  "discovers and launches $editor from its macOS app bundle when no launcher is on PATH",
   ({ editor, installPath }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1744,24 +1748,30 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
 
 // IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
 // per-line pipes open one console window each when it runs detached.
-it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PATH", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-win-" });
-    const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
-    yield* fs.makeDirectory(bin, { recursive: true });
-    yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");
-    yield* fs.writeFileString(path.join(bin, "idea64.exe"), "");
-    const editor = EDITORS.find((editor) => editor.id === "idea")!;
-    const resolved = yield* resolveEditorCommand(editor, {
-      LOCALAPPDATA: home,
-      PATH: bin,
-      PATHEXT: ".COM;.EXE;.BAT;.CMD",
-    }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
-    assert.deepEqual(
-      Option.map(resolved, ({ command }) => command),
-      Option.some(path.join(bin, "idea64.exe")),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect.each([
+  { editor: "idea", install: "Programs/IntelliJ IDEA 2025.3.1.1", command: "idea", onPath: true },
+  { editor: "android-studio", install: "Android/Android Studio", command: "studio", onPath: false },
+] as const)(
+  "opens $editor on Windows through its 64-bit executable",
+  ({ editor: editorId, install, command, onPath }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ide-win-" });
+      const bin = path.join(home, install, "bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, `${command}.bat`), "@echo off\r\n");
+      yield* fs.writeFileString(path.join(bin, `${command}64.exe`), "");
+      const editor = EDITORS.find((editor) => editor.id === editorId)!;
+      const resolved = yield* resolveEditorCommand(editor, {
+        LOCALAPPDATA: home,
+        ProgramFiles: home,
+        PATH: onPath ? bin : path.join(home, "empty"),
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.deepEqual(
+        Option.map(resolved, ({ command }) => command),
+        Option.some(path.join(bin, `${command}64.exe`)),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
