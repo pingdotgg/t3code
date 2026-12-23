@@ -121,6 +121,9 @@ export const make = Effect.gen(function* () {
     }
     const key = yield* decryptKey(contents.value);
     if (Option.isSome(key)) return key;
+    // Chromium caches the OS key, so trying again cannot help: this launch has another OS key, or
+    // the file is damaged. Linux can make a new OS key while the old one is only locked, which is
+    // why `createKey` keeps the file it replaces.
     yield* Effect.logWarning("The desktop DPoP key can no longer be decrypted.", { keyPath });
     return yield* readReplacedKey;
   }).pipe(Effect.mapError(failed("load")));
