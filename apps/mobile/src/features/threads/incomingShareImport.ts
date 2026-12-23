@@ -1,4 +1,5 @@
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, plural, part } from "gt-react-native";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
