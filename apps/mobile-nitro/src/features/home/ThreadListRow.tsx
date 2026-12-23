@@ -52,6 +52,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
+  titleSharesStatusLine,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
@@ -63,7 +64,7 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
-import { memo, type ReactNode, useRef } from "react";
+import { memo, type ReactNode, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -81,6 +82,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { AccessibilityHidden } from "../../ui/AccessibilityHidden.tsx";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -226,6 +228,15 @@ const TOP_ROW_LAYOUT = {
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
+const DONE_WIDTH_LAYOUT = { alignItems: "flex-end" as const };
+const DONE_WIDTH_SPACE_LAYOUT = {
+  height: 0,
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+};
+const DONE_WIDTH_SPACE_STYLE = { opacity: 0 } as const;
+// The status icon and the gap after it.
+const DONE_WIDTH_LABEL_LAYOUT = { marginLeft: 13 + 4 } as const;
 const STATUS_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -754,6 +765,8 @@ interface ThreadCardProps {
   readonly pinned: boolean;
   readonly hasQueuedMessages: boolean;
   readonly timeLabel: string;
+  /** Set once this row has shown Done. */
+  readonly keepsDoneWidth?: boolean;
   readonly context: CardContext;
   /** Set for a thread in a group: the row shows only what differs from its siblings. */
   readonly outline?: ThreadGroupRow | undefined;
@@ -850,11 +863,12 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const layout = outline
+    ? threadGroupRowLayout(outline.differences, context.rowLayout)
+    : context.rowLayout;
   return (
     <ThreadRowLines
-      layout={
-        outline ? threadGroupRowLayout(outline.differences, context.rowLayout) : context.rowLayout
-      }
+      layout={layout}
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
@@ -931,6 +945,15 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               </View>
             ) : null}
           </Pressable>
+        ) : props.keepsDoneWidth === true && titleSharesStatusLine(layout) ? (
+          renderDoneWidth(
+            layout.hidden.some((token) => token.id === "time") ? null : (
+              <Text fontSize={13} color={tone.time} numberOfLines={1} iosRenderer="core-text">
+                {props.timeLabel}
+              </Text>
+            ),
+            m,
+          )
         ) : undefined
       }
       topTrailing={
@@ -970,8 +993,23 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   );
 }
 
+/** Keeps the width Done had, so the title beside it does not rewrap when the time replaces it. */
+function renderDoneWidth(time: ReactNode, m: MessageResolver) {
+  return (
+    <View layout={DONE_WIDTH_LAYOUT}>
+      {time}
+      <AccessibilityHidden layout={DONE_WIDTH_SPACE_LAYOUT} style={DONE_WIDTH_SPACE_STYLE}>
+        <Text fontSize={13} fontWeight="bold" layout={DONE_WIDTH_LABEL_LAYOUT}>
+          {m(DONE_STATUS.label)}
+        </Text>
+      </AccessibilityHidden>
+    </View>
+  );
+}
+
 function renderStatusControl(input: {
   readonly card: ReturnType<typeof threadCardStatus>;
+  readonly keepsDoneWidth: boolean;
   readonly environmentId: EnvironmentId;
   readonly timeLabel: string;
   readonly tone: ThreadRowTone;
@@ -985,7 +1023,7 @@ function renderStatusControl(input: {
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
-  return (
+  const control = (
     <Pressable
       isUserInteractionEnabled={card.showsWoke}
       onPress={() => {
@@ -1024,6 +1062,7 @@ function renderStatusControl(input: {
       ) : null}
     </Pressable>
   );
+  return input.keepsDoneWidth && !hasStatus ? renderDoneWidth(control, m) : control;
 }
 
 /**
@@ -1107,6 +1146,7 @@ function defaultThreadCard(
           )}
           {renderStatusControl({
             card,
+            keepsDoneWidth: props.keepsDoneWidth === true,
             environmentId: thread.environmentId,
             timeLabel: props.timeLabel,
             tone,
@@ -1663,7 +1703,13 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
-  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const cardStatus = threadCardStatus(thread, item.item.wokeAt, context);
+  const folderCard = inFolder ? cardStatus : null;
+  const showsDone = !cardStatus.showsWoke && cardStatus.entry === DONE_STATUS;
+  // By thread, because the list can reuse a row.
+  const [doneThreadId, setDoneThreadId] = useState(showsDone ? thread.id : null);
+  if (showsDone && doneThreadId !== thread.id) setDoneThreadId(thread.id);
+  const keepsDoneWidth = doneThreadId === thread.id;
   const syncDimmed =
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
@@ -1710,6 +1756,7 @@ function ThreadListRowView(props: ThreadRowData) {
               pinned: item.item.pinned,
               hasQueuedMessages: item.hasQueuedMessages,
               timeLabel: item.timeLabel,
+              keepsDoneWidth,
               context,
               tone,
               live,
@@ -1732,6 +1779,7 @@ function ThreadListRowView(props: ThreadRowData) {
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,
             timeLabel: item.timeLabel,
+            keepsDoneWidth,
             context,
             tone,
             live,
@@ -1824,6 +1872,7 @@ function ThreadListRowView(props: ThreadRowData) {
         {folderCard !== null ? (
           renderStatusControl({
             card: folderCard,
+            keepsDoneWidth,
             environmentId: thread.environmentId,
             timeLabel: item.timeLabel,
             tone,

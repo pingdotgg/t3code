@@ -180,6 +180,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
+  titleSharesStatusLine,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -397,6 +398,29 @@ export function ThreadRowStatus(props: {
           />
         )}
       </Text>
+    </View>
+  );
+}
+
+/** Keeps the width Done had, so the title beside it does not rewrap when the time replaces it. */
+function DoneWidth(props: { readonly environmentId: EnvironmentId; readonly children: ReactNode }) {
+  const label = threadRowStatusLabel("ready", { goalActive: false, unread: true });
+  return (
+    <View className="items-end">
+      {props.children}
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="h-0 opacity-0"
+      >
+        {label ? (
+          <ThreadRowStatus
+            environmentId={props.environmentId}
+            selected={false}
+            value={{ kind: "run", label, timerStartedAt: null }}
+          />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -1607,6 +1631,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const showsDone = isUnread && !syncing && !showsWoke;
+  // By thread, because the list recycles rows.
+  const [doneThreadId, setDoneThreadId] = useState(showsDone ? thread.id : null);
+  if (showsDone && doneThreadId !== thread.id) setDoneThreadId(thread.id);
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -2388,6 +2416,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const cardLayout = props.outline
+    ? threadGroupRowLayout(props.outline.differences, rowLayout)
+    : rowLayout;
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2411,6 +2442,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : null,
       }}
     />
+  ) : doneThreadId === thread.id && (inFolder || titleSharesStatusLine(cardLayout)) ? (
+    <DoneWidth environmentId={thread.environmentId}>
+      {!inFolder && cardLayout.hidden.some((token) => token.id === "time") ? null : (
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            inFolder && selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowItemContent.tone.time,
+          )}
+        >
+          {timeLabel}
+        </Text>
+      )}
+    </DoneWidth>
   ) : undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -2459,9 +2505,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={
-        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
-      }
+      layout={cardLayout}
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
@@ -2980,23 +3024,21 @@ function ThreadWorktreeSymbol(props: {
   );
 }
 
+type ThreadRowTitleProps = Omit<ComponentProps<typeof Text>, "style"> & {
+  readonly className: string;
+};
+
 /** Emphasis is a hairline shadow: a heavier font is wider, so toggling it would rewrap the title. */
 function ThreadRowTitle({
   emphasized,
-  className,
   ...props
-}: Omit<ComponentProps<typeof Text>, "style"> & {
-  readonly emphasized: boolean;
-  readonly className: string;
-}) {
-  const { color } = useResolveClassNames(className) as TextStyle;
-  return (
-    <Text
-      {...props}
-      className={className}
-      style={emphasized ? [TITLE_EMPHASIS_STYLE, { textShadowColor: color }] : undefined}
-    />
-  );
+}: ThreadRowTitleProps & { readonly emphasized: boolean }) {
+  return emphasized ? <EmphasizedThreadRowTitle {...props} /> : <Text {...props} />;
+}
+
+function EmphasizedThreadRowTitle(props: ThreadRowTitleProps) {
+  const { color } = useResolveClassNames(props.className) as TextStyle;
+  return <Text {...props} style={[TITLE_EMPHASIS_STYLE, { textShadowColor: color }]} />;
 }
 
 const TITLE_EMPHASIS_STYLE = {

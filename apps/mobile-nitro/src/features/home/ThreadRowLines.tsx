@@ -176,17 +176,23 @@ export function ThreadRowTitle(props: {
       ? { numberOfLines: 1 as const, iosRenderer: "core-text" as const }
       : { numberOfLines: props.numberOfLines, iosRenderer: "label" as const }),
   };
+  const box = {
+    ...(props.layout === undefined ? {} : { layout: props.layout }),
+    ...(props.style === undefined ? {} : { style: props.style }),
+  };
+  if (!props.emphasized) {
+    return (
+      <Text {...text} {...box}>
+        {props.title}
+      </Text>
+    );
+  }
   return (
-    <View
-      {...(props.layout === undefined ? {} : { layout: props.layout })}
-      {...(props.style === undefined ? {} : { style: props.style })}
-    >
+    <View {...box}>
       <Text {...text}>{props.title}</Text>
-      {props.emphasized ? (
-        <AccessibilityHidden layout={TITLE_EMPHASIS_LAYOUT} style={TITLE_EMPHASIS_STYLE}>
-          <Text {...text}>{props.title}</Text>
-        </AccessibilityHidden>
-      ) : null}
+      <AccessibilityHidden layout={TITLE_EMPHASIS_LAYOUT} style={TITLE_EMPHASIS_STYLE}>
+        <Text {...text}>{props.title}</Text>
+      </AccessibilityHidden>
     </View>
   );
 }
