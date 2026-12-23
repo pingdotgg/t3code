@@ -1090,7 +1090,9 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": [["term", "select", { "cr": "Aktionen für Änderungsanfrage", "mr": "Aktionen für Merge Request", "other": "Aktionen für Pull Request" }]],
   "f5241e2cbb0a4c18": "Bearbeiten",
+  "208d81634c27618c": "hat zuvor genehmigt",
   "6e3e39ec5d8319cb": "hat genehmigt",
+  "bfaa7f90c32d95c8": "hat die Genehmigung zurückgezogen",
   "19457e00ddb1a4bb": "hat Änderungen angefordert",
   "c6ddd60e25c3224f": "hat kommentiert",
   "4d4125862abfa642": "hat eine Diskussion gestartet",
@@ -2537,6 +2539,7 @@
   "f58539dda26ef3a3": "Thread verschoben",
   "bec2ae5558e973aa": "von einem anderen Rechner",
   "50f167ba2a9765f4": "Kontextübergabe",
+  "1ab7245a1a413ac2": "Kontext zurückgeführt. Deine nächste Nachricht enthält ihn.",
   "5ba1a795e4ccbb92": "Der Thread konnte nicht verschoben werden.",
   "f3ea92a83471df49": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "1c0a01f61338cfd9": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
@@ -2592,6 +2595,8 @@
   "98766e54ad2d4470": "Keine Ausgabe.",
   "e49f3905197ce71b": "Ausgabe konnte nicht geladen werden.",
   "cebc83d08a9ca1ac": "Die Ausgabe ist nicht mehr verfügbar.",
+  "40adb5cd08074f76": "Ausgabe gekürzt",
+  "08f051faff6541de": "Protokollpfad kopieren",
   "2a114c4f5385d50d": "Ausgabe wird geladen…",
   "6c7a46304d5a10a9": ["Nutzungslimit erreicht. Versuche es nach ", ["resetTime"], " erneut."],
   "1879b8ed43369156": "Nutzungslimit erreicht.",
@@ -3572,6 +3577,7 @@
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
+  "1c4e7e2f24933ff0": ["T3 Code auf ", ["host"], " hat einen Fehler zurückgegeben"],
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
   "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
@@ -3602,6 +3608,8 @@
   "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
   "da20a85d67fc4a71": "Warte ein paar Minuten. T3 Code versucht es von selbst erneut.",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
+  "4f2ace4d4e73132b": ["Versuche es erneut. Wenn es weiter fehlschlägt, starte T3 Code auf ", ["host"], " neu."],
+  "559fd34749ff5eb2": ["Wenn das nicht hilft, kopiere die Diagnosedaten und suche im Protokoll von T3 Code auf ", ["host"], " nach der Trace-ID."],
   "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und T3 Code darauf läuft."],
   "39eb7a38b5f05efa": ["Ein VPN oder Tailscale-Exit-Node auf ", ["host"], " kann den Tunnel blockieren (Port 7844). Deaktiviere ihn oder lass den Tunnel zu."],
   "3819e28f9f4791d8": ["Öffne T3 Code auf ", ["host"], " oder starte es neu."],
@@ -4215,6 +4223,7 @@
   "1d14864a4e15c953": "Die Sprachaufnahme konnte nicht abgeschlossen werden.",
   "30ddc1e7b6b674a5": "Der Entwurf hat sich während der Spracheingabe geändert. Das Transkript wurde nicht eingefügt.",
   "b41988d3bac56d0c": "Es wurde keine Sprache erkannt.",
+  "4250f1bc9600c13a": "Unter diesem Pfad passt keine Datei zu einer unterstützten Modellvariante, die noch nicht installiert ist.",
   "7f312331e19e4fea": "Die Live-Transkription reagiert nicht mehr.",
   "2dbbedc82a1e6f3b": "Die Sprachtranskription wurde abgebrochen.",
   "3fe7f357b504912f": "Die Einwilligung zur Spracheingabe wurde widerrufen.",
@@ -6354,9 +6363,17 @@
   "9a6397f82ad26163": ["Gelöste Diskussion in ", ["path"], " öffnen"],
   "2ea75752b27ee653": ["Ungelöste Diskussion in ", ["path"], " öffnen"],
   "61f42539358d6835": ["Commit ", ["sha"], " ansehen, ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " hat zuvor genehmigt" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " hat genehmigt" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " hat die Genehmigung zurückgezogen" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
@@ -7725,5 +7742,9 @@
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "76d971e4bb0bb02c": "Die T3-Connect-Anmeldung wurde nicht geladen.",
+  "55253b2649fa3c7a": "Die T3-Connect-Anmeldung dieses Geräts wurde nicht geladen",
+  "c2ab471c74abf17c": "Lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "9e2a4250338e7b0b": "Wenn sie dann immer noch nicht lädt, melde dich in den Einstellungen erneut bei T3 Connect an.",
   "69b9a667f6add019": ["Referenz in ", ["source"]]
 }
