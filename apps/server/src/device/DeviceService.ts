@@ -30,8 +30,10 @@ import {
   type DeviceHostSummary,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { extractPng } from "@t3tools/shared/png";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
@@ -208,6 +210,7 @@ export class DeviceService extends Context.Service<
      */
     readonly agentTarget: (input: {
       threadId: ThreadId;
+      projectId?: ProjectId | undefined;
       hostId: DeviceHostId;
       deviceId: DeviceId;
     }) => Effect.Effect<
@@ -225,6 +228,7 @@ export class DeviceService extends Context.Service<
      */
     readonly agentLauncher: (input: {
       readonly threadId: ThreadId;
+      readonly projectId?: ProjectId | undefined;
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly targetArgs: ReadonlyArray<string>;
@@ -276,8 +280,10 @@ export class DeviceService extends Context.Service<
     readonly readinessIfSupported: (
       hostId?: DeviceHostId,
     ) => Effect.Effect<DeviceReadiness | null, DeviceError>;
+    /** Agent access is the project's setting, or the environment's without a project. */
     readonly agentReadinessIfSupported: (
       hostId?: DeviceHostId,
+      projectId?: ProjectId,
     ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
     readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
@@ -328,6 +334,9 @@ export interface AgentDeviceLaunchers {
   readonly release?: (launcher: string) => Effect.Effect<void>;
 }
 
+const AGENT_ACCESS_REQUIRED =
+  "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.";
+
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
   hosts: ReadonlyMap<DeviceHostId, DeviceHost.DeviceHost["Service"]>,
   testHost: DeviceService["Service"]["testHost"] = (host) =>
@@ -359,6 +368,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
       agentAccessEnabled: value.enableAgentDeviceAccess,
+      agentAccessAnywhere:
+        value.enableAgentDeviceAccess ||
+        Object.values(value.projectSettingsOverrides).some(
+          (overrides) => overrides.enableAgentDeviceAccess === true,
+        ),
+      allowsAgents: (projectId: ProjectId | undefined) =>
+        resolveProjectSettings(value, projectId ?? null).settings.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
     })),
     Effect.mapError(
@@ -392,33 +408,38 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const launcherLock = yield* Semaphore.make(1);
   /** Launchers bound since startup, by agent-device session. */
-  const boundLaunchers = new Map<string, string>();
+  const boundLaunchers = new Map<
+    string,
+    { readonly launcher: string; readonly projectId: ProjectId | undefined }
+  >();
   /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
   const hostSessionLaunchers = new Set<string>();
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
-  const pruneLaunchers = launcherLock.withPermit(
-    Effect.gen(function* () {
-      if (!launchers) return;
-      const { state } = yield* SynchronizedRef.get(stateRef);
-      const live = new Set(
-        yield* Effect.forEach(state.sessions, (session) =>
-          agentDeviceSession(session.threadId, session.hostId, session.deviceId),
-        ).pipe(Effect.provideService(Digest.Digest, digest)),
-      );
-      const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
-      for (const [session] of retired) boundLaunchers.delete(session);
-      const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
-      const release = launchers.release;
-      if (release)
-        yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-      yield* launchers.prune(live);
-    }),
-  );
+  const pruneLaunchers = Effect.fn("DeviceService.pruneLaunchers")(function* (
+    revoked: (projectId: ProjectId | undefined) => boolean,
+  ) {
+    if (!launchers) return;
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    const live = new Set(
+      yield* Effect.forEach(state.sessions, (session) =>
+        agentDeviceSession(session.threadId, session.hostId, session.deviceId),
+      ).pipe(Effect.provideService(Digest.Digest, digest)),
+    );
+    for (const [session, { projectId }] of boundLaunchers)
+      if (revoked(projectId)) live.delete(session);
+    const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
+    for (const [session] of retired) boundLaunchers.delete(session);
+    const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
+    const release = launchers.release;
+    if (release)
+      yield* Effect.forEach(ending, ([, { launcher }]) => release(launcher), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    yield* launchers.prune(live);
+  }, launcherLock.withPermit);
 
   const shutdownWithLaunchers = Effect.fn("DeviceService.shutdownWithLaunchers")(function* (
     sessions: ReadonlyArray<DeviceSession>,
@@ -431,7 +452,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         session.hostId,
         session.deviceId,
       ).pipe(Effect.provideService(Digest.Digest, digest));
-      const launcher = boundLaunchers.get(name);
+      const launcher = boundLaunchers.get(name)?.launcher;
       if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) continue;
       yield* launchers.release(launcher);
       released.push(name);
@@ -450,7 +471,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         Effect.as([{ next, retired }, { state: next }] as const),
       );
     }).pipe(
-      Effect.tap(({ retired }) => (retired ? pruneLaunchers : Effect.void)),
+      Effect.tap(({ retired }) => (retired ? pruneLaunchers(() => false) : Effect.void)),
       Effect.map(({ next }) => next),
       Effect.uninterruptible,
     );
@@ -600,9 +621,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
-    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
+    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId, projectId) {
       const deviceSettings = yield* applySettings;
-      if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
+      if (!deviceSettings.enabled || !deviceSettings.allowsAgents(projectId)) return null;
       const host = yield* resolveHost(hostId);
       const summary = yield* host.summary;
       if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
@@ -738,16 +759,24 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const applySettings = Effect.gen(function* () {
     const next = yield* readDeviceSettings;
     const previous = appliedSettings;
+    if (previous.enabled === next.enabled) {
+      if (previous.agentAccessAnywhere && !next.agentAccessAnywhere) {
+        yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
+      }
+      // Projects share each host's helper, so one losing access ends only its own agent sessions.
+      const revoked = (projectId: ProjectId | undefined) => !next.allowsAgents(projectId);
+      if ([...boundLaunchers.values()].some(({ projectId }) => revoked(projectId)))
+        yield* pruneLaunchers(revoked).pipe(Effect.uninterruptible);
+    }
     if (
       previous.enabled === next.enabled &&
       previous.agentAccessEnabled === next.agentAccessEnabled &&
       previous.onboardingCompleted === next.onboardingCompleted
-    )
+    ) {
+      appliedSettings = next;
       return next;
+    }
     if (previous.enabled === next.enabled) {
-      if (previous.agentAccessEnabled && !next.agentAccessEnabled) {
-        yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
-      }
       yield* publish((state) => ({
         ...state,
         agentAccessEnabled: next.agentAccessEnabled,
@@ -1435,7 +1464,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   // Sessions live in memory, so this removes every launcher a previous run left behind.
-  yield* pruneLaunchers;
+  yield* pruneLaunchers(() => false);
 
   return {
     ...DeviceService.of({
@@ -1472,13 +1501,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentTarget: Effect.fn("DeviceService.agentTarget")(function* (input) {
         const host = yield* resolveHost(input.hostId);
-        const ready = yield* agentReadinessIfSupported(input.hostId);
+        const ready = yield* agentReadinessIfSupported(input.hostId, input.projectId);
         if (!ready)
           return yield* new DeviceHostUnavailableError({
             hostId: host.id,
             hostLabel: host.label,
-            reason:
-              "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+            reason: AGENT_ACCESS_REQUIRED,
           });
         const { configPath, agentDeviceId, boundSession, installDirectory } =
           yield* lifecycleLock.withPermit(
@@ -1528,6 +1556,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentLauncher: Effect.fn("DeviceService.agentLauncher")(function* ({
         targetArgs,
+        projectId,
         ...target
       }) {
         if (!launchers)
@@ -1540,7 +1569,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           target.hostId,
           target.deviceId,
         ).pipe(Effect.provideService(Digest.Digest, digest));
-        return yield* launcherLock.withPermit(
+        const bound = yield* launcherLock.withPermit(
           Effect.gen(function* () {
             const { state } = yield* SynchronizedRef.get(stateRef);
             if (
@@ -1553,10 +1582,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             )
               return Option.none();
             const launcher = yield* launchers.bind({ session, targetArgs });
-            boundLaunchers.set(session, launcher);
+            boundLaunchers.set(session, { launcher, projectId });
             return Option.some(launcher);
           }),
         );
+        // Checked once bound: a later revocation finds the launcher, an earlier one is seen here.
+        const { allowsAgents } = yield* readDeviceSettings;
+        if (allowsAgents(projectId)) return bound;
+        yield* pruneLaunchers((id) => !allowsAgents(id)).pipe(Effect.uninterruptible);
+        return yield* new DeviceHostUnavailableError({
+          hostId: target.hostId,
+          reason: AGENT_ACCESS_REQUIRED,
+        });
       }),
       state: SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state)),
       subscribe: PubSub.subscribe(statePubSub),

@@ -334,8 +334,18 @@ const handlers = {
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
       const target = yield* pickDevice(state, { ...input, hostId });
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const thread = yield* threads.getThreadShell(scope.thread.threadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DeviceToolUnavailableError({
+              reason: "Could not read this thread's project. Call device_open again.",
+              cause,
+            }),
+        ),
+      );
       // Resolve consent and agent connectivity before booting or registering a session.
-      if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
+      if (!thread || !(yield* devices.agentReadinessIfSupported(target.hostId, thread.projectId))) {
         return yield* new DeviceToolUnavailableError({
           reason:
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
@@ -369,6 +379,7 @@ const handlers = {
       // exist only once its session runs, and Android ids change on boot.
       const opened = {
         threadId: scope.thread.threadId,
+        projectId: thread.projectId,
         hostId: session.hostId,
         deviceId: session.deviceId,
       };
