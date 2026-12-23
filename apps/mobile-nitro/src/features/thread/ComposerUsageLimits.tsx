@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { usageReportAccountName } from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type {
   EnvironmentId,
@@ -144,10 +145,7 @@ function AccountLimits(props: {
   const color =
     normalizeProviderAccentColor(account.accentColor) ?? (kind ? colors[kind] : theme.foreground);
   const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;
-  const instanceLabel = account.instanceId
-    ? account.displayName?.trim() ||
-      (String(account.instanceId) !== String(account.driver) ? account.instanceId : driverLabel)
-    : account.label;
+  const instanceLabel = usageReportAccountName(account, driverLabel);
   const notice = limitsNotice(account.limits, m);
   const resetCreditInput =
     account.resetCreditInput ??

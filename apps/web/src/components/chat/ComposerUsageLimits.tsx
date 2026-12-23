@@ -1,5 +1,6 @@
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { usageReportAccountName } from "@t3tools/client-runtime/state/usage";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -17,12 +18,8 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
   const driver = providerClients.get(account.driver)?.label ?? String(account.driver);
-  const instance =
-    account.displayName?.trim() ||
-    (String(account.instanceId) !== String(account.driver) ? account.instanceId : "");
-  return instance && instance.toLowerCase() !== driver.toLowerCase()
-    ? `${driver} · ${instance}`
-    : driver;
+  const name = usageReportAccountName(account, driver);
+  return name.toLowerCase() !== driver.toLowerCase() ? `${driver} · ${name}` : driver;
 }
 
 function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
@@ -147,6 +144,7 @@ function UsageLimitsBannerBody({
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
           const notice = limitsNotice(account.limits, messages);
           const externalUsage = account.limits.externalUsage;
+          const provider = providerClients.get(account.driver)?.label ?? String(account.driver);
           return (
             <div key={account.id} className="flex min-w-0 flex-col gap-1">
               {report.accounts.length > 1 ? (
@@ -181,12 +179,8 @@ function UsageLimitsBannerBody({
                   input={resetCreditInput}
                   credits={account.limits.resetCredits}
                   now={now}
-                  provider={providerClients.get(account.driver)?.label ?? String(account.driver)}
-                  accountName={
-                    account.instanceId
-                      ? account.displayName?.trim() || account.instanceId
-                      : account.label
-                  }
+                  provider={provider}
+                  accountName={usageReportAccountName(account, provider)}
                   accountEmail={account.email}
                 />
               ) : null}

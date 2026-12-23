@@ -1,6 +1,7 @@
 import {
   UsageProviderKind,
   type EnvironmentId,
+  type UsageLimitsReport,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
@@ -59,6 +60,18 @@ export function toggleUsageProvider(
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
   return next;
+}
+
+/** The composer report's account name; a default instance without its own name reads as its provider. */
+export function usageReportAccountName(
+  account: UsageLimitsReport["accounts"][number],
+  provider: string,
+): string {
+  if (!account.instanceId) return account.label;
+  return (
+    account.displayName?.trim() ||
+    (String(account.instanceId) !== String(account.driver) ? account.instanceId : provider)
+  );
 }
 
 /**

@@ -1,4 +1,5 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { usageReportAccountName } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
@@ -39,6 +40,7 @@ export function ComposerUsageLimits({
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
           const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;
+          const accountName = usageReportAccountName(account, driverLabel);
           return (
             <AccountLimits
               key={account.id}
@@ -47,14 +49,7 @@ export function ComposerUsageLimits({
               driver={account.driver}
               accentColor={account.accentColor}
               label={driverLabel}
-              instanceLabel={
-                account.instanceId
-                  ? account.displayName?.trim() ||
-                    (String(account.instanceId) !== String(account.driver)
-                      ? account.instanceId
-                      : driverLabel)
-                  : account.label
-              }
+              instanceLabel={accountName}
               detail={account.plan}
               limits={account.limits}
               now={now}
@@ -68,11 +63,7 @@ export function ComposerUsageLimits({
                     credits={account.limits.resetCredits}
                     now={now}
                     provider={driverLabel}
-                    accountName={
-                      account.instanceId
-                        ? account.displayName?.trim() || account.instanceId
-                        : account.label
-                    }
+                    accountName={accountName}
                     accountEmail={account.email}
                   />
                 ) : undefined

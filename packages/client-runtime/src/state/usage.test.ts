@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
@@ -11,7 +13,12 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits, resetCreditAccount } from "./usage.ts";
+import {
+  refreshUsage,
+  refreshUsageLimits,
+  resetCreditAccount,
+  usageReportAccountName,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -167,5 +174,24 @@ describe("resetCreditAccount", () => {
     [null, undefined, { name: null, email: null }],
   ])("identifies %s with %s", (name, email, expected) => {
     expect(resetCreditAccount("Codex", name, email)).toEqual(expected);
+  });
+});
+
+describe("usageReportAccountName", () => {
+  it.each([
+    ["claudeAgent", undefined, "Claude"],
+    ["claudeAgent_2", undefined, "claudeAgent_2"],
+    ["claudeAgent", " Work ", "Work"],
+    [undefined, undefined, "Hub · Work"],
+  ])("names instance %s with display name %s", (instanceId, displayName, expected) => {
+    const account = {
+      id: "account",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      label: "Hub · Work",
+      ...(instanceId ? { instanceId: ProviderInstanceId.make(instanceId) } : {}),
+      ...(displayName ? { displayName } : {}),
+      limits: { checkedAt: "2026-01-01T00:00:00.000Z", windows: [] },
+    };
+    expect(usageReportAccountName(account, "Claude")).toBe(expected);
   });
 });
