@@ -41,6 +41,7 @@ import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
+  releaseSavedRuntimeModePick,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
@@ -291,6 +292,8 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
+  // The thread was created with this mode; a pick left here would be saved again on a follow-up.
+  releaseSavedRuntimeModePick(chat, chat.runtimeMode);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),

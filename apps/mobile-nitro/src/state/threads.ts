@@ -351,6 +351,13 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
+/** Drops the composer's permission pick once the thread holds it, so other clients' later changes show. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+  updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
+    current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
+  );
+}
+
 const sendWithRuntimeModePick = createRuntimeModePickSends();
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -443,11 +450,7 @@ export function sendMessage(
         environmentId: input.environmentId,
         input: { threadId: input.threadId, runtimeMode },
       }),
-    // Released so that another client's later change shows.
-    onSaved: (saved) =>
-      updateComposerSettings(input, ({ runtimeMode: current, ...rest }) =>
-        current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
-      ),
+    onSaved: (saved) => releaseSavedRuntimeModePick(input, saved),
     send: (runtimeMode) =>
       input.compactFirst
         ? startTurn(runtimeMode, {
