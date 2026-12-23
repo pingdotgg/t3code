@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 
@@ -17,6 +18,7 @@ import {
   restatIndex,
 } from "./gitIndexStat.ts";
 
+const windows = HostProcess.Platform.defaultValue() === "win32";
 const BOM_FILENAME = "\uFEFFnotes.txt";
 
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
@@ -83,7 +85,8 @@ const statAll = (root: string, paths: ReadonlyArray<string>) =>
 
 // The fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("restatIndex", () => {
-  it.effect("makes Git trust copied files without reading them", () =>
+  // A copy changes the creation time Git compares on Windows; the cache only renames files there.
+  it.effect.skipIf(windows)("makes Git trust copied files without reading them", () =>
     Effect.gen(function* () {
       const { root, repo, sourceIndex, copy } = yield* makeCopiedCheckout;
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex));
@@ -123,9 +126,11 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
-      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true, posixStat: true }));
+      assert.isNull(
+        restatIndex(parsed, statAll(copy, paths), { verify: true, posixStat: !windows }),
+      );
       assert.isNotNull(
-        restatIndex(parsed, statAll(copy, paths), { verify: false, posixStat: true }),
+        restatIndex(parsed, statAll(copy, paths), { verify: false, posixStat: !windows }),
       );
     }),
   );

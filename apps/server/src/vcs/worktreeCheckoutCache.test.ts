@@ -23,8 +23,9 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-// macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
+// macOS clones for real and Windows never clones; elsewhere `cp -a` stands in, keeping mtimes.
 const testCloner = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) === "win32") return undefined;
   const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
   return (
     native ??
