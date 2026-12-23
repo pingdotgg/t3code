@@ -748,10 +748,12 @@ export const layerExecutor: Layer.Layer<
               );
           case "delegated-tasks.stop":
             return threads
-              .stopDelegatedTasks({
+              .runDelegatedStopEffect({
                 threadId: effect.threadId,
                 commandId: effect.commandId,
                 reason: effect.request.reason,
+                attempt: effect.attemptCount,
+                willRetry,
               })
               .pipe(
                 Effect.mapError(

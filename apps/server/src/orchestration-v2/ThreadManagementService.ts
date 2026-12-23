@@ -63,6 +63,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -637,6 +638,20 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * `stopDelegatedTasks` for the outbox effect that the thread's next run waits behind. Once that
+   * takes long enough to notice, `delegatedStopPending` says so until the last attempt ends.
+   */
+  readonly runDelegatedStopEffect: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly reason?: string | undefined;
+    readonly attempt: number;
+    readonly willRetry: boolean;
+  }) => Effect.Effect<
+    void,
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -710,6 +725,8 @@ const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 /** How long the rest of a delegated-task stop waits for a busy thread. That stop itself waits on. */
 const HELD_STOP_PATIENCE = "5 seconds";
+const DELEGATED_STOP_NOTICE_DELAY = "5 seconds";
+const DELEGATED_STOP_RECORD_TIMEOUT = "5 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
@@ -2292,6 +2309,7 @@ const make = Effect.gen(function* () {
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here, or in
   // ProjectionStore.getDelegatedStopTargets, which picks the children, leaves that work running.
+  // That read alone decides about ended runs that continue by themselves.
   const childNeedsStop = (
     child: ProjectionRecords<"runs" | "providerThreads" | "turnItems" | "subagents">,
   ): boolean => {
@@ -2305,13 +2323,6 @@ const make = Effect.gen(function* () {
         run.status === "queued" ||
         run.delegatedCompletion?.delivery != null,
     );
-    const hasPendingRecovery =
-      latestRun !== undefined &&
-      (latestRun.status === "cancelled" ||
-        (latestRun.status === "failed" &&
-          (latestRun.restartContinuationOfRunId !== undefined ||
-            child.thread.limitRecovery?.runId !== latestRun.id ||
-            child.thread.limitRecovery.autoResume !== false)));
     const hasPendingSubagent = child.subagents.some(
       (task) =>
         (task.origin === "provider_native" &&
@@ -2326,7 +2337,6 @@ const make = Effect.gen(function* () {
     );
     return (
       hasStoppableRun ||
-      hasPendingRecovery ||
       child.thread.limitRecovery?.autoResume === true ||
       (child.thread.pullRequests ?? []).some((link) => link.watch !== undefined) ||
       derivePendingBackgroundWork({
@@ -2346,7 +2356,7 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    let targets = yield* orchestrator.getDelegatedStopTargets(input.threadId);
+    let found = yield* orchestrator.getDelegatedStopTargets(input.threadId);
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
@@ -2357,8 +2367,8 @@ const make = Effect.gen(function* () {
         ),
       );
     const stopThread = Effect.fnUntraced(
-      function* ({ threadId, state }: (typeof targets.threads)[number]) {
-        if (state !== "task_active") {
+      function* ({ threadId, needsStop }: (typeof found.threads)[number]) {
+        if (!needsStop) {
           const child = yield* orchestrator.getThreadRecords(
             threadId,
             ["runs", "providerThreads", "turnItems", "subagents"],
@@ -2387,7 +2397,7 @@ const make = Effect.gen(function* () {
       parentThreadId,
       taskId,
       hasResult,
-    }: (typeof targets.remoteTasks)[number]) => {
+    }: (typeof found.remoteTasks)[number]) => {
       const commandId = CommandId.make(`${input.commandId}:stop:${taskId}`);
       const send =
         parentThreadId === input.threadId ? (input.remoteDispatch ?? dispatch) : dispatch;
@@ -2409,55 +2419,133 @@ const make = Effect.gen(function* () {
     };
     // Each stop takes its own thread's lock, so one that waits for a busy thread must not hold
     // back the others. Unbounded, because held stops would fill any limit.
-    const waiting: Array<Fiber.Fiber<void>> = [];
-    const stopTogether = Effect.fnUntraced(function* (stops: ReadonlyArray<Effect.Effect<void>>) {
+    const waiting: Array<{
+      readonly fiber: Fiber.Fiber<void>;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    }> = [];
+    const threads = new Map<ThreadId, (typeof found.threads)[number]>();
+    const remoteTasks = new Map<NodeId, (typeof found.remoteTasks)[number]>();
+    const stoppedThreadIds = new Set<ThreadId>();
+    const stoppedTaskIds = new Set<NodeId>();
+    const stopTogether = Effect.fnUntraced(function* (
+      stopThreads: typeof found.threads,
+      stopTasks: typeof found.remoteTasks,
+    ) {
+      const threadIds = stopThreads.map(({ threadId }) => threadId);
+      for (const threadId of threadIds) {
+        threads.delete(threadId);
+        stoppedThreadIds.add(threadId);
+      }
+      for (const { taskId } of stopTasks) {
+        remoteTasks.delete(taskId);
+        stoppedTaskIds.add(taskId);
+      }
+      // Remote tasks of one thread share its lock, so they take turns.
+      const tasksByParent = Map.groupBy(stopTasks, (task) => task.parentThreadId);
       const fiber = yield* Effect.forkChild(
-        Effect.all(stops, { concurrency: "unbounded", discard: true }),
+        Effect.all(
+          [
+            ...stopThreads.map(stopThread),
+            ...[...tasksByParent.values()].map((tasks) =>
+              Effect.forEach(tasks, stopRemoteTask, { discard: true }),
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ),
       );
       const done = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(HELD_STOP_PATIENCE));
-      if (Option.isNone(done)) waiting.push(fiber);
+      if (Option.isNone(done)) waiting.push({ fiber, threadIds });
     });
-    const reachedThreadIds = new Set<ThreadId>();
-    const reachedTaskIds = new Set<NodeId>();
-    const stopLevel = (
-      threads: typeof targets.threads,
-      remoteTasks: typeof targets.remoteTasks,
-    ) => {
-      for (const { threadId } of threads) reachedThreadIds.add(threadId);
-      for (const { taskId } of remoteTasks) reachedTaskIds.add(taskId);
-      // Remote tasks of one thread share its lock, so they take turns.
-      const remoteByParent = Map.groupBy(remoteTasks, (task) => task.parentThreadId);
-      return stopTogether([
-        ...threads.map(stopThread),
-        ...[...remoteByParent.values()].map((tasks) =>
-          Effect.forEach(tasks, stopRemoteTask, { discard: true }),
-        ),
-      ]);
-    };
     // The thread's next message waits for this walk, so running work goes first.
     while (true) {
-      const threads = targets.threads.filter(({ threadId }) => !reachedThreadIds.has(threadId));
-      const remoteTasks = targets.remoteTasks.filter(({ taskId }) => !reachedTaskIds.has(taskId));
-      const liveThreads = threads.filter(({ state }) => state !== "may_resume");
-      const openTasks = remoteTasks.filter(({ hasResult }) => !hasResult);
+      for (const thread of found.threads) threads.set(thread.threadId, thread);
+      for (const task of found.remoteTasks) {
+        if (!stoppedTaskIds.has(task.taskId)) remoteTasks.set(task.taskId, task);
+      }
+      const liveThreads = [...threads.values()].filter(({ live }) => live);
+      const openTasks = [...remoteTasks.values()].filter(({ hasResult }) => !hasResult);
+      let from = liveThreads.map(({ threadId }) => threadId);
       if (liveThreads.length > 0 || openTasks.length > 0) {
         // A thread stops before its own tasks, or their end could wake it.
         const depths = new Set([...liveThreads, ...openTasks].map(({ depth }) => depth));
         for (const depth of [...depths].toSorted((left, right) => left - right)) {
-          yield* stopLevel(
+          yield* stopTogether(
             liveThreads.filter((thread) => thread.depth === depth),
             openTasks.filter((task) => task.depth === depth),
           );
         }
       } else {
-        if (threads.length > 0 || remoteTasks.length > 0) yield* stopLevel(threads, remoteTasks);
+        if (threads.size > 0 || remoteTasks.size > 0) {
+          yield* stopTogether([...threads.values()], [...remoteTasks.values()]);
+        }
         if (waiting.length === 0) break;
-        yield* Fiber.joinAll(waiting.splice(0));
+        const held = waiting.splice(0);
+        yield* Fiber.joinAll(held.map(({ fiber }) => fiber));
+        from = held.flatMap(({ threadIds }) => threadIds);
       }
       // Until its own stop, a thread could still delegate.
-      targets = yield* orchestrator.getDelegatedStopTargets(input.threadId, reachedThreadIds);
+      found =
+        from.length === 0
+          ? { threads: [], remoteTasks: [] }
+          : yield* orchestrator.getDelegatedStopTargets(input.threadId, {
+              from,
+              stopped: stoppedThreadIds,
+            });
     }
     if (failures[0] !== undefined) return yield* failures[0];
+  });
+
+  const recordDelegatedStop = Effect.fn("ThreadManagementService.recordDelegatedStop")(function* (
+    input: { readonly threadId: ThreadId; readonly commandId: CommandId },
+    pending: boolean,
+  ) {
+    yield* dispatch({
+      type: "thread.delegated-stop.record",
+      commandId: CommandId.make(
+        `${input.commandId}:delegated-stop:${pending ? "pending" : "ended"}`,
+      ),
+      threadId: input.threadId,
+      pending,
+    }).pipe(
+      Effect.timeout(DELEGATED_STOP_RECORD_TIMEOUT),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to record a pending delegated-task stop", {
+          threadId: input.threadId,
+          pending,
+          cause,
+        }),
+      ),
+    );
+  });
+
+  const runDelegatedStopEffect: ThreadManagementServiceShape["runDelegatedStopEffect"] = Effect.fn(
+    "ThreadManagementService.runDelegatedStopEffect",
+  )(function* ({ attempt, willRetry, ...input }) {
+    // An earlier attempt, also one a restart cut short, may have left the notice.
+    let mayBeShown = attempt > 1;
+    const notice = yield* Effect.sleep(DELEGATED_STOP_NOTICE_DELAY).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          mayBeShown = true;
+          return recordDelegatedStop(input, true);
+        }),
+      ),
+      Effect.forkChild,
+    );
+    yield* stopDelegatedTasks(input).pipe(
+      Effect.onExit((exit) =>
+        Fiber.interrupt(notice).pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              mayBeShown && (Exit.isSuccess(exit) || !willRetry)
+                ? // The worker's deadline interrupts the last attempt, and this must still give up.
+                  Effect.interruptible(recordDelegatedStop(input, false))
+                : Effect.void,
+            ),
+          ),
+        ),
+      ),
+    );
   });
 
   return ThreadManagementService.of({
@@ -2585,6 +2673,7 @@ const make = Effect.gen(function* () {
     closeThread,
     interruptThread,
     stopDelegatedTasks,
+    runDelegatedStopEffect,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

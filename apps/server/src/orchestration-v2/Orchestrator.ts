@@ -243,6 +243,7 @@ import {
   type ProjectionRecordFilter,
   type ProjectionRecords,
   type ProjectionCheckpointContext,
+  type DelegatedStopRecheck,
   type ProjectionDelegatedStopTargets,
   type OlderSettledThreadsListing,
   type ActiveShellIndexEntry,
@@ -622,7 +623,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly getDelegatedStopTargets: (
     threadId: ThreadId,
-    stopped?: ReadonlySet<ThreadId>,
+    again?: DelegatedStopRecheck,
   ) => Effect.Effect<ProjectionDelegatedStopTargets, OrchestratorV2Error>;
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
@@ -861,6 +862,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
+    case "thread.delegated-stop.record":
     case "thread.background-work.settle":
     case "thread.interrupt.unresponsive":
     case "thread.stop":
@@ -17617,6 +17619,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchDelegatedStopRecord = Effect.fn("Orchestrator.dispatchDelegatedStopRecord")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "thread.delegated-stop.record" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const thread = yield* projectionStore
+        .getThread(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (thread.deletedAt !== null) return;
+      if ((thread.delegatedStopPending ?? false) === command.pending) return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...thread, delegatedStopPending: command.pending },
+      });
+    },
+  );
+
   const dispatchCheckpointRollbackFail = Effect.fn("Orchestrator.dispatchCheckpointRollbackFail")(
     function* (
       command: Extract<
@@ -19502,6 +19530,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "checkpoint.rollback.fail":
         yield* dispatchCheckpointRollbackFail(command, events);
         break;
+      case "thread.delegated-stop.record":
+        yield* dispatchDelegatedStopRecord(command, events);
+        break;
       case "runtime-request.delivery.fail":
         yield* dispatchRuntimeRequestDeliveryFail(command, events);
         break;
@@ -21182,9 +21213,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getDelegatedStopTargets: Effect.fn("OrchestratorV2.getDelegatedStopTargets")(
-      function (threadId, stopped) {
+      function (threadId, again) {
         return projectionStore
-          .getDelegatedStopTargets(threadId, stopped)
+          .getDelegatedStopTargets(threadId, again)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),

@@ -409,6 +409,13 @@ describe("thread execution presentation", () => {
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
         ?.providerStartingLabel,
     ).toBe("Starting ACP Registry");
+
+    // Its provider is not starting yet while Stop still ends the thread's subagents.
+    const waiting = { ...projection, thread: { ...projection.thread, delegatedStopPending: true } };
+    expect(
+      deriveThreadActivityRun(waiting, [{ instanceId, driver, displayName: "OMP" }])
+        ?.providerStartingLabel,
+    ).toBe("Waiting for subagents to stop");
   });
 });
 

@@ -837,17 +837,23 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly hasRemoteTasks: boolean;
 }
 
+/** Looks only below threads just stopped, for what they delegated before their stop. */
+export interface DelegatedStopRecheck {
+  readonly from: ReadonlyArray<ThreadId>;
+  /** Every descendant already stopped; these are left out. */
+  readonly stopped: ReadonlySet<ThreadId>;
+}
+
 export interface ProjectionDelegatedStopTargets {
   /** Descendants a Stop may have to reach, parents before their children. */
   readonly threads: ReadonlyArray<{
     readonly threadId: ThreadId;
-    /** Levels below the stopped thread. */
+    /** Levels below the thread or threads the read started from. */
     readonly depth: number;
-    /**
-     * `task_active`: its task is active in the thread that delegated it. `may_be_live`: it may
-     * have live work of its own. `may_resume`: its last run ended, but may continue by itself.
-     */
-    readonly state: "task_active" | "may_be_live" | "may_resume";
+    /** Has, or may have, live work. Otherwise its last run ended but will continue by itself. */
+    readonly live: boolean;
+    /** Known to need a stop. Otherwise its records decide. */
+    readonly needsStop: boolean;
   }>;
   /** Tasks in linked environments. */
   readonly remoteTasks: ReadonlyArray<{
@@ -938,8 +944,7 @@ export interface ProjectionStoreV2Shape {
   /** What a Stop of this thread may have to stop below it, without reading each finished child. */
   readonly getDelegatedStopTargets: (
     threadId: ThreadId,
-    /** Descendants already stopped. They are left out, but what they delegated is not. */
-    stopped?: ReadonlySet<ThreadId>,
+    again?: DelegatedStopRecheck,
   ) => Effect.Effect<ProjectionDelegatedStopTargets, ProjectionStoreV2Error>;
   /** The thread that delegated this app-owned task. */
   readonly findAppOwnedTaskThreadId: (
@@ -14117,11 +14122,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getDelegatedStopTargets: ProjectionStoreV2Shape["getDelegatedStopTargets"] = Effect.fn(
       "ProjectionStore.getDelegatedStopTargets",
     )(
-      function* (threadId, stopped) {
+      function* (threadId, again) {
         const descendants = new Map<ThreadId, number>();
         const active = new Set<ThreadId>();
         const remoteTasks: Array<ProjectionDelegatedStopTargets["remoteTasks"][number]> = [];
-        let level: ReadonlyArray<ThreadId> = [threadId];
+        let level: ReadonlyArray<ThreadId> = again?.from ?? [threadId];
         for (let depth = 1; level.length > 0; depth++) {
           // CASE keeps SQLite from parsing the payload of a task that has a thread here.
           const tasks = yield* sql<{
@@ -14156,23 +14161,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               continue;
             }
+            if (childThreadId === threadId || again?.stopped.has(childThreadId)) continue;
             if (isOrchestrationV2WorkActive(task.status)) active.add(childThreadId);
             // Follow-up tasks reuse a child thread.
-            if (childThreadId === threadId || descendants.has(childThreadId)) continue;
+            if (descendants.has(childThreadId)) continue;
             descendants.set(childThreadId, depth);
             next.push(childThreadId);
           }
           level = next;
         }
         // An active task already settles its thread, so a small running tree needs no more reads.
-        const unknown = [...descendants.keys()].filter(
-          (id) => !active.has(id) && !stopped?.has(id),
-        );
+        const unknown = [...descendants.keys()].filter((id) => !active.has(id));
+        const now = yield* DateTime.now;
         const rows =
           unknown.length === 0
             ? []
-            : yield* sql<{ readonly thread_id: ThreadId; readonly may_be_live: number }>`
-          SELECT thread_id, may_be_live FROM (
+            : yield* sql<{
+                readonly thread_id: ThreadId;
+                readonly may_be_live: number;
+                readonly resumes: number;
+              }>`
+          SELECT thread_id, may_be_live, COALESCE(resumes, 0) AS resumes FROM (
             SELECT t.thread_id,
               (
                 ${mayBeLiveSql}
@@ -14191,44 +14200,66 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               ) AS may_be_live,
               (
-                SELECT latest.status = 'cancelled' OR (
-                  latest.status = 'failed' AND (
-                    json_extract(latest.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
-                    -- Any other failure is as final as a completed run.
-                    OR t.thread_id IN (
-                      SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
-                      -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
-                      WHERE failure.type = 'error' AND failure.status = 'failed'
-                        AND CASE WHEN json_valid(failure.payload_json) THEN
-                          json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
-                          ELSE 0 END
+                -- A cancelled run continues only through this effect.
+                t.thread_id IN (
+                  SELECT continuation.thread_id FROM orchestration_v2_effect_outbox continuation
+                  WHERE continuation.status IN ('pending', 'running')
+                    AND continuation.effect_type = 'provider-runtime.continue'
+                )
+                OR (
+                  SELECT latest.status = 'failed' AND (
+                    -- A continuation that failed to start gets its retry in a later commit.
+                    (
+                      json_extract(latest.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+                      AND julianday(latest.completed_at) > julianday(${DateTime.formatIso(now)}, '-2 minutes')
+                    )
+                    -- A usage limit no Stop has held yet. Any other failure is final.
+                    OR (
+                      t.thread_id IN (
+                        SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+                        -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+                        WHERE failure.type = 'error' AND failure.status = 'failed'
+                          AND CASE WHEN json_valid(failure.payload_json) THEN
+                            json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+                            ELSE 0 END
+                      )
+                      AND (
+                        json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT latest.run_id
+                        OR json_extract(t.payload_json, '$.limitRecovery.autoResume') IS NOT 0
+                      )
                     )
                   )
+                  FROM orchestration_v2_projection_runs latest
+                  WHERE latest.thread_id = t.thread_id AND latest.status <> 'queued'
+                  ORDER BY latest.ordinal DESC
+                  LIMIT 1
                 )
-                FROM orchestration_v2_projection_runs latest
-                WHERE latest.thread_id = t.thread_id AND latest.status <> 'queued'
-                ORDER BY latest.ordinal DESC
-                LIMIT 1
-              ) AS may_resume
+              ) AS resumes
             FROM orchestration_v2_projection_threads t
             WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList(unknown)}))
               AND t.deleted_at IS NULL
           )
-          WHERE may_be_live OR may_resume
+          WHERE may_be_live OR resumes
         `;
-        const mayBeLive = new Map(rows.map((row) => [row.thread_id, row.may_be_live === 1]));
+        const found = new Map(rows.map((row) => [row.thread_id, row]));
         const threads = [...descendants].flatMap(
           ([id, depth]): ProjectionDelegatedStopTargets["threads"] => {
-            if (stopped?.has(id)) return [];
-            if (active.has(id)) return [{ threadId: id, depth, state: "task_active" }];
-            const live = mayBeLive.get(id);
-            if (live === undefined) return [];
-            return [{ threadId: id, depth, state: live ? "may_be_live" : "may_resume" }];
+            if (active.has(id)) return [{ threadId: id, depth, live: true, needsStop: true }];
+            const row = found.get(id);
+            if (row === undefined) return [];
+            return [
+              {
+                threadId: id,
+                depth,
+                live: row.may_be_live === 1,
+                needsStop: row.resumes === 1,
+              },
+            ];
           },
         );
         return { threads, remoteTasks };
       },
-      (effect, threadId, _stopped) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+      (effect, threadId, _again) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
     const activeListedShellSql = sql`

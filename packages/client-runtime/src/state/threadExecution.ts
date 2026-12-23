@@ -213,6 +213,12 @@ function providerStarting(
   });
 }
 
+/** Stop is still ending the thread's delegated tasks, which holds back its next run. */
+function delegatedStopWait() {
+  const label = msg`Waiting for subagents to stop`;
+  return { providerStartingLabel: markedTextEnglish([label]), providerStartingLabelMsg: label };
+}
+
 // A phase only describes a run that has not answered yet.
 function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
   return projection.turnItems.some(
@@ -246,10 +252,13 @@ function summarizeThreadRun(
     // session reaches its turn at once unless it reports a slow step, and some providers
     // keep reporting that step after their turn opens, until the first output.
     ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
-        (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
-        : {}
+      ? !PROVIDER_STARTING_RUN_STATUSES.has(run.status)
+        ? {}
+        : projection.thread.delegatedStopPending === true
+          ? delegatedStopWait()
+          : phase !== undefined || sessionNeedsLaunch(session)
+            ? providerStarting(run, session, phase, providers)
+            : {}
       : turnStatus === "pending" || turnStatus === "running"
         ? phase === undefined || runHasProviderOutput(projection, run.id)
           ? {}
