@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
-  claudeAccountEnvironments,
   type ProviderAccountRow,
+  providerCellKey,
   providerRowNote,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
@@ -14,16 +15,21 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  providerInstallStep,
+  providerNeedsInstall,
+} from "@t3tools/client-runtime/provider-install";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthResponse, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
@@ -35,7 +41,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
+import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
@@ -47,8 +53,10 @@ export function ProvidersScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
-  const { online, rows, projectSelected } = useProviderAccounts();
-  const claudeEnvironments = claudeAccountEnvironments(online, projectSelected);
+  const { environments, online, rows, projectSelected } = useProviderAccounts();
+  const { featured, more, agents } = newProviderOptions(
+    newProviderEnvironments(online, projectSelected),
+  );
   const readOnly = providersReadOnlyNote(online);
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -59,6 +67,17 @@ export function ProvidersScreen() {
       });
     } else {
       navigation.push("ProviderEnvironments", { accountKeys: row.keys });
+    }
+  };
+  const openAdded: Parameters<typeof startAddProvider>[1] = (instanceId, environmentIds) => {
+    const [environmentId, ...others] = environmentIds;
+    if (environmentId === undefined || !navigation.isFocused()) return;
+    if (others.length === 0) {
+      navigation.push("Provider", { environmentId, instanceId });
+    } else {
+      navigation.push("ProviderEnvironments", {
+        accountKeys: environmentIds.map((id) => providerCellKey(id, instanceId)),
+      });
     }
   };
   return (
@@ -98,13 +117,29 @@ export function ProvidersScreen() {
                 }
               />
             )}
-            {claudeEnvironments.length > 0 ? <AddClaudeAccount key="add-claude" /> : null}
+            {featured.length + more.length + agents.length > 0 ? (
+              <ActionRow
+                key="add"
+                icon="plus"
+                title={m(msg({ context: "verb, adds a provider" })`Add provider`)}
+                onPress={() => {
+                  startAddProvider(environments, openAdded, (pages) => {
+                    for (const page of pages) navigation.push(...page);
+                  });
+                  navigation.navigate("AddProvider");
+                }}
+              />
+            ) : null}
           </EnvironmentMatrix>
         )}
       </SettingsPage>
     </>
   );
 }
+
+const NO_INSTALLATION_ATOM = Atom.make(AsyncResult.initial<ProviderInstallState>(false)).pipe(
+  Atom.withLabel("nitro:provider-installation:none"),
+);
 
 /** An account's provider logo, with a dot in its accent color. */
 function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
@@ -124,6 +159,8 @@ function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
 export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Replaces "Account", such as where several environments each have one. */
+  readonly title?: string;
   readonly provider: ServerProvider;
 }) {
   const { environmentId, provider } = props;
@@ -134,6 +171,30 @@ export function ProviderAccount(props: {
   const state = AsyncResult.getOrElse(authResult, () => null);
   const authError =
     authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
+  const installResult = useAtomValue(
+    providerNeedsInstall(provider)
+      ? serverEnvironment.providerInstallState(target)
+      : NO_INSTALLATION_ATOM,
+  );
+  const installError =
+    installResult._tag === "Failure" ? m(msg("Could not read the installation state.")) : null;
+  // While an install runs, so the environment's next look at the provider can be told from this one.
+  const [checkedDuringInstall, setCheckedDuringInstall] = useState<string | null>(null);
+  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const install = providerInstallStep(
+    provider,
+    AsyncResult.getOrElse(installResult, () => null),
+    props.environmentLabel,
+    checkedDuringInstall,
+    megabytes,
+    m,
+  );
+  if (install?.kind === "running" && checkedDuringInstall !== provider.checkedAt) {
+    setCheckedDuringInstall(provider.checkedAt);
+  }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
@@ -242,11 +303,13 @@ export function ProviderAccount(props: {
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
               ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : isProviderCheckPending(provider)
-                ? m(msg("Checking…"))
-                : !provider.installed
-                  ? m(msg("Not installed"))
-                  : m(msg("Not signed in"));
+              : install !== null && install.kind !== "offer"
+                ? install.status
+                : isProviderCheckPending(provider)
+                  ? m(msg("Checking…"))
+                  : !provider.installed
+                    ? m(msg("Not installed"))
+                    : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
@@ -270,14 +333,22 @@ export function ProviderAccount(props: {
 
   return (
     <GroupedSection
-      title={m(msg("Account"))}
+      title={props.title ?? m(msg("Account"))}
       separated
-      problem={error ?? authError ?? undefined}
+      problem={
+        error ??
+        authError ??
+        installError ??
+        (install?.kind === "offer" ? install.problem : null) ??
+        undefined
+      }
       {...(showCallback && !callbackIsCode
         ? {
             footer: m(msg("After signing in, paste the address of the page your browser ends on.")),
           }
-        : {})}
+        : install?.kind === "offer"
+          ? { footer: install.note }
+          : {})}
     >
       <ProviderAccountSummary
         key={`summary:${email ?? ""}`}
@@ -290,6 +361,44 @@ export function ProviderAccount(props: {
         }
         email={email}
       />
+      {install?.kind === "running" && install.percent !== null ? (
+        <InstallProgress key="progress" percent={install.percent} />
+      ) : null}
+      {install?.kind === "offer" && !active ? (
+        <ActionRow
+          key="install"
+          icon="arrow.down.circle"
+          title={
+            install.retry
+              ? m(msg`Retry installing ${{ provider: providerName }}`)
+              : m(msg`Install ${{ provider: providerName }}`)
+          }
+          busy={pending}
+          disabled={installError !== null}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
+            )
+          }
+        />
+      ) : null}
+      {install?.kind === "running" && install.operationId !== null ? (
+        <ActionRow
+          key="cancel-install"
+          icon="xmark.circle"
+          title={m(msg`Cancel installing ${{ provider: providerName }}`)}
+          disabled={pending}
+          onPress={() => {
+            const operationId = install.operationId!;
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
+                environmentId,
+                input: { instanceId, operationId },
+              }),
+            );
+          }}
+        />
+      ) : null}
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <ActionRow
           key="docs"
@@ -419,7 +528,10 @@ export function ProviderAccount(props: {
             title={
               signedIn
                 ? m(msg`Change account: ${{ method: method.name }}`)
-                : m(msg`Sign in with ${{ method: method.name }}`)
+                : // ChatGPT's say what they do, such as "Use a different ChatGPT account".
+                  method.id.startsWith("chatgpt")
+                  ? method.name
+                  : m(msg`Sign in with ${{ method: method.name }}`)
             }
             disabled={disabled}
             onPress={() => start(method.id)}
@@ -444,6 +556,23 @@ export function ProviderAccount(props: {
         />
       ) : null}
     </GroupedSection>
+  );
+}
+
+function InstallProgress({ percent }: { readonly percent: number }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
+      <View
+        layout={{ height: 4, flexDirection: "row" }}
+        style={{ background: theme.border, cornerRadius: 2 }}
+      >
+        <View
+          layout={{ width: `${percent}%`, height: 4 }}
+          style={{ background: theme.primary, cornerRadius: 2 }}
+        />
+      </View>
+    </View>
   );
 }
 
