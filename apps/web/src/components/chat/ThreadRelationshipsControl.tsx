@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   isPreferredRemoteSubagent,
+  latestSubagentBatch,
   partitionProjectionSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -717,9 +718,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
+  const latestBatch = latestSubagentBatch(projection);
   const {
     related = [],
     active = [],
+    latest = [],
     previous = [],
     sideChats = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
@@ -727,7 +730,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
     if (edge.kind !== "subagent" || isParent) return "related";
-    return isFinishedAgentStatus(edge.status) ? "previous" : "active";
+    if (!isFinishedAgentStatus(edge.status)) return "active";
+    return latestBatch.childThreadIds.has(threadId) ? "latest" : "previous";
   });
   const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
@@ -739,7 +743,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
     });
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
-  // (typically when Previous agents is expanded).
+  // (typically when Previous agents is expanded). The latest finished rows need no read of their
+  // own: useThreadHasSubagents already mounts the family of a settled delegated child.
   const family = useEnvironmentQuery(
     props.showLineage &&
       (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
@@ -770,9 +775,16 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
-    [...remoteByChild.values()].map((remote) => ({ remote })),
-    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+  const {
+    remoteActive = [],
+    remoteLatest = [],
+    remotePrevious = [],
+  } = groupBy(
+    [...remoteByChild].map(([key, remote]) => ({ key, remote })),
+    ({ key, remote }) => {
+      if (!isFinishedAgentStatus(remote.status)) return "remoteActive";
+      return latestBatch.remoteThreadKeys.has(key) ? "remoteLatest" : "remotePrevious";
+    },
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -781,7 +793,13 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     expanded: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
-    { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
+    {
+      id: "active",
+      label: null,
+      // Running agents first, so the row limit never hides one behind a finished agent.
+      rows: [...active, ...remoteActive, ...latest, ...remoteLatest],
+      expanded: true,
+    },
     {
       id: "previous",
       label: gt`Previous agents`,
@@ -807,9 +825,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     props.showLineage &&
     (related.length > 0 ||
       active.length > 0 ||
+      latest.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
       remoteActive.length > 0 ||
+      remoteLatest.length > 0 ||
       remotePrevious.length > 0 ||
       hasProjectionSubagents ||
       delegatedFrom !== undefined ||
@@ -1201,7 +1221,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     );
   };
 
-  // Previous rows include archived children, which the Subagents panel leaves out.
+  // Finished rows include archived children, which the Subagents panel leaves out.
   const hasSubagents =
     subagentsOpen || active.length > 0 || remoteActive.length > 0 || threadHasSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
@@ -1223,7 +1243,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
             canDetach ||
             related.length > 0 ||
             active.length > 0 ||
+            latest.length > 0 ||
             remoteActive.length > 0 ||
+            remoteLatest.length > 0 ||
             delegatedFrom !== undefined
           }
           data-thread-relationships-panel

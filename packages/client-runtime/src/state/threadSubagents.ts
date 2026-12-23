@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
@@ -639,6 +640,25 @@ function resolveFocusSubagentRunId(
     }
   }
   return latestUpdated.runId;
+}
+
+/** Threads of the agents launched by the latest run, not rolled back, that launched any. */
+export function latestSubagentBatch(
+  projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
+) {
+  const childThreadIds = new Set<ThreadId>();
+  const remoteThreadKeys = new Set<string>();
+  const { eligible } = partitionProjectionSubagents(projection);
+  const runId = resolveFocusSubagentRunId(projection, eligible);
+  if (runId === null) return { childThreadIds, remoteThreadKeys };
+  for (const subagent of eligible) {
+    if (subagent.runId !== runId) continue;
+    collectSubagentThreadIds(subagent, childThreadIds);
+    if (subagent.remoteChild !== undefined) {
+      remoteThreadKeys.add(scopedThreadKey(subagent.remoteChild));
+    }
+  }
+  return { childThreadIds, remoteThreadKeys };
 }
 
 export function deriveThreadSubagentsOverview(input: {

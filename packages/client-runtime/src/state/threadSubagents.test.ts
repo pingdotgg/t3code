@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -10,10 +11,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
+  latestSubagentBatch,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -379,6 +382,50 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("latestSubagentBatch", () => {
+  it("keeps the last batch across later runs without agents and rolled-back follow-ups", () => {
+    const childThreadId = ThreadId.make("child-latest");
+    const remoteChild = {
+      environmentId: EnvironmentId.make("linked"),
+      threadId: ThreadId.make("remote-latest"),
+      label: "Linked machine",
+    };
+    const batch = latestSubagentBatch({
+      runs: [
+        run("run-1", "completed"),
+        run("run-2", "completed"),
+        run("run-3", "rolled_back"),
+        run("run-4", "running"),
+      ],
+      subagents: [
+        subagent({ id: "older", status: "completed" }),
+        subagent({
+          id: "latest",
+          runId: RunId.make("run-2"),
+          childThreadId,
+          status: "completed",
+        }),
+        subagent({
+          id: "remote",
+          runId: RunId.make("run-2"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+        }),
+        subagent({
+          id: "follow-up",
+          runId: RunId.make("run-3"),
+          childThreadId,
+          status: "completed",
+        }),
+      ],
+    });
+
+    expect([...batch.childThreadIds]).toEqual([childThreadId]);
+    expect([...batch.remoteThreadKeys]).toEqual([scopedThreadKey(remoteChild)]);
   });
 });
 
