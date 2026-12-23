@@ -36,6 +36,14 @@ const CodexMcpToolApprovalMetadata = Schema.Struct({
   persist: Schema.Array(Schema.String),
 });
 const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
+// Codex sends one persistence choice as a plain string and two as an array.
+const CodexRememberableToolMetadata = Schema.Struct({
+  codex_approval_kind: Schema.Literal("mcp_tool_call"),
+  tool_name: Schema.String,
+  connector_id: Schema.optionalKey(NullableMcpElicitationString),
+  persist: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.String)]),
+});
+const isCodexRememberableToolMetadata = Schema.is(CodexRememberableToolMetadata);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -183,17 +191,33 @@ export function describeMcpElicitation(
   };
 }
 
+function isEmptyMcpElicitationForm(payload: McpElicitationResponseInput): boolean {
+  const form = mcpElicitationFormFields(payload);
+  return (
+    form !== undefined &&
+    Object.keys(form.properties ?? {}).length === 0 &&
+    (form.required?.length ?? 0) === 0
+  );
+}
+
+/** Names the tool an approval can be remembered for; undefined when Codex wants every call asked. */
+export function rememberableCodexMcpToolKey(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): string | undefined {
+  const metadata = payload._meta;
+  return isCodexRememberableToolMetadata(metadata) && isEmptyMcpElicitationForm(payload)
+    ? JSON.stringify([payload.serverName, metadata.connector_id ?? null, metadata.tool_name])
+    : undefined;
+}
+
 export function persistableCodexMcpTool(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): string | undefined {
   const metadata = payload._meta;
-  const form = mcpElicitationFormFields(payload);
   if (
     !isCodexMcpToolApprovalMetadata(metadata) ||
     !metadata.persist.includes("always") ||
-    form === undefined ||
-    Object.keys(form.properties ?? {}).length !== 0 ||
-    (form.required?.length ?? 0) !== 0
+    !isEmptyMcpElicitationForm(payload)
   ) {
     return undefined;
   }

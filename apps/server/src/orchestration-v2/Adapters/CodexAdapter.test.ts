@@ -1068,11 +1068,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       decision: "acceptForSession" as const,
       siblingStartsLater: true,
     },
-  ])("an MCP tool approval on one subagent covers $name", ({ decision, siblingStartsLater }) =>
+    {
+      name: "no subagent of another parent",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+      otherParent: true,
+    },
+  ])("an MCP tool approval on one subagent covers $name", (row) =>
     Effect.gen(function* () {
+      const { decision, siblingStartsLater, otherParent = false } = row;
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
-        scenario: `shared-mcp-approval-${decision}`,
+        scenario: `shared-mcp-approval-${decision}-${otherParent}`,
         ensureThread: false,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1095,8 +1102,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             }),
         },
       });
-      const parentThreadId = ThreadId.make("thread-parent");
-      const subagent = (name: string) =>
+      const subagent = (name: string, parentThreadId = ThreadId.make("thread-parent")) =>
         harness.ensureThread({
           threadId: ThreadId.make(`thread-subagent-${name}`),
           runtimePolicy: { runtimeMode: "approval-required" },
@@ -1107,7 +1113,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         });
       const first = yield* subagent("first");
-      const sibling = yield* subagent("sibling");
+      const sibling = yield* subagent(
+        "sibling",
+        otherParent ? ThreadId.make("thread-other-parent") : undefined,
+      );
 
       const firstTurn = yield* first.startTurn("Read the wiki page.");
       const firstRequest = yield* firstTurn.awaitRequest();
@@ -1129,9 +1138,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }
       yield* laterTurn.awaitTerminal();
 
-      assert.isTrue(Option.isNone(stillAsking), "the sibling subagent still shows its own card");
+      assert.equal(Option.isSome(stillAsking), otherParent, "the sibling subagent shows a card");
       assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
-        action: "accept",
+        action: otherParent ? "decline" : "accept",
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

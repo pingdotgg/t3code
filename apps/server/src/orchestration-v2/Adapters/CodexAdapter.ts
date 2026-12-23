@@ -152,6 +152,7 @@ import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstru
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
+  rememberableCodexMcpToolKey,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -1712,6 +1713,10 @@ type PendingCodexRuntimeRequest =
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
       readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+      readonly siblingGrant?: {
+        readonly key: string;
+        readonly granted: Deferred.Deferred<void>;
+      };
     }
   | {
       readonly type: "user_input";
@@ -2745,6 +2750,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (renamed) appliedThreadNames.set(threadId, name);
           else appliedThreadNames.delete(threadId);
         });
+        // Codex keeps MCP tool approvals per native thread, and each subagent is its own thread.
+        const subagentMcpToolGrants = new Set<string>();
+        const subagentMcpToolGrantKey = (context: ActiveCodexTurnContext, tool: string) => {
+          const { parentThreadId, relationshipToParent } = context.projectionAppThread.lineage;
+          return relationshipToParent === "subagent" && parentThreadId !== null
+            ? JSON.stringify([parentThreadId, context.input.runtimePolicy.runtimeMode, tool])
+            : undefined;
+        };
         /** Bind answers to the request's approval set so mode changes invalidate late answers. */
         const endSessionApprovalsOnModeChange = (context: ActiveCodexTurnContext) => {
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
@@ -7317,6 +7330,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               if (remembered) return acceptance;
             }
+            const rememberableTool =
+              ownRequest === undefined ? rememberableCodexMcpToolKey(payload) : undefined;
+            const siblingGrantKey =
+              rememberableTool === undefined
+                ? undefined
+                : subagentMcpToolGrantKey(context, rememberableTool);
+            if (siblingGrantKey !== undefined && subagentMcpToolGrants.has(siblingGrantKey)) {
+              return acceptance;
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -7336,12 +7358,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const granted = yield* Deferred.make<void>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "mcp-elicitation",
                 decision,
+                ...(siblingGrantKey === undefined
+                  ? {}
+                  : { siblingGrant: { key: siblingGrantKey, granted } }),
               });
               return updated;
             });
@@ -7363,6 +7389,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              Effect.raceFirst(Deferred.await(granted).pipe(Effect.as("granted" as const))),
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7371,10 +7398,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
+            if (resolved === "granted") {
+              // No person answered this card, so the orchestrator has not recorded it as resolved.
+              const now = yield* DateTime.now;
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: { ...artifacts.node, status: "completed", completedAt: now },
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: {
+                  ...artifacts.turnItem,
+                  status: "completed",
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: {
+                  ...artifacts.request,
+                  status: "resolved",
+                  decision: "accept",
+                  resolvedAt: now,
+                },
+              });
+              return acceptance;
+            }
+            let coversSiblings =
+              resolved === "acceptForSession" ||
+              (resolved === "acceptAlways" && !CODEX_T3_MCP_SERVERS.has(server));
+            if (siblingGrantKey !== undefined && coversSiblings) {
+              subagentMcpToolGrants.add(siblingGrantKey);
+            }
             if (resolved === "acceptAlways" && projectApproval !== undefined) {
-              yield* serverSettings
+              coversSiblings = yield* serverSettings
                 .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
                 .pipe(
+                  Effect.as(true),
                   Effect.catchTags({
                     ServerSettingsError: () =>
                       emitSystemNotice(
@@ -7383,9 +7448,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         "Tool approval not saved",
                         `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
                         "warning",
-                      ),
+                      ).pipe(Effect.as(false)),
                   }),
                 );
+            }
+            if (siblingGrantKey !== undefined && coversSiblings) {
+              for (const pending of (yield* Ref.get(pendingRuntimeRequests)).values()) {
+                if (pending.type === "approval" && pending.siblingGrant?.key === siblingGrantKey) {
+                  yield* Deferred.succeed(pending.siblingGrant.granted, undefined);
+                }
+              }
             }
             // Built-in servers have no entry in Codex's config.toml. T3 checks its own grant
             // on every call so revoking one also takes effect in threads that are still open.
