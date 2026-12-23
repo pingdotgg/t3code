@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
-import type { ActivityFilter } from "./pullRequestActivityFilter";
+import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
 
 export function PullRequestActivityFilters({
   value,
@@ -65,7 +65,7 @@ export function PullRequestActivityFilters({
               "{count, plural, one {Filter activity, {count} hidden} other {Filter activity, {count} hidden}}",
               { count: hiddenCount },
             )}
-            className="min-h-11 flex-row items-center gap-1.5 active:opacity-60"
+            className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 active:opacity-60"
           >
             {hiddenCount > 0 ? (
               <Text className="text-xs text-foreground-muted">
