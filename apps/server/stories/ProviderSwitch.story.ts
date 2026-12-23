@@ -540,6 +540,60 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 
   it.effect(
+    "[#63693] a wake of the session that launched a scheduled thread leaves the conversation where it is",
+    () => {
+      const t = Thread.ref("wake-of-launch-session");
+      const daily = { scheduledTaskId: ScheduledTaskId.make("task:daily") };
+      return story(
+        Story.when(Thread.create(t)),
+        Story.when(Thread.send(t, "daily check", daily)),
+        Story.turnStarts(t, /daily check/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "daily check", { ...daily, freshContext: true })),
+        Story.turnStarts(t, /daily check/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "what did you find")),
+        Story.turnStarts(t, "what did you find"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.wake(t, 0, "Monitor event")),
+        Story.turnStarts(t, "Monitor event"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "and what about that")),
+        Story.turnStarts(t, "and what about that"),
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          for (const index of [2, 3, 4]) {
+            assert.equal(runs[index]?.providerThreadId, runs[1]?.providerThreadId);
+          }
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#63693] a wake of a session on another provider starts no turn on the current one",
+    () => {
+      const t = Thread.ref("wake-of-other-provider");
+      return story(
+        Story.runningTurn(t, "start a monitor"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "now claude", { modelSelection: claudeModel })),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /now claude/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.wake(t, 0, "Monitor event")),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          /woke on codex, but thread .* now runs on claude/,
+        ),
+        Story.runs(t, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "[#62929] queued messages that name their model do not follow a scheduled run queued ahead of them",
     () => {
       const t = Thread.ref("queued-behind-queued-schedule");

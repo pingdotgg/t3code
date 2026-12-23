@@ -110,8 +110,11 @@ const makeGuard = Effect.fnUntraced(function* () {
 
 const activeProviderThreadId = ProviderThreadId.make("provider-thread:fresh-session");
 
-/** Wakes the earlier of two sessions of one instance while the later one is active. */
-const wakeEarlierSession = (laterStartedBySchedule: boolean) =>
+/** Wakes the earlier of two sessions while the later one, on the thread's instance, is active. */
+const wakeEarlierSession = (
+  laterStartedBySchedule: boolean,
+  earlierInstanceId: ProviderInstanceId = instanceId,
+) =>
   Effect.gen(function* () {
     yield* createThread(threadId);
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -126,7 +129,7 @@ const wakeEarlierSession = (laterStartedBySchedule: boolean) =>
         payload: {
           id,
           driver,
-          providerInstanceId: instanceId,
+          providerInstanceId: index === 0 ? earlierInstanceId : instanceId,
           providerSessionId: null,
           appThreadId: threadId,
           ownerNodeId: null,
@@ -213,6 +216,7 @@ const wakeEarlierSession = (laterStartedBySchedule: boolean) =>
     );
 
     const runCreated = yield* awaitEvent((event) => event.type === "run.created");
+    const released = yield* Deferred.make<void>();
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     yield* requests.offer({
       threadId,
@@ -224,12 +228,16 @@ const wakeEarlierSession = (laterStartedBySchedule: boolean) =>
         outcome: "updated",
         summary: "Monitor updated",
       },
+      clearIfCurrent: () => Deferred.succeed(released, undefined),
     });
-    yield* Fiber.join(runCreated);
+    yield* Effect.raceFirst(Fiber.join(runCreated), Deferred.await(released));
 
-    return (yield* orchestrator.getThreadProjection(threadId)).runs.map(
-      (run) => run.providerThreadId,
-    );
+    return {
+      released: yield* Deferred.isDone(released),
+      sessions: (yield* orchestrator.getThreadProjection(threadId)).runs.map(
+        (run) => run.providerThreadId,
+      ),
+    };
   });
 
 describe("ProviderContinuationService", () => {
@@ -747,13 +755,28 @@ describe("ProviderContinuationService", () => {
 
   it.effect("opens a wake's run on the session that woke, not on the active one", () =>
     Effect.gen(function* () {
-      assert.deepEqual(yield* wakeEarlierSession(true), [activeProviderThreadId, providerThreadId]);
+      assert.deepEqual(yield* wakeEarlierSession(true), {
+        released: false,
+        sessions: [activeProviderThreadId, providerThreadId],
+      });
     }).pipe(Effect.provide(harnessLayer("continuation-waking-session")), Effect.scoped),
   );
 
   it.effect("keeps a wake on the active session when the conversation moved on to it", () =>
     Effect.gen(function* () {
-      assert.deepEqual(yield* wakeEarlierSession(false), [activeProviderThreadId]);
+      assert.deepEqual(yield* wakeEarlierSession(false), {
+        released: false,
+        sessions: [activeProviderThreadId],
+      });
     }).pipe(Effect.provide(harnessLayer("continuation-superseded-session")), Effect.scoped),
+  );
+
+  it.effect("releases a wake whose session is on another provider instead of starting a run", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* wakeEarlierSession(true, ProviderInstanceId.make("claude")), {
+        released: true,
+        sessions: [activeProviderThreadId],
+      });
+    }).pipe(Effect.provide(harnessLayer("continuation-other-provider")), Effect.scoped),
   );
 });

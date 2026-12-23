@@ -1822,39 +1822,24 @@ function dispatchProviderThread(
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
-  message: Pick<
-    OrchestrationV2ConversationMessage,
-    "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
-  > & { readonly wakeProviderThreadId?: ProviderThreadId | undefined },
+  message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
   freshContext: boolean,
+  /** The session whose buffered wake this is, when it is not the active one. */
+  wakingProviderThreadId?: ProviderThreadId,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
     const active = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
-    const wakingId = message.wakeProviderThreadId;
-    if (
-      freshContext ||
-      wakingId === undefined ||
-      active === undefined ||
-      wakingId === active.id ||
-      !isBufferedProviderNotification(message)
-    ) {
-      return active;
-    }
-    const waking = projection.providerThreads.find((candidate) => candidate.id === wakingId);
-    // A buffered wake drains only the session that woke. A fresh-session schedule keeps its own
-    // session beside the conversation's, so the wake runs on whichever of the two woke. Any other
-    // session (another provider's, a retired or cleared one) is one the conversation left: a run
-    // there would make it the conversation again without the newer context.
-    return waking !== undefined &&
-      waking.appThreadId === projection.thread.id &&
-      waking.ownerNodeId === null &&
-      waking.providerInstanceId === active.providerInstanceId &&
-      waking.providerInstanceId === projection.thread.modelSelection.instanceId &&
-      (startedByScheduledFreshRun(projection, waking) ||
-        conversationProviderThread(projection)?.id === waking.id)
-      ? waking
+    if (freshContext || wakingProviderThreadId === undefined || active === undefined) return active;
+    // A buffered wake drains only the session that woke. A fresh-session schedule leaves its own
+    // session active beside the conversation's; a wake of the conversation's runs there. Any other
+    // session is one the conversation left, and a run there would make it the conversation again
+    // without the newer context.
+    const conversation = conversationProviderThread(projection);
+    return conversation?.id === wakingProviderThreadId &&
+      conversation.providerInstanceId === active.providerInstanceId
+      ? conversation
       : active;
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
@@ -8739,6 +8724,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const destination = command.modelSelection ?? projection.thread.modelSelection;
+    const wakingProviderThread =
+      command.wakeProviderThreadId === undefined ||
+      command.wakeProviderThreadId === projection.thread.activeProviderThreadId ||
+      !isBufferedProviderNotification(command)
+        ? undefined
+        : projection.providerThreads.find(
+            (candidate) =>
+              candidate.id === command.wakeProviderThreadId &&
+              candidate.appThreadId === command.threadId &&
+              candidate.ownerNodeId === null,
+          );
+    // Only the session that raised a buffered wake can drain it. A run on another provider would
+    // start a turn there with nothing to show; failing lets the request release the adapter's wake.
+    if (
+      wakingProviderThread !== undefined &&
+      wakingProviderThread.providerInstanceId !== destination.instanceId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Provider thread ${wakingProviderThread.id} woke on ${wakingProviderThread.providerInstanceId}, but thread ${command.threadId} now runs on ${destination.instanceId}.`,
+      });
+    }
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // A provider switch or a steer changing models can create a new native thread.
@@ -9562,6 +9570,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection,
       { ...command, delegatedCompletion },
       freshContext,
+      wakingProviderThread?.id,
     );
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
