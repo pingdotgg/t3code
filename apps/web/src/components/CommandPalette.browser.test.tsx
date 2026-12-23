@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -10,6 +10,7 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { filterCommandPaletteGroups } from "./CommandPalette.logic";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
@@ -18,6 +19,7 @@ const entities = vi.hoisted(() => ({
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
+vi.mock("./CommandPalette.logic", { spy: true });
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
   preloadThreadPullRequestsPanel: entities.preloadThreadPullRequestsPanel,
@@ -26,7 +28,7 @@ vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts/keybindings");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
@@ -99,6 +101,18 @@ function makeProject(title: string): Project {
     updatedAt: "2026-03-01T00:00:00.000Z",
     scripts: [],
   };
+}
+
+/** Newest first, so `alpha N` is the Nth search result. */
+function makeSearchableThreads(count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    makeThreadFixture({
+      id: ThreadId.make(`alpha-${index}`),
+      environmentId: EnvironmentId.make("local"),
+      title: `alpha ${index}`,
+      updatedAt: new Date(Date.UTC(2026, 2, 1, 0, count - index)).toISOString(),
+    }),
+  );
 }
 
 describe("CommandPalette open intents", () => {
@@ -260,5 +274,32 @@ describe("CommandPalette open intents", () => {
 
     await expect.element(option).toHaveAttribute("data-highlighted");
     expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
+  });
+
+  it("moves the highlight without filtering again, and Enter opens the row it reached", async () => {
+    setup({ threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    // Typing would leave a debounced message search to land among the moves.
+    openCommandPalette({ query: "alpha" });
+    const rows = page.getByRole("option", { name: /alpha/ });
+    // The first move also records that the user reached the results.
+    await rows.nth(1).hover();
+    await expect.element(rows.nth(1)).toHaveAttribute("data-active");
+
+    const filterPasses = vi.mocked(filterCommandPaletteGroups);
+    filterPasses.mockClear();
+    await rows.nth(2).hover();
+    await expect.element(rows.nth(2)).toHaveAttribute("data-active");
+    await userEvent.keyboard("{ArrowDown>15/}");
+
+    const active = page.getByRole("option", { name: /alpha 17/ });
+    await expect.element(active).toHaveAttribute("data-active");
+    await expect.element(active).toBeInViewport();
+    expect(document.querySelectorAll('[role="option"][data-active]')).toHaveLength(1);
+    expect(filterPasses.mock.calls.length, "redundant palette filter passes").toBe(0);
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
 });
