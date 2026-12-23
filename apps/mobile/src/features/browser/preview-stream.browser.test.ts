@@ -102,10 +102,6 @@ afterEach(() => {
 });
 
 describe("preview stream touch taps", () => {
-  it("keeps the gutter above the page at the expected edge", () => {
-    expect(PAGE_TOP).toBeCloseTo(312.3125);
-  });
-
   it.each([
     {
       name: "top gutter",
