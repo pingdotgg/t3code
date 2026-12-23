@@ -1174,13 +1174,23 @@ const make = Effect.gen(function* () {
         const added = yield* run(["ls-files", "--others", "--exclude-standard"], env);
         if (changed.exitCode !== 0 || added.exitCode !== 0) return false;
         if (changed.stdout !== "" || added.stdout !== "") return false;
-        // The reset would write over an ignored file at a path the copied edits had deleted.
+        // The reset would delete ignored files where the copied edits had deleted tracked ones.
         const others = yield* run(["ls-files", "--others", "--directory", "-z"], env);
-        const paths = others.stdout.split("\0").filter(Boolean);
-        if (others.exitCode !== 0 || others.stdoutTruncated || paths.length > 500) return false;
-        if (paths.length > 0) {
-          const restored = yield* run(["ls-tree", "--name-only", "HEAD", "--", ...paths]);
-          if (restored.exitCode !== 0 || restored.stdout !== "") return false;
+        const paths = new Set(
+          others.stdout.split("\0").flatMap((name) => name.replace(/\/$/, "") || []),
+        );
+        if (others.exitCode !== 0 || others.stdoutTruncated || paths.size > 500) return false;
+        if (paths.size > 0) {
+          const parents = [...paths].flatMap((name) =>
+            name.split("/").map((_, depth, names) => names.slice(0, depth + 1).join("/")),
+          );
+          const atHead = yield* run(["ls-tree", "-z", "HEAD", "--", ...new Set(parents)]);
+          if (atHead.exitCode !== 0 || atHead.stdoutTruncated) return false;
+          const written = atHead.stdout.split("\0").some((entry) => {
+            const [kind = "", name = ""] = entry.split("\t");
+            return paths.has(name) || /^\d+ (?!tree )/.test(kind);
+          });
+          if (written) return false;
         }
         // With the copied files in the index, the reset removes those and leaves any other.
         for (const args of [
