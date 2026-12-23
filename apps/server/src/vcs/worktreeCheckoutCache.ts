@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -117,16 +118,17 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   let generation = 0;
   const { cacheDir, execute } = input;
 
-  // Windows refuses to rename a file or folder while a virus scanner or indexer has it open.
+  // Windows refuses to rename or delete a file while a virus scanner or indexer has it open.
+  const lockRetry = {
+    schedule: Schedule.spaced("50 millis"),
+    times: 20,
+    while: ({ reason }: PlatformError.PlatformError) =>
+      windows && ["PermissionDenied", "Busy", "DirectoryNotEmpty"].includes(reason._tag),
+  };
   const rename = (from: string, to: string) =>
-    fileSystem.rename(from, to).pipe(
-      Effect.retry({
-        schedule: Schedule.spaced("50 millis"),
-        times: 20,
-        while: ({ reason }) =>
-          windows && (reason._tag === "PermissionDenied" || reason._tag === "Busy"),
-      }),
-    );
+    fileSystem.rename(from, to).pipe(Effect.retry(lockRetry));
+  const removeFolder = (target: string) =>
+    fileSystem.remove(target, { recursive: true, force: true }).pipe(Effect.retry(lockRetry));
 
   const completeStdout = (result: GitVcsDriver.ExecuteGitResult) =>
     result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null;
@@ -508,7 +510,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     function* (target: string) {
       const trashed = `${target}.trash-${NodeCrypto.randomUUID()}`;
       yield* rename(target, trashed);
-      yield* fileSystem.remove(trashed, { recursive: true });
+      yield* removeFolder(trashed);
     },
     // Uninterruptible: deleting is not resumable, and a half-deleted folder must not be left named.
     (effect) => Effect.ignore(Effect.uninterruptible(effect)),
@@ -709,10 +711,11 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       Effect.andThen(
         git("rollback", input.cwd, ["worktree", "remove", "--force", "--", worktreePath]),
       ),
-      Effect.flatMap((removed) =>
-        removed === null
-          ? Effect.logWarning("could not remove a partially created worktree", { worktreePath })
-          : Effect.void,
+      // Git unregisters the worktree even when a locked file stays behind, and the caller's
+      // `git worktree add` needs the path free. Git only registers a missing or empty folder.
+      Effect.flatMap((removed) => (removed === null ? removeFolder(worktreePath) : Effect.void)),
+      Effect.catch((cause) =>
+        Effect.logWarning("could not remove a partially created worktree", { worktreePath, cause }),
       ),
     );
     // Registration and the rollback that undoes it can't be separated by an interruption.
@@ -875,6 +878,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           return yield* new WorktreeCheckoutCacheError({ detail: "git read-tree failed" });
         }
       }
+      // Git for Windows can recreate a symlink after recording it, once its target folder exists.
+      if (windows) yield* withIndex(["update-index", "-q", "--refresh"]);
       // Record the files' own stat data; Git leaves racily written entries for a later re-read.
       const recorded = yield* restate({
         source: stagingIndex,
