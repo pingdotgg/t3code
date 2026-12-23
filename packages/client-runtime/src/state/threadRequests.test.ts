@@ -213,9 +213,27 @@ describe("announcing resolved thread requests", () => {
     ]);
 
     expect(recorder.events).toEqual([
-      { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
-      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
-      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [first],
+        pendingUserInputRequestIds: [],
+        unansweredRequestIds: [],
+      },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [second],
+        pendingUserInputRequestIds: [],
+        unansweredRequestIds: [first],
+      },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [],
+        pendingUserInputRequestIds: [],
+        unansweredRequestIds: [first],
+      },
     ]);
   });
 
@@ -234,6 +252,7 @@ describe("announcing resolved thread requests", () => {
       environmentId,
       threadId,
       pendingRequestIds: [],
+      pendingUserInputRequestIds: [],
       unansweredRequestIds: [first],
     });
   });

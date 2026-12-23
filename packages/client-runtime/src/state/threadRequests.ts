@@ -474,9 +474,17 @@ export interface ThreadRequestsResolved {
   readonly threadId: ThreadId;
   /** Every request the thread still waits on; drafts for any other request are stale. */
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
+  /** The pending requests that are questions to the user. */
+  readonly pendingUserInputRequestIds: ReadonlyArray<RuntimeRequestId>;
   /** Requests that closed without an answer (stopped, expired or dismissed), so typed drafts were never sent. */
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
 }
+
+type AnnouncedRuntimeRequest = Pick<
+  OrchestrationV2ThreadProjection["runtimeRequests"][number],
+  "id" | "status" | "answers"
+> &
+  Partial<Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "kind">>;
 
 const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();
 
@@ -515,14 +523,8 @@ export function makeThreadRequestsResolvedAnnouncer(
   threadId: ThreadId,
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
-  let lastRuntimeRequests: ReadonlyArray<
-    Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
-  > | null = null;
-  return (
-    runtimeRequests: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
-    >,
-  ) => {
+  let lastRuntimeRequests: ReadonlyArray<AnnouncedRuntimeRequest> | null = null;
+  return (runtimeRequests: ReadonlyArray<AnnouncedRuntimeRequest>) => {
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
     lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
@@ -539,6 +541,9 @@ export function makeThreadRequestsResolvedAnnouncer(
       environmentId,
       threadId,
       pendingRequestIds,
+      pendingUserInputRequestIds: runtimeRequests.flatMap((request) =>
+        request.status === "pending" && request.kind === "user_input" ? [request.id] : [],
+      ),
       unansweredRequestIds,
     });
   };

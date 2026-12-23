@@ -9,6 +9,9 @@ export const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:user-input-drafts"));
 
+/** Counts saved answers arriving, so an answer field that mounted before them shows them. */
+export const userInputDraftsRestoredAtom = Atom.make(0).pipe(Atom.keepAlive);
+
 async function savedUserInputDraftsFile() {
   const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, "composer-drafts");
@@ -24,5 +27,8 @@ export const savedUserInputDrafts = makeSavedUserInputDrafts({
   },
   write: async (text) => writeFileAtomically(await savedUserInputDraftsFile(), text),
   get: () => ({ answers: appAtomRegistry.get(userInputDraftsByRequestKeyAtom) }),
-  set: ({ answers }) => appAtomRegistry.set(userInputDraftsByRequestKeyAtom, { ...answers }),
+  set: ({ answers }) => {
+    appAtomRegistry.set(userInputDraftsByRequestKeyAtom, { ...answers });
+    appAtomRegistry.update(userInputDraftsRestoredAtom, (count) => count + 1);
+  },
 });

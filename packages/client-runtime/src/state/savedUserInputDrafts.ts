@@ -109,8 +109,12 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
   let unclaimed: Saved | undefined;
   let reading = false;
   let writing = false;
-  // Storage keys this client restored or wrote; one that left memory is deleted by the next save.
-  const known = new Set<string>();
+  // What storage is known to hold, as the objects memory has for it. A save writes only the
+  // questions that differ, so it never puts an answer another window changed back to this one's.
+  let synced: {
+    answers: Record<string, Readonly<Record<string, PendingUserInputDraftAnswer>>>;
+    questionIndex: Record<string, number>;
+  } = { answers: {}, questionIndex: {} };
   let staleInStorage = false;
   // The last announcement per thread while the read is in flight.
   const announcedWhileReading = new Map<string, ReadonlySet<string>>();
@@ -121,33 +125,40 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
   /** Moves a thread's saved entries into memory when their request is still pending. */
   const claim = (prefix: string, pendingKeys: ReadonlySet<string>) => {
     if (unclaimed === undefined) return;
+    const keys = new Set(
+      [...Object.keys(unclaimed.answers), ...Object.keys(unclaimed.questionIndex)].filter((key) =>
+        key.startsWith(prefix),
+      ),
+    );
+    if (keys.size === 0) return;
     const current = options.get();
     const answers = { ...current.answers };
     const questionIndex = { ...current.questionIndex };
     let restored = false;
-    for (const key of Object.keys(unclaimed.answers)) {
-      if (!key.startsWith(prefix)) continue;
-      known.add(key);
-      if (pendingKeys.has(key)) {
-        // Edits made before the read win over what was saved.
-        answers[key] = { ...unclaimed.answers[key], ...answers[key] };
-        restored = true;
-      } else {
-        staleInStorage = true;
-      }
-      delete unclaimed.answers[key];
-    }
-    for (const key of Object.keys(unclaimed.questionIndex)) {
-      if (!key.startsWith(prefix)) continue;
-      known.add(key);
+    for (const key of keys) {
+      const saved = unclaimed.answers[key];
       const index = unclaimed.questionIndex[key];
+      delete unclaimed.answers[key];
+      delete unclaimed.questionIndex[key];
       if (!pendingKeys.has(key)) {
+        if (saved) synced.answers[key] = saved;
+        if (index !== undefined) synced.questionIndex[key] = index;
         staleInStorage = true;
-      } else if (index !== undefined && !Object.hasOwn(questionIndex, key)) {
-        questionIndex[key] = index;
+        continue;
+      }
+      if (saved) {
+        // Edits made before the read win over what was saved.
+        answers[key] = { ...saved, ...answers[key] };
+        synced.answers[key] = saved;
         restored = true;
       }
-      delete unclaimed.questionIndex[key];
+      if (index !== undefined) {
+        synced.questionIndex[key] = index;
+        if (!Object.hasOwn(questionIndex, key)) {
+          questionIndex[key] = index;
+          restored = true;
+        }
+      }
     }
     if (!restored) return;
     const wasClean = isClean(current);
@@ -185,29 +196,41 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
     );
   };
 
-  onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
-    const prefix = threadPrefix(environmentId, threadId);
-    const pendingKeys = new Set(
-      pendingRequestIds.map((requestId) => userInputDraftKey(environmentId, threadId, requestId)),
-    );
-    if (unclaimed !== undefined) {
-      claim(prefix, pendingKeys);
-      return;
-    }
-    // Nothing open, nothing to bring back: most threads never cost a read.
-    if (!reading && pendingRequestIds.length === 0) return;
-    announcedWhileReading.set(prefix, pendingKeys);
-    if (reading) return;
-    reading = true;
-    settle(options.read, (result) => {
-      reading = false;
-      const announced = [...announcedWhileReading];
-      announcedWhileReading.clear();
-      if (result === undefined) return;
-      unclaimed = decode(result.value);
-      for (const [announcedPrefix, keys] of announced) claim(announcedPrefix, keys);
-    });
-  });
+  onThreadRequestsResolved(
+    ({ environmentId, threadId, pendingRequestIds, pendingUserInputRequestIds }) => {
+      const prefix = threadPrefix(environmentId, threadId);
+      if (unclaimed !== undefined) {
+        // Nothing saved is left to hand out: the usual case, and no work.
+        if (
+          Object.keys(unclaimed.answers).length === 0 &&
+          Object.keys(unclaimed.questionIndex).length === 0
+        ) {
+          return;
+        }
+      } else if (!reading && pendingUserInputRequestIds.length === 0) {
+        // No open question, nothing to bring back: most threads never cost a read.
+        return;
+      }
+      const pendingKeys = new Set(
+        pendingRequestIds.map((requestId) => userInputDraftKey(environmentId, threadId, requestId)),
+      );
+      if (unclaimed !== undefined) {
+        claim(prefix, pendingKeys);
+        return;
+      }
+      announcedWhileReading.set(prefix, pendingKeys);
+      if (reading) return;
+      reading = true;
+      settle(options.read, (result) => {
+        reading = false;
+        const announced = [...announcedWhileReading];
+        announcedWhileReading.clear();
+        if (result === undefined) return;
+        unclaimed = decode(result.value);
+        for (const [announcedPrefix, keys] of announced) claim(announcedPrefix, keys);
+      });
+    },
+  );
 
   return {
     /** Writes the answers when they changed since the last save. Costs two comparisons when not. */
@@ -215,45 +238,74 @@ export function makeSavedUserInputDrafts(options: SavedUserInputDraftsOptions) {
       const current = options.get();
       if (writing || (!staleInStorage && isClean(current))) return;
       writing = true;
+      const hadStale = staleInStorage;
       staleInStorage = false;
       const indexes = current.questionIndex ?? {};
-      const gone = [...known].filter(
-        (key) => !Object.hasOwn(current.answers, key) && !Object.hasOwn(indexes, key),
-      );
+      const before = synced;
+      // A copy, so entries claimed while the write runs can be told from the ones written.
+      synced = { answers: { ...before.answers }, questionIndex: { ...before.questionIndex } };
       rewrite(
         (stored) => {
-          for (const key of known) {
-            if (!Object.hasOwn(current.answers, key)) delete stored.answers[key];
-            if (!Object.hasOwn(indexes, key)) delete stored.questionIndex[key];
+          let changed = false;
+          for (const key of Object.keys(before.answers)) {
+            if (Object.hasOwn(current.answers, key) || !Object.hasOwn(stored.answers, key))
+              continue;
+            delete stored.answers[key];
+            changed = true;
           }
           for (const [key, drafts] of Object.entries(current.answers)) {
-            // Per question, so another window's answers to the same request are kept.
+            const base = before.answers[key] ?? {};
             const request: Record<string, SavedAnswer> = { ...stored.answers[key] };
-            for (const [questionId, draft] of Object.entries(drafts)) {
-              const answer = savedAnswer(draft);
+            let edited = false;
+            // Only the questions edited here, so another window's newer answers are kept.
+            for (const questionId of new Set([...Object.keys(base), ...Object.keys(drafts)])) {
+              const draft = drafts[questionId];
+              if (draft === base[questionId]) continue;
+              const answer = draft && savedAnswer(draft);
               if (answer) request[questionId] = answer;
               else delete request[questionId];
+              edited = true;
             }
+            if (!edited) continue;
             // Re-inserted last, so the bound drops the requests edited longest ago.
             delete stored.answers[key];
             if (Object.keys(request).length > 0) stored.answers[key] = request;
+            changed = true;
           }
-          for (const [key, index] of Object.entries(indexes)) {
+          for (const key of new Set([
+            ...Object.keys(before.questionIndex),
+            ...Object.keys(indexes),
+          ])) {
+            const index = indexes[key] ?? 0;
+            if (Object.hasOwn(indexes, key) && index === (before.questionIndex[key] ?? 0)) continue;
+            if (index === (stored.questionIndex[key] ?? 0)) continue;
             delete stored.questionIndex[key];
             if (index > 0) stored.questionIndex[key] = index;
+            changed = true;
           }
-          return true;
+          return changed;
         },
         (succeeded) => {
           writing = false;
           if (!succeeded) {
-            staleInStorage ||= gone.length > 0;
+            staleInStorage = hadStale;
             return;
           }
           clean = current;
-          for (const key of gone) known.delete(key);
-          for (const key of Object.keys(current.answers)) known.add(key);
-          for (const key of Object.keys(indexes)) known.add(key);
+          const answers: typeof synced.answers = {};
+          const questionIndex: typeof synced.questionIndex = {};
+          for (const key of Object.keys(synced.answers)) {
+            if (!Object.hasOwn(before.answers, key)) answers[key] = synced.answers[key]!;
+          }
+          for (const key of Object.keys(synced.questionIndex)) {
+            if (!Object.hasOwn(before.questionIndex, key)) {
+              questionIndex[key] = synced.questionIndex[key]!;
+            }
+          }
+          synced = {
+            answers: { ...answers, ...current.answers },
+            questionIndex: { ...questionIndex, ...indexes },
+          };
         },
       );
     },

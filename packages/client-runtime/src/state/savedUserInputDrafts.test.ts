@@ -13,7 +13,11 @@ const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const request = RuntimeRequestId.make("request-1");
 const key = userInputDraftKey(environmentId, threadId, request);
-const pending = (id: RuntimeRequestId) => ({ id, status: "pending" as const });
+const pending = (id: RuntimeRequestId) => ({
+  id,
+  status: "pending" as const,
+  kind: "user_input" as const,
+});
 
 function makeStorage(initial?: string) {
   const storage = { text: initial, reads: 0, writes: 0 };
@@ -183,6 +187,40 @@ describe("makeSavedUserInputDrafts", () => {
       color: { selectedOptionValues: ["Red"] },
       why: { customAnswer: "From the other window" },
     });
+  });
+
+  it("keeps another window's newer answer to a question this window only restored", () => {
+    const storage = makeStorage();
+    const seed = makeClient(storage);
+    seed.answer(key, "color", { customAnswer: "old" });
+    seed.saved.save();
+
+    const first = makeClient(storage);
+    const second = makeClient(storage);
+    makeThreadRequestsResolvedAnnouncer(environmentId, threadId)([pending(request)]);
+    expect(second.state().answers[key]).toEqual({ color: { customAnswer: "old" } });
+
+    first.answer(key, "color", { customAnswer: "new" });
+    first.saved.save();
+    second.answer(key, "why", { customAnswer: "typed in the second window" });
+    second.saved.save();
+
+    const reloaded = makeClient(storage);
+    makeThreadRequestsResolvedAnnouncer(environmentId, threadId)([pending(request)]);
+    expect(reloaded.state().answers[key]).toEqual({
+      color: { customAnswer: "new" },
+      why: { customAnswer: "typed in the second window" },
+    });
+  });
+
+  it("does not read storage for a thread whose only pending request is an approval", () => {
+    const storage = makeStorage();
+    makeClient(storage);
+    makeThreadRequestsResolvedAnnouncer(
+      environmentId,
+      threadId,
+    )([{ id: request, status: "pending", kind: "command" }]);
+    expect(storage.reads).toBe(0);
   });
 
   it("forgets a removed environment's answers and keeps the others", () => {
