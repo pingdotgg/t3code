@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -367,16 +367,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       segmentStart--;
     }
     const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-    const grapheme = graphemeSegmenter()
-      .segment(text.slice(segmentStart, segmentEnd))
-      .containing(start - segmentStart);
-    if (grapheme && grapheme.index < start - segmentStart) {
-      const graphemeStart = segmentStart + grapheme.index;
-      const afterGrapheme = graphemeStart + grapheme.segment.length;
+    const grapheme = graphemeBounds(text.slice(segmentStart, segmentEnd), start - segmentStart);
+    const beforeGrapheme = segmentStart + grapheme.start;
+    if (beforeGrapheme < start) {
+      const afterGrapheme = segmentStart + grapheme.end;
       if (afterGrapheme <= matchStart) {
         start = afterGrapheme;
-      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
-        start = graphemeStart;
+      } else if (matchStart - beforeGrapheme <= SNIPPET_LEAD) {
+        start = beforeGrapheme;
       }
     }
   }
@@ -386,17 +384,15 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      const lastRaw = graphemeSegmenter()
-        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
-        .containing(rawEnd - start - 1);
-      if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+      rawEnd =
+        start + graphemeBounds(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1).end;
     }
   }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
+    end = graphemeBounds(shown, end).start;
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
@@ -465,10 +461,12 @@ export const messageHitsQuery = (
         ELSE ${substringMissWithGlob}
       END`
     : substringMissWithGlob;
+  // Keep threads first so a project scope cannot turn the few-hit thread ID lookups
+  // into a walk of the project's threads, even when the ID list is empty.
   const visibleThreads = sql`
     SELECT threads.thread_id, threads.project_id
     FROM orchestration_v2_projection_threads AS threads
-    INNER JOIN projection_projects AS projects
+    CROSS JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
     WHERE ${searchableThreadCondition(sql, "threads")}
       AND projects.deleted_at IS NULL
@@ -496,11 +494,11 @@ export const messageHitsQuery = (
       indexMatch === null
         ? visibleThreads
         : sql`
-          -- With few hits, only their threads are checked: scanning every thread costs a rare
-          -- word its speed. With many, each thread is checked once, as checking each hit would
-          -- cost a common word or a busy thread.
-          ${visibleThreads}
-            AND (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT}
+          -- Check the hit count before opening the thread scan. In WHERE, SQLite can
+          -- walk the entire active index just to reject each row on the same count.
+          SELECT visible.*
+          FROM (SELECT 1 WHERE (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT})
+          CROSS JOIN (${visibleThreads}) AS visible
           UNION ALL
           ${visibleThreads}
             AND threads.thread_id IN (
