@@ -8,18 +8,19 @@ const MAX_FILE_NAME_BYTES = 255;
 
 /** One path segment this OS accepts. A remote environment chose the name, so it is untrusted. */
 export function copiedFileName(name: string, platform: NodeJS.Platform): string {
-  let safe =
-    platform === "win32"
-      ? name
-          .replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")
-          .replace(/[. ]+$/, "")
-          .replace(/^(?=(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$))/i, "_")
-      : name.replace(/[/\0]/g, "_");
-  if (/^\.{0,2}$/.test(safe)) safe = "file";
+  const windows = platform === "win32";
+  const safe = windows
+    ? name
+        .replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")
+        .replace(/^(?=(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$))/i, "_")
+    : name.replace(/[/\0]/g, "_");
   const extension = /\.[^.]{1,32}$/.exec(safe)?.[0] ?? "";
   const stem = Array.from(safe.slice(0, safe.length - extension.length));
   while (Buffer.byteLength(stem.join("") + extension) > MAX_FILE_NAME_BYTES) stem.pop();
-  return stem.join("") + extension;
+  const short = stem.join("") + extension;
+  // Windows drops trailing dots and spaces when it creates the file.
+  const final = windows ? short.replace(/[. ]+$/, "") : short;
+  return /^\.{0,2}$/.test(final) ? "file" : final;
 }
 
 /**

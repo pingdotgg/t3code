@@ -18,7 +18,7 @@ import { getHostEnvironmentId } from "./localEnvironment.ts";
 
 // No URL field: asset URLs carry signed tokens.
 class CopyFileError extends Schema.TaggedError<CopyFileError>()("CopyFileError", {
-  reason: Schema.Literals(["fetch-failed", "web-page", "write-failed"]),
+  reason: Schema.Literals(["fetch-failed", "web-page", "clipboard-failed"]),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -65,7 +65,7 @@ const writeFileToClipboard = Effect.fn("desktop.copyFile.writeClipboard")(functi
   });
   yield* Effect.tryPromise({
     try: () => Electron.clipboard.write([item]),
-    catch: failWith("write-failed"),
+    catch: failWith("clipboard-failed"),
   });
 });
 

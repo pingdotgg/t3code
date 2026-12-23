@@ -1126,6 +1126,7 @@ export const DesktopCopyFileResultSchema = Schema.Literals([
   "fetch-failed",
   "web-page",
   "write-failed",
+  "clipboard-failed",
 ]);
 export type DesktopCopyFileResult = typeof DesktopCopyFileResultSchema.Type;
 

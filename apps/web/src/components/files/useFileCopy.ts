@@ -11,18 +11,23 @@ export function canCopyFiles(): boolean {
   return typeof window !== "undefined" && typeof window.desktopBridge?.copyFile === "function";
 }
 
+// Resolving a slow remote file must not overwrite a copy the user made after it.
+let latestCopy = 0;
+
 /** Copies the file and reports it in a toast. A remote file downloads first, so it can take a while. */
 export async function copyFileToClipboard(
   m: M,
   source: () => Promise<DesktopCopyFileInput>,
 ): Promise<void> {
+  const copy = ++latestCopy;
   let toast: string | undefined;
   const timer = setTimeout(() => {
     toast = toastManager.add({ type: "loading", title: m(msg("Copying file…")) });
   }, 300);
   try {
     const file = await source();
-    const result = await window.desktopBridge?.copyFile?.(file);
+    const result =
+      copy === latestCopy ? await window.desktopBridge?.copyFile?.(file) : "superseded";
     clearTimeout(timer);
     if (result === "superseded") {
       if (toast !== undefined) toastManager.close(toast);
@@ -34,7 +39,9 @@ export async function copyFileToClipboard(
           ? m(msg("This link returned a web page instead of media. Open the original URL."))
           : result === "write-failed"
             ? m(msg("The file could not be saved on this computer. Check its free disk space."))
-            : m(msg("The file could not be fetched. Check the connection and try again.")),
+            : result === "fetch-failed"
+              ? m(msg("The file could not be fetched. Check the connection and try again."))
+              : m(msg("Please try again.")),
       );
     }
     toastManager.add({
@@ -45,6 +52,10 @@ export async function copyFileToClipboard(
     });
   } catch (cause) {
     clearTimeout(timer);
+    if (copy !== latestCopy) {
+      if (toast !== undefined) toastManager.close(toast);
+      return;
+    }
     toastManager.add({
       id: toast,
       type: "error",

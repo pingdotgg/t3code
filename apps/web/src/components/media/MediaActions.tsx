@@ -140,7 +140,7 @@ export function useMediaActions(source: MediaActionSource) {
     canCopyFiles() && (source.asset !== undefined || /^https?:/i.test(source.src ?? ""));
   const copyFile = () =>
     copyFileToClipboard(m, async () => ({
-      environmentId: hostEnvironmentId,
+      environmentId: source.asset?.environmentId ?? null,
       path: source.reference?.kind === "file" ? source.reference.path : null,
       url: await actionUrl(),
       name: mediaFileName(source),
