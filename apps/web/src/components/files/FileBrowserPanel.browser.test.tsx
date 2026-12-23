@@ -256,6 +256,8 @@ describe("FileBrowserPanel", () => {
   it.each(["./src/index.ts", "/src/index.ts"])(
     "search finds a path pasted with a leading prefix: $query",
     async (query) => {
+      loadDirectory.mockClear();
+      searchQueries.length = 0;
       using _listing = withDirectoryListing([
         { path: "src", kind: "directory" },
         { path: "src/index.ts", kind: "file" },
@@ -283,6 +285,8 @@ describe("FileBrowserPanel", () => {
   it.each(["/", "./"])(
     "closes a search made only of a path prefix so folders can expand: $query",
     async (query) => {
+      loadDirectory.mockClear();
+      searchQueries.length = 0;
       await using _screen = await render(
         <FileBrowserPanel
           environmentId={EnvironmentId.make("env-files-search-prefix-only")}
@@ -304,6 +308,31 @@ describe("FileBrowserPanel", () => {
       await vi.waitFor(() => expect(loadDirectory).toHaveBeenCalledWith("src"));
     },
   );
+
+  it.each([
+    ["  .env  ", ".env"],
+    ["  .github/  ", ".github/"],
+    ["  ../  ", "../"],
+  ])("trims search paths without changing the field value: $0", async (query, normalizedQuery) => {
+    loadDirectory.mockClear();
+    searchQueries.length = 0;
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-search-dot-path")}
+        cwd="/repo-search-dot-path"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, query);
+
+    await expect.element(search).toHaveValue(query);
+    await vi.waitFor(() => expect(searchQueries.at(-1)).toBe(normalizedQuery));
+  });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (

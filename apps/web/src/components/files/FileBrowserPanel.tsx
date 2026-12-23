@@ -78,7 +78,7 @@ function treePath(entry: ProjectEntry): string {
 }
 
 function normalizeSearchQuery(query: string): string {
-  return query.replace(/^(?:\.\/|\/)+/, "");
+  return query.trim().replace(/^(?:\.\/|\/)+/, "");
 }
 
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
