@@ -1,5 +1,5 @@
 import { MARKER } from "../app/DesktopCliShim.ts";
-import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
+import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslServices.ts";
 
 export type WslCliCommandAction = "state" | "install" | "uninstall";
 

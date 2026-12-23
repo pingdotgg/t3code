@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-import { watchLinuxColorScheme, type LinuxColorScheme } from "./LinuxColorScheme.ts";
+import type { LinuxColorScheme } from "./LinuxColorScheme.ts";
 
 export class ElectronThemeSetSourceError extends Schema.TaggedError<ElectronThemeSetSourceError>()(
   "ElectronThemeSetSourceError",
@@ -92,7 +92,9 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  return yield* makeWith(platform === "linux" ? watchLinuxColorScheme : undefined);
+  if (platform !== "linux") return yield* makeWith(undefined);
+  const { watchLinuxColorScheme } = yield* Effect.promise(() => import("./LinuxColorScheme.ts"));
+  return yield* makeWith(watchLinuxColorScheme);
 });
 
 export const layer = Layer.effect(ElectronTheme, make);

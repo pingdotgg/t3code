@@ -17,7 +17,28 @@ import { satisfiesSemverRange } from "@t3tools/shared/semver";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
+import {
+  DesktopWslDistroListError,
+  DesktopWslEnvironment,
+  WSL_RUNTIME_CURRENT_LINK,
+  type EnsureWslNodePtyOptions,
+  type EnsureWslNodePtyResult,
+  type PrepareWslRuntimeResult,
+  type ProbeWslRuntimeResult,
+  type WslRuntimeArchive,
+} from "./DesktopWslServices.ts";
 import { parseWslDistroList, type WslDistro } from "./wslPathParsing.ts";
+
+export {
+  DesktopWslDistroListError,
+  DesktopWslEnvironment,
+  WSL_RUNTIME_CURRENT_LINK,
+  type EnsureWslNodePtyOptions,
+  type EnsureWslNodePtyResult,
+  type PrepareWslRuntimeResult,
+  type ProbeWslRuntimeResult,
+  type WslRuntimeArchive,
+};
 
 const PROCESS_TERMINATE_GRACE = Duration.seconds(1);
 const LIST_TIMEOUT = Duration.seconds(8);
@@ -34,101 +55,7 @@ const USER_HOME_TIMEOUT = Duration.seconds(5);
 const TOOLCHAIN_TRANSPORT_RETRY_LIMIT = 12;
 const BUILD_TRANSPORT_RETRY_LIMIT = 2;
 
-export interface EnsureWslNodePtyOptions {
-  readonly allowBuild?: boolean;
-  readonly nodeEngineRange?: string | null;
-}
-
-export interface WslRuntimeArchive {
-  readonly windowsPath: string;
-  readonly runtimeId: string;
-  readonly sha256: string;
-}
-
-export type PrepareWslRuntimeResult =
-  | {
-      readonly ok: true;
-      readonly linuxAppRoot: string;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-    };
-
-export type EnsureWslNodePtyResult =
-  | {
-      readonly ok: true;
-      readonly nodePath: string;
-      readonly resolvedPath: string;
-      readonly t3Home: string | null;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-      readonly fatal: boolean;
-      readonly retryLimit?: number;
-    };
-
-export type ProbeWslRuntimeResult =
-  | {
-      readonly ok: true;
-      readonly resolvedPath: string;
-      readonly t3Home: string | null;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-    };
-
-export class DesktopWslDistroListError extends Schema.TaggedError<DesktopWslDistroListError>()(
-  "DesktopWslDistroListError",
-  { reason: Schema.String },
-) {
-  override get message(): string {
-    return this.reason;
-  }
-}
-
 const isDesktopWslDistroListError = Schema.is(DesktopWslDistroListError);
-
-export class DesktopWslEnvironment extends Context.Service<
-  DesktopWslEnvironment,
-  {
-    // The startup check, read synchronously: it decides which primary this launch runs.
-    readonly isAvailable: Effect.Effect<boolean>;
-    // WSL can be uninstalled or installed while Desktop runs, and wsl.exe without WSL opens a
-    // Windows install prompt. Ask this, which never runs wsl.exe, before anything that does.
-    readonly recheckAvailability: Effect.Effect<boolean>;
-    // UX-only best effort; health checks need probeDistros to distinguish failures from an empty installation.
-    readonly listDistros: Effect.Effect<readonly WslDistro[]>;
-    readonly probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError>;
-    readonly preWarm: (distro: string | null) => Effect.Effect<void>;
-    readonly windowsToWslPath: (
-      distro: string | null,
-      windowsPath: string,
-    ) => Effect.Effect<Option.Option<string>>;
-    readonly getUserHome: (distro: string | null) => Effect.Effect<Option.Option<string>>;
-    // Use the distro IP to avoid unreliable wslhost localhost forwarding.
-    readonly getDistroIp: (distro: string | null) => Effect.Effect<Option.Option<string>>;
-    // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so ~/.t3 applies.
-    readonly prepareRuntime: (
-      distro: string | null,
-      archive: WslRuntimeArchive,
-      t3Home: string | null,
-    ) => Effect.Effect<PrepareWslRuntimeResult>;
-    readonly pruneRuntimes: (
-      distro: string | null,
-      runtimeId: string,
-      t3Home: string | null,
-    ) => Effect.Effect<void>;
-    readonly probeRuntime: (distro: string | null) => Effect.Effect<ProbeWslRuntimeResult>;
-    readonly ensureNodePty: (
-      distro: string | null,
-      linuxAppRoot: string,
-      options?: EnsureWslNodePtyOptions,
-    ) => Effect.Effect<EnsureWslNodePtyResult>;
-  }
->()("@t3tools/desktop/wsl/DesktopWslEnvironment") {}
 
 const buildDistroArgs = (distro: string | null): ReadonlyArray<string> =>
   distro ? ["-d", distro] : [];
@@ -273,7 +200,6 @@ const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 /** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
-export const WSL_RUNTIME_CURRENT_LINK = "current";
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 

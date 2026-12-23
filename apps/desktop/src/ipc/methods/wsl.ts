@@ -5,8 +5,7 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
-import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
-import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslServices from "../../wsl/DesktopWslServices.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
 
@@ -14,12 +13,12 @@ const readWslState: Effect.Effect<
   DesktopWslState,
   never,
   | DesktopAppSettings.DesktopAppSettings
-  | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslBackend.DesktopWslBackend
+  | DesktopWslServices.DesktopWslEnvironment
+  | DesktopWslServices.DesktopWslBackend
 > = Effect.gen(function* () {
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
+  const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
+  const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
   const settings = yield* appSettings.get;
   const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.recheckAvailability);
   // Listing distros without WSL runs the wsl.exe install stub, which prompts to install WSL.
@@ -50,7 +49,7 @@ export const setWslBackendEnabled = makeIpcMethod({
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.setEnabled")(function* (enabled) {
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
+    const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const previousSettings = yield* appSettings.get;
     const updateSettings = enabled
@@ -78,7 +77,7 @@ export const setWslDistro = makeIpcMethod({
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.setDistro")(function* (distro) {
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
+    const wslBackend = yield* DesktopWslServices.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslDistro(distro);
     const settings = yield* appSettings.get;

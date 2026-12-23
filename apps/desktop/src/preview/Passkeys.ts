@@ -12,8 +12,19 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
 import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
-import { macPasskeyBackend } from "./PasskeyBackendMac.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
+
+let macBackendPromise: Promise<PasskeyBackend> | undefined;
+const lazyMacPasskeyBackend: PasskeyBackend = {
+  create: (options, context) =>
+    (macBackendPromise ??= import("./PasskeyBackendMac.ts").then((m) => m.macPasskeyBackend)).then(
+      (backend) => backend.create(options, context),
+    ),
+  get: (options, context) =>
+    (macBackendPromise ??= import("./PasskeyBackendMac.ts").then((m) => m.macPasskeyBackend)).then(
+      (backend) => backend.get(options, context),
+    ),
+};
 
 const PasskeyPackageMetadata = Schema.Struct({
   t3codeWebAuthn: Schema.optional(
@@ -113,7 +124,7 @@ const isTrustworthyOrigin = (origin: string) => {
 
 // Chromium already delegates to Windows Hello.
 const backendFor = (platform: NodeJS.Platform): PasskeyBackend | undefined =>
-  platform === "darwin" ? macPasskeyBackend : undefined;
+  platform === "darwin" ? lazyMacPasskeyBackend : undefined;
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;

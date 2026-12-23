@@ -39,8 +39,7 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
-import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
-import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslServices from "../../wsl/DesktopWslServices.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
@@ -53,7 +52,6 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
-import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
@@ -258,10 +256,10 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
 });
 
 function extractWslDistroFromEnvironmentId(envId: string): string | null {
-  if (!envId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX)) {
+  if (!envId.startsWith(DesktopWslServices.WSL_INSTANCE_ID_PREFIX)) {
     return null;
   }
-  const suffix = envId.slice(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX.length);
+  const suffix = envId.slice(DesktopWslServices.WSL_INSTANCE_ID_PREFIX.length);
   return suffix === "default" || suffix.length === 0 ? null : suffix;
 }
 
@@ -282,7 +280,7 @@ const windowsPathToWsl = Effect.fn("desktop.ipc.window.windowsPathToWsl")(functi
 ) {
   const linuxUncPath = wslUncPathToLinuxPath(windowsPath);
   if (linuxUncPath !== null) return Option.some(linuxUncPath);
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
   return yield* wslEnvironment.windowsToWslPath(
     extractDistroFromUncPath(windowsPath) ?? distro,
     windowsPath,
@@ -316,7 +314,7 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
     const settings = yield* appSettings.get;
     // A picked path only means something to a backend on this machine.
     if (!settings.localEnvironmentEnabled) {
@@ -324,13 +322,13 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
     }
     const targetId = options?.targetEnvironmentId;
     const wslDistroFromTarget =
-      targetId !== undefined && targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX)
+      targetId !== undefined && targetId.startsWith(DesktopWslServices.WSL_INSTANCE_ID_PREFIX)
         ? extractWslDistroFromEnvironmentId(targetId)
         : null;
     const useWsl =
       targetId !== undefined &&
       targetId !== PRIMARY_LOCAL_ENVIRONMENT_ID &&
-      targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
+      targetId.startsWith(DesktopWslServices.WSL_INSTANCE_ID_PREFIX);
     // Match the orchestrator's persisted distro fallback for wsl:default.
     const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
     // The target can outlive WSL itself; without WSL the lookups below run its install stub.
@@ -568,6 +566,9 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
     const opened = yield* shell.openSystemSettings(pane);
     if (opened && environment.isPackaged) {
       const permissions = yield* MacPermissions.MacPermissions;
+      const { safariPermissionCheck } = yield* Effect.promise(
+        () => import("../../preview/BrowserImport/SafariPermission.ts"),
+      );
       const isGranted = yield* safariPermissionCheck;
       yield* permissions.showHelper(pane, owner, isGranted);
     }
@@ -762,6 +763,9 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "darwin") return false;
+    const { safariPermissionCheck } = yield* Effect.promise(
+      () => import("../../preview/BrowserImport/SafariPermission.ts"),
+    );
     const check = yield* safariPermissionCheck;
     return yield* Effect.promise(check);
   }),

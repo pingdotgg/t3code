@@ -1,11 +1,15 @@
 import type * as NodeNet from "node:net";
 import type { HostPowerSnapshot } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Message, MessageFlag, systemBus, Variant, type MessageBus } from "dbus-next";
+import type { MessageBus } from "dbus-next";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+
+type DbusNextModule = typeof import("dbus-next");
+let dbusNextPromise: Promise<DbusNextModule> | undefined;
+const loadDbusNext = () => (dbusNextPromise ??= import("dbus-next"));
 
 type LowPowerMode = HostPowerSnapshot["lowPowerMode"];
 
@@ -38,36 +42,43 @@ function closeBus({ bus }: ReturnType<typeof openBus>) {
   bus._connection?.stream?.destroy();
 }
 
-async function readActiveProfile({ bus, lost }: ReturnType<typeof openBus>) {
+async function readActiveProfile({ bus, lost }: ReturnType<typeof openBus>, dbus: DbusNextModule) {
   for (const name of PROFILE_SERVICES) {
-    const request = new Message({
+    const request = new dbus.Message({
       destination: name,
       path: `/${name.replaceAll(".", "/")}`,
       interface: "org.freedesktop.DBus.Properties",
       member: "Get",
-      flags: MessageFlag.NO_AUTO_START,
+      flags: dbus.MessageFlag.NO_AUTO_START,
       signature: "ss",
       body: [name, "ActiveProfile"],
     });
     const reply = await Promise.race([bus.call(request).catch(() => undefined), lost]);
     if (reply === null) return null;
     const profile: unknown = reply?.body[0];
-    if (profile instanceof Variant && typeof profile.value === "string") return profile.value;
+    if (profile instanceof dbus.Variant && typeof profile.value === "string") return profile.value;
   }
   return null;
 }
 
-export const make = Effect.fnUntraced(function* (connect: () => MessageBus = systemBus) {
+export const make = Effect.fnUntraced(function* (connect?: () => MessageBus) {
   if ((yield* HostProcess.Platform) !== "linux") {
     return DesktopLowPowerMode.of({ read: Effect.succeed("unknown") });
   }
   const fs = yield* FileSystem.FileSystem;
 
-  const activeProfile = Effect.acquireUseRelease(
-    Effect.try({ try: () => openBus(connect), catch: () => null }),
-    (connection) => Effect.promise(() => readActiveProfile(connection)),
-    (connection) => Effect.sync(() => closeBus(connection)),
-  ).pipe(
+  const activeProfile = Effect.promise(loadDbusNext).pipe(
+    Effect.flatMap((dbus) =>
+      Effect.acquireUseRelease(
+        Effect.try({ try: () => openBus(connect ?? dbus.systemBus), catch: () => null }),
+        (connection) =>
+          connection === null
+            ? Effect.succeed(null)
+            : Effect.promise(() => readActiveProfile(connection, dbus)),
+        (connection) =>
+          connection === null ? Effect.void : Effect.sync(() => closeBus(connection)),
+      ),
+    ),
     Effect.timeout(PROBE_TIMEOUT_MS),
     Effect.orElseSucceed(() => null),
   );

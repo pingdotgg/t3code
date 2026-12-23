@@ -47,6 +47,60 @@ const rawAssets: Rolldown.Plugin = {
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
+// Main and workers only use small subsets of schemas; drop unused barrel re-exports at boot.
+const sharedTreeshakeInputOptions = {
+  treeshake: {
+    moduleSideEffects: [
+      { test: /[\\/]packages[\\/]contracts[\\/]src[\\/][^\\/]+\.ts$/, sideEffects: false },
+      {
+        test: /[\\/]packages[\\/]client-runtime[\\/]src[\\/][^\\/]+[\\/]index\.ts$/,
+        sideEffects: false,
+      },
+    ],
+  },
+};
+
+/**
+ * Splits modules shared between the static main entry and any dynamic chunk into `main-shared`
+ * without pulling lazy-only modules into startup, so lazy chunks never `require("./main.cjs")`.
+ */
+const mainSharedChunkName = (
+  moduleId: string,
+  ctx: {
+    readonly getModuleInfo: (id: string) => {
+      readonly isEntry: boolean;
+      readonly importers: ReadonlyArray<string>;
+      readonly dynamicImporters: ReadonlyArray<string>;
+    } | null;
+  },
+): string | null => {
+  const info = ctx.getModuleInfo(moduleId);
+  if (!info || info.isEntry) return null;
+  let fromEntry = false;
+  let fromDynamic = false;
+  const visited = new Set<string>([moduleId]);
+  const stack: Array<string> = [moduleId];
+  while (stack.length > 0 && !(fromEntry && fromDynamic)) {
+    const current = stack.pop()!;
+    const currentInfo = ctx.getModuleInfo(current);
+    if (!currentInfo) continue;
+    if (currentInfo.dynamicImporters.length > 0) {
+      fromDynamic = true;
+    }
+    for (const importer of currentInfo.importers) {
+      const importerInfo = ctx.getModuleInfo(importer);
+      if (importerInfo?.isEntry) {
+        fromEntry = true;
+      }
+      if (!visited.has(importer)) {
+        visited.add(importer);
+        stack.push(importer);
+      }
+    }
+  }
+  return fromEntry && fromDynamic ? "main-shared" : null;
+};
+
 /**
  * The preview preload passes `installPageWorld` to `contextBridge.executeInMainWorld`, which runs
  * the function's source text in the page. Inline the module's imports into the function body so
@@ -118,18 +172,13 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
-      inputOptions: {
-        treeshake: {
-          moduleSideEffects: [
-            { test: /[\\/]packages[\\/]contracts[\\/]src[\\/][^\\/]+\.ts$/, sideEffects: false },
-            {
-              test: /[\\/]packages[\\/]client-runtime[\\/]src[\\/][^\\/]+[\\/]index\.ts$/,
-              sideEffects: false,
-            },
-          ],
+      inputOptions: sharedTreeshakeInputOptions,
+      outputOptions: {
+        // Keep modules shared with dynamic chunks out of main.cjs so lazy imports never re-run startup.
+        codeSplitting: {
+          groups: [{ name: mainSharedChunkName, debugName: "main-shared", minSize: 0 }],
         },
       },
-      outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
       plugins: [rawAssets],
       clean: true,
@@ -146,6 +195,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      inputOptions: sharedTreeshakeInputOptions,
       define: publicConfigDefine,
       entry: [
         "src/backend/DesktopBackendRecoveryWorker.ts",

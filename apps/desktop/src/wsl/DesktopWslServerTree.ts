@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,12 +7,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { DesktopWslServerTree, type WslServerTreeResult } from "./DesktopWslServices.ts";
+
+export { DesktopWslServerTree, type WslServerTreeResult };
 
 // WSL's plain Node cannot read server.asar. Electron's patched fs also reads its unpacked native siblings.
-
-export type WslServerTreeResult =
-  | { readonly ok: true; readonly root: string }
-  | { readonly ok: false; readonly reason: string; readonly fatal: boolean };
 
 const MARKER_FILE_NAME = "t3code-wsl-server-tree.json";
 const COPY_CONCURRENCY = 8;
@@ -33,14 +31,6 @@ export class DesktopWslServerTreeExtractError extends Schema.TaggedError<Desktop
     return `Failed to extract the WSL server tree to ${this.targetDir}.`;
   }
 }
-
-export class DesktopWslServerTree extends Context.Service<
-  DesktopWslServerTree,
-  {
-    readonly ensure: Effect.Effect<WslServerTreeResult>;
-    readonly cleanupLegacy: Effect.Effect<void>;
-  }
->()("@t3tools/desktop/wsl/DesktopWslServerTree") {}
 
 const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(function* <
   Node,

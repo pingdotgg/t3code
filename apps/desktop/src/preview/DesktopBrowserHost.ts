@@ -16,7 +16,23 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
+import type {
+  CdpRelayConnection,
+  createCdpRelayConnection as CreateCdpRelayConnection,
+} from "./CdpRelay.ts";
+
+let loadedCreateCdpRelay: typeof CreateCdpRelayConnection | undefined;
+let loadingCreateCdpRelay: Promise<typeof CreateCdpRelayConnection> | undefined;
+const loadCreateCdpRelay = (): Effect.Effect<typeof CreateCdpRelayConnection> =>
+  loadedCreateCdpRelay !== undefined
+    ? Effect.succeed(loadedCreateCdpRelay)
+    : Effect.promise(
+        () =>
+          (loadingCreateCdpRelay ??= import("./CdpRelay.ts").then((mod) => {
+            loadedCreateCdpRelay = mod.createCdpRelayConnection;
+            return mod.createCdpRelayConnection;
+          })),
+      );
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -603,7 +619,10 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const relayFor = (tab: AttachedTab) => {
+  const relayFor = (
+    tab: AttachedTab,
+    createCdpRelayConnection: typeof CreateCdpRelayConnection,
+  ) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
@@ -1059,32 +1078,42 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
-  const handleCommandLine = (line: string) =>
-    Effect.sync(() => {
+  const handleCommandLine = (line: string): Effect.Effect<void> =>
+    Effect.suspend(() => {
       const command = decodeCommand(line);
-      if (Option.isNone(command)) return;
+      if (Option.isNone(command)) return Effect.void;
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
-        return;
+        return Effect.void;
       }
       const tab = tabs.get(keyOf(command.value));
-      if (!tab) return;
+      if (!tab) return Effect.void;
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
-        return;
+        return Effect.void;
       }
       if (command.value.type === "release") {
         dropRelay(tab);
-        return;
+        return Effect.void;
       }
       if (command.value.type === "viewerSize") {
         setViewerSize(tab, command.value.size);
-        return;
+        return Effect.void;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
-      relayFor(tab).receive(command.value.message);
+      const message = command.value.message;
+      if (AGENT_INPUT_COMMAND.test(message)) tab.agentInputAt = performance.now();
+      if (tab.relay) {
+        tab.relay.receive(message);
+        return Effect.void;
+      }
+      const key = keyOf(command.value);
+      return Effect.map(loadCreateCdpRelay(), (createCdpRelayConnection) => {
+        const currentTab = tabs.get(key);
+        if (!currentTab) return;
+        relayFor(currentTab, createCdpRelayConnection).receive(message);
+      });
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {

@@ -2,6 +2,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
+  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
+  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+} from "./snapShotConstants.ts";
+import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
@@ -40,9 +45,11 @@ export const ChatAttachmentId = TrimmedNonEmptyString.check(
 );
 export type ChatAttachmentId = typeof ChatAttachmentId.Type;
 
-export const SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS = 32_000;
-export const SNAP_SHOT_ACCESSIBILITY_MAX_NODES = 10_000;
-export const SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS = 32_000;
+export {
+  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
+  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+};
 
 const SnapShotAccessibilityBounds = Schema.Struct({
   x: NonNegativeInt,

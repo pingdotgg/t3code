@@ -1,6 +1,5 @@
-import { createClerkBridge } from "@clerk/electron";
+import { createClerkBridge, type TokenStorage } from "@clerk/electron";
 import * as NodeURL from "node:url";
-import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -107,9 +106,23 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   }),
 );
 
+// Defer loading @clerk/electron/storage (electron-store + conf + ajv) until the first token IPC.
+function createLazyClerkStorage(tokenDirectory: string): TokenStorage {
+  let instance: Promise<TokenStorage> | undefined;
+  const load = () =>
+    (instance ??= import("@clerk/electron/storage").then(({ storage }) =>
+      storage({ path: tokenDirectory }),
+    ));
+  return {
+    getItem: (key) => load().then((resolved) => resolved.getItem(key)),
+    setItem: (key, value) => load().then((resolved) => resolved.setItem(key, value)),
+    removeItem: (key) => load().then((resolved) => resolved.removeItem(key)),
+  };
+}
+
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
-    storage: storage({ path: tokenDirectory }),
+    storage: createLazyClerkStorage(tokenDirectory),
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {

@@ -156,9 +156,10 @@ describe("DesktopClerk", () => {
     },
   ])(
     "creates the bridge before startup can yield to the event loop ($name)",
-    ({ isDevelopment, platform, userData }) => {
+    async ({ isDevelopment, platform, userData }) => {
       const events: string[] = [];
       storageMock.mockReturnValue(storageAdapter);
+      storageAdapter.getItem.mockResolvedValue("tok");
       createClerkBridgeMock.mockImplementation(() => {
         events.push("createClerkBridge");
         return { cleanup: vi.fn(), isPrimaryInstance: true };
@@ -180,10 +181,14 @@ describe("DesktopClerk", () => {
         "on:open-file",
         "createClerkBridge",
       ]);
+      // Storage loads lazily on first token access so startup skips electron-store/ajv.
+      assert.equal(storageMock.mock.calls.length, 0);
+      const tokenStorage = createClerkBridgeMock.mock.calls[0]?.[0]?.storage;
+      assert.equal(await tokenStorage.getItem("k"), "tok");
       assert.deepEqual(storageMock.mock.calls, [
         [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
       ]);
-      assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
+      assert.deepEqual(storageAdapter.getItem.mock.calls, [["k"]]);
     },
   );
 

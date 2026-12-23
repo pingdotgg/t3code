@@ -1,5 +1,4 @@
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,19 +12,16 @@ import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfigura
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
+import {
+  DesktopWslBackend,
+  DesktopWslEnvironment,
+  WSL_INSTANCE_ID_PREFIX,
+} from "./DesktopWslServices.ts";
 
-export const WSL_INSTANCE_ID_PREFIX = "wsl:";
+export { DesktopWslBackend, WSL_INSTANCE_ID_PREFIX };
+
 const WSL_DEFAULT_DISTRO_ID = `${WSL_INSTANCE_ID_PREFIX}default`;
 const MAX_TCP_PORT = 65_535;
-
-export class DesktopWslBackend extends Context.Service<
-  DesktopWslBackend,
-  {
-    readonly reconcile: Effect.Effect<void>;
-    readonly lastPreflightError: Effect.Effect<Option.Option<string>>;
-  }
->()("@t3tools/desktop/wsl/DesktopWslBackend") {}
 
 const { logInfo: logWslBackendInfo, logWarning: logWslBackendWarning } =
   DesktopObservability.makeComponentLogger("desktop-wsl-backend");
@@ -62,7 +58,7 @@ export const layer = Layer.effect(
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    const wslEnvironment = yield* DesktopWslEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const net = yield* NetService.NetService;
     // Serialize bootstrap and IPC reconciles so concurrent reads cannot register competing WSL instances.
