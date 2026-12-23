@@ -7742,7 +7742,6 @@
   "f65d50129cd76fd7": "Begränsa vad den parkopplade klienten kan göra.",
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
-  "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
   "d7b3a54919b1e460": "Inga parkopplingslänkar eller klientsessioner.",
   "cbff27b770de81c2": "Konfiguration krävs",
   "1c5879d287821457": "Ange som standard",
@@ -12604,5 +12603,13 @@
   "a51bc05af73b61af": ["Ange ", ["provider"], "-konfigurationsmappen som kontot är inloggat med."],
   "64de83dfff7365ff": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort. Den stängs också av.",
   "9b48dee535176302": ["Det valda projektet har ingen utcheckning på ", ["environment"], "."],
-  "80fc2800a419891f": "På i vissa av projektets utcheckningar, av i andra."
+  "80fc2800a419891f": "På i vissa av projektets utcheckningar, av i andra.",
+  "bf60cc833b8ad1a8": "Använd eller återkallad",
+  "a23b92692940232f": "Den kopplas från nu och behöver en ny parkopplingslänk för att ansluta igen.",
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "d94faa282a751961": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
+  "8dd67277f2d1cd24": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
+  "2a2edb6abfed5ac8": "Anslut miljön för att hantera vem som har åtkomst till den.",
+  "084c575a3deafc62": "Den här anslutningen har inte behörighet att hantera åtkomst.",
+  "05eafb32f5469017": "Återkallade åtkomsten för alla andra enheter"
 }
