@@ -79,6 +79,18 @@ describe("remote", () => {
     });
   });
 
+  it.each([
+    ["[fd00::10]:3773", "http://[fd00::10]:3773/"],
+    ["10.0.0.10:80", "http://10.0.0.10/"],
+    ["devbox.local:8443", "https://devbox.local:8443/"],
+    ["10.0.0.10.example.com", "https://10.0.0.10.example.com/"],
+    ["https://10.0.0.10:3773", "https://10.0.0.10:3773/"],
+  ])("resolves the host %s to %s", (host, httpBaseUrl) => {
+    expect(resolveRemotePairingTarget({ host, pairingCode: "pairing-token" }).httpBaseUrl).toBe(
+      httpBaseUrl,
+    );
+  });
+
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
