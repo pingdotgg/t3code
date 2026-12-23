@@ -454,6 +454,7 @@ export function HomeScreen(props: HomeScreenProps) {
     environmentIds: searchEnvironmentIds,
     projectRefs: scopedProjectGroup?.projectRefs ?? null,
     query: props.searchQuery,
+    selectedThreadKey,
   });
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
