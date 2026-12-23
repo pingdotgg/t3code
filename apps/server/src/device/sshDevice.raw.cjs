@@ -313,13 +313,12 @@ async function install(name, version, entry) {
             : [];
         })
       : [];
-    const userEmulatorArgs = process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS || "";
-    // The hub passes -gpu auto, which headless macOS renders in software; a later -gpu wins.
-    const gpuArgs =
-      android && process.platform === "darwin" && !/(?:^|\s)-gpu\b/.test(userEmulatorArgs)
-        ? "-gpu host"
-        : "";
-    const emulatorExtraArgs = [cameraArgs.join(" "), gpuArgs, userEmulatorArgs]
+    const emulatorExtraArgs = [
+      // Headless -gpu auto selects software rendering even on GPU-equipped Macs.
+      android && process.platform === "darwin" ? "-gpu host" : "",
+      ...cameraArgs,
+      process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
+    ]
       .filter(Boolean)
       .join(" ");
     let hub = read(hubFile);

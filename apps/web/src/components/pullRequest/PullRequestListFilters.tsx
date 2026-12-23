@@ -494,7 +494,10 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate" dir={textDirection(option.name)}>
+                <span
+                  className="min-w-0 flex-1 truncate text-left"
+                  dir={textDirection(option.name)}
+                >
                   {option.name}
                 </span>
                 {option.count > 0 ? (

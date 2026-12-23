@@ -417,3 +417,23 @@ jobs:
               --title "T3 Code fork $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}" SHA256SUMS
           fi
           echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+
+  # GitHub skips most scheduled runs of fork-nightly-retry.yml, so a build with a missing job
+  # starts it. GITHUB_TOKEN may start a workflow_dispatch, also from a run it started again.
+  retry:
+    name: Ask for jobs that found no runner to run again
+    needs: [bundle, linux, mac]
+    if: >-
+      always() && github.event_name == 'workflow_run' &&
+      (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start Fork nightly retry
+        # A failed job here would look like a real failure, and the schedule would not retry it.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run fork-nightly-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f run="$GITHUB_RUN_ID"

@@ -8,6 +8,7 @@ const PREPEND =
   /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u0D4E\u{110BD}\u{110CD}\u{111C2}\u{111C3}\u{113D1}\u{1193F}\u{11941}\u{11A84}-\u{11A89}\u{11D46}\u{11F02}]/u;
 const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
 const ZWJ = "\u200d";
+const SINHALA_CONSONANT = /^[\u0D9A-\u0DC6]$/;
 const NON_ASCII = /[^\x00-\x7f]/;
 // UAX #29 GB9c: Linker and Consonant come from Unicode 17.0 DerivedCoreProperties.txt.
 const CONJUNCT_LINKER =
@@ -78,8 +79,14 @@ export function truncate(text: string, maxLength = 50): string {
 export function graphemeCutIndex(characters: readonly string[], end: number): number {
   if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
   if (isBreakControl(characters[end] ?? "")) return end;
-  // GB9: a joiner always belongs to the character before it.
-  while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
+  // GB9: a joiner always belongs to the character before it (including NFKC Thai ำ / Lao ຳ).
+  while (
+    end > 0 &&
+    (EXTENDER.test(characters[end] ?? "") ||
+      characters[end] === ZWJ ||
+      (characters[end - 1] === "\u0E4D" && characters[end] === "\u0E32") ||
+      (characters[end - 1] === "\u0ECD" && characters[end] === "\u0EB2"))
+  ) {
     if (isBreakControl(characters[end - 1] ?? "")) break;
     end -= 1;
   }
@@ -103,6 +110,16 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
     }
     if (!linked || !CONJUNCT_CONSONANT.test(characters[start] ?? "")) break;
     end = start;
+  }
+  // Sinhala conjuncts use al-lakuna + ZWJ (or ZWJ + al-lakuna), outside UAX #29 GB9c.
+  while (
+    end >= 3 &&
+    SINHALA_CONSONANT.test(characters[end] ?? "") &&
+    ((characters[end - 1] === ZWJ && characters[end - 2] === "\u0DCA") ||
+      (characters[end - 1] === "\u0DCA" && characters[end - 2] === ZWJ)) &&
+    SINHALA_CONSONANT.test(characters[end - 3] ?? "")
+  ) {
+    end -= 3;
   }
   while (end > 0) {
     const joiner = end - 1;

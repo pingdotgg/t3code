@@ -108,7 +108,10 @@ export function IssueFiltersMenu(props: {
                   ? gt`All projects`
                   : gt`${plural(
                       { hidden: props.hiddenProjects.size },
-                      { other: part`${{ hidden: props.hiddenProjects.size }} hidden` },
+                      {
+                        one: part`${{ hidden: props.hiddenProjects.size }} hidden`,
+                        other: part`${{ hidden: props.hiddenProjects.size }} hidden`,
+                      },
                     )}`}
               </span>
             </MenuSubTrigger>
