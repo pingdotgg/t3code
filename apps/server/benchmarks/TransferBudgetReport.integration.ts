@@ -142,11 +142,11 @@ const LONG_TURN_FINISHED_BUDGET = {
   rows: 35,
 };
 
-// About 9% above the observed 220 KB: one older page of deferred turn expansion (150 rows
+// About 9% above the observed 452 KB: one older page of deferred turn expansion (500 rows
 // including restored intermediate replies and their backing message records).
 const LONG_TURN_WORK_PAGE_BUDGET = {
-  decodedBytes: 240_000,
-  rows: 150,
+  decodedBytes: 493_000,
+  rows: 500,
 };
 
 const SOCKET_BUDGETS = {

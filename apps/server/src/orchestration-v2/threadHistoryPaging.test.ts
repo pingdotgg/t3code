@@ -1240,6 +1240,7 @@ describe("threadHistoryPaging", () => {
       subagentRow(83, "completed"),
       checkpointRow(84),
       ...Array.from({ length: 80 }, (_, offset) => workItem(85 + offset)),
+      ...Array.from({ length: 900 }, (_, offset) => workItem(1_000 + offset)),
       assistantMsg(
         165,
         "Completed the initial refactor across all shared adapters and verified that legacy snapshot contracts keep their exact response shapes before moving on.",
@@ -1291,7 +1292,7 @@ describe("threadHistoryPaging", () => {
     expect(firstAnchor.item.deferredWork).toBeDefined();
     expect(firstAnchor.item.deferredWork!.deferredTurn).toBe(true);
     expect(decodeThreadHistoryCursor(firstAnchor.item.deferredWork!.cursor).dt).toBe(true);
-    expect(firstAnchor.item.deferredWork!.itemCount).toBe(163);
+    expect(firstAnchor.item.deferredWork!.itemCount).toBe(1_063);
 
     // Search/anchor jump retains a deferred assistant message by either item ID or messageId.
     const retainedByMessage = deferWorkHistoryRows(timeline, undefined, "msg-assistant-82", "turn");
@@ -1319,8 +1320,8 @@ describe("threadHistoryPaging", () => {
       }
       cursor = page.nextCursor;
     }
-    expect(pages).toBeGreaterThan(1);
-    expect(expanded).toHaveLength(163);
+    expect(pages).toBe(3);
+    expect(expanded).toHaveLength(1_063);
     expect(expanded).toContain("item-2");
     expect(expanded).toContain("item-82");
     expect(expanded).toContain("item-83");
