@@ -5,9 +5,10 @@ const textEncoder = new TextEncoder();
 export type PastedTextDisposition = "attachment" | "inline";
 
 /** Non-Latin layouts (Cyrillic, Greek) report the typed letter; fall back to the physical key. */
-function isVKey(event: { readonly key: string; readonly code?: string }): boolean {
-  const key = event.key.toLowerCase();
-  return /^[a-z]$/.test(key) ? key === "v" : event.code === "KeyV";
+export function isVKey(event: { readonly key: string; readonly code?: string }): boolean {
+  return /^[\p{L}\p{M}]+$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key)
+    ? event.code === "KeyV"
+    : event.key.toLowerCase() === "v";
 }
 
 export function isPasteAsTextShortcut(
