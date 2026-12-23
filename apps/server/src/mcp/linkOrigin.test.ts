@@ -8,19 +8,20 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestratorMcpThreadListResult,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type ThreadGroup,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
+  type ThreadGroup,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadListResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";

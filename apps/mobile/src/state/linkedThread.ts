@@ -3,7 +3,8 @@ import {
   connectLinkedEnvironment,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 

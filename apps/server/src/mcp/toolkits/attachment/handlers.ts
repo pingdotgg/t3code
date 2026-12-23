@@ -1,4 +1,6 @@
-import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

@@ -4,12 +4,12 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
-  type EnvironmentId,
   type UsageProviderKind,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";

@@ -11,14 +11,13 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2ProjectedTurnItem,
-  type ProviderInstanceId,
-  resolveEnvironmentMachineKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";

@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 

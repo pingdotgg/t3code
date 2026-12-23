@@ -2,11 +2,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  AuthRelayConfigureScope,
-  AuthRelayWriteScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";

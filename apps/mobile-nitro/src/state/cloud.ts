@@ -17,7 +17,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";

@@ -1,6 +1,6 @@
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { IssueLinkedThreadsResult } from "@t3tools/contracts/issue";
 import {
-  IssueLinkedThreadsResult,
-  ProjectId,
   PullRequestActivity,
   PullRequestChecks,
   PullRequestDetail,
@@ -16,9 +16,6 @@ import {
   PullRequestStack,
   PullRequestSummary,
   PullRequestUnavailableError,
-  SourceControlProviderKind,
-  WS_METHODS,
-  type EnvironmentId,
   type PullRequestActionInput,
   type PullRequestInvalidateInput,
   type PullRequestListEntry,
@@ -27,7 +24,9 @@ import {
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestUpdateInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as PullRequestRefreshes from "../../src/state/pullRequestRefreshes.ts";

@@ -9,15 +9,14 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Atom from "effect/reactivity/Atom";

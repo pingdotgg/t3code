@@ -5,15 +5,19 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2DomainEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";

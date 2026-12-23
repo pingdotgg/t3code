@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
 

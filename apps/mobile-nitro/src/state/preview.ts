@@ -5,14 +5,13 @@ import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import {
-  allowsPreviewTunnel,
-  type EnvironmentId,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

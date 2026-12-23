@@ -1,9 +1,6 @@
-import {
-  HomeWidget,
-  HomeWidgetContent,
-  HomeWidgetId,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+import { HomeWidgetId } from "@t3tools/contracts/baseSchemas";
+import { HomeWidget, HomeWidgetContent } from "@t3tools/contracts/homeWidget";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";

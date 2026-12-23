@@ -1,11 +1,7 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ThreadId,
-  type OrchestrationV2ThreadFamily,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

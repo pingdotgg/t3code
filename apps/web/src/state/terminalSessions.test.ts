@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type TerminalSummary } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TerminalSummary } from "@t3tools/contracts/terminal";
 import {
   applyTerminalMetadataStreamEvent,
   selectRunningSubprocessTerminalIds,

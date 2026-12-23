@@ -15,17 +15,21 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
+import {
+  isSecretReference,
+  type SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
   CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
-  isSecretReference,
   type CloudSpeechModel,
   type CloudSpeechProvider,
-  type SecretProviderId,
-  type SettingsSecretValue,
-  type VoiceTranscriptionDestination,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

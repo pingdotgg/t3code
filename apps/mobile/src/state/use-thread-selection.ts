@@ -2,13 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { useState } from "react";
 import { useMessages } from "gt-react-native";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type {
   EnvironmentThreadOutline,
   ThreadStructure,

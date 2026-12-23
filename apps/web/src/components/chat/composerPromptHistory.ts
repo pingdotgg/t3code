@@ -2,9 +2,9 @@ import "../../composer-markdown-math";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
-  type OrchestrationMessageContext,
   ThreadContextRecord,
-} from "@t3tools/contracts";
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,

@@ -1,17 +1,18 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
-import * as Cache from "effect/Cache";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
   PullRequestReaction,
   PullRequestThreadComment,
   PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";

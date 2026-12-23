@@ -2,22 +2,36 @@
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BrowserProfile,
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
-  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
-  FILL_PREVIEW_VIEWPORT,
   findBrowserProfile,
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import {
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  FILL_PREVIEW_VIEWPORT,
+  PreviewViewportSetting as PreviewViewportSettingSchema,
+  PreviewClearProfileError,
+  PREVIEW_TITLE_MAX_LENGTH,
+  truncatePreviewTitle,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
+  type PreviewEvent,
+  type PreviewNavStatus,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+  type PreviewAppearancePreference,
+} from "@t3tools/contracts/preview";
+import {
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
-  PreviewViewportSetting as PreviewViewportSettingSchema,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAutomationActionEvent,
   type PreviewAutomationClickInput,
   type PreviewAutomationDialogInput,
@@ -40,17 +54,7 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
-  PreviewClearProfileError,
-  type PreviewEvent,
-  type PreviewNavStatus,
-  type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
-  ThreadId,
-  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
-  type PreviewAppearancePreference,
-  PREVIEW_TITLE_MAX_LENGTH,
-  truncatePreviewTitle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";

@@ -15,10 +15,12 @@ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-r
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  ThreadId,
-  type PullRequestDetail,
-  type PullRequestLinkedThreadsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDetail,
+  PullRequestLinkedThreadsResult,
+} from "@t3tools/contracts/pullRequest";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";

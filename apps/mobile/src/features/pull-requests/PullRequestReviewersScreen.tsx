@@ -22,7 +22,7 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
-import type { PullRequestReviewerCandidate } from "@t3tools/contracts";
+import type { PullRequestReviewerCandidate } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages, select } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";

@@ -5,7 +5,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestReviewVerdict } from "@t3tools/contracts";
+import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";

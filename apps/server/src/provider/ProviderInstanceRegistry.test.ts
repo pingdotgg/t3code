@@ -5,21 +5,17 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  type ClaudeSettings,
-  type CodexSettings,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  SecretProviderId,
-  SettingsSecretValue,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";

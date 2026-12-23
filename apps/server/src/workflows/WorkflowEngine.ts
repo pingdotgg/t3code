@@ -28,13 +28,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as DurableDeferred from "effect/workflow/DurableDeferred";
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
+import type { PullRequestListCursors } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  type PullRequestListCursors,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";

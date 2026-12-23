@@ -1,8 +1,13 @@
+import { TrimmedNonEmptyString, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import {
-  requireSettingsSecretLiteral,
   SourceControlFailureReason,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+  SourceControlProviderError,
+  type ChangeRequest,
+  type SourceControlProviderDiscoveryItem,
+  type SourceControlRepositoryCloneUrls,
+} from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -18,14 +23,6 @@ import * as Option from "effect/Option";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import {
-  SourceControlProviderError,
-  TrimmedNonEmptyString,
-  trimAsciiWhitespace,
-  type ChangeRequest,
-  type SourceControlProviderDiscoveryItem,
-  type SourceControlRepositoryCloneUrls,
-} from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";

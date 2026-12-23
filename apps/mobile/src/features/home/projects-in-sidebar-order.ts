@@ -4,7 +4,7 @@ import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";

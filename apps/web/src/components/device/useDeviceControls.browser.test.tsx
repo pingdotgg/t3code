@@ -1,4 +1,5 @@
-import { EnvironmentId, type DeviceDetail, type DeviceSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceDetail, DeviceSummary } from "@t3tools/contracts/device";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import type { AtomCommandConcurrency } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";

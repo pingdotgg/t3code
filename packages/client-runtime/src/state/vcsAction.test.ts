@@ -1,9 +1,9 @@
-import {
-  EnvironmentId,
-  type GitActionProgressEvent,
-  type GitRunStackedActionResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GitActionProgressEvent,
+  GitRunStackedActionResult,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

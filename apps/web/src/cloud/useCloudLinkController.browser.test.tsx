@@ -3,9 +3,9 @@ import {
   AuthRelayWriteScope,
   AuthAdministrativeClientScopes,
   AuthRelayConfigureScope,
-  EnvironmentId,
-  type EnvironmentCloudLinkStateResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   RelayEnvironmentLinkLimitExceededError,

@@ -1,4 +1,4 @@
-import type { ServerObservability } from "@t3tools/contracts";
+import type { ServerObservability } from "@t3tools/contracts/server";
 import {
   keepRoutineSample,
   ROUTINE_ATTRIBUTE,

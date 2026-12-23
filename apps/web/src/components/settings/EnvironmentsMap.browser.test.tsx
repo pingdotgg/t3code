@@ -1,4 +1,5 @@
-import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

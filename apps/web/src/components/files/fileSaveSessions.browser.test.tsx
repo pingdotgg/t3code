@@ -1,10 +1,7 @@
 import { render, fakeTimers } from "../../../test/render";
-import {
-  AuthFilesystemWriteScope,
-  type AuthSessionState,
-  EnvironmentId,
-  ProjectWriteFileError,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

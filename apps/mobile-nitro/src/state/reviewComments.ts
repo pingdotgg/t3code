@@ -1,13 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
-  type ComposerContextId,
-  EnvironmentId,
-  type OrchestrationMessageContext,
   ReviewCommentContextRecord,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+  type ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   formatComposerContextReference,
   reidentifyComposerContext,

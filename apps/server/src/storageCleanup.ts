@@ -2,25 +2,27 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
-  GitCommandError,
+  trimAsciiWhitespace,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   StorageCleanupReportEntry,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+  type ServerSettings,
+  type ServerSettingsError,
+  type WorktreeCleanupRules,
+  type StorageCleanupReport,
+} from "@t3tools/contracts/settings";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type {
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  ServerSettings,
-  ServerSettingsError,
-  WorktreeCleanupRules,
-  StorageCleanupReport,
-  TaskFolder,
-  ThreadId,
-} from "@t3tools/contracts";
 import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";

@@ -1,5 +1,5 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
-import { DeviceOperationError } from "@t3tools/contracts";
+import { DeviceOperationError } from "@t3tools/contracts/device";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

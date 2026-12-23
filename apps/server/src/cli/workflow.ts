@@ -1,4 +1,4 @@
-import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts";
+import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts/workflow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";

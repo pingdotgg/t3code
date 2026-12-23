@@ -1,5 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
-import type { IssueRef } from "@t3tools/contracts";
+import type { IssueRef } from "@t3tools/contracts/issue";
 import * as Atom from "effect/reactivity/Atom";
 
 import { useIntentTarget } from "~/hooks/useIntentTarget";

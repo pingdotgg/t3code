@@ -1,18 +1,21 @@
+import type {
+  AuthEnvironmentScope,
+  AuthSessionState,
+  EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   PeerLink,
   PeerLinkSummary,
+  type PeerLinkSummary as PeerLinkSummaryType,
+} from "@t3tools/contracts/peerLink";
+import {
   ProjectReadFileError,
   ProjectReadFileResult,
-  WS_METHODS,
-  type AuthEnvironmentScope,
-  type AuthSessionState,
-  type EnvironmentAuthorizationError,
-  type EnvironmentId,
-  type PeerLinkSummary as PeerLinkSummaryType,
-  type ProjectId,
   type ProjectReadFileResult as ProjectReadFileResultType,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";

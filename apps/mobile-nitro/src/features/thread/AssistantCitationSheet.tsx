@@ -4,11 +4,9 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
-  type EnvironmentId,
-  type MessageId,
-  type ReviewCommentContextRecord,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,

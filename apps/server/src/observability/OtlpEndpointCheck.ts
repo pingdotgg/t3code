@@ -2,7 +2,7 @@ import type {
   OtlpEndpointCheckInput,
   OtlpEndpointCheckResult,
   OtlpSignal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";

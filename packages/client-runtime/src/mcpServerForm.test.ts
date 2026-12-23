@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@t3tools/contracts";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";

@@ -22,12 +22,12 @@ import {
 import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PullRequestListResult,
   PullRequestOperationError,
   PullRequestUnavailableError,
-  type EnvironmentId,
-  type ProjectId,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
@@ -37,9 +37,8 @@ import {
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
-  type RepositoryIdentity,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,

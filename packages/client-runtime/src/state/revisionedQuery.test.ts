@@ -1,4 +1,4 @@
-import { VcsStatusResult } from "@t3tools/contracts";
+import { VcsStatusResult } from "@t3tools/contracts/git";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

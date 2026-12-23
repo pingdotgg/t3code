@@ -1,21 +1,16 @@
 import {
-  isManagedSettingPath,
   isSuggestedMcpServerName,
-  type EnvironmentId,
-  type ManagedPolicySummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type McpGatewayServer,
-  type McpGatewaySignOutInput,
   type McpServerConfig,
   type McpServerTransport,
-  type McpStartupFailure,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";

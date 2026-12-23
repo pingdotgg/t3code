@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- the hold re-reads the list's sections at the wall clock, like the list.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
