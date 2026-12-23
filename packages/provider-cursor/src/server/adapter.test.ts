@@ -1745,6 +1745,9 @@ describe("CursorAdapter", () => {
         );
 
       yield* open("composer-2");
+      // An unavailable catalog lets every model through, masking a broken fixture.
+      const missing = yield* Effect.flip(open("composer-2.5"));
+      assert.match(String(missing.cause), /Cannot use this model: composer-2\.5/);
       backend.models.push("composer-2.5");
       const exit = yield* Effect.exit(open("composer-2.5"));
       assert.isTrue(
@@ -2285,9 +2288,20 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ accessToken: "synthetic-access-token" }));
           return;
-        case "/v1/models":
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
+        case "/aiserver.v1.AiService/AvailableModels":
+          response.setHeader("content-type", "application/proto");
+          // Local validation needs useModelParameters (11) and a gateway ID (49) per model.
+          response.end(
+            Buffer.concat([
+              Buffer.from([11 << 3, 1]),
+              ...models.map((id) =>
+                protoField(
+                  2,
+                  Buffer.concat([protoField(1, Buffer.from(id)), protoField(49, Buffer.from(id))]),
+                ),
+              ),
+            ]),
+          );
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
