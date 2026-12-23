@@ -940,6 +940,34 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
+  it("reports a CodeRabbit limit notice only when its failed checks are news", () => {
+    const limit =
+      "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n";
+    const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
+    const title = "Failed checks (1 warning)\n| Title check |";
+    let watching = watch();
+    const wakes = [
+      docs,
+      limit + docs,
+      limit + title,
+      limit + title,
+      "All passed",
+      limit + title,
+    ].map((body, minute) => {
+      const report = evaluatePullRequestWatch(watching, detail(), [
+        {
+          ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
+          id: "summary",
+          kind: "issue-comment",
+          editedAt: `2026-10-02T12:1${minute}:00Z`,
+        },
+      ]);
+      watching = report.next;
+      return report.changes.length;
+    });
+    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {
     const limitMarker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
     const limitNotice = `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`;
