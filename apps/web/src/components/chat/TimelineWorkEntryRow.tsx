@@ -334,12 +334,18 @@ function ReasoningTraceEntry({
   );
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+export function ReasoningTraceContent({
+  entries,
+  animateEnter = false,
+}: {
+  entries: ReadonlyArray<TimelineWorkEntry>;
+  animateEnter?: boolean;
+}) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
+    <WorkLogDetails followLive={entries.some(isStreaming)} animateEnter={animateEnter}>
       {entries.map((entry) => (
         <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
       ))}
@@ -433,6 +439,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
+  const [toggled, setToggled] = useState(false);
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);
@@ -444,6 +451,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     else expandedEntries.delete(workEntry.id);
     if (!next && workEntry.projectedItem?.item.type === "file_change") setLabelCutOff(false);
     setExpanded(next);
+    setToggled(true);
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
@@ -718,8 +726,25 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
     : undefined;
 
+  // A run can end with its tools still in progress, and a waiting one is not running yet.
+  let isRunning = false;
+  if (workEntry.toolLifecycleStatus === "inProgress" && item?.status !== "waiting") {
+    const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+    isRunning = isWorking && workEntry.runId === latestRunId;
+  }
+  const rowStatus = showWarningIndicator
+    ? "warning"
+    : showDestructiveRowStyle || showFailedIndicator
+      ? "error"
+      : isRunning
+        ? "running"
+        : "idle";
+
   return (
     <WorkLogRow
+      surface="card"
+      status={rowStatus}
+      expanded={expanded}
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
@@ -746,15 +771,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       wrapLabel={wrapLabel}
       icon={
         <span
-          className={iconWrapperClass}
+          className={cn(iconWrapperClass, "size-3.5")}
           role={showFailedIndicator ? "img" : undefined}
           aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
         >
           <ToolActivityIconView
             icon={entryToolIcon}
             fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
+            className="block size-3.5 shrink-0 stroke-2"
+            muted={!isRunning}
           />
         </span>
       }
@@ -856,17 +881,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           {canExpandProjectedItem ? (
             <span
               className={cn(
-                "flex size-4 shrink-0 items-center justify-center",
-                wrapLabel && "mt-1",
+                "flex size-5 shrink-0 items-center justify-center rounded-md transition-colors group-hover/timeline-row:bg-muted/60",
+                wrapLabel && "mt-0.5",
                 !expanded &&
-                  "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
+                  "opacity-45 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
               )}
               aria-hidden
             >
               <ChevronRightIcon
                 className={cn(
-                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
-                  expanded && "rotate-90",
+                  "size-3.5 shrink-0 text-icon-muted transition-transform duration-200",
+                  expanded && "rotate-90 text-foreground/80",
                 )}
               />
             </span>
@@ -875,7 +900,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
     >
       {expanded && viewedImage && threadRef ? (
-        <WorkLogDetails kind="media">
+        <WorkLogDetails kind="media" animateEnter={toggled}>
           <ChatMarkdownAssetImage
             environmentId={threadRef.environmentId}
             resource={viewedImage.resource}
@@ -897,7 +922,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           })}
         />
       ) : null}
-      {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
+      {expanded && isReasoning ? (
+        <ReasoningTraceContent entries={[workEntry]} animateEnter={toggled} />
+      ) : null}
       {expanded &&
       !isReasoning &&
       !labelOnly &&
@@ -906,7 +933,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       (expandedBody ||
         showsPlainToolOutput ||
         (workEntry.projectedItem && plainOutput === undefined)) ? (
-        <WorkLogDetails kind={item?.type === "file_change" ? "compact-panel" : "panel"}>
+        <WorkLogDetails
+          kind={item?.type === "file_change" ? "compact-panel" : "panel"}
+          animateEnter={toggled}
+        >
           {workEntry.projectedItem && plainOutput === undefined ? (
             <V2ItemInspector
               projectedItem={workEntry.projectedItem}

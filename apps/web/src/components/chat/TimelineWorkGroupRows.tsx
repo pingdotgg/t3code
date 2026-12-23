@@ -25,7 +25,7 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
+import { ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -128,7 +128,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   );
 }
 
-const groupedWorkEntryHeight = 28;
+const groupedWorkEntryHeight = 32;
 const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
 const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
@@ -354,22 +354,36 @@ function ExpandedWorkGroupEntries({
 
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
+function LiveDot() {
+  return (
+    <span
+      ref={observeVisibleAnimation}
+      aria-hidden
+      className="relative flex size-2.5 shrink-0 items-center justify-center"
+    >
+      <span className="absolute inset-0.5 rounded-full bg-primary/65 motion-safe:visible-animate-status-ping motion-reduce:hidden" />
+      <span className="tool-live-dot-glow relative size-1.5 rounded-full bg-primary" />
+    </span>
+  );
+}
+
 export function WorkDisclosure({
   expanded,
   loading,
   onToggle,
   agents,
   label,
+  showLiveDot = true,
 }: {
   expanded: boolean;
   loading?: boolean;
   onToggle: () => void;
   agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
   label: ReactNode;
+  showLiveDot?: boolean;
 }) {
   const gt = useGT();
   const count = agents?.running ?? 0;
-  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
     <button
       type="button"
@@ -377,8 +391,9 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="group/disclosure flex min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums transition-[background-color,color] duration-150 hover:bg-muted/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
+      {showLiveDot && !expanded && count > 0 ? <LiveDot /> : null}
       <span>
         {label}
         {!expanded && count > 0 ? (
@@ -389,7 +404,13 @@ export function WorkDisclosure({
           </>
         ) : null}
       </span>
-      <Chevron className="size-3.5 shrink-0" />
+      <ChevronRightIcon
+        aria-hidden
+        className={cn(
+          "size-3.5 shrink-0 opacity-70 transition-transform duration-200 group-hover/disclosure:opacity-100",
+          expanded && "rotate-90",
+        )}
+      />
     </button>
   );
 }
@@ -413,24 +434,26 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
+    <div className="relative pb-2.5 pt-1">
       <div
         className={cn(
-          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+          "flex min-w-0 items-center gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
+          agents ? "min-h-6" : "h-6 px-0.5",
         )}
       >
+        <LiveDot />
         {agents ? (
           <WorkDisclosure
             label={label}
             expanded={agents.expanded}
             agents={agents}
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
+            showLiveDot={false}
           />
         ) : (
           <span
             ref={shimmer ? observeVisibleAnimation : undefined}
-            className="relative shrink-0 overflow-hidden whitespace-nowrap"
+            className="relative shrink-0 overflow-hidden whitespace-nowrap font-medium text-foreground/80"
           >
             {label}
             {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
@@ -440,6 +463,10 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
       </div>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-primary/35 via-border/70 to-transparent"
+      />
     </div>
   );
 }
@@ -509,7 +536,13 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
-  if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
+  if (isPreparingWorktree || isCompacting) {
+    return (
+      <div className="invisible">
+        <WorkLogRow surface="card" label="" />
+      </div>
+    );
+  }
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
   const activity = (
@@ -532,6 +565,8 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       }
       active={live}
       shimmer={live}
+      expanded={row.expanded === true}
+      interactive={row.groupId !== undefined}
     />
   );
   const { groupId } = row;
@@ -539,7 +574,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="group/live-work block w-full cursor-pointer text-left focus-visible:outline-none"
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
@@ -556,114 +591,77 @@ function LiveActivityRow({
   failed = false,
   active = false,
   shimmer = false,
+  expanded = false,
+  interactive = false,
 }: {
   label: ReactNode;
-  iconName?: WorkEntryIconName;
+  iconName: WorkEntryIconName;
   /** Replaces the named icon. */
   iconNode?: ReactNode;
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
   shimmer?: boolean;
-}) {
-  const animated = active && !failed;
-  const showShimmer = animated && shimmer;
-  return (
-    <div
-      ref={animated ? observeVisibleAnimation : undefined}
-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
-    >
-      <LiveActivityContent
-        label={label}
-        iconName={iconName}
-        iconNode={iconNode}
-        toolIcon={toolIcon}
-        failed={failed}
-        announceFailure={failed}
-        active={animated && !shimmer}
-      />
-      {showShimmer ? (
-        <ActivityShimmerOverlay>
-          <LiveActivityContent
-            label={label}
-            iconName={iconName}
-            iconNode={iconNode}
-            toolIcon={toolIcon}
-            highlighted
-          />
-        </ActivityShimmerOverlay>
-      ) : null}
-    </div>
-  );
-}
-
-function LiveActivityContent({
-  label,
-  iconName,
-  iconNode,
-  toolIcon,
-  failed = false,
-  announceFailure = false,
-  active = false,
-  highlighted = false,
-}: {
-  label: ReactNode;
-  iconName: WorkEntryIconName | undefined;
-  iconNode?: ReactNode;
-  toolIcon?: ToolActivityIcon | undefined;
-  failed?: boolean;
-  announceFailure?: boolean;
-  active?: boolean;
-  highlighted?: boolean;
+  expanded?: boolean;
+  interactive?: boolean;
 }) {
   const gt = useGT();
-  const showTrailingFailureMark =
-    failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
+  const running = active && !failed;
 
   return (
     <WorkLogRow
+      surface="card"
+      status={failed ? "error" : running ? "running" : "idle"}
+      expanded={expanded}
       icon={
-        iconName ? (
-          <span
-            className={cn(
-              "flex size-4 items-center justify-center",
-              failed
-                ? failedToolIconClassName
-                : highlighted
-                  ? "text-foreground"
-                  : "text-icon-muted",
-            )}
-            role={announceFailure ? "img" : undefined}
-            aria-label={announceFailure ? gt`Tool call failed` : undefined}
-          >
-            {iconNode ? (
-              <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
-            ) : (
-              <ToolActivityIconView
-                icon={toolIcon}
-                fallbackName={iconName}
-                className="block size-4 shrink-0 stroke-2"
-                muted={!highlighted}
-              />
-            )}
-          </span>
-        ) : null
+        <span
+          className={cn(
+            "flex size-3.5 items-center justify-center",
+            failed ? failedToolIconClassName : running ? "text-primary" : "text-icon-muted",
+          )}
+          role={failed ? "img" : undefined}
+          aria-label={failed ? gt`Tool call failed` : undefined}
+        >
+          {iconNode ? (
+            <span className="flex opacity-75">{iconNode}</span>
+          ) : (
+            <ToolActivityIconView
+              icon={toolIcon}
+              fallbackName={iconName}
+              className="block size-3.5 shrink-0 stroke-2"
+              muted={!running}
+            />
+          )}
+        </span>
       }
       label={
         <span
           className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            active && "live-tool-shine",
+            "relative block w-fit max-w-full truncate",
+            running && !shimmer && "live-tool-shine",
           )}
         >
           {label}
+          {running && shimmer ? (
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={
-        showTrailingFailureMark ? (
-          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
-        ) : null
+        <span className="flex shrink-0 items-center gap-1.5">
+          {failed && !toolIconAcceptsTint(toolIcon) ? (
+            <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
+          ) : null}
+          {interactive ? (
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 text-icon-muted opacity-55 transition-all duration-200 group-hover/live-work:opacity-100",
+                expanded && "rotate-90 opacity-90",
+              )}
+            />
+          ) : null}
+        </span>
       }
     />
   );
@@ -702,8 +700,8 @@ export function LiveWorkEntryTimelineRow({
     <button
       type="button"
       className={cn(
-        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
+        "group/live-work w-full cursor-pointer text-left focus-visible:outline-none",
+        thoughtLine ? "flex flex-col gap-1.5" : "block",
       )}
       aria-label={
         failed
@@ -714,30 +712,32 @@ export function LiveWorkEntryTimelineRow({
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
       {thoughtLine ? (
-        <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
-          label={
-            <span className="line-clamp-4">
-              <ChatMarkdown
-                inline
-                text={escapeAsterisksOutsideMath(thoughtLine)}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
-              />
-            </span>
-          }
-          wrapLabel
-        />
+        <div className="rounded-lg border border-border/45 border-s-2 border-s-primary/40 bg-muted/25 px-2.5 py-1.5">
+          <WorkLogRow
+            icon={
+              <span className="flex size-3.5 items-center justify-center text-primary/75">
+                <ToolActivityIconView
+                  icon={undefined}
+                  fallbackName="brain"
+                  className="block size-3.5 shrink-0 stroke-2"
+                  muted={false}
+                />
+              </span>
+            }
+            label={
+              <span className="line-clamp-4 text-muted-foreground">
+                <ChatMarkdown
+                  inline
+                  text={escapeAsterisksOutsideMath(thoughtLine)}
+                  cwd={ctx.markdownCwd}
+                  parseRawHtml={false}
+                  extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
+                />
+              </span>
+            }
+            wrapLabel
+          />
+        </div>
       ) : null}
       <LiveActivityRow
         label={
@@ -769,6 +769,8 @@ export function LiveWorkEntryTimelineRow({
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
+        expanded={row.expanded}
+        interactive
       />
     </button>
   );
@@ -808,6 +810,9 @@ function WorkGroupHeader(props: {
   const gt = useGT();
   return (
     <WorkLogButton
+      surface="card"
+      status={props.failed ? "error" : "idle"}
+      expanded={props.expanded}
       aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
       aria-expanded={props.expanded}
       onClick={props.onToggle}
@@ -815,13 +820,28 @@ function WorkGroupHeader(props: {
         <ToolActivityIconView
           icon={props.toolIcon}
           fallbackName={props.iconName}
-          className="size-4 shrink-0 stroke-2 text-icon-muted"
-          muted
+          className={cn(
+            "size-3.5 shrink-0 stroke-2",
+            props.failed ? failedToolIconClassName : "text-icon-muted",
+          )}
+          muted={!props.failed}
         />
       }
-      label={<span className="block truncate">{props.label}</span>}
+      label={<span className="block truncate font-medium text-foreground/85">{props.label}</span>}
       trailing={
-        <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
+        <span className="flex shrink-0 items-center gap-1.5">
+          <TimelineRowTimestamp
+            createdAt={props.createdAt}
+            timestampFormat={props.timestampFormat}
+          />
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-icon-muted opacity-55 transition-all duration-200 group-hover/timeline-row:opacity-100",
+              props.expanded && "rotate-90 opacity-90",
+            )}
+          />
+        </span>
       }
     />
   );

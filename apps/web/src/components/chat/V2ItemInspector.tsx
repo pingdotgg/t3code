@@ -1,4 +1,5 @@
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   EnvironmentId,
@@ -18,7 +19,7 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
@@ -40,6 +41,7 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { TASK_STEP_STATUS_LABEL } from "./ThreadDetailsTasks";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -335,29 +337,116 @@ function ToolCallBody(
   },
 ) {
   const call = toolCallLines({ args: props.tool.input });
+  const hasArgs = Boolean(call.args?.length || call.argsText);
+  const hasOutput =
+    Boolean(props.output) ||
+    props.pending ||
+    Boolean(props.error) ||
+    (props.empty && props.images.length === 0);
   return (
-    <div className={cn("space-y-1.5", monoClassName)}>
+    <div className={cn("space-y-2", monoClassName)}>
       <ToolOutputImages {...props} />
-      {call.args ? (
-        <div className="text-foreground/85">
-          {call.args.map((argument) => {
-            const { key, text, inlineJson } = argument;
-            const language = toolArgumentLanguage(argument, props.tool);
-            return (
-              <div key={key}>
-                <span className="text-muted-foreground">{key} </span>
-                {language ? (
-                  <StructuredValue value={text} language={language} inline={inlineJson} />
-                ) : (
-                  text
-                )}
-              </div>
-            );
-          })}
+      {hasArgs ? (
+        <div className="space-y-1.5 rounded-lg border border-border/60 bg-code/75 px-3 py-2">
+          {call.args ? (
+            <div className="space-y-1 text-foreground/90">
+              {call.args.map((argument) => {
+                const { key, text, inlineJson } = argument;
+                const language = toolArgumentLanguage(argument, props.tool);
+                return (
+                  <div key={key}>
+                    <span className="rounded bg-muted/75 px-1.5 py-px text-muted-foreground">
+                      {key}
+                    </span>{" "}
+                    {language ? (
+                      <StructuredValue value={text} language={language} inline={inlineJson} />
+                    ) : (
+                      text
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
         </div>
       ) : null}
-      {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
-      <ToolOutput {...props} />
+      {hasOutput ? (
+        <div className="rounded-lg border border-border/60 bg-code px-3 py-2">
+          <ToolOutput {...props} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TodoListInspector({
+  steps,
+}: {
+  readonly steps: Extract<OrchestrationV2TurnItem, { type: "todo_list" }>["steps"];
+}) {
+  const m = useMessages();
+  const completedCount = steps.filter((step) => step.status === "completed").length;
+  const totalCount = steps.length;
+  const progressPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+  const allDone = totalCount > 0 && completedCount === totalCount;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border/65 bg-code/55">
+      {totalCount > 0 ? (
+        <div aria-hidden className="h-1 w-full overflow-hidden bg-muted/65">
+          <div
+            className={cn("h-full rounded-full", allDone ? "bg-success" : "bg-primary")}
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      ) : null}
+      <ul className="divide-y divide-border/35 py-1">
+        {steps.map((step) => {
+          const isCompleted = step.status === "completed";
+          const isRunning = step.status === "running";
+          return (
+            <li
+              key={step.id}
+              className={cn(
+                "flex min-w-0 items-start gap-2.5 px-3 py-1.5 text-xs leading-relaxed",
+                isRunning && "bg-primary/[0.06]",
+              )}
+            >
+              <span aria-hidden className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                {isCompleted ? (
+                  <span className="flex size-4 items-center justify-center rounded-full bg-success/15 text-success ring-1 ring-success/35">
+                    <CheckIcon className="size-2.5" strokeWidth={3} />
+                  </span>
+                ) : isRunning ? (
+                  // Each update keeps its own list, so an old one never learns that its step ended.
+                  <span className="size-2 rounded-full bg-primary ring-4 ring-primary/20" />
+                ) : (
+                  <span className="size-3.5 rounded-full border border-muted-foreground/45 bg-muted/20" />
+                )}
+              </span>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 wrap-anywhere",
+                  isCompleted
+                    ? "text-muted-foreground line-through decoration-muted-foreground/35"
+                    : isRunning
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground",
+                )}
+              >
+                <span className="sr-only">{m(TASK_STEP_STATUS_LABEL[step.status])}: </span>
+                {step.text}
+              </span>
+              {step.durationMs !== undefined ? (
+                <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground tabular-nums">
+                  {formatDuration(step.durationMs, m)}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -418,7 +507,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           command={item.input}
           status={
             item.exitCode !== undefined && item.exitCode !== 0 ? (
-              <span className="shrink-0 font-mono text-destructive">
+              <span className="shrink-0 rounded-full bg-destructive/12 px-1.5 py-0.5 font-mono text-2xs font-medium text-destructive ring-1 ring-destructive/25">
                 <T>
                   exit <Var>{item.exitCode}</Var>
                 </T>
@@ -566,16 +655,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
-      {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
-        />
-      ) : null}
+      {item.type === "todo_list" ? <TodoListInspector steps={item.steps} /> : null}
     </div>
   );
 });

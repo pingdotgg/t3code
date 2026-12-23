@@ -694,6 +694,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   will-change: var(--visible-animation-will-change, auto);
 }
 
+@utility visible-animate-status-ping {
+  animation: var(--animate-status-ping);
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);
@@ -768,6 +774,67 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility live-activity-focus-aligned {
   width: calc(100% - var(--live-activity-focus-width) - var(--live-activity-focus-width));
   margin-inline-start: var(--live-activity-focus-width);
+}
+
+@keyframes tool-details-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tool-border-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes tool-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@utility tool-details-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    transform-origin: top center;
+    animation: tool-details-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Stepped in time with live-tool-shine, so a live row draws about 14 frames a second. */
+@utility tool-border-sweep {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    animation: tool-border-sweep 2.2s steps(30) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+    will-change: var(--visible-animation-will-change, auto);
+  }
+
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+    display: none;
+  }
+}
+
+@utility tool-orbit-spin {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tool-orbit-spin 1.1s steps(15) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+    will-change: var(--visible-animation-will-change, auto);
+  }
+}
+
+@utility tool-live-dot-glow {
+  box-shadow: 0 0 6px color-mix(in oklab, var(--primary) 60%, transparent);
 }
 
 @property --assistant-citation-highlight-opacity {
