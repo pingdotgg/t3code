@@ -52,6 +52,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
   clearPendingThreadCreationOutcome,
+  launchingCreationIds,
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
@@ -182,6 +183,7 @@ function beginDispatchingQueuedMessage(queuedMessageId: MessageId): void {
 }
 
 function finishDispatchingQueuedMessage(queuedMessageId: MessageId): void {
+  launchingCreationIds.delete(queuedMessageId);
   const { [queuedMessageId]: _finished, ...others } = appAtomRegistry.get(
     dispatchingQueuedMessageIdsAtom,
   );
@@ -1224,6 +1226,7 @@ export function createThreadOutboxDelivery(): {
       };
     }
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    launchingCreationIds.add(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(

@@ -259,8 +259,6 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
 
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
-/** Delivered since the app started; a thread deleted afterwards was still sent. */
-const sentIds = new Set<MessageId>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -314,7 +312,6 @@ function pruneDelivered() {
 }
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
-  sentIds.add(chat.messageId);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
@@ -618,13 +615,17 @@ type QueuedChatRef = Pick<QueuedNewChat, "environmentId" | "threadId" | "message
 
 /**
  * A thread the app knows, live or cached, means the chat was sent, also when the answer was lost or
- * the start failed later. Its row is then only a leftover.
+ * the start failed later. Its row is then only a leftover. A chat that left the outbox behind an
+ * open dialog, with no thread to show for it, is gone.
  */
-export function queuedChatDelivery(chat: QueuedChatRef): "unsent" | "sending" | "sent" {
-  if (inFlight.has(chat.messageId)) return "sending";
-  const { environmentId, threadId } = chat;
+export function queuedChatDelivery(chat: QueuedChatRef): "unsent" | "sending" | "sent" | "gone" {
+  const { environmentId, threadId, messageId } = chat;
+  if (inFlight.has(messageId)) return "sending";
+  const matches = (entry: { readonly messageId: MessageId }) => entry.messageId === messageId;
   const shell = environmentThreadShells.threadShellAtom({ environmentId, threadId });
-  return sentIds.has(chat.messageId) || appAtomRegistry.get(shell) !== null ? "sent" : "unsent";
+  if (appAtomRegistry.get(shell) !== null || appAtomRegistry.get(deliveredChatsAtom).some(matches))
+    return "sent";
+  return readOutbox().some(matches) ? "unsent" : "gone";
 }
 
 /** Drops a chat's row and its cached files unless it is being sent; resolves what it was. */
@@ -637,9 +638,11 @@ export async function removeQueuedChat(ref: QueuedChatRef) {
     if (delivery === "sending" || chat === undefined) return { delivery };
     const next = current.filter((entry) => entry.messageId !== messageId);
     await writeOutbox(next);
+    // The thread can show up while the file is written.
+    const written = queuedChatDelivery(ref);
     attempts.delete(messageId);
     publishOutbox(next);
-    return { delivery, chat };
+    return { delivery: written, chat };
   });
   if (chat !== undefined) discardAttachmentFiles(chat.attachments);
   return delivery;
