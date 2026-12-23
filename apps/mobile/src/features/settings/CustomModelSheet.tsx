@@ -23,7 +23,7 @@ import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { type Msg, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -95,6 +95,10 @@ export function CustomModelSheet(props: {
       });
       return false;
     }
+    if (props.lock !== null) {
+      fail({ kind: "problem", field: "form", text: m(props.lock) });
+      return false;
+    }
     setSaving(true);
     setProblem(null);
     const { saved, error } = await props.onSave([...next]);
@@ -118,6 +122,13 @@ export function CustomModelSheet(props: {
     setSent(settled.sent);
     if (await store(settled.customModels)) setOpen(false);
   };
+  const remove = (slug: string) => store(customModels.filter((entry) => entry.slug !== slug));
+  // The environment can change while the question is open, and again during the save.
+  const latest = useRef({ remove, onRemoved: props.onRemoved });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native alert calls back later, and must act on the models of that moment
+  useLayoutEffect(() => {
+    latest.current = { remove, onRemoved: props.onRemoved };
+  });
   const confirmRemoval = () => {
     if (mode.kind !== "edit") return;
     const { slug, name } = mode.entry;
@@ -127,9 +138,9 @@ export function CustomModelSheet(props: {
       confirmText: gt`Remove`,
       destructive: true,
       onConfirm: () => {
-        void store(customModels.filter((entry) => entry.slug !== slug)).then((removed) => {
+        void latest.current.remove(slug).then((removed) => {
           if (!removed) return;
-          props.onRemoved(slug);
+          latest.current.onRemoved(slug);
           setOpen(false);
         });
       },

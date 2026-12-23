@@ -29,8 +29,7 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -39,7 +38,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import { useSearchListBottomInset } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -255,8 +254,8 @@ function ProviderModels(props: {
           customModels={lists.customModels}
           onSave={saveCustomModels}
           onRemoved={(slug) => {
-            const patch = forgetModelPatch(instanceId, lists, slug);
-            if (patch !== null && locks.lists === null) void write(patch);
+            const patch = forgetModelPatch(instanceId, lists, locks, slug);
+            if (patch !== null) void write(patch);
           }}
           onClose={() => setEditing(null)}
         />
@@ -293,7 +292,6 @@ function ModelList(props: {
   readonly onStar: (row: ListedModel) => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const { listing, canHide, canStar, customModels } = props;
   const { shown, filtering, favoriteCount, builtIn, allBuiltInHidden } = listing;
   const search = listing.filterable
@@ -304,7 +302,7 @@ function ModelList(props: {
         clearAccessibilityLabel: gt`Clear search`,
       }
     : undefined;
-  const searchInset = useSearchToolbarInset(search);
+  const paddingBottom = useSearchListBottomInset(search);
   const titles = {
     favorite: gt`Favorites`,
     visible: favoriteCount > 0 ? gt({ context: "group of all visible models" })`All` : null,
@@ -332,8 +330,7 @@ function ModelList(props: {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingTop: 16,
-          paddingBottom:
-            searchInset + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18),
+          paddingBottom,
         }}
         data={items}
         extraData={{ listing, canHide, canStar, customModels }}

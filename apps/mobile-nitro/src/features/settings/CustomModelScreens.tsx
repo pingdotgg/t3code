@@ -146,6 +146,10 @@ function ModelForm({ form, page }: FormProps) {
       });
       return false;
     }
+    if (current.lock !== null) {
+      fail({ kind: "problem", field: "form", text: mNow(current.lock) });
+      return false;
+    }
     patchCustomModelForm(id, { saving: true, problem: null });
     const { saved, error } = await current.save(next);
     if (!saved) {
@@ -186,8 +190,10 @@ function ModelForm({ form, page }: FormProps) {
       destructive: true,
     });
     if (!confirmed) return;
-    if (!(await store(customModels.filter((entry) => entry.slug !== slug)))) return;
-    page.removed(slug);
+    // The page may have changed while the question was open, and again during the save.
+    const latest = appAtomRegistry.get(customModelPageAtom)?.customModels ?? [];
+    if (!(await store(latest.filter((entry) => entry.slug !== slug)))) return;
+    appAtomRegistry.get(customModelPageAtom)?.removed(slug);
     finish();
   };
 

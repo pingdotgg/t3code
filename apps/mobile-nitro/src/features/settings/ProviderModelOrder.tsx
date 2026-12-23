@@ -69,6 +69,7 @@ export function ProviderModelOrder(props: {
   const container = useRef<ViewRef | null>(null);
   const preview = useRef<ViewRef | null>(null);
   const started = useRef(0);
+  const firstFrame = useRef(0);
   const [drag, setDrag] = useState<{ readonly slug: string; readonly to: number } | null>(null);
   const dragged =
     rows.find((row): row is Row => row.kind === "row" && row.item.model.slug === drag?.slug) ??
@@ -185,10 +186,11 @@ export function ProviderModelOrder(props: {
                       started.current = offset.current;
                       move(row, 0);
                       // The preview is drawn once the drag has a row.
-                      requestAnimationFrame(() => move(row, 0));
+                      firstFrame.current = requestAnimationFrame(() => move(row, 0));
                     }}
                     onMove={(translation) => void move(row, translation)}
                     onEnd={(translation) => {
+                      cancelAnimationFrame(firstFrame.current);
                       const to = translation === null ? row.index : move(row, translation);
                       setDrag(null);
                       if (to !== row.index) props.onMove(row.item.model.slug, to);

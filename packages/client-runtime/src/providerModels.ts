@@ -350,25 +350,26 @@ export const favoriteModelPatch = (
   ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
 });
 
-/** A removed custom model also leaves the saved order and the favorites. */
-export const forgetModelPatch = (
+/** A removed custom model also leaves the saved order and the favorites that can be changed. */
+export function forgetModelPatch(
   provider: ProviderInstanceId,
   { modelOrder, favoriteModels }: ProviderModelLists,
+  locks: Pick<ProviderModelLocks, "lists" | "favorites">,
   slug: string,
-): ServerSettingsPatch | null =>
-  modelOrder.includes(slug) || favoriteModels.includes(slug)
-    ? {
-        ...(modelOrder.includes(slug)
-          ? orderModelsPatch(
-              provider,
-              modelOrder.filter((model) => model !== slug),
-            )
-          : {}),
-        ...(favoriteModels.includes(slug)
-          ? { setModelFavorites: [{ provider, model: slug, favorite: false }] }
-          : {}),
-      }
-    : null;
+): ServerSettingsPatch | null {
+  const ordered = locks.lists === null && modelOrder.includes(slug);
+  const starred = locks.favorites === null && favoriteModels.includes(slug);
+  if (!ordered && !starred) return null;
+  return {
+    ...(ordered
+      ? orderModelsPatch(
+          provider,
+          modelOrder.filter((model) => model !== slug),
+        )
+      : {}),
+    ...(starred ? { setModelFavorites: [{ provider, model: slug, favorite: false }] } : {}),
+  };
+}
 
 /** Why each kind of change is unavailable, or null when it is allowed. */
 export function providerModelLocks(input: {

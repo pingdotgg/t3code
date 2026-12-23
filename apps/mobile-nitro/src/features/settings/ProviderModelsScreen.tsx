@@ -154,8 +154,8 @@ function ProviderModels(props: {
       customModels: lists.customModels,
       save: (next) => saveInstance(withCustomModels(description.instance, next)),
       removed: (slug) => {
-        const patch = forgetModelPatch(instanceId, lists, slug);
-        if (patch !== null && locks.lists === null) void write(patch);
+        const patch = forgetModelPatch(instanceId, lists, locks, slug);
+        if (patch !== null) void write(patch);
       },
     });
   });

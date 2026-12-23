@@ -1,8 +1,10 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   definitionFromDraft,
   draftFromDefinition,
+  settleCustomModel,
   type CustomModelDraft,
 } from "./customModelEditor.ts";
 
@@ -64,5 +66,21 @@ describe("custom model editor", () => {
       false,
       true,
     ]);
+  });
+
+  it("keeps editing the model a lost reply had added", () => {
+    const sent = definitionFromDraft(draft({}));
+    const settle = (next: CustomModelDraft, stored = [sent]) =>
+      settleCustomModel({ kind: "add" }, next, [], stored, sent, mSource);
+    const option = { key: "a", type: "select", id: "", label: "", choices: [] } as const;
+
+    expect(settle(draft({}))).toEqual({ kind: "saved" });
+    expect(settle(draft({ descriptors: [option] }))).toMatchObject({ field: "options" });
+    expect(settle(draft({ name: "Renamed" }))).toMatchObject({
+      kind: "write",
+      customModels: [{ slug: "my-model", name: "Renamed" }],
+    });
+    // Someone else's model of that name is still a duplicate.
+    expect(settle(draft({}), [{ ...sent, name: "Theirs" }])).toMatchObject({ field: "slug" });
   });
 });

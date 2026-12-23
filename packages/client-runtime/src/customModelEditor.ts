@@ -525,15 +525,13 @@ export function settleCustomModel(
   const slug = draft.slug.trim();
   const definition = definitionFromDraft({ ...draft, slug });
   const stored = customModels.find((entry) => entry.slug === slug);
-  if (
-    sent !== null &&
-    stored !== undefined &&
-    savedForm(stored) === savedForm(sent) &&
-    savedForm(sent) === savedForm(definition)
-  ) {
+  // An add whose reply was lost has made the entry, so more edits change that one.
+  const landed = sent !== null && stored !== undefined && savedForm(stored) === savedForm(sent);
+  const optionsProblem = validateDraft(draft, resolve);
+  if (landed && optionsProblem === null && savedForm(sent) === savedForm(definition)) {
     return { kind: "saved" };
   }
-  if (mode.kind === "add") {
+  if (mode.kind === "add" && !landed) {
     const text = customModelSlugProblem(slug, models, customModels, resolve);
     if (text !== null) return { kind: "problem", field: "slug", text };
   } else if (stored === undefined) {
@@ -543,13 +541,14 @@ export function settleCustomModel(
       text: resolve(msg("This custom model no longer exists.")),
     };
   }
-  const text = validateDraft(draft, resolve);
-  if (text !== null) return { kind: "problem", field: "options", text };
+  if (optionsProblem !== null) {
+    return { kind: "problem", field: "options", text: optionsProblem };
+  }
   return {
     kind: "write",
     sent: definition,
     customModels:
-      mode.kind === "add"
+      stored === undefined
         ? [...customModels, definition]
         : customModels.map((entry) => (entry.slug === slug ? definition : entry)),
   };
