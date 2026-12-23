@@ -9,7 +9,8 @@ import {
   threadGroupChipRuns,
   threadGroupCountLabel,
 } from "@t3tools/client-runtime/user-message";
-import type { ComposerContextRecord, ThreadGroup } from "@t3tools/contracts";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   assistantCitationLabel,
   collectAssistantCitations,

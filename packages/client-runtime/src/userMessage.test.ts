@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, EnvironmentId, GuestMessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, GuestMessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
 import {
   collapseThreadGroupReferences,

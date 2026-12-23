@@ -1,5 +1,6 @@
 import { type Editor, Extension } from "@tiptap/core";
-import type { ComposerContextId, ThreadGroup } from "@t3tools/contracts";
+import type { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,

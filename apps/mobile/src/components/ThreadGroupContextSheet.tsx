@@ -2,7 +2,7 @@ import {
   threadGroupCountLabel,
   type ThreadGroupMember,
 } from "@t3tools/client-runtime/user-message";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

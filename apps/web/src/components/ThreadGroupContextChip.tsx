@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadGroupCountLabel } from "@t3tools/client-runtime/user-message";
-import type { ComposerContextId, ThreadContextRecord } from "@t3tools/contracts";
+import type { ComposerContextId, ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
