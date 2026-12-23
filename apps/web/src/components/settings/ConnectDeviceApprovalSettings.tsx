@@ -1,29 +1,32 @@
+import {
+  type AccessPairingLink,
+  connectDeviceName,
+} from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { AuthConnectDevice, EnvironmentId } from "@t3tools/contracts";
+import type { AuthConnectDevice } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as DateTime from "effect/DateTime";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
-import type { ServerPairingLinkRecord } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  connectDeviceName,
-  describeConnectDeviceClient,
-  formatAccessTimestamp,
-} from "./ConnectionsSettings.logic";
+import { describeConnectDeviceClient, formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
 
-function reportFailure(title: string, result: Parameters<typeof isAtomCommandInterrupted>[0]) {
+function reportFailure(
+  title: string,
+  result: Parameters<typeof isAtomCommandInterrupted>[0],
+  m: M,
+) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add(
@@ -46,7 +49,7 @@ export function ConnectDeviceApprovalSettings({
   requestRevoke,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly requests: ReadonlyArray<ServerPairingLinkRecord>;
+  readonly requests: ReadonlyArray<AccessPairingLink>;
   readonly devices: ReadonlyArray<AuthConnectDevice>;
   readonly canWrite: boolean;
   /** Revokes now, or first asks to turn approval on when it is off. */
@@ -97,12 +100,13 @@ export function ConnectDeviceApprovalSettings({
                   variant="destructive-outline"
                   disabled={!canWrite || busy}
                   onClick={() =>
-                    void run(request.id, async () =>
-                      reportFailure(
+                    void run(request.id, async () => {
+                      return reportFailure(
                         gt`Could not deny the device`,
                         await deny({ environmentId, input: { id: request.id } }),
-                      ),
-                    )
+                        resolve,
+                      );
+                    })
                   }
                 >
                   <T>Deny</T>
@@ -111,12 +115,13 @@ export function ConnectDeviceApprovalSettings({
                   size="xs"
                   disabled={!canWrite || busy}
                   onClick={() =>
-                    void run(request.id, async () =>
-                      reportFailure(
+                    void run(request.id, async () => {
+                      return reportFailure(
                         gt`Could not approve the device`,
                         await approve({ environmentId, input: { pairingLinkId: request.id } }),
-                      ),
-                    )
+                        resolve,
+                      );
+                    })
                   }
                 >
                   {busy ? gt`Saving…` : gt`Approve`}
@@ -156,15 +161,16 @@ export function ConnectDeviceApprovalSettings({
                   disabled={!canWrite || busy}
                   onClick={() =>
                     requestRevoke(gt`Revoke ${{ name: connectDeviceName(device, resolve) }}?`, () =>
-                      run(device.proofKeyThumbprint, async () =>
-                        reportFailure(
+                      run(device.proofKeyThumbprint, async () => {
+                        return reportFailure(
                           gt`Could not revoke the device`,
                           await revoke({
                             environmentId,
                             input: { proofKeyThumbprint: device.proofKeyThumbprint },
                           }),
-                        ),
-                      ),
+                          resolve,
+                        );
+                      }),
                     )
                   }
                 >

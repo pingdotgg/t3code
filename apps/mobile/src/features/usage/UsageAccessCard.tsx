@@ -5,12 +5,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   withProviderUsageAccess,
-  type EnvironmentId,
   type ProviderUsageAccess,
-  type UsageAccessRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { UsageAccessRequest } from "@t3tools/contracts/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -22,7 +22,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -91,7 +91,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       const cause = squashAtomCommandFailure(failure);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`Could not save usage access`,
       );
     }

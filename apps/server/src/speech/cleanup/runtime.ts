@@ -9,6 +9,7 @@ import { type Asr, type Config, OUTPUTS, parseConfig, WIDTHS } from "./config.ts
 import { decodeLine, type Logits } from "./decode.ts";
 import { ProtectedTerms } from "./safety.ts";
 import { splitWhitespace } from "./text.ts";
+import { rawAsset } from "../../rawAsset.ts";
 
 export const TOKENIZER = "tokenizer.json";
 export const RUNTIME = "runtime.json";
@@ -23,42 +24,7 @@ const MAX_WAIT_MS = 1_000;
 const STALLED_MS = 10_000;
 
 // Inference runs on its own thread so a 100 ms window never blocks the server's event loop.
-// The entry is inline so the packaged CLI needs no separate worker artifact.
-const workerEntry = `(async () => {
-  const { parentPort, workerData } = await import("node:worker_threads");
-  const { createRequire } = await import("node:module");
-  let session, ort;
-  try {
-    ort = createRequire(workerData.baseUrl)("onnxruntime-node");
-    ort.env.logLevel = "error";
-    session = await ort.InferenceSession.create(workerData.modelPath, {
-      executionProviders: ["cpu"],
-      graphOptimizationLevel: "all",
-      intraOpNumThreads: 1,
-      interOpNumThreads: 1,
-    });
-  } catch (error) {
-    parentPort.postMessage({ type: "failed", error: String(error?.message ?? error) });
-    return;
-  }
-  parentPort.postMessage({ type: "ready", inputs: session.inputNames, outputs: session.outputNames });
-  parentPort.on("message", async ({ id, ids }) => {
-    try {
-      const length = ids.length;
-      const input = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, length]);
-      const mask = new ort.Tensor("int64", new BigInt64Array(length).fill(1n), [1, length]);
-      const out = await session.run({ input_ids: input, attention_mask: mask });
-      const heads = workerData.outputs.map((name) => {
-        const tensor = out[name];
-        if (!tensor || tensor.type !== "float32") throw new Error("missing output " + name);
-        return { dims: Array.from(tensor.dims, Number), data: tensor.data.slice() };
-      });
-      parentPort.postMessage({ type: "heads", id, heads }, heads.map((head) => head.data.buffer));
-    } catch (error) {
-      parentPort.postMessage({ type: "error", id, error: String(error?.message ?? error) });
-    }
-  });
-})();`;
+const workerEntry = rawAsset("speech/cleanup/inference.raw.cjs");
 
 type Head = { readonly dims: ReadonlyArray<number>; readonly data: Float32Array };
 type WorkerReply =

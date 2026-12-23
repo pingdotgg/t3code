@@ -1,12 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type DeviceServiceState,
-  type EnvironmentId,
-  type PreviewSessionSnapshot,
-  type ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
@@ -22,7 +20,7 @@ import {
   setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
   dockFloatingPreviewInPanel,
@@ -233,6 +231,27 @@ describe("revealServerTabs", () => {
     );
     expect(floatingTabId()).toBeNull();
   });
+
+  it("shows a side chat's revealed tab in the parent panel that hosts the side chat", () => {
+    setup();
+    const sideChatRef = scopeThreadRef(ref.environmentId, ThreadId.make("side-chat-1"));
+    const stopHosting = hostRightPanel(sideChatRef, ref);
+    try {
+      useRightPanelStore.getState().openThread(ref, sideChatRef.threadId);
+      revealServerTabs(sideChatRef, [{ ...tab("tab_side", true), threadId: "side-chat-1" }], {
+        autoShowFloatingPreview: true,
+      });
+      const hostPanel = useRightPanelStore.getState().byThreadKey[threadKey];
+      const inHostPanel =
+        hostPanel?.isOpen === true &&
+        hostPanel.surfaces.some(
+          (surface) => surface.kind === "preview" && surface.resourceId === "tab_side",
+        );
+      expect(inHostPanel || floatingTabId() === "tab_side").toBe(true);
+    } finally {
+      stopHosting();
+    }
+  });
 });
 
 describe("followPreviewSessions", () => {
@@ -285,6 +304,27 @@ describe("followPreviewSessions", () => {
     followPreviewSessions(ref, previewState([snapshot("tab_b")]));
     expect(browserTabs()).toEqual(["browser:tab_b"]);
     expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("ends a side chat's float over its host chat when the side chat's tab closes", () => {
+    setup();
+    const sideChatRef = scopeThreadRef(ref.environmentId, ThreadId.make("side-chat-1"));
+    const stopHosting = hostRightPanel(sideChatRef, ref);
+    try {
+      usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_own"));
+      followPreviewSessions(sideChatRef, previewState([]));
+      expect(miniPlayerSource()).toMatchObject({ tabId: "tab_own" });
+
+      usePreviewMiniPlayerStore
+        .getState()
+        .open(ref, browserMiniPlayerSource("tab_side", sideChatRef.threadId));
+      followPreviewSessions(sideChatRef, previewState([snapshot("tab_side")]));
+      expect(miniPlayerSource()).toMatchObject({ tabId: "tab_side" });
+      followPreviewSessions(sideChatRef, previewState([]));
+      expect(miniPlayerSource()).toBeUndefined();
+    } finally {
+      stopHosting();
+    }
   });
 
   it("opens the person's tab from the shortcut while an agent's hidden tab is active", () => {
