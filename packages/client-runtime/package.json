@@ -615,6 +615,10 @@
       "types": "./src/work-log/itemDetail.ts",
       "default": "./src/work-log/itemDetail.ts"
     },
+    "./work-log/run-folds": {
+      "types": "./src/work-log/runFolds.ts",
+      "default": "./src/work-log/runFolds.ts"
+    },
     "./work-log/presentation": {
       "types": "./src/work-log/presentation.ts",
       "default": "./src/work-log/presentation.ts"
