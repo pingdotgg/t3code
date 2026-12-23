@@ -9,7 +9,7 @@ import {
   type ProcessExit,
   type SpawnedMspConnection,
 } from "@muse-code/sdk";
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -64,18 +64,8 @@ export interface MuseSdkHostOptions {
   readonly onProcessSpawn?: (pid: number) => void;
 }
 
-export function makeMuseEnvironment(
-  environment: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(
-      Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
-    ),
-    MUSE_NO_AUTO_UPDATE: "1",
-  };
-}
+import { makeMuseEnvironment } from "./capabilities.ts";
+export { makeMuseEnvironment };
 
 function museVerbatimPath(path: string): string {
   if (path.startsWith("\\\\?\\")) return path;

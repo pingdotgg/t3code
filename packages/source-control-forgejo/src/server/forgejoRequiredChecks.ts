@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import type { PullRequestCheck } from "@t3tools/contracts";
+import type { PullRequestCheck } from "@t3tools/contracts/pullRequest";
 
 // The branch endpoint reports the governing protection rule with repository read access.
 export const ForgejoBranchStatusChecks = Schema.Struct({
@@ -7,35 +7,146 @@ export const ForgejoBranchStatusChecks = Schema.Struct({
   status_check_contexts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
-// Forgejo compiles each context with gobwas/glob and no separator, so `*` and `**` both match any
-// run of characters, `/` included, and `?` matches one character. Classes, alternation and escapes
-// are not handled.
-const UNSUPPORTED_GLOB = /[[\]{}\\]/;
-// Linear two-pointer match: a regex built from the glob backtracks polynomially per `*`.
-const matchesContext = (glob: string, name: string) => {
-  const pattern = Array.from(glob);
-  const text = Array.from(name);
-  let p = 0;
-  let t = 0;
-  let star = -1;
-  let resume = 0;
-  while (t < text.length) {
-    // Wildcard first, so a literal `*` in the name never consumes the pattern's `*`.
-    if (pattern[p] === "*") {
-      star = p++;
-      resume = t;
-    } else if (p < pattern.length && (pattern[p] === "?" || pattern[p] === text[t])) {
-      p++;
-      t++;
-    } else if (star >= 0) {
-      p = star + 1;
-      t = ++resume;
-    } else {
-      return false;
+type GlobNode =
+  | { readonly kind: "char"; readonly test: (char: string) => boolean }
+  | { readonly kind: "star" }
+  | { readonly kind: "alt"; readonly options: ReadonlyArray<ReadonlyArray<GlobNode>> };
+
+type GlobState =
+  | { readonly kind: "char"; readonly test: (char: string) => boolean; readonly next: number }
+  | { readonly kind: "star"; readonly next: number }
+  | { readonly kind: "split"; readonly next: ReadonlyArray<number> }
+  | { readonly kind: "match" };
+
+const STAR: GlobNode = { kind: "star" };
+const ANY_CHAR: GlobNode = { kind: "char", test: () => true };
+const literal = (expected: string): GlobNode => ({
+  kind: "char",
+  test: (char) => char === expected,
+});
+
+// Forgejo compiles each context with gobwas/glob v0.2.3 and no separator, and skips one that does
+// not compile. `*` and `**` match any run of characters, `/` included, `?` one character, `[abc]`
+// or `[a-z]` one character of the class (`[!...]` negates it), `{a,b}` any alternative, and `\`
+// escapes the next character. `,` and `}` are literal outside braces.
+const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsupported" => {
+  const chars = Array.from(glob);
+  let i = 0;
+  let supported = true;
+  let nested = false;
+  const charClass = (): GlobNode | null => {
+    const negated = chars[i] === "!";
+    if (negated) i++;
+    const lo = chars[i];
+    if (chars[i + 1] === "-") {
+      const hi = chars[i + 2];
+      if (lo === undefined || hi === undefined || chars[i + 3] !== "]") return null;
+      const low = lo.codePointAt(0) ?? 0;
+      const high = hi.codePointAt(0) ?? 0;
+      if (high < low) return null;
+      i += 4;
+      return {
+        kind: "char",
+        test: (char) => {
+          const code = char.codePointAt(0) ?? -1;
+          return (code >= low && code <= high) !== negated;
+        },
+      };
     }
-  }
-  while (pattern[p] === "*") p++;
-  return p === pattern.length;
+    const members = new Set<string>();
+    for (;;) {
+      let char = chars[i++];
+      if (char === "\\") char = chars[i++];
+      else if (char === "]") break;
+      if (char === undefined) return null;
+      members.add(char);
+    }
+    return members.size === 0
+      ? null
+      : { kind: "char", test: (char) => members.has(char) !== negated };
+  };
+  const sequence = (inBraces: boolean): Array<GlobNode> | null => {
+    const nodes: Array<GlobNode> = [];
+    for (let char = chars[i]; char !== undefined; char = chars[i]) {
+      if (inBraces && (char === "," || char === "}")) break;
+      i++;
+      if (char === "*") nodes.push(STAR);
+      else if (char === "?") nodes.push(ANY_CHAR);
+      else if (char === "[") {
+        const node = charClass();
+        if (node === null) return null;
+        nodes.push(node);
+      } else if (char === "{") {
+        // Not evaluated, which also bounds the recursion below and in `compileGlob`.
+        if (inBraces) {
+          nested = true;
+          return null;
+        }
+        const options: Array<ReadonlyArray<GlobNode>> = [];
+        for (;;) {
+          const option = sequence(true);
+          if (option === null) return null;
+          // gobwas v0.2.3 mismatches these: `{Lint*,Build}` only matches names of Build's width.
+          if (option.length === 0 || option.includes(STAR)) supported = false;
+          options.push(option);
+          // gobwas closes braces still open at the end of the pattern.
+          if (chars[i++] !== ",") break;
+        }
+        nodes.push({ kind: "alt", options });
+      } else if (char === "\\") {
+        const escaped = chars[i++];
+        if (escaped !== undefined) nodes.push(literal(escaped));
+      } else nodes.push(literal(char));
+    }
+    return nodes;
+  };
+  const nodes = sequence(false);
+  if (nested) return "unsupported";
+  return nodes === null ? "invalid" : supported ? nodes : "unsupported";
+};
+
+// A state-set simulation rather than a regex, so a pattern full of `*` cannot backtrack and stall
+// the event loop.
+const compileGlob = (glob: string): ((name: string) => boolean) | "invalid" | "unsupported" => {
+  const nodes = parseGlob(glob);
+  if (typeof nodes === "string") return nodes;
+  const states: Array<GlobState> = [{ kind: "match" }];
+  const add = (state: GlobState) => states.push(state) - 1;
+  const compile = (sequence: ReadonlyArray<GlobNode>, next: number): number =>
+    sequence.reduceRight(
+      (target, node) =>
+        node.kind === "alt"
+          ? add({ kind: "split", next: node.options.map((option) => compile(option, target)) })
+          : add({ ...node, next: target }),
+      next,
+    );
+  const start = compile(nodes, 0);
+  const closure = (seeds: ReadonlyArray<number>) => {
+    const reached = new Set<number>();
+    const pending = [...seeds];
+    for (let index = pending.pop(); index !== undefined; index = pending.pop()) {
+      if (reached.has(index)) continue;
+      reached.add(index);
+      const state = states[index];
+      if (state?.kind === "split") pending.push(...state.next);
+      else if (state?.kind === "star") pending.push(state.next);
+    }
+    return reached;
+  };
+  return (name) => {
+    let current = closure([start]);
+    for (const char of name) {
+      const next: Array<number> = [];
+      for (const index of current) {
+        const state = states[index];
+        if (state?.kind === "star") next.push(index);
+        else if (state?.kind === "char" && state.test(char)) next.push(state.next);
+      }
+      if (next.length === 0) return false;
+      current = closure(next);
+    }
+    return current.has(0);
+  };
 };
 
 export function markRequiredForgejoChecks(
@@ -43,31 +154,43 @@ export function markRequiredForgejoChecks(
   branch: typeof ForgejoBranchStatusChecks.Type,
 ): ReadonlyArray<PullRequestCheck> {
   const contexts = branch.enable_status_check ? (branch.status_check_contexts ?? []) : [];
-  if (contexts.length === 0) return checks;
-  const unsupported = [...new Set(contexts.filter((context) => UNSUPPORTED_GLOB.test(context)))];
+  const compiled = [...new Set(contexts)].map((pattern) => ({
+    pattern,
+    matches: compileGlob(pattern),
+  }));
+  const unsupported = compiled.filter(({ matches }) => matches === "unsupported");
   if (unsupported.length > 0) {
     // Keep all observed checks gating, but never pass a policy we cannot evaluate.
     return [
       ...checks,
-      ...unsupported.map((name) => ({
-        name,
+      ...unsupported.map(({ pattern }) => ({
+        name: pattern,
         status: "pending" as const,
         description: "Required check pattern cannot be evaluated.",
         url: null,
       })),
     ];
   }
-  const patterns = [...new Set(contexts)];
+  const globs = compiled.flatMap(({ pattern, matches }) =>
+    typeof matches === "function" ? [{ pattern, matches }] : [],
+  );
+  if (globs.length === 0) return checks;
   const marked = checks.map((check) =>
-    patterns.some((pattern) => matchesContext(pattern, check.name))
-      ? { ...check, required: true }
-      : check,
+    globs.some(({ matches }) => matches(check.name)) ? { ...check, required: true } : check,
   );
   // Forgejo keeps an unmatched required pattern pending, including wildcards.
-  const missing = patterns.flatMap((name) =>
-    !name.trim() || checks.some((check) => matchesContext(name, check.name))
+  const missing = globs.flatMap(({ pattern, matches }) =>
+    !pattern.trim() || checks.some((check) => matches(check.name))
       ? []
-      : [{ name, status: "pending", description: null, url: null, required: true } as const],
+      : [
+          {
+            name: pattern,
+            status: "pending",
+            description: null,
+            url: null,
+            required: true,
+          } as const,
+        ],
   );
   return [...marked, ...missing];
 }

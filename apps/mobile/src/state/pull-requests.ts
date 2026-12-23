@@ -6,10 +6,12 @@ import {
   pullRequestPendingEditsAtom,
   withObservedPullRequestMergeability,
 } from "@t3tools/client-runtime/state/pull-requests";
-import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestListInput, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { observePullRequestSummary } from "./pull-request-observations";
 import {
@@ -48,7 +50,15 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
 export const filesViewedReadsKey = (target: {
   readonly environmentId: EnvironmentId;
   readonly input: PullRequestRef;
-}) => JSON.stringify([target.environmentId, target.input]);
+}) =>
+  // Field by field: the query hands its answer handler a normalized reference, not the caller's.
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Completed server reads of each viewed-files query; unchanged answers are structurally shared. */
 export const filesViewedReadsFamily = Atom.family((_key: string) =>

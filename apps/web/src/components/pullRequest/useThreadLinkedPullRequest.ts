@@ -1,19 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadLinkedPullRequest,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
-import { useEffect, useRef } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg } from "gt-react";
+import { useEffectEvent, useEffect, useRef } from "react";
+
 import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
@@ -34,6 +31,8 @@ export function useThreadLinkedPullRequest(input: {
   readonly threadBranch: string | null;
   readonly gitStatus: Pick<VcsStatusResult, "refName" | "pr"> | null;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { serverThreadRef, persisted, projectId, projectRepository, threadBranch, gitStatus } =
     input;
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -98,8 +97,9 @@ export function useThreadLinkedPullRequest(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Unable to update the thread pull request")),
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          title: readMessages()(msg("Unable to update the thread pull request")),
+          description:
+            thrownErrorMessage(error, readMessages()) ?? readMessages()(msg("An error occurred.")),
         }),
       );
     });

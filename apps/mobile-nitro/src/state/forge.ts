@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -18,18 +18,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestListEntry,
   PullRequestListInput,
+  PullRequestRef,
   PullRequestSummary,
-} from "@t3tools/contracts";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -70,6 +71,24 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
     Atom.setIdleTTL(5 * 60_000),
   ),
 );
+
+/** Completed host reads of each pull request's viewed files; a cached answer is not one. */
+export const filesViewedReadsFamily = Atom.family((_key: string) =>
+  Atom.make(0).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+
+// Spelled field by field so the key does not depend on the order a caller built the reference in.
+export const filesViewedReadsKey = (target: {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestRef;
+}) =>
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Pull request reads and commands, wired to keep list pages, stats, and viewed-files synced. */
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
@@ -129,6 +148,10 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
         registry.refresh(pullRequests.filesViewed(target));
       }
     }),
+  filesViewed: (target, _value, registry) =>
+    Effect.sync(() =>
+      registry.update(filesViewedReadsFamily(filesViewedReadsKey(target)), (reads) => reads + 1),
+    ),
   list: (target, value, registry) =>
     Effect.sync(() => {
       const statsAtom = pullRequestListStatsFamily(target.environmentId);
@@ -157,16 +180,6 @@ export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   pullRequests.refreshes,
 );
 
-function inferProviderKind(host: string): SourceControlProviderKind {
-  const lower = host.toLowerCase();
-  const matched = sourceControlClients.definitions.find(
-    (definition) =>
-      definition.publicHost !== null &&
-      (lower === definition.publicHost || lower.endsWith(`.${definition.publicHost}`)),
-  );
-  return SourceControlProviderKind.make(matched?.kind ?? "github");
-}
-
 /**
  * Finds an already-loaded PR summary from list pages or thread shell links so PR detail renders
  * known fields immediately while the full detail query fetches in the background.
@@ -181,7 +194,20 @@ export function findCachedPullRequestSummary(
     readonly host?: string;
   },
 ): PullRequestListEntry | PullRequestSummary | null {
-  const host = target.host?.toLowerCase();
+  const targetHost = target.host?.trim().toLowerCase() || undefined;
+  const repoKey = (host: string, repo: string) =>
+    sourceControlClients.canonicalRepositoryKey(`${host.trim()}/${repo.trim()}`.toLowerCase());
+  const matches = (c: Pick<PullRequestListEntry, "host" | "repository" | "number" | "url">) => {
+    if (c.number !== target.number) return false;
+    const host = c.host.trim().toLowerCase();
+    const want = repoKey(targetHost ?? host, target.repository);
+    if (repoKey(host, c.repository) === want) return true;
+    const parsed = sourceControlClients.parseChangeRequestUrl(c.url)?.link;
+    if (!parsed || parsed.number !== c.number) return false;
+    const parsedHost = (parsed.authority ?? parsed.host).toLowerCase();
+    const parsedKey = repoKey(parsedHost, parsed.repository);
+    return parsedKey === want && (parsedHost === host || parsedKey.startsWith(`${host}/`));
+  };
   const stats = registry.get(pullRequestListStatsFamily(target.environmentId)).stats;
   for (const atom of registry.getNodes().keys()) {
     const listing = typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
@@ -189,11 +215,7 @@ export function findCachedPullRequestSummary(
     const pages = registry.get(atom as Atom.Atom<PullRequestListPages | null>);
     if (pages === null) continue;
     const match = pages.entries.find(
-      (entry) =>
-        entry.number === target.number &&
-        entry.repository === target.repository &&
-        entry.projectId === target.projectId &&
-        (host === undefined || entry.host.toLowerCase() === host),
+      (entry) => entry.projectId === target.projectId && matches(entry),
     );
     if (match !== undefined) {
       const stat = readPullRequestStat(stats, match);
@@ -211,15 +233,16 @@ export function findCachedPullRequestSummary(
     for (const thread of snapshot.threads) {
       if (thread.projectId !== target.projectId || thread.pullRequests === undefined) continue;
       const link = thread.pullRequests.find(
-        (candidate) =>
-          candidate.number === target.number &&
-          candidate.repository === target.repository &&
-          (host === undefined || candidate.host.toLowerCase() === host),
+        (candidate) => candidate.source !== "stack-dismissed" && matches(candidate),
       );
       if (link?.snapshot != null) {
         const snap = link.snapshot;
         return {
-          provider: inferProviderKind(link.host),
+          provider: (
+            sourceControlClients.findByChangeRequestUrl(link.url) ??
+            sourceControlClients.findByPublicDomain(link.host) ??
+            sourceControlClients.get(undefined)
+          ).kind,
           projectId: target.projectId,
           repository: link.repository,
           number: link.number,
@@ -274,18 +297,18 @@ export function commandError(
     return resolve(msg("The connection dropped before this finished."));
   }
   const cause = squashAtomCommandFailure(result);
+  // A Git failure's own message leads with the internal operation and folder.
+  const gitDetail = gitCommandErrorDetail(cause);
+  if (gitDetail !== null) return gitDetail;
   return cause instanceof Error
     ? (errorDisplayMessage(cause, resolve) ?? cause.message)
     : resolve(msg("The request failed. Try again."));
 }
 
-export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+export const mergedIssueLists = createMergedIssueListAtoms(issues);
 
 /** The labels and people of every scope an issue list filter covers. */
-export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issues.candidates,
-  formatQueryError,
-);
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issues.candidates);
 
 export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;

@@ -1,17 +1,15 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { type M, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useId, useRef, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceEasAccount, EasDeviceHostConfig } from "@t3tools/contracts/device";
 import {
   isSecretReference,
-  type DeviceEasAccount,
-  type EasDeviceHostConfig,
-  type EnvironmentId,
   type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import { XIcon } from "lucide-react";
 
 import { deviceEasAccountCheck, deviceEnvironment } from "../../state/device";
@@ -46,11 +44,9 @@ const SIGNED_IN_MESSAGES: Record<
     msg`Signed in as ${{ account }} with the server's eas login.`,
 };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-    : String(error);
+  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
 type AccountCheck =
@@ -100,7 +96,7 @@ export function EasDeviceHostEditor(props: {
       ? { status: "checking" }
       : openCheck._tag === "Success"
         ? { status: "signed-in", account: openCheck.value }
-        : { status: "failed", error: failureMessage(openCheck.cause) });
+        : { status: "failed", error: failureMessage(openCheck.cause, m) });
   const next: EasDeviceHostConfig = {
     ...draft,
     label: draft.label.trim(),
@@ -144,7 +140,7 @@ export function EasDeviceHostEditor(props: {
     setAccount(
       result._tag === "Success"
         ? { status: "signed-in", account: result.value }
-        : { status: "failed", error: failureMessage(result.cause) },
+        : { status: "failed", error: failureMessage(result.cause, m) },
     );
   };
   const checkAccount = () => {

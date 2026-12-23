@@ -1,4 +1,5 @@
-import type { OrchestrationProjectShell, SourceControlProviderKind } from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -124,29 +125,40 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
   }
-  if (input.repository === undefined || input.number === undefined) {
+  // A bare number names a PR in the project's own repository.
+  const projectHost = projectHostAndProvider(project);
+  const onProjectHost =
+    input.host === undefined ||
+    projectHost.host === null ||
+    URL.parse(`https://${input.host}`)?.hostname ===
+      URL.parse(`https://${projectHost.host}`)?.hostname;
+  const inputRepository =
+    input.repository ??
+    (project?.repositoryIdentity != null && onProjectHost
+      ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
+      : undefined);
+  if (inputRepository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }
   // Azure DevOps tools name the project's repository by its bare name, which no URL can be built
   // from, so it is read as the project's full repository path.
   const own =
-    project?.repositoryIdentity == null || input.repository.includes("/")
+    project?.repositoryIdentity == null || inputRepository.includes("/")
       ? null
       : pullRequestSyncKey(
           {
             projectId: project.id,
             host: input.host,
-            repository: input.repository,
+            repository: inputRepository,
             number: input.number,
           },
           project.repositoryIdentity,
         );
-  const projectHost = projectHostAndProvider(project);
   const host = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-  const repository = (own?.repository ?? input.repository).toLowerCase();
+  const repository = (own?.repository ?? inputRepository).toLowerCase();
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;

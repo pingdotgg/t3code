@@ -10,13 +10,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { extractedTextPath } from "../attachmentPaths.ts";
+import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
 import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-
-const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
 
 class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("DocumentTextError", {
   operation: Schema.Literal("extract"),
@@ -31,8 +29,7 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
 
 export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
   function* (path: string) {
-    const extension = path.split(".").at(-1)?.toLowerCase();
-    if (!extension || !extensions.has(extension)) return;
+    if (!hasVersionedText(attachmentFileExtension(path))) return;
     const fs = yield* FileSystem.FileSystem;
     const sidecar = extractedTextPath(path);
     return yield* fs.exists(sidecar).pipe(
@@ -49,7 +46,7 @@ export class DocumentText extends Context.Service<
   }
 >()("t3/provider/DocumentText") {}
 
-export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachmentPreparer")(
+export const makeAttachmentTextPreparer = Effect.fn("DocumentText.makeAttachmentTextPreparer")(
   function* () {
     const storage = yield* Effect.all({
       config: Effect.serviceOption(ServerConfig.ServerConfig),
@@ -61,7 +58,10 @@ export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachme
       return Effect.forEach(
         attachments,
         (attachment) => {
-          if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".rtf") {
+          if (
+            attachment.type !== "file" ||
+            !hasVersionedText(attachmentFileExtension(attachment.name))
+          ) {
             return Effect.void;
           }
           const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
   const clock = yield* Clock.Clock;
-  // A large DOCX worker peaks near 270 MiB RSS, so two slots bound parser memory near 540 MiB.
+  // A very large Word file can take 800 MiB while it is parsed, so only two run at once.
   const lock = yield* Semaphore.make(2);
   const failed = new Map<string, number>();
   // A cancelled extraction can still be publishing while its retry runs in the other slot.
@@ -142,8 +142,7 @@ const make = Effect.gen(function* () {
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
   const ensure = Effect.fn("DocumentText.ensure")(
     function* (path: string) {
-      const extension = path.split(".").at(-1)?.toLowerCase();
-      if (!extension || !extensions.has(extension)) return;
+      if (!hasVersionedText(attachmentFileExtension(path))) return;
       const sidecar = extractedTextPath(path);
       if (yield* fs.exists(sidecar)) return sidecar;
       return yield* Cache.get(extracting, path);
