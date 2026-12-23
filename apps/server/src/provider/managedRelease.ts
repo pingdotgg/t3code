@@ -74,7 +74,11 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
       ({ name, value }) =>
         (windows ? name.toUpperCase() : name) === "PATH" && typeof value !== "string",
     );
-    if (searchesPath && hasSecretPath) return null;
+    if (searchesPath && hasSecretPath) {
+      // Managed Codex starts T3 Code's own executable and only carries the default name.
+      if (driver === CODEX && binaryPath === "codex" && usesManagedSetup(config)) continue;
+      return null;
+    }
     const env = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
@@ -84,22 +88,10 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
   return paths;
 });
 
-const SET_ASIDE_PREFIX = ".prune-";
-
-interface SupersededReleases {
-  readonly root: string;
-  /** Inactive releases without a lease. */
-  readonly superseded: Effect.Effect<ReadonlyArray<string>>;
-  /** Keeps sessions and installs out; succeeds with nothing while an install runs. */
-  readonly exclusively: <A, E>(
-    use: (remove: (directory: string) => Effect.Effect<void>) => Effect.Effect<ReadonlyArray<A>, E>,
-  ) => Effect.Effect<ReadonlyArray<A>>;
-}
-
 /**
- * Deletes superseded releases that are certain to be unused. A custom path takes no lease, and
- * neither does a process this server did not start. A release is renamed before the last check, so
- * nothing new can start from it, and goes back when that check finds a user or cannot tell.
+ * Deletes superseded releases that are certain to be unused. Callers hold their install lock, and
+ * settings saves wait. A process that starts, or a settings file edited by hand, between the check
+ * and the delete is missed.
  */
 export const makeDeleteUnusedReleases = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -110,98 +102,38 @@ export const makeDeleteUnusedReleases = Effect.gen(function* () {
   >();
   const windows = (yield* HostProcess.Platform) === "win32";
   const foldCase = (value: string) => (windows ? value.toLowerCase() : value);
-  const setAside = (directory: string) =>
-    path.join(path.dirname(directory), SET_ASIDE_PREFIX + path.basename(directory));
-  const restore = (directory: string) =>
-    fs.rename(setAside(directory), directory).pipe(Effect.ignore);
 
-  const describe = Effect.fnUntraced(function* (directory: string) {
-    const real = yield* fs.realPath(directory);
-    const names = [directory, real, setAside(directory), setAside(real)];
-    return { directory, prefixes: names.map((name) => foldCase(name + path.sep)) };
-  });
-  type Release = Effect.Success<ReturnType<typeof describe>>;
-  const isNamedIn = (text: string, { prefixes }: Release) =>
-    prefixes.some((prefix) => foldCase(text).includes(prefix));
-
-  const withoutProcess = Effect.fnUntraced(function* (releases: ReadonlyArray<Release>) {
-    if (releases.length === 0) return [];
-    const executables = yield* runningExecutables().pipe(Effect.provideContext(context));
-    // Without a process list, a release in use would look unused.
-    if (Option.isNone(executables)) return [];
-    return releases.filter((release) => !isNamedIn(executables.value, release));
-  });
-  // Saves nothing, but fails on a file that does not decode, where `getSettings` gives defaults.
-  const requireDecodedSettings = settings.updateSettings({}, () => false);
-  /** Holds off settings saves during `use`, which is skipped when the paths cannot be known. */
-  const withCustomPaths = <A, E>(
-    use: (paths: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<A>, E>,
-  ) =>
-    requireDecodedSettings.pipe(
-      Effect.andThen(
-        settings.withSettingsSnapshot(({ providerInstances }) =>
-          customBinaryPaths(providerInstances).pipe(
-            Effect.provideContext(context),
-            Effect.flatMap((paths) => (paths === null ? Effect.succeed([]) : use(paths))),
+  return (
+    superseded: ReadonlyArray<string>,
+    remove: (directory: string) => Effect.Effect<void>,
+  ): Effect.Effect<void> => {
+    if (superseded.length === 0) return Effect.void;
+    const deleteUnused = Effect.fnUntraced(function* (instances: ProviderInstanceConfigMap) {
+      const paths = yield* customBinaryPaths(instances);
+      if (paths === null) return;
+      const configured = yield* Effect.forEach(paths, (file) =>
+        fs.realPath(file).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(path.resolve(file)),
           ),
         ),
-      ),
-    );
-
-  return Effect.fn("deleteUnusedReleases")(function* ({
-    root,
-    superseded,
-    exclusively,
-  }: SupersededReleases) {
-    const releases = yield* exclusively(() =>
-      Effect.gen(function* () {
-        // A server that was killed before the last check left these behind.
-        for (const entry of yield* fs.readDirectory(root)) {
-          if (!entry.startsWith(SET_ASIDE_PREFIX)) continue;
-          yield* restore(path.join(root, entry.slice(SET_ASIDE_PREFIX.length)));
-        }
-        return yield* Effect.forEach(yield* superseded, describe);
-      }),
-    );
-    const idle = yield* withoutProcess(releases);
-    if (idle.length === 0) return;
-    let checkedPaths = "";
-    yield* Effect.acquireUseRelease(
-      exclusively(() =>
-        withCustomPaths((paths) =>
-          Effect.gen(function* () {
-            checkedPaths = paths.join("\n");
-            const configured = yield* Effect.forEach(paths, (file) =>
-              fs.realPath(file).pipe(
-                Effect.catchIf(
-                  (error) => error.reason._tag === "NotFound",
-                  () => Effect.succeed(path.resolve(file)),
-                ),
-              ),
-            );
-            const current = yield* superseded;
-            return yield* Effect.filter(idle, (release) =>
-              !current.includes(release.directory) ||
-              configured.some((file) => isNamedIn(file, release))
-                ? Effect.succeed(false)
-                : fs.rename(release.directory, setAside(release.directory)).pipe(Effect.isSuccess),
-            );
-          }),
-        ),
-      ),
-      (renamed) =>
-        withoutProcess(renamed).pipe(
-          Effect.flatMap((unused) =>
-            exclusively((remove) =>
-              withCustomPaths((paths) =>
-                paths.join("\n") === checkedPaths
-                  ? Effect.forEach(unused, ({ directory }) => remove(setAside(directory)))
-                  : Effect.succeed([]),
-              ),
-            ),
-          ),
-        ),
-      (renamed) => Effect.forEach(renamed, ({ directory }) => restore(directory)),
-    );
-  });
+      );
+      for (const directory of superseded) {
+        const names = [directory, yield* fs.realPath(directory)];
+        const isNamedIn = (text: string) =>
+          names.some((name) => foldCase(text).includes(foldCase(name + path.sep)));
+        if (configured.some(isNamedIn)) continue;
+        const executables = yield* runningExecutables();
+        // Without a process list, a release in use would look unused.
+        if (Option.isNone(executables)) return;
+        if (!isNamedIn(executables.value)) yield* remove(directory);
+      }
+    });
+    return settings
+      .withSettingsSnapshot(({ providerInstances }) => deleteUnused(providerInstances), {
+        requireDecoded: true,
+      })
+      .pipe(Effect.provideContext(context), Effect.ignore, Effect.withSpan("deleteUnusedReleases"));
+  };
 });

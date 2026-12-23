@@ -1220,57 +1220,37 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       }),
     );
 
-  const supersededReleases = Effect.gen(function* () {
-    const active = yield* readRecord(activePath, ActiveRelease);
-    return (yield* fs.readDirectory(versionsDirectory))
-      .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
-      .map((entry) => path.join(versionsDirectory, entry))
-      .filter((directory) => !leases.has(directory));
-  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   // Each update lands in its own directory. Best effort: what stays is checked again on the next
-  // start or update. Reading the process list is slow, so startup and activation do not wait.
+  // start or update.
   const pruneInactiveReleasesBody = Effect.fn("AntigravityInstallation.pruneInactiveReleasesBody")(
     function* (ensureLockHeld: LockGuard) {
-      if (options.deleteUnusedReleases) {
-        yield* options
-          .deleteUnusedReleases({
-            root: versionsDirectory,
-            superseded: supersededReleases,
-            exclusively: (use) =>
-              gate.withPermit(
-                withManagedLock("activate", (held) =>
-                  Effect.all([SubscriptionRef.get(state), hasSymlinkedManagedRoot]).pipe(
-                    // An install may be verifying a release that is already on disk.
-                    Effect.flatMap(([current, symlinked]) =>
-                      isRunning(current) || symlinked
-                        ? Effect.succeed([])
-                        : use((directory) =>
-                            removeReleaseDirectory(directory, held).pipe(Effect.ignore),
-                          ),
-                    ),
-                  ),
-                ).pipe(Effect.orElseSucceed(() => [])),
-              ),
-          })
-          .pipe(Effect.interruptible, Effect.forkIn(serviceScope));
-        return;
-      }
       if (yield* hasSymlinkedManagedRoot) return;
-      for (const directory of yield* supersededReleases) {
-        yield* ensureLockHeld;
-        yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
-      }
+      const active = yield* readRecord(activePath, ActiveRelease);
+      const superseded = (yield* fs.readDirectory(versionsDirectory))
+        .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
+        .map((entry) => path.join(versionsDirectory, entry))
+        .filter((directory) => !leases.has(directory));
+      const remove = (directory: string) =>
+        removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
+      yield* options.deleteUnusedReleases
+        ? options.deleteUnusedReleases(superseded, remove)
+        : Effect.forEach(superseded, remove, { discard: true });
     },
   );
 
-  const pruneInactiveReleases = Effect.gen(function* () {
-    if (!(yield* fs.exists(activePath))) return;
+  const pruneNow = Effect.gen(function* () {
+    // An install may be verifying a release that is already on disk.
+    if (isRunning(yield* SubscriptionRef.get(state)) || !(yield* fs.exists(activePath))) return;
     yield* withManagedLock("activate", pruneInactiveReleasesBody);
   }).pipe(
-    gate.withPermitsIfAvailable(1),
+    gate.withPermit,
     Effect.ignore,
     Effect.withSpan("AntigravityInstallation.pruneInactiveReleases"),
   );
+  // Reading the process list is slow, so startup and activation do not wait for it.
+  const pruneInactiveReleases = options.deleteUnusedReleases
+    ? pruneNow.pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
+    : pruneNow;
 
   const install = Effect.fn("AntigravityInstallation.install")(
     function* (asset: AntigravityCliReleaseAsset) {
@@ -1319,7 +1299,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         });
         yield* ensureLockHeld;
         yield* fs.rename(pointerPath, activePath);
-        yield* pruneInactiveReleasesBody(ensureLockHeld).pipe(Effect.ignore);
+        yield* options.deleteUnusedReleases
+          ? pruneInactiveReleases
+          : pruneInactiveReleasesBody(ensureLockHeld).pipe(Effect.ignore);
         yield* SubscriptionRef.update(
           state,
           (current) =>
