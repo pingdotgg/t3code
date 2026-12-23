@@ -2618,6 +2618,51 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("says once why a Fast request runs at standard speed", () =>
+    Effect.gen(function* () {
+      const instanceId = ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID;
+      const options = [{ id: "fastMode", value: true }];
+      const h = yield* makeClaudeHarness({
+        modelSelection: { instanceId, model: "claude-opus-5-5", options },
+      });
+      const key = "fast-mode-overage-rejected";
+      const refused = F.raw({ type: "system", subtype: "notification", key, text: "No credits" });
+      // Real replies often leave the speed out.
+      const reply = (speed?: string) => F.assistantText("Hi.", { usage: { speed } });
+      const cooldown = { fast_mode_state: "cooldown" };
+      const off = { fast_mode_state: "off", fast_mode_disabled_reason: "sdk_opt_in_required" };
+
+      const turn = yield* h.startTurn("Refused.");
+      yield* h.claude.emitAll([F.init(), refused]);
+      yield* h.steerTurn(turn, "Steer.");
+      yield* h.claude.emitAll([F.result({ terminalReason: "aborted_streaming" }), F.init()]);
+      yield* h.claude.emitAll([reply(), F.result()]);
+      yield* h.awaitTerminal(1);
+
+      yield* h.startTurn("Already told.");
+      yield* h.claude.emitAll([F.init(), reply("standard"), F.raw({ ...F.result(), ...cooldown })]);
+      yield* h.awaitTerminal(2);
+
+      yield* h.startTurn("Rate limited after a fast reply.");
+      yield* h.claude.emitAll([reply("fast"), reply(), F.raw({ ...F.result(), ...cooldown })]);
+      yield* h.awaitTerminal(3);
+
+      yield* h.startTurn("After another turn's wake.");
+      const wake = F.result({ userMessageUuid: "other-turn" });
+      yield* h.claude.emitAll([F.init(), reply("fast"), refused, reply("standard"), wake]);
+      yield* h.claude.emitAll([F.init(off), reply(), F.raw({ ...F.result(), ...off })]);
+      yield* h.awaitTerminal(4);
+      const notices = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+      assert.deepEqual(notices, [
+        "No credits",
+        "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.",
+        "Fast mode was not applied. Claude is answering at standard speed.",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("answers an approval a held wake turn raises without waiting for the prompt echo", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
@@ -4558,6 +4603,37 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.include(h.harness.assistantText(), "Steer reply.");
       yield* h.harness.awaitMatchingEvent(
         () => steerStatuses()["message-steer-unread"] === "completed",
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.steerTurn(turn, "First steer", { messageId: MessageId.make("message-first") });
+      yield* h.steerTurn(turn, "Second steer", { messageId: MessageId.make("message-second") });
+      const prompt = h.claude.promptUuid(0);
+      const first = h.claude.promptUuid(1);
+      const second = h.claude.promptUuid(2);
+      yield* h.claude.emitAll([
+        F.result({ result: "Built.", userMessageUuid: prompt }),
+        F.commandLifecycle(first, "started"),
+        F.result({ result: "", terminalReason: "aborted_streaming", userMessageUuid: first }),
+        F.commandLifecycle(second, "started"),
+        F.assistantText("Second steer reply."),
+        F.result({ result: "Second steer reply.", userMessageUuid: second }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.include(h.harness.assistantText(), "Second steer reply.");
+      assert.deepEqual(
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
