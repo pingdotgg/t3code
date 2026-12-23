@@ -1310,10 +1310,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThreadCwd,
   );
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
-  const lockedProviderInstanceId = threadAllowsProviderSwitch({
-    thread: selectedThread,
-    projection: structure?.projection,
-  })
+  const lockedProviderInstanceId = threadAllowsProviderSwitch(structure?.projection)
     ? undefined
     : modelSelection.instanceId;
   const modelOptions = buildModelOptions(

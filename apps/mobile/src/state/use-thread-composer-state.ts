@@ -352,10 +352,7 @@ export function useThreadComposerState(input: {
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
-  const canSwitchThreadProvider = threadAllowsProviderSwitch({
-    thread: selectedThreadShell,
-    projection: selectedThreadProjection?.projection,
-  });
+  const canSwitchThreadProvider = threadAllowsProviderSwitch(selectedThreadProjection?.projection);
   const selectedThreadRuntime = selectedThreadProjection
     ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
