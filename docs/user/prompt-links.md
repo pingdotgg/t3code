@@ -28,7 +28,7 @@ https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 
 Opening a link on `app.t3.codes` asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time).
 
-After a remembered choice opens the desktop app, the page tries to close its browser tab; choose **Keep open** to stop it.
+When the desktop app is your remembered choice, the page stays open so you can try again if the app did not open. Once it has, close the tab yourself or choose **Close tab** if the page offers it.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).

@@ -101,48 +101,28 @@ function summarize(
   };
 }
 
-const AUTO_CLOSE_DELAY_MS = 10_000;
-
-/** Mount once the remembered app has been asked to open the link. */
-function AutoCloseNotice({ retries }: { readonly retries: number }) {
-  // The page cannot tell whether the app opened, so it closes only when someone could see this
-  // notice and stop it. Browsers may block launches from a tab opened in the background.
-  const [phase, setPhase] = useState<"open" | "closing" | "refused">(() =>
-    document.visibilityState === "visible" ? "closing" : "open",
-  );
-
-  if (phase === "open") return null;
+function CloseTabNotice() {
+  const [closeRequested, setCloseRequested] = useState(false);
+  // Chrome lets a script close a tab opened from a link along with its earlier pages, and browsers
+  // may refuse to close any other tab, so the button is offered once and only without history.
+  const canClose = window.history.length === 1 && !closeRequested;
   return (
-    <div
-      role="status"
-      className="mt-4 flex min-h-8 items-center justify-between gap-2 text-sm text-muted-foreground"
-    >
-      {phase === "refused" ? (
-        <T>You can close this tab.</T>
-      ) : (
-        <>
-          <AutoCloseCountdown key={retries} onRefused={() => setPhase("refused")} />
-          <Button size="sm" variant="outline" onClick={() => setPhase("open")}>
-            <T>Keep open</T>
-          </Button>
-        </>
-      )}
+    <div className="mt-4 flex min-h-8 items-center justify-between gap-2 text-sm text-muted-foreground">
+      <T>If T3 Code opened, you can close this tab.</T>
+      {canClose ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            window.close();
+            setCloseRequested(true);
+          }}
+        >
+          <T>Close tab</T>
+        </Button>
+      ) : null}
     </div>
   );
-}
-
-function AutoCloseCountdown({ onRefused }: { readonly onRefused: () => void }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the browser tab on a timer that unmounting cancels
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      // Browsers may ignore this for a tab with earlier history, so the notice must still read right.
-      window.close();
-      onRefused();
-    }, AUTO_CLOSE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [onRefused]);
-
-  return <T>This tab closes in a few seconds.</T>;
 }
 
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
@@ -191,7 +171,6 @@ function HostedPromptLinkLanding({
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
-  const [appClicks, setAppClicks] = useState(0);
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
@@ -240,13 +219,7 @@ function HostedPromptLinkLanding({
         <p className="mt-3 text-xs text-muted-foreground">{details.join(" · ")}</p>
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button
-          render={<a href={deepLink} />}
-          onClick={() => {
-            setAppClicks((clicks) => clicks + 1);
-            onChoose("app", remember);
-          }}
-        >
+        <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
           {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
@@ -262,7 +235,7 @@ function HostedPromptLinkLanding({
         <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
         <T>Remember my choice</T>
       </label>
-      {openInAppRemembered && !onPhone ? <AutoCloseNotice retries={appClicks} /> : null}
+      {openInAppRemembered && !onPhone ? <CloseTabNotice /> : null}
     </StandalonePage>
   );
 }
