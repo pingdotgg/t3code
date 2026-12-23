@@ -80,7 +80,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
-  const startingSends = new Map<number, AbortController>();
+  const startingSends = new Map<
+    number,
+    { readonly sessionId: number; readonly controller: AbortController }
+  >();
   const sessionIdByOptions = new WeakMap<object, number>();
   let shuttingDown = false;
 
@@ -112,6 +115,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
     const current = sessions.get(sessionId);
     sessions.delete(sessionId);
+    // Stop closes the session when the worker hasn't acknowledged the send yet.
+    for (const start of startingSends.values()) {
+      if (start.sessionId === sessionId) start.controller.abort();
+    }
     for (const [sendId, entry] of activeRuns.entries()) {
       if (entry.sessionId === sessionId) {
         activeRuns.delete(sendId);
@@ -212,7 +219,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         }
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- A separate cancel request can stop startup while the send fiber still owes a response.
         const start = new AbortController();
-        startingSends.set(req.id, start);
+        startingSends.set(req.id, { sessionId: req.sessionId, controller: start });
         const exit = yield* Effect.exit(
           session.send({
             message: req.message,
@@ -357,7 +364,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       case "cancel": {
         const entry = activeRuns.get(req.sendId);
         if (entry === undefined) {
-          startingSends.get(req.sendId)?.abort();
+          startingSends.get(req.sendId)?.controller.abort();
           writeMessage({ type: "response", id: req.id, ok: true, result: null });
           return;
         }
