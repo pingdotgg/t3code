@@ -2,6 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
 const locale = vi.hoisted(() => ({ current: "fr" }));
+vi.mock("gt-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("gt-react")>()),
+  useGT: () => (message: string) => message,
+  useLocale: () => locale.current,
+}));
 vi.mock(import("~/i18n/I18nProvider"), () => ({ useFormattingLocale: () => locale.current }));
 
 import { Calendar } from "./calendar";
