@@ -162,6 +162,11 @@ it("reads a stashed prompt's direction with its indentation, up to where the row
   const list = 'API\n- API\n  ```js\n  const x = "```";\n- هذا نص عربي واضح\n- هذا نص عربي واضح';
   expect(stashEntrySnippet({ ...entry, prompt: list }).direction).toBe("rtl");
 
+  const indented = '    ```js\n    const x = "```";\n\nهذا نص عربي واضح';
+  const first = stashEntrySnippet({ ...entry, prompt: indented });
+  expect(first.text).toBe('```js const x = "```"; هذا نص عربي واضح');
+  expect(first.direction).toBe("rtl");
+
   const arabic = "هذا نص عربي واضح.";
   const cut = stashEntrySnippet({
     ...entry,

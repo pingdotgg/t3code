@@ -83,7 +83,6 @@ export function withTextDirectionMark(text: string): string {
 
 // A run of tildes is a code fence only where it opens a line, after any quote and list markers;
 // anywhere else it is prose. Backticks open code wherever they stand.
-// The groups have no names: `replace` would build an object of them for every match.
 const MARKDOWN_CODE_OR_URL =
   /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(~{3,})[\s\S]*?(?:[\n\r][ \t>]*\1~*[ \t]*(?=[\n\r]|$)|$)|(`{3,})[\s\S]*?(?:\2|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\3(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi;
 const FENCE_INFO_LINE = /[^`\n\r]*[\n\r]/y;
@@ -106,7 +105,11 @@ function closesInsideBlock(markdown: string, start: number, end: number, fence: 
   return !FENCE_CLOSING_LINE_END.test(markdown);
 }
 
-function markdownProseByLine(markdown: string): string {
+// Fields run this on each edit, so it stays one pass: a block the match ended on backticks inside
+// its code is read on from there to its closing line, not matched again. Text with no fence in
+// it has no such block and skips the step per match.
+function markdownProse(markdown: string): string {
+  if (!markdown.includes("```")) return markdown.replace(MARKDOWN_CODE_OR_URL, " ");
   let prose = "";
   let read = 0;
   MARKDOWN_CODE_OR_URL.lastIndex = 0;
@@ -114,9 +117,10 @@ function markdownProseByLine(markdown: string): string {
     prose += `${markdown.slice(read, code.index)} `;
     read = MARKDOWN_CODE_OR_URL.lastIndex;
     const fence = code[2];
-    if (fence === undefined || !opensBlock(markdown, code.index, fence)) continue;
+    if (fence === undefined || !closesInsideBlock(markdown, code.index, read, fence)) continue;
+    // The run may be the start of a longer closing one, so its own line is read again.
+    FENCE_CLOSING_LINE.lastIndex = Math.max(code.index + fence.length, read - fence.length - 4);
     read = markdown.length;
-    FENCE_CLOSING_LINE.lastIndex = code.index + fence.length;
     for (let line; (line = FENCE_CLOSING_LINE.exec(markdown));) {
       if (line[1]!.length < fence.length) continue;
       read = FENCE_CLOSING_LINE.lastIndex;
@@ -125,21 +129,6 @@ function markdownProseByLine(markdown: string): string {
     MARKDOWN_CODE_OR_URL.lastIndex = read;
   }
   return prose + markdown.slice(read);
-}
-
-// Fields run this on each edit, so blocks are matched by line only for text where the one pass
-// ended a block on backticks inside its code.
-function markdownProse(markdown: string): string {
-  let cutBlock = false;
-  const prose = markdown.replace(
-    MARKDOWN_CODE_OR_URL,
-    (code, _tildes, fence: string | undefined, _span, start: number) => {
-      cutBlock ||=
-        fence !== undefined && closesInsideBlock(markdown, start, start + code.length, fence);
-      return " ";
-    },
-  );
-  return cutBlock ? markdownProseByLine(markdown) : prose;
 }
 
 /**

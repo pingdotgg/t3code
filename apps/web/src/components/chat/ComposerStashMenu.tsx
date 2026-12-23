@@ -61,14 +61,17 @@ function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
-/** The start of `source` that fills `length` characters once each run of whitespace is one space. */
+/**
+ * The start of `source` that fills `length` characters once each run of whitespace is one space
+ * and the whitespace it opens with is gone.
+ */
 function sourceOfSnippet(source: string, length: number): string {
   let shown = 0;
   let read = 0;
   for (const space of source.matchAll(/\s+/g)) {
     const before = shown + space.index - read;
     if (before >= length) break;
-    shown = before + 1;
+    shown = space.index === 0 ? 0 : before + 1;
     read = space.index + space[0].length;
   }
   return source.slice(0, read + length - shown);
@@ -93,9 +96,9 @@ export function stashEntrySnippet(
       (_source, { instanceId, model }) =>
         modelKeys.has(modelMentionKey(instanceId, model)) ? model : undefined,
     ),
-  ).trim();
-  if (source.length > 0) {
-    const trimmed = source.replace(/\s+/g, " ");
+  ).trimEnd();
+  const trimmed = source.replace(/\s+/g, " ").trimStart();
+  if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) {
       return { text: trimmed, direction: markdownProseDirection(source, { flatten: true }) };
     }
