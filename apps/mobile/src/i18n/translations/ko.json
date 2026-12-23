@@ -4847,6 +4847,8 @@
   "83f1507db48c66df": "지금 초기화됨",
   "39adbae8d6cc5a6e": [["duration"], " 후"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "28431d9a227b5874": [["labels"], " ", ["percent"], "% 사용"],
+  "f413d30365e4c579": ["주간 한도의 최대 ", ["percent"], "%"],
   "5a9071da109c45cb": "해당 테마 파일은 유효한 JSON이 아닙니다.",
   "891e0ec4c7b45484": "VS Code 테마",
   "a7bcc4ed3e4e3383": "해당 VS Code 테마에는 \"editor.background\" 색이 없어 팔레트를 만들 수 없습니다.",

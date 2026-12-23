@@ -5920,6 +5920,8 @@
   "83f1507db48c66df": "resetuje się teraz",
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "28431d9a227b5874": [["labels"], ": zużyto ", ["percent"], "%"],
+  "f413d30365e4c579": ["Do ", ["percent"], "% Twojego limitu tygodniowego"],
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",

@@ -5021,6 +5021,8 @@
   "83f1507db48c66df": "resets now",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "28431d9a227b5874": [["labels"], " used ", ["percent"], "%"],
+  "f413d30365e4c579": ["Up to ", ["percent"], "% of your weekly limit"],
   "5a9071da109c45cb": "That theme file is not valid JSON.",
   "891e0ec4c7b45484": "VS Code theme",
   "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",

@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  shareNote,
 } from "@t3tools/shared/usageLimitsCopy";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -217,6 +218,9 @@ function PoolWindowRow(props: {
 
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
   const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  // Several accounts each have their own share, shown on their account screens.
+  const only = pool.members.length === 1 ? pool.members[0] : undefined;
+  const share = only ? shareNote(only.window, only.account.limits.windows, m) : null;
   const summary = (
     <View layout={{ gap: 6 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -337,6 +341,11 @@ function PoolWindowRow(props: {
             </Text>
           ) : null}
         </View>
+      ) : null}
+      {share ? (
+        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+          {share}
+        </Text>
       ) : null}
     </View>
   );

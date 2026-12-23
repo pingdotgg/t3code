@@ -13,7 +13,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { limitsNotice, shareNote } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -179,7 +179,13 @@ function AccountLimits(props: {
         </Text>
       ) : (
         account.limits.windows.map((window) => (
-          <WindowRow key={window.id} window={window} color={color} now={now} />
+          <WindowRow
+            key={window.id}
+            window={window}
+            windows={account.limits.windows}
+            color={color}
+            now={now}
+          />
         ))
       )}
       {account.limits.externalUsage ? (
@@ -216,6 +222,7 @@ function InstanceLabel(props: { readonly value: string }) {
 
 function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly color: string;
   readonly now: number;
 }) {
@@ -231,6 +238,7 @@ function WindowRow(props: {
   );
   const pace = paceOf(window, now);
   const resetsIn = resetLabels(window, now, m)?.full;
+  const share = shareNote(window, props.windows, m);
   // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
   const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
   return (
@@ -278,6 +286,11 @@ function WindowRow(props: {
             {resetsIn ?? ""}
           </Text>
         </View>
+      ) : null}
+      {share ? (
+        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+          {share}
+        </Text>
       ) : null}
     </View>
   );

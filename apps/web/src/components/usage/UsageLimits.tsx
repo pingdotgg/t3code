@@ -16,7 +16,6 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
-  sharedUsage,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
@@ -42,7 +41,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices, shareNote } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -222,23 +221,6 @@ function WindowBar({
   );
 }
 
-/** What a window says about the allowance it shares with another, such as Fable and Weekly. */
-export function useShareNote() {
-  const gt = useGT();
-  return (
-    window: ServerProviderUsageWindow,
-    windows: ReadonlyArray<ServerProviderUsageWindow>,
-  ): string | null => {
-    const shared = sharedUsage(window, windows);
-    if (shared) {
-      return gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`;
-    }
-    return window.share?.ofWindowId === "seven_day"
-      ? gt`Up to ${{ percent: Math.round(window.share.allowancePercent) }}% of your weekly limit`
-      : null;
-  };
-}
-
 export function LimitWindows({
   driver,
   accentColor,
@@ -256,7 +238,6 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
-  const shareNoteOf = useShareNote();
   return (
     <div
       className={
@@ -267,7 +248,7 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const shareNote = shareNoteOf(window, windows);
+        const share = shareNote(window, windows, m);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
@@ -284,10 +265,8 @@ export function LimitWindows({
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
             </span>
-            {shareNote ? (
-              <span className="col-span-full -mt-1 text-2xs text-muted-foreground">
-                {shareNote}
-              </span>
+            {share ? (
+              <span className="col-span-full -mt-1 text-2xs text-muted-foreground">{share}</span>
             ) : null}
           </Fragment>
         );

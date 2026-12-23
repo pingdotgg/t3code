@@ -22,6 +22,7 @@ import {
   sharedUsage,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { shareNote } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -247,6 +248,8 @@ describe("shares", () => {
     });
     expect(sharedUsage({ ...weekly, usedPercent: 5 }, [weekly, fable])?.percent).toBe(5);
     expect(sharedUsage(fable, [weekly, fable])).toBeNull();
+    expect(shareNote(weekly, [weekly, fable])).toBe("Fable used 8%");
+    expect(shareNote(fable, [weekly, fable])).toBe("Up to 50% of your weekly limit");
   });
 });
 

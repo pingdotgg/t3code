@@ -4636,6 +4636,8 @@
   "83f1507db48c66df": "已到重置时间",
   "39adbae8d6cc5a6e": ["还需 ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "28431d9a227b5874": [["labels"], "已使用", ["percent"], "%"],
+  "f413d30365e4c579": ["最多占每周限额的", ["percent"], "%"],
   "5a9071da109c45cb": "主题文件不是有效的 JSON。",
   "891e0ec4c7b45484": "VS Code 主题",
   "a7bcc4ed3e4e3383": "该 VS Code 主题没有“editor.background”颜色，无法据此生成配色。",

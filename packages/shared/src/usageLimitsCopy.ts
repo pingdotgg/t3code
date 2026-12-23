@@ -15,6 +15,7 @@ import {
   providersWithLimits,
   type ResetCreditChoice,
   resetCountdown,
+  sharedUsage,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -233,4 +234,26 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/**
+ * What a window says about the allowance it shares with another, such as Fable and Weekly.
+ * @public
+ */
+export function shareNote(
+  window: ServerProviderUsageWindow,
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+  resolve: M = mSource,
+): string | null {
+  const shared = sharedUsage(window, windows);
+  if (shared) {
+    return resolve(
+      msg`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`,
+    );
+  }
+  return window.share?.ofWindowId === "seven_day"
+    ? resolve(
+        msg`Up to ${{ percent: Math.round(window.share.allowancePercent) }}% of your weekly limit`,
+      )
+    : null;
 }

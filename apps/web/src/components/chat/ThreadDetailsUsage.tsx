@@ -16,7 +16,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, shareNote } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -40,7 +40,6 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { useShareNote } from "../usage/UsageLimits";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
@@ -484,7 +483,6 @@ function LimitRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const shareNoteOf = useShareNote();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
@@ -518,12 +516,12 @@ function LimitRow({
   ].filter((detail) => detail !== null);
   const account = identity || accountLabel;
   const shareSource = member ?? (pool?.members.length === 1 ? pool.members[0] : undefined);
-  const shareNote = shareSource
-    ? shareNoteOf(shareSource.window, shareSource.account.limits.windows)
+  const share = shareSource
+    ? shareNote(shareSource.window, shareSource.account.limits.windows, m)
     : !("members" in window) && siblings
-      ? shareNoteOf(window, siblings)
+      ? shareNote(window, siblings, m)
       : null;
-  const timingWithShare = shareNote ? [...timing, shareNote] : timing;
+  const timingWithShare = share ? [...timing, share] : timing;
   const details = account ? [account, ...timingWithShare] : timingWithShare;
   const title = showUsed
     ? accounts > 1

@@ -5557,6 +5557,8 @@
   "83f1507db48c66df": "今すぐリセット",
   "39adbae8d6cc5a6e": [["duration"], "後"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "28431d9a227b5874": [["labels"], "が", ["percent"], "%使用"],
+  "f413d30365e4c579": ["週間上限の最大", ["percent"], "%"],
   "5a9071da109c45cb": "そのテーマファイルは有効な JSON ではありません。",
   "891e0ec4c7b45484": "VS Code テーマ",
   "a7bcc4ed3e4e3383": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",

@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  shareNote,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -250,6 +251,9 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
+  // Several accounts each have their own share, shown on their account screens.
+  const only = pool.members.length === 1 ? pool.members[0] : undefined;
+  const share = only ? shareNote(only.window, only.account.limits.windows, m) : null;
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
@@ -298,6 +302,7 @@ function PoolWindowRow({
           ) : null}
         </View>
       ) : null}
+      {share ? <Text className="text-sm text-foreground-muted">{share}</Text> : null}
     </View>
   );
   if (single) {
@@ -312,6 +317,7 @@ function PoolWindowRow({
           timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
           reset,
           pool.pace && m(PACE_LABEL[pool.pace]),
+          share,
         ]
           .filter(Boolean)
           .join(", ")}
@@ -771,6 +777,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const share = account && window ? shareNote(window, account.limits.windows, m) : null;
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -850,6 +858,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   )}
                 </Text>
               ) : null}
+              {share ? <Text className="text-sm text-foreground-muted">{share}</Text> : null}
               {reset && reset.restoresPercent > 0 ? (
                 <Text className="text-sm text-foreground-muted">
                   <T>
