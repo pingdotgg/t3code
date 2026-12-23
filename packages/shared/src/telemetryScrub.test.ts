@@ -160,11 +160,16 @@ describe("extractAppStackFrames", () => {
     expect(extractAppStackFrames(failure(stack.replace("cannot read", "could not read")))).toEqual(
       [],
     );
-    // A message cleared after its stack was captured stays out up to its last non-frame line.
-    const cleared = Object.assign(new TypeError(""), {
-      stack: stack.replace(message, `${message}\nat cleanup`),
-    });
-    expect(extractAppStackFrames(cleared)).toEqual(extractAppStackFrames(failure(stack)));
+    // Nor can a message that was cleared after its stack was captured, unless there never was one.
+    const cleared = (text: string) => Object.assign(new TypeError(""), { stack: text });
+    expect(
+      extractAppStackFrames(
+        cleared(stack.replace(message, `${message}\n    at map (<anonymous>)`)),
+      ),
+    ).toEqual([]);
+    expect(extractAppStackFrames(cleared(stack.replace(`: ${message}`, "")))).toEqual(
+      extractAppStackFrames(failure(stack)),
+    );
     expect(extractAppStackFrames(failure(stack))).toEqual([
       "apps/server/src/ws.ts:120",
       "packages/shared/src/model.ts:8",
