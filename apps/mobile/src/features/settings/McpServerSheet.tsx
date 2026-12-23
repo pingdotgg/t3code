@@ -15,16 +15,20 @@ import {
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
+  environmentFormChoice,
+  environmentFormFixedNote,
+  environmentFormProblem,
+  settleFormSave,
+  startFormSave,
+  toggleFormEnvironment,
+} from "@t3tools/client-runtime/environment-form";
+import {
   saveServerDraftTo,
-  settleToolFormSave,
-  startToolFormSave,
-  toggleToolFormEnvironment,
-  toolFormChoice,
-  toolFormEnvironmentProblem,
-  toolFormFixedNote,
   toolFormDraft,
   toolFormTargets,
   toolNames,
+  sameServerDraft,
+  type ToolFormChoice,
 } from "@t3tools/client-runtime/tools-matrix";
 import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -65,14 +69,14 @@ export function McpServerSheet(props: {
   const m = useMessages();
   const { mode, environmentIds } = props.form;
   const environments = useAllToolsEnvironments();
-  const [choice, setChoice] = useState(() => toolFormChoice(environmentIds));
+  const [choice, setChoice] = useState<ToolFormChoice>(() => environmentFormChoice(environmentIds));
   const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
   const { listed, chosen, waiting, startup, fixed } = targets;
-  const fixedNote = toolFormFixedNote(targets);
+  const fixedNote = environmentFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
-  const environmentProblem = toolFormEnvironmentProblem(targets, attempted && !saving, m);
+  const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
   const taken = takenServerNames(mode, toolNames(chosen));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
@@ -127,14 +131,14 @@ export function McpServerSheet(props: {
       showSection(draftProblemSection(found));
       return;
     }
-    setChoice(startToolFormSave(choice, chosen));
+    setChoice(startFormSave(choice, chosen));
     const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
       configOf(
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.mcpServers ?? {},
         name,
       ),
     );
-    const next = settleToolFormSave(choice, draft, targets.reached, outcome);
+    const next = settleFormSave(choice, draft, targets.reached, outcome, sameServerDraft);
     if (outcome.failed.length === 0 && waiting.length === 0) {
       finish(next.saved);
       return;
@@ -315,7 +319,7 @@ export function McpServerSheet(props: {
                   selected={saved || picked}
                   disabled={saving || saved}
                   onPress={() =>
-                    setChoice(toggleToolFormEnvironment(choice, environment.environmentId))
+                    setChoice(toggleFormEnvironment(choice, environment.environmentId))
                   }
                 />
               ))}
