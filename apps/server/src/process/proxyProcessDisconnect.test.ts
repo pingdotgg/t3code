@@ -49,7 +49,17 @@ const reportChannel = Effect.fn("reportChannel")(function* () {
   const firstLine = yield* Deferred.make<string>();
   const ended = yield* Deferred.make<string>();
   const stream = NodeFS.createReadStream(path, { encoding: "utf8" });
-  yield* Effect.addFinalizer(() => Effect.sync(() => stream.destroy()));
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      // With no writer the read's open never returns, so give it one before letting go.
+      try {
+        NodeFS.closeSync(
+          NodeFS.openSync(path, NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK),
+        );
+      } catch {}
+      stream.destroy();
+    }),
+  );
   let text = "";
   stream.on("data", (chunk) => {
     text += chunk;
@@ -61,34 +71,43 @@ const reportChannel = Effect.fn("reportChannel")(function* () {
 });
 
 // Starts the stand-in server and kills everything it started by captured pid when the test ends.
+// The launcher inherits the server's stdin and its commands do not, so with a FIFO there,
+// `launcherExited` completes once both the server and the launcher are gone.
 const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>) {
-  const launched = yield* Effect.promise(
-    () =>
-      new Promise<{ server: NodeChildProcess.ChildProcess; proxy: number; command: number }>(
-        (resolve, reject) => {
-          const server = NodeChildProcess.spawn(
-            process.execPath,
-            ["--input-type=module", "-e", serverScript],
-            {
-              // The script's imports resolve from here, wherever the test runner was started.
-              cwd: import.meta.dirname,
-              env: { ...process.env, COMMAND: JSON.stringify(command) },
-              stdio: ["ignore", "pipe", "inherit"],
-            },
-          );
-          let output = "";
-          server.once("error", reject);
-          server.stdout.on("data", (chunk: Buffer) => {
-            output += chunk.toString();
-            const newline = output.indexOf("\n");
-            if (newline !== -1) resolve({ server, ...JSON.parse(output.slice(0, newline)) });
-          });
-          server.once("exit", () => reject(new Error(`the server exited early: ${output}`)));
-        },
-      ),
-  );
+  const lifeline = yield* reportChannel();
+  const launched = yield* Effect.promise(async () => {
+    const stdin = await NodeFS.promises.open(lifeline.path, "w");
+    try {
+      return await new Promise<{
+        server: NodeChildProcess.ChildProcess;
+        proxy: number;
+        command: number;
+      }>((resolve, reject) => {
+        const server = NodeChildProcess.spawn(
+          process.execPath,
+          ["--input-type=module", "-e", serverScript],
+          {
+            // The script's imports resolve from here, wherever the test runner was started.
+            cwd: import.meta.dirname,
+            env: { ...process.env, COMMAND: JSON.stringify(command) },
+            stdio: [stdin.fd, "pipe", "inherit"],
+          },
+        );
+        let output = "";
+        server.once("error", reject);
+        server.stdout!.on("data", (chunk: Buffer) => {
+          output += chunk.toString();
+          const newline = output.indexOf("\n");
+          if (newline !== -1) resolve({ server, ...JSON.parse(output.slice(0, newline)) });
+        });
+        server.once("exit", () => reject(new Error(`the server exited early: ${output}`)));
+      });
+    } finally {
+      await stdin.close();
+    }
+  });
   yield* killOnExit(launched.server.pid ?? 0, launched.proxy, launched.command);
-  return launched;
+  return { ...launched, launcherExited: lifeline.ended };
 });
 
 const killOnExit = (...pids: ReadonlyArray<number>) =>
@@ -109,7 +128,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     it.live("asks commands to stop before killing them", () =>
       Effect.gen(function* () {
         const report = yield* reportChannel();
-        const { server } = yield* launch([
+        const { server, launcherExited } = yield* launch([
           process.execPath,
           "-e",
           `const fs = require("node:fs"); const fd = fs.openSync(${JSON.stringify(report.path)}, "w"); process.on("SIGTERM", () => { fs.writeSync(fd, "termed\\n"); process.exit(0); }); fs.writeSync(fd, "ready\\n"); setInterval(() => {}, 1000);`,
@@ -123,6 +142,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           "ready\ntermed\n",
           "the command was not asked to stop",
         );
+        yield* launcherExited;
       }).pipe(Effect.scoped),
     );
 
@@ -131,7 +151,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       Effect.gen(function* () {
         const report = yield* reportChannel();
         // Only the member keeps the FIFO open, and reports its pid once it ignores SIGTERM.
-        const { server } = yield* launch([
+        const { server, launcherExited } = yield* launch([
           "sh",
           "-c",
           `exec 3>${report.path}; (trap "" TERM; sh -c 'echo $PPID' >&3; exec sleep 1000) & exec 3>&-; wait`,
@@ -141,6 +161,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         server.kill("SIGKILL");
 
         yield* report.ended;
+        yield* launcherExited;
       }).pipe(Effect.scoped),
     );
   },
