@@ -197,7 +197,7 @@ export function WrappedScreen() {
                 paddingRight: insets.right + 24,
               }}
             >
-              <Text fontSize={46} fontWeight="bold" color={START.ink}>
+              <Text fontSize={46} fontWeight="bold" color={START.ink} layout={{ maxWidth: 300 }}>
                 {isEmpty ? m(msg("No prompts yet.")) : m(msg("Your year in T3 Code."))}
               </Text>
               <View layout={{ height: 18 }} />
