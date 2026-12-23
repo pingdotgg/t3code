@@ -59,6 +59,7 @@ import {
 } from "./adapter.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { nUser, nAsst, openHarness, ok, sess, pTurn, testLayer } from "./adapter.testkit.ts";
+import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOpenCodeSettings = Schema.decodeEffect(OpenCodeSettings);
@@ -5302,6 +5303,17 @@ describe("OpenCodeAdapterV2", () => {
       action: "allow",
     });
   });
+
+  it.effect("sends no prompt whose offer cannot be recorded", () =>
+    Effect.gen(function* () {
+      const { thread, promptIds } = yield* openHarness();
+      const offer = yield* tryPromptOffer({
+        startTurn: (onPromptOffer) => thread.startTurn("hi", { onPromptOffer }),
+        sentPrompts: () => promptIds.length,
+      });
+      assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
+    }).pipe(Effect.provide(testLayer)),
+  );
 
   it.effect("rewinding a native fork to its start keeps the inherited conversation", () =>
     Effect.gen(function* () {

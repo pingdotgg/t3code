@@ -141,6 +141,7 @@ import {
   materializeFixtureInput,
   projectionFor,
 } from "../testkit/fixtures/shared.ts";
+import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeSdk>()),
@@ -4241,6 +4242,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* Queue.take(harness.terminalReceipts);
     });
+
+    it.effect("sends no prompt whose offer cannot be recorded", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions();
+        const offer = yield* tryPromptOffer({
+          startTurn: (onPromptOffer) =>
+            startTurn(harness, "Title", 1, undefined, {
+              ...harness.runtime,
+              startTurn: (input) => harness.runtime.startTurn({ ...input, onPromptOffer }),
+            }),
+          sentPrompts: () => harness.offeredMessages.length,
+        });
+        assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
 
     it.effect("renames the native session only when the thread title changed", () =>
       Effect.gen(function* () {

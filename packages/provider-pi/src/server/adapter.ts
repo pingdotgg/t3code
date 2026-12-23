@@ -4147,6 +4147,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             };
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {
+              if (pendingPromptResponsesDrained === null) {
+                yield* turnInput.onPromptOffer ?? Effect.void;
+              }
               const pendingAck = yield* Effect.gen(function* () {
                 if (
                   threadState !== state ||

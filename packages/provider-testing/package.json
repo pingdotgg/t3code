@@ -11,6 +11,10 @@
       "types": "./src/fakeCli.ts",
       "import": "./src/fakeCli.ts"
     },
+    "./promptOffer": {
+      "types": "./src/promptOffer.ts",
+      "import": "./src/promptOffer.ts"
+    },
     "./replayGate": {
       "types": "./src/replayGate.ts",
       "import": "./src/replayGate.ts"

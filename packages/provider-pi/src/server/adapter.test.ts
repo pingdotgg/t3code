@@ -61,6 +61,7 @@ import { makePiRpcConnection, type PiRpcRecord, PiRpcTimeoutError } from "./rpc.
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
+import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
@@ -727,6 +728,31 @@ describe("PiAdapterV2", () => {
       ).pipe(Effect.flip);
       assert.include(turnError.cause, { detail: "Pi does not support dedicated Plan mode" });
       assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("sends no prompt whose offer cannot be recorded", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const offer = yield* tryPromptOffer({
+        startTurn: (onPromptOffer) =>
+          startTurn(
+            {
+              ...runtime,
+              startTurn: (input) => runtime.startTurn({ ...input, onPromptOffer }),
+            },
+            providerThread,
+          ).pipe(Effect.andThen(fake.takeRequest("prompt"))),
+        sentPrompts: () =>
+          fake.allRequests().filter((request) => request["type"] === "prompt").length,
+      });
+      assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

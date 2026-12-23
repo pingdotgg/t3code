@@ -53,6 +53,7 @@ import * as CursorSdk from "./CursorSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { openCursorHarness, cursorRunResult, CURSOR_TEST_LAYER } from "./fakeCursorRunner.ts";
+import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -655,6 +656,29 @@ describe("CursorAdapterV2", () => {
         Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
       ),
     ),
+  );
+
+  it.effect("sends no prompt whose offer cannot be recorded", () =>
+    Effect.gen(function* () {
+      let sent = 0;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ agentId, runId }) =>
+          Effect.sync(() => {
+            sent += 1;
+            return {
+              agentId,
+              runId,
+              wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+              cancel: Effect.void,
+            };
+          }),
+      });
+      const offer = yield* tryPromptOffer({
+        startTurn: (onPromptOffer) => thread.turn("hi", { onPromptOffer }),
+        sentPrompts: () => sent,
+      });
+      assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("[#62637] stops a run that keeps repeating its answer without turn-ended", () =>

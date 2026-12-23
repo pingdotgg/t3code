@@ -8973,6 +8973,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // same step as the last read.
             let input = codexInput;
             let restartObjective: string | undefined;
+            let offered = false;
             while (true) {
               if (retry !== undefined && retryRemainingMs(retry, yield* DateTime.now) === 0)
                 return yield* retryExpired();
@@ -8993,7 +8994,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
               const activeGoal = goal?.status === "active" ? goal : undefined;
-              if (activeGoal?.objective === restartObjective) break;
+              if (activeGoal?.objective === restartObjective) {
+                if (offered || turnInput.onPromptOffer === undefined) break;
+                offered = true;
+                yield* turnInput.onPromptOffer;
+                continue;
+              }
               restartObjective = activeGoal?.objective;
               input =
                 activeGoal === undefined

@@ -91,6 +91,7 @@ import {
   childThreadId,
   layerAdapterTest,
 } from "./CodexAdapterV2.harness.testkit.ts";
+import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
@@ -16031,6 +16032,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         });
         yield* thread.turn("Message the finished worker.");
         assert.notEqual(harness.subagents().at(-1)?.status, "running");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("sends no prompt whose offer cannot be recorded", () =>
+      Effect.gen(function* () {
+        let sent = 0;
+        const { thread } = yield* openCodexHarness({
+          scenario: "codex-prompt-offer",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) => {
+              sent += 1;
+              return controller.completeTurn({ threadId, turnId, status: "completed" });
+            },
+          },
+        });
+        const offer = yield* tryPromptOffer({
+          startTurn: (onPromptOffer) => thread.turn("hi", { onPromptOffer }),
+          sentPrompts: () => sent,
+        });
+        assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 

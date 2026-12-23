@@ -59,6 +59,7 @@ import {
   type ProviderReplayGate,
 } from "@t3tools/provider-testing/replayGate";
 import { openResumed, promptSeq, reasoningEv, ev } from "./OpenCode2AdapterV2.harness.testkit.ts";
+import { offerNotRecorded } from "@t3tools/provider-testing/promptOffer";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 const WORK = "/work/opencode2";
@@ -7558,6 +7559,19 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const statuses = [...(yield* Fiber.join(ended))].map((terminal) => terminal.status);
       assert.deepEqual(statuses, ["completed", "completed"]);
     }).pipe(Effect.scoped, Effect.provide(IdAllocator.layer)),
+  );
+
+  it.effect("sends no prompt whose offer cannot be recorded", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        out("session.instructions.entry.put", "<any>"),
+        reply("session.instructions.entry.put", null),
+      ]);
+      const error = yield* thread
+        .startTurn("hi", { onPromptOffer: Effect.fail(offerNotRecorded) })
+        .pipe(Effect.flip);
+      assert.strictEqual(error, offerNotRecorded);
+    }),
   );
 
   it.effect("closes every streamed block when the server died mid-response", () =>

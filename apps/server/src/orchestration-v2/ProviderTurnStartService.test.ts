@@ -2949,6 +2949,60 @@ effectIt.effect.each([
 );
 
 effectIt.effect.each([
+  { offered: false, delivery: undefined },
+  { offered: true, delivery: "pending" },
+] as const)(
+  "Stop during a start marks inline context as sent only once the prompt was offered: %j",
+  ({ offered, delivery }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        sideChat: { contextRun: "current" },
+      });
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        contextHandoffs: projection.contextHandoffs.map((handoff) => ({
+          ...handoff,
+          strategy: "full_thread_summary",
+          summaryText: "",
+          history: {
+            messages: [
+              {
+                itemId: TurnItemId.make("earlier-message"),
+                role: "user",
+                text: "Earlier request",
+                threadId: projection.thread.id,
+                runId: RunId.make("earlier-run"),
+                providerThreadId: ProviderThreadId.make("earlier-provider-thread"),
+                status: "completed",
+                kind: "user_message",
+              },
+            ],
+            coverage: "Earlier runs",
+            omittedItems: 0,
+          },
+        })),
+      });
+      const starting = yield* Deferred.make<void>();
+      harness.startTurn.mockImplementation((turn) =>
+        (offered ? (turn.onPromptOffer ?? Effect.void) : Effect.void).pipe(
+          Effect.andThen(Deferred.succeed(starting, undefined)),
+          Effect.andThen(Effect.never),
+          Effect.orDie,
+        ),
+      );
+
+      const start = yield* harness.start.pipe(Effect.forkChild);
+      yield* Deferred.await(starting);
+      yield* Fiber.interrupt(start);
+
+      expect(harness.projection().contextHandoffs[0]?.delivery?.status).toBe(delivery);
+    }),
+);
+
+effectIt.effect.each([
   { scheduled: false, status: "superseded" },
   { scheduled: true, status: "ready" },
 ] as const)(
