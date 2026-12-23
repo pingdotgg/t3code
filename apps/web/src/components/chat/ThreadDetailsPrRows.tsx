@@ -23,6 +23,7 @@ import {
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useLinkedThreadPullRequestSummary } from "~/state/pullRequests";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -34,6 +35,7 @@ import {
   useThreadDisplayedPullRequest,
 } from "../ThreadStatusIndicators";
 
+import { linkedPullRequestRowDetails } from "../pullRequest/pullRequestList.logic";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 
 function ThreadDetailsPrLinkRow({
@@ -64,6 +66,7 @@ function ThreadDetailsPrLinkRow({
           parsed,
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
+  const summary = useLinkedThreadPullRequestSummary(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (
     <ThreadDetailsPrRow
@@ -71,7 +74,7 @@ function ThreadDetailsPrLinkRow({
       pr={pr}
       number={link.number}
       reference={link}
-      snapshot={link.snapshot}
+      storedChecks={linkedPullRequestRowDetails(summary, link.snapshot).checksState}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
       project={project}
       label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
@@ -175,6 +178,11 @@ export function ThreadDetailsThreadPrRows({
     branchPr,
     branchSourceControlProvider,
   );
+  const currentSummary = useLinkedThreadPullRequestSummary(
+    threadRef.environmentId,
+    thread?.projectId ?? null,
+    displayed.currentLink,
+  );
   const openPrLink = useOpenPrLink(threadRef);
   const { currentLink, pr, number, url } = displayed;
   const projects = useProjects();
@@ -202,7 +210,9 @@ export function ThreadDetailsThreadPrRows({
       pr={pr}
       number={number}
       reference={currentLink}
-      snapshot={currentLink?.snapshot ?? null}
+      storedChecks={
+        linkedPullRequestRowDetails(currentSummary, currentLink?.snapshot ?? null).checksState
+      }
       status={displayed.status}
       project={rowProject}
       label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}

@@ -12,9 +12,9 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   ProjectId,
+  PullRequestChecksState,
   PullRequestDetail,
   PullRequestRef,
-  ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
@@ -100,7 +100,7 @@ export function ThreadDetailsPrRow({
   pr,
   number,
   reference: linkedReference,
-  snapshot = null,
+  storedChecks,
   status,
   project,
   label,
@@ -113,7 +113,8 @@ export function ThreadDetailsPrRow({
   pr: ThreadPr;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
-  snapshot?: ThreadPullRequestSnapshot | null;
+  /** The last known checks result: null for no checks, undefined when it was never reported. */
+  storedChecks?: PullRequestChecksState | null | undefined;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -140,10 +141,13 @@ export function ThreadDetailsPrRow({
   const refreshKey = `${environmentId}:${project?.id}:${reference?.host}:${reference?.repository}:${number}`;
   const [viewedKey, setViewedKey] = useIntentTarget<string>((key) => key === refreshKey);
   const [lastRead, setLastRead] = useState<{ key: string; detail: PullRequestDetail } | null>(null);
-  // The link stores what an ended pull request's row shows, so it is read only while looked at.
-  const ended = snapshot !== null && pr !== null && pr.state !== "open";
+  const ended = pr !== null && pr.state !== "open";
+  // Everything the row shows is known, so it is read only when looked at. Syncing stops once a pull
+  // request has ended, so a stored "pending" may be out of date and still needs the read.
+  const settled = ended && storedChecks !== undefined && storedChecks !== "pending";
+  const lastDetail = settled && lastRead?.key === refreshKey ? lastRead.detail : null;
   const detailAtom =
-    reference === null || (ended && viewedKey === null)
+    reference === null || (settled && viewedKey === null)
       ? null
       : pullRequestEnvironment.detail({
           environmentId,
@@ -151,7 +155,7 @@ export function ThreadDetailsPrRow({
         });
   // Select query parts because polling rebuilds unchanged results.
   const readDetail = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
-  const detailData = readDetail ?? (ended && lastRead?.key === refreshKey ? lastRead.detail : null);
+  const detailData = readDetail ?? lastDetail;
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
@@ -565,12 +569,12 @@ export function ThreadDetailsPrRow({
 
   const onView = () => {
     preloadPullRequestDetailPanel();
-    setViewedKey(refreshKey);
+    if (ended && lastDetail === null) setViewedKey(refreshKey);
   };
   const onViewEnd = () => {
     setViewedKey(null);
     // Kept so the row does not drop what it just showed.
-    if (ended && detail !== null && detail.state !== "open") {
+    if (settled && readDetail !== null && detail !== null && detail.state !== "open") {
       setLastRead({ key: refreshKey, detail });
     }
   };
@@ -611,12 +615,12 @@ export function ThreadDetailsPrRow({
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
-  // Laid out as it will be once read, so reading it on hover moves nothing.
-  const storedChecks = detail === null && ended && !snapshot.isDraft ? snapshot.checksState : null;
+  // Laid out as it will be once read, so the answer moves nothing.
+  const showStoredChecks = detail === null && ended && storedChecks != null && pr.isDraft !== true;
 
   return (
     <>
-      {storedChecks !== null ||
+      {showStoredChecks ||
       (detail !== null && (showChecks || trailingAction !== null || watching)) ? (
         <div className="pb-1.5">
           {openRow(title ?? label, "row", true)}
@@ -636,7 +640,7 @@ export function ThreadDetailsPrRow({
                   />
                 }
               />
-            ) : storedChecks && reference !== null ? (
+            ) : showStoredChecks && storedChecks !== "pending" && reference !== null ? (
               <PullRequestChecksPopover
                 checksState={storedChecks}
                 environmentId={environmentId}
