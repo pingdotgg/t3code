@@ -1,10 +1,6 @@
-import {
-  MessageId,
-  type PullRequestCheck,
-  PullRequestComment,
-  ThreadId,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
+import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
