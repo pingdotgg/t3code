@@ -8917,7 +8917,6 @@
   "23f769dd2971059d": "Ponów teraz",
   "0d67a123a8dd869d": "Skopiuj diagnostykę",
   "6d8afa770f773281": "Dodaj trasę bezpośrednią",
-  "cc02b788b6488cf4": "Włącz dostęp do sieci, aby wykryć Tailscale.",
   "0c2a66276421595f": "Uruchom Tailscale, aby skonfigurować dostęp HTTPS przez MagicDNS.",
   "7435b85fbb6eabfe": ["Pobieranie aktualizacji ", ["version"]],
   "ebe3d7c09c1fc470": ["Pobrano aktualizację ", ["version"]],
