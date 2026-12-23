@@ -22,8 +22,12 @@ const added = (
 
 it.effect("adds a loopback bypass only where Codex would use a proxy", () =>
   Effect.gen(function* () {
-    assert.equal(yield* added("darwin", {}), LOOPBACK);
-    assert.equal(yield* added("linux", { HTTP_PROXY: "http://proxy.example" }), LOOPBACK);
+    assert.deepEqual(yield* added("darwin", {}), { value: LOOPBACK, forSystemProxy: true });
+    for (const platform of ["darwin", "linux", "win32"] as const)
+      assert.deepEqual(yield* added(platform, { Http_Proxy: "http://proxy.example" }), {
+        value: LOOPBACK,
+        forSystemProxy: false,
+      });
     assert.isUndefined(yield* added("linux", {}));
     assert.isUndefined(yield* added("win32", {}));
     assert.isUndefined(yield* added("darwin", { no_proxy: "intranet.example" }));
@@ -34,11 +38,11 @@ it.effect("keeps the Windows proxy exceptions that NO_PROXY replaces", () =>
   Effect.gen(function* () {
     const override = () => "*.corp.example; 127.*;<local>;";
     for (const environment of [{}, { HTTP_PROXY: "http://proxy.example" }])
-      assert.equal(
-        yield* added("win32", environment, override),
-        `corp.example,127.*,<local>,${LOOPBACK}`,
-      );
-    assert.equal(yield* added("win32", {}, () => ""), LOOPBACK);
+      assert.deepEqual(yield* added("win32", environment, override), {
+        value: `corp.example,127.*,<local>,${LOOPBACK}`,
+        forSystemProxy: true,
+      });
+    assert.equal((yield* added("win32", {}, () => ""))?.value, LOOPBACK);
     // Unknown exceptions would be lost, so an unreadable registry changes nothing.
     assert.isUndefined(
       yield* added("win32", { HTTP_PROXY: "http://proxy.example" }, () => {

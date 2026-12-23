@@ -128,6 +128,8 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "NO_PROXY",
+  "no_proxy",
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
@@ -622,6 +624,9 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "SSL_CERT_FILE",
       "SSL_CERT_DIR",
       "NODE_EXTRA_CA_CERTS",
+      // Codex gets a NO_PROXY from T3 when the user has none, which would replace the profile's.
+      "NO_PROXY",
+      "no_proxy",
       "JAVA_HOME",
       "PNPM_HOME",
       // Source-control CLIs read their login and defaults from these.
@@ -747,6 +752,8 @@ const CACHED_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
+  "NO_PROXY",
+  "no_proxy",
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",

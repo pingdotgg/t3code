@@ -588,7 +588,7 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("hydrates missing CA trust variables from the login shell", () =>
+  it.effect("hydrates missing CA trust and proxy bypass variables from the login shell", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = {
         SHELL: "/bin/zsh",
@@ -605,12 +605,14 @@ describe("DesktopShellEnvironment", () => {
             SSL_CERT_FILE: "/opt/zerobrew/etc/ca-certificates/cacert.pem",
             SSL_CERT_DIR: "/opt/zerobrew/etc/ca-certificates",
             NODE_EXTRA_CA_CERTS: "/Users/me/corp-root.pem",
+            NO_PROXY: "intranet.example",
           }),
       });
 
       assert.equal(env.SSL_CERT_FILE, "/opt/zerobrew/etc/ca-certificates/cacert.pem");
       assert.equal(env.SSL_CERT_DIR, "/etc/ssl/certs");
       assert.equal(env.NODE_EXTRA_CA_CERTS, "/Users/me/corp-root.pem");
+      assert.equal(env.NO_PROXY, "intranet.example");
     }),
   );
 

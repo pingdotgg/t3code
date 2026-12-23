@@ -12,6 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
@@ -397,6 +398,20 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });
+
+it.effect("extends a mixed-case NO_PROXY that Windows copied from the host", () =>
+  Effect.gen(function* () {
+    const environment = yield* mergeProviderInstanceEnvironment(
+      [{ name: "FOO", value: "bar", sensitive: false }],
+      { No_Proxy: "corp.example", HTTP_PROXY: "http://proxy.example:8080" },
+    ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+
+    assert.strictEqual(
+      codexAppServerEnvironment(environment).NO_PROXY,
+      "corp.example,127.0.0.1,localhost,::1",
+    );
+  }),
+);
 
 it("keeps Codex's requests to T3's loopback MCP endpoint off an HTTP proxy", () => {
   const environment = codexAppServerEnvironment({

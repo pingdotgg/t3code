@@ -49,6 +49,36 @@ eval "$2"
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("reads the login shell's NO_PROXY without replacing an inherited one", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = {
+      SHELL: "/bin/bash",
+      PATH: "/usr/bin",
+      no_proxy: "own.example",
+    };
+    const values = { PATH: "/usr/bin", NO_PROXY: "intranet.example", no_proxy: "intranet.example" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbe, () =>
+        Effect.succeed(
+          Object.entries(values)
+            .map(
+              ([name, value]) =>
+                `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__\n`,
+            )
+            .join(""),
+        ),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.equal(env.NO_PROXY, "intranet.example");
+    assert.equal(env.no_proxy, "own.example");
+  }),
+);
+
 it.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.gen(function* () {
     let calls = 0;

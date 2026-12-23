@@ -49,6 +49,8 @@ const LOGIN_SHELL_ENV_NAMES = [
   "__MISE_DIFF",
   "FNM_MULTISHELL_PATH",
   "JAVA_HOME",
+  "NO_PROXY",
+  "no_proxy",
   "T3CODE_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
@@ -99,6 +101,10 @@ function applyLoginShellEnvironment(
   // is only reachable through the JAVA_HOME the shell profile sets.
   if (!env.JAVA_HOME && shellEnvironment.JAVA_HOME) {
     env.JAVA_HOME = shellEnvironment.JAVA_HOME;
+  }
+  // Codex gets a NO_PROXY from T3 when the user has none, which would replace the profile's.
+  for (const name of ["NO_PROXY", "no_proxy"] as const) {
+    if (!env[name] && shellEnvironment[name]) env[name] = shellEnvironment[name];
   }
   // A headless server (systemd, launchd) reads no profile, yet flags belong where users export them.
   if (env.T3CODE_FEATURE_FLAGS === undefined && shellEnvironment.T3CODE_FEATURE_FLAGS) {

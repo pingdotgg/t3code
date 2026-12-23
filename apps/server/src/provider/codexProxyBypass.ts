@@ -18,8 +18,15 @@ export const withLoopbackNoProxy = (list: string): string => {
   ].join(",");
 };
 
+// A copied Windows environment keeps its spelling, such as No_Proxy, but loses the lookup that
+// ignores case.
+const proxyVariable = (environment: NodeJS.ProcessEnv, name: string): string | undefined =>
+  environment[name] ||
+  environment[name.toLowerCase()] ||
+  Object.entries(environment).find(([key, value]) => value && key.toUpperCase() === name)?.[1];
+
 export const configuredNoProxy = (environment: NodeJS.ProcessEnv): string | undefined =>
-  environment.NO_PROXY || environment.no_proxy || undefined;
+  proxyVariable(environment, "NO_PROXY");
 
 class WindowsProxyOverrideError extends Schema.TaggedError<WindowsProxyOverrideError>()(
   "WindowsProxyOverrideError",
@@ -88,6 +95,9 @@ export const WindowsProxyOverride = Context.Reference<() => string | undefined>(
 /**
  * The NO_PROXY a Codex app-server needs to reach T3's MCP endpoint when its environment has none:
  * Codex falls back to the macOS or Windows system proxy. Undefined when it needs none.
+ *
+ * `forSystemProxy` means shells must not see it: Python ignores the system proxy when NO_PROXY has
+ * a value. With proxy variables Python already does, so shells can inherit it.
  */
 export const codexAddedNoProxy = Effect.fn("codexAddedNoProxy")(function* (
   environment: NodeJS.ProcessEnv,
@@ -108,14 +118,16 @@ export const codexAddedNoProxy = Effect.fn("codexAddedNoProxy")(function* (
     if (override.value !== undefined) {
       const entries = override.value.split(";").map((entry) => entry.trim());
       // The same translation Codex's HTTP client applies.
-      return withLoopbackNoProxy(entries.filter(Boolean).join(",").replaceAll("*.", ""));
+      return {
+        value: withLoopbackNoProxy(entries.filter(Boolean).join(",").replaceAll("*.", "")),
+        forSystemProxy: true,
+      };
     }
   }
-  return platform === "darwin" ||
-    environment.HTTP_PROXY ||
-    environment.http_proxy ||
-    environment.ALL_PROXY ||
-    environment.all_proxy
-    ? withLoopbackNoProxy("")
+  const hasProxyVariable =
+    proxyVariable(environment, "HTTP_PROXY") !== undefined ||
+    proxyVariable(environment, "ALL_PROXY") !== undefined;
+  return hasProxyVariable || platform === "darwin"
+    ? { value: withLoopbackNoProxy(""), forSystemProxy: !hasProxyVariable }
     : undefined;
 });

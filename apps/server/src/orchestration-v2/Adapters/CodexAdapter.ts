@@ -1923,8 +1923,8 @@ function codexThreadRuntimeParams(input: {
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
-  /** T3 gave the app-server a NO_PROXY that the user did not set. */
-  readonly addedNoProxy: boolean;
+  /** T3 gave the app-server a NO_PROXY that shells must not see. */
+  readonly hideNoProxy: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1976,9 +1976,9 @@ function codexThreadRuntimeParams(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
-      // Shells inherit the app-server's NO_PROXY, and Python ignores the system proxy when it has
-      // a value.
-      ...(input.addedNoProxy && input.mcpServerNames?.defaultShellNoProxy === true
+      // This also overrides startup files, so T3 reads their NO_PROXY with the login shell's PATH
+      // and then adds none of its own.
+      ...(input.hideNoProxy && input.mcpServerNames?.defaultShellNoProxy === true
         ? { "shell_environment_policy.set.NO_PROXY": "" }
         : {}),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
@@ -2556,7 +2556,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment:
-            addedNoProxy === undefined ? environment : { ...environment, NO_PROXY: addedNoProxy },
+            addedNoProxy === undefined
+              ? environment
+              : { ...environment, NO_PROXY: addedNoProxy.value },
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(environment);
@@ -9307,7 +9309,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  addedNoProxy: addedNoProxy !== undefined,
+                  hideNoProxy: addedNoProxy?.forSystemProxy === true,
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames,
@@ -9772,7 +9774,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
-                      addedNoProxy: addedNoProxy !== undefined,
+                      hideNoProxy: addedNoProxy?.forSystemProxy === true,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
@@ -9973,7 +9975,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
-                      addedNoProxy: addedNoProxy !== undefined,
+                      hideNoProxy: addedNoProxy?.forSystemProxy === true,
                       threadId: threadInput.threadId,
                       mcpSession,
                       mcpServerNames,
@@ -10037,7 +10039,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  addedNoProxy: addedNoProxy !== undefined,
+                  hideNoProxy: addedNoProxy?.forSystemProxy === true,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   mcpServerNames,
@@ -11391,7 +11393,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...codexThreadRuntimeParams({
                     backgroundCompaction: asyncCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
-                    addedNoProxy: addedNoProxy !== undefined,
+                    hideNoProxy: addedNoProxy?.forSystemProxy === true,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
@@ -11449,7 +11451,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  addedNoProxy: addedNoProxy !== undefined,
+                  hideNoProxy: addedNoProxy?.forSystemProxy === true,
                   threadId: threadInput.targetThreadId,
                   mcpSession,
                   mcpServerNames,
