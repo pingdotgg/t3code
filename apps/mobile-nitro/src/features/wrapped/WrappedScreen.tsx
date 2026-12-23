@@ -27,7 +27,6 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useWrapped } from "../../state/wrapped.ts";
-import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -41,6 +40,31 @@ const HORIZON = Math.round(MARK * 0.6034);
 
 // The mark is 94.4 wide and 57 tall, so this square holds it and two thirds of its reflection.
 const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="15.5309 37 94.3941 94.3941"><path fill="${START.accent}" d="${T3_WORDMARK_PATH}"/><path fill="${START.accent}" transform="matrix(1 0 0 -1 0 187.92)" d="${T3_WORDMARK_PATH}"/></svg>`;
+
+/** The app's button in the slide's colors. */
+function SlideButton(props: {
+  readonly label: string;
+  readonly primary?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled === true}
+      layout={{ alignItems: "center", justifyContent: "center", minHeight: 48 }}
+      style={{
+        background: props.primary ? START.accent : "rgba(28,16,54,0.1)",
+        cornerRadius: 24,
+        opacity: props.disabled ? 0.45 : 1,
+      }}
+    >
+      <Text fontSize={16} fontWeight="semibold" color={props.primary ? "#FFFFFF" : START.ink}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
 
 /** The T3 on its own reflection. */
 function T3Reflection() {
@@ -63,8 +87,8 @@ function T3Reflection() {
         style={{
           background: {
             type: "linear-gradient",
-            colors: ["rgba(198,177,250,0.58)", START.water],
-            locations: [0, 0.9],
+            colors: ["rgba(198,177,250,0.58)", START.bg],
+            locations: [0, 0.85],
             start: { x: 0.5, y: 0 },
             end: { x: 0.5, y: 1 },
           },
@@ -196,6 +220,7 @@ export function WrappedScreen() {
                       fontSize={15}
                       color={machine.status === "ready" ? START.ink : START.dim}
                       numberOfLines={1}
+                      iosRenderer="core-text"
                     >
                       {notes[machine.status]
                         ? `${machine.label} · ${notes[machine.status]}`
@@ -220,6 +245,7 @@ export function WrappedScreen() {
                         fontSize={15}
                         color={START.dim}
                         numberOfLines={1}
+                        iosRenderer="core-text"
                         layout={{ flexShrink: 1 }}
                       >
                         {machine.label}
@@ -253,19 +279,19 @@ export function WrappedScreen() {
             }}
           >
             {unread.length > 0 ? (
-              <Button label={m(msg("Reconnect"))} tone="secondary" onPress={reconnect} />
+              <SlideButton label={m(msg("Reconnect"))} onPress={reconnect} />
             ) : null}
             {isEmpty ? null : machines.length === 0 && connectable.machines.length > 0 ? (
-              <Button
+              <SlideButton
                 label={m(msg("Connect all"))}
-                tone="primary"
+                primary
                 disabled={connectable.connectingIds.size > 0}
                 onPress={() => connectable.machines.forEach(connectable.connect)}
               />
             ) : (
-              <Button
+              <SlideButton
                 label={isBusy ? m(msg("Reading your year…")) : m(msg("Start"))}
-                tone="primary"
+                primary
                 disabled={isBusy || live.report === null}
                 onPress={() => setPlaying(live.report)}
               />

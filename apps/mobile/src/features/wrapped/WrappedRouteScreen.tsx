@@ -22,7 +22,6 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useConnectionController } from "../connection/useConnectionController";
 import { environmentCatalog } from "../../connection/catalog";
@@ -35,6 +34,35 @@ import { T3Reflection } from "./WrappedHorizonVisuals";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
+
+/** The app's button in the slide's colors. */
+function SlideButton(props: {
+  readonly label: string;
+  readonly primary?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled === true }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="min-h-12 items-center justify-center rounded-full px-6 active:opacity-70"
+      style={{
+        backgroundColor: props.primary ? START.accent : "rgba(28,16,54,0.1)",
+        opacity: props.disabled ? 0.45 : 1,
+      }}
+    >
+      <Text
+        className="font-t3-medium"
+        style={{ color: props.primary ? "#FFFFFF" : START.ink, fontSize: 16 }}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
 
 async function writePng(dataUrl: string, filename: string): Promise<string> {
   const uri = `${FileSystem.cacheDirectory ?? ""}${filename}`;
@@ -279,6 +307,7 @@ export function WrappedRouteScreen() {
           fontSize: 48,
           lineHeight: 50,
           letterSpacing: -2.2,
+          maxWidth: 310,
           paddingHorizontal: 24,
         }}
       >
@@ -352,25 +381,23 @@ export function WrappedRouteScreen() {
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Button label={gt`Back`} tone="secondary" onPress={handleClose} />
+          <SlideButton label={gt`Back`} onPress={handleClose} />
 
-          {unread.length > 0 ? (
-            <Button label={gt`Reconnect`} tone="secondary" onPress={reconnect} />
-          ) : null}
+          {unread.length > 0 ? <SlideButton label={gt`Reconnect`} onPress={reconnect} /> : null}
         </View>
 
         <View style={{ marginLeft: "auto" }}>
           {isEmpty ? null : machines.length === 0 && connectable.machines.length > 0 ? (
-            <Button
+            <SlideButton
               label={gt`Connect all`}
-              tone="primary"
+              primary
               disabled={connectable.connectingIds.size > 0}
               onPress={() => connectable.machines.forEach(connectable.connect)}
             />
           ) : (
-            <Button
+            <SlideButton
               label={isBusy ? gt`Reading your year…` : gt`Start`}
-              tone="primary"
+              primary
               disabled={isBusy || live.report === null}
               onPress={() => setPlaying(live.report)}
             />

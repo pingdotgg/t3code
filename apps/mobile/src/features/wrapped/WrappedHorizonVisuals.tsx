@@ -18,7 +18,7 @@ export function T3Reflection({ width }: { readonly width: number }) {
         style={{
           borderTopWidth: 3,
           borderTopColor: START.accent,
-          backgroundColor: START.water,
+          experimental_backgroundImage: `linear-gradient(${START.water}, ${START.bg} 85%)`,
           paddingHorizontal: 24,
           height: depth,
           overflow: "hidden",
