@@ -374,6 +374,8 @@ export interface GitRemoteStatusOptions {
   readonly refreshUpstream?: boolean;
   /** False skips the base-branch lookups and reports `aheadOfDefaultCount`, and `aheadCount` without an upstream, as 0. */
   readonly includeAheadOfDefault?: boolean;
+  /** Fail if Git cannot compare a tracked branch, so a failed read cannot suppress a push. */
+  readonly requireUpstreamDivergence?: boolean;
 }
 
 /**
@@ -2401,26 +2403,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   "-c",
                   "log.showSignature=false",
                   "log",
-                  // Keep argument order: a shared checkout's turn start takes precedence
-                  // over the last completion, even when both commits have the same timestamp.
-                  "--no-walk=unsorted",
-                  "--ignore-missing",
-                  "--format=%H %T %ct %P%n%B%x00",
-                  ...(input.turnStartRef === undefined ? [] : [`${input.turnStartRef}^{commit}`]),
+                  "--no-walk",
+                  "--format=%H %T %ct %P%n%B",
                   `${previousCheckpointRef}^{commit}`,
-                  "--",
                 ],
                 allowNonZeroExit: true,
               }).pipe(
                 Effect.map((result) => {
                   if (result.exitCode !== 0) return null;
-                  const [message = ""] = result.stdout.split("\0", 1);
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = message
-                    .slice(0, message.indexOf("\n"))
+                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
+                    .slice(0, result.stdout.indexOf("\n"))
                     .split(" ");
                   return commit === "" || tree === ""
                     ? null
-                    : { commit, tree, capturedAt, head, message };
+                    : { commit, tree, capturedAt, head, message: result.stdout };
                 }),
                 Effect.catch((cause) =>
                   Effect.logWarning("previous checkpoint lookup failed", {
@@ -3090,6 +3086,62 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       return true;
     }, Effect.scoped),
+
+    saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
+      function* (cwd) {
+        const operation = "GitVcsDriver.checkpoints.saveIndex";
+        const submodules = (yield* hasGitlinks(cwd))
+          ? yield* listSubmodules(cwd).pipe(Effect.orElseSucceed(() => []))
+          : [];
+        const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
+        const located = yield* execute({
+          operation,
+          cwd,
+          args: ["rev-parse", "--git-path", "index"],
+        });
+        const index = path.resolve(
+          yield* fileSystem.realPath(cwd),
+          located.stdout.replace(/\n$/, ""),
+        );
+        const directory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          (created) =>
+            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+        );
+        // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
+        const copy = path.join(directory, "index");
+        const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);
+        yield* fileSystem.copyFile(index, copy);
+        // Git's racy-entry check needs a copy no newer than the original.
+        const at = Math.floor(mtime.getTime() / 1000);
+        yield* fileSystem.utimes(copy, at, at);
+        // The shared half of a split index can expire while the copy still needs it.
+        yield* execute({
+          operation,
+          cwd,
+          args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+          env: { GIT_INDEX_FILE: copy },
+        });
+        const lock = `${index}.lock`;
+        // Hold Git's own lock, so a Git command running now is not overwritten.
+        const putBack = Effect.acquireUseRelease(
+          fileSystem.writeFileString(lock, "", { flag: "wx" }),
+          () => fileSystem.rename(copy, index),
+          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+        ).pipe(
+          Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
+        );
+        return Effect.all([putBack, ...putSubmodulesBack], { discard: true });
+      },
+      (effect, cwd) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not save staging before a rewind", { cwd, cause }).pipe(
+              Effect.as(Effect.void),
+            ),
+          ),
+        ),
+    ),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";

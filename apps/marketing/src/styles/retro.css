@@ -374,16 +374,6 @@ h1 > span {
 .platform-line > b {
   color: #656565;
 }
-.box-95 {
-  position: absolute;
-  right: 9px;
-  bottom: -6px;
-  font:
-    italic 900 75px Arial,
-    sans-serif;
-  color: var(--yellow);
-  letter-spacing: -6px;
-}
 .agents-section {
   padding: 14px 35px 24px;
   border-top: 1px solid #363636;
