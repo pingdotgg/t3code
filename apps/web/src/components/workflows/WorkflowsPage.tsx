@@ -299,7 +299,10 @@ export function WorkflowsPage() {
                 onValueChange={(value) => {
                   if (value === null) return;
                   if (value === "") select({ definitions: "all" });
-                  else select(editing ? { env: value, definitions: true } : { env: value });
+                  else
+                    select(
+                      editing ? { env: value, definitions: true } : { env: value, ...scopeView },
+                    );
                 }}
               >
                 <SelectTrigger
@@ -380,7 +383,9 @@ export function WorkflowsPage() {
                       }
                     >
                       {label === null ? null : (
-                        <h2 className="truncate text-sm font-medium">{label}</h2>
+                        <h2 dir="auto" className="truncate text-sm font-medium">
+                          {label}
+                        </h2>
                       )}
                       <WorkflowDefinitionEditor
                         environmentId={owner}

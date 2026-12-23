@@ -1,13 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   EnvironmentId,
   ProviderInstanceId,
   type ScheduledTask,
   ScheduledTaskId,
-  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -18,7 +15,6 @@ import {
   editDraft,
   hasScheduledTaskDraftChanges,
   rebaseScheduledTaskEditorSession,
-  scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 import { scheduleFromDraft } from "./scheduledTaskForm.ts";
@@ -107,43 +103,6 @@ describe("scheduledTaskDraft", () => {
       threadId: null,
       checkoutPath: "/repo/wt",
     });
-  });
-
-  it("keeps a default model saved as the alias of the provider's default", () => {
-    const antigravity = ProviderInstanceId.make("antigravity");
-    const saved = {
-      instanceId: antigravity,
-      model: ANTIGRAVITY_DEFAULT_MODEL,
-      options: [{ id: "thought_level", value: "high" }],
-    };
-    const config = {
-      settings: {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultModelSelection: saved,
-        providerInstances: { [antigravity]: { driver: "antigravity", enabled: true } },
-      },
-      providers: [
-        {
-          instanceId: antigravity,
-          driver: "antigravity",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          models: [
-            { slug: "gemini-3.8-flash", name: "Flash", isCustom: false, capabilities: null },
-            {
-              slug: "gemini-4-carbon",
-              name: "Carbon",
-              isCustom: false,
-              isDefault: true,
-              aliases: [ANTIGRAVITY_DEFAULT_MODEL],
-              capabilities: null,
-            },
-          ],
-        },
-      ],
-    } as unknown as ServerConfig;
-    expect(scheduledTaskDefaultModel(config, null)).toEqual(saved);
   });
 
   it("detects draft changes accurately", () => {

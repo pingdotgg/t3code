@@ -13,6 +13,7 @@ import {
   type NativeReviewDiffData,
 } from "./nativeReviewDiffAdapter.ts";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -132,7 +133,8 @@ export function ReviewDiffView(
   const typography = useAppearanceTypography();
   const codeMetrics = resolveCodeSurfaceMetrics(typography.appearance.codeFontSize);
   const dark = theme.appearance === "dark";
-  const insets = useSafeArea("bottom", "top");
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
   const [view, setView] = useState<T3ReviewDiffView | null>(null);
   const events = useRef<ReviewDiffEvents>(props);
   // Native events read the latest handlers.
@@ -253,7 +255,7 @@ export function ReviewDiffView(
     <NativeReviewDiff
       layout={{ flex: 1 }}
       contentInsetTop={insets.top}
-      contentInsetBottom={insets.bottom + (props.extraBottomInset ?? 0)}
+      contentInsetBottom={bottomInset + (props.extraBottomInset ?? 0)}
       tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
       viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}

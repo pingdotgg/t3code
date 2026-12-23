@@ -49,6 +49,29 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       }
       yield* fileSystem.writeFileString(`${root}/orphan`, `#!${root}/missing-interpreter\n`);
       yield* fileSystem.chmod(`${root}/orphan`, 0o755);
+      for (const [file, target] of [
+        ["hop-missing", `${root}/missing-interpreter`],
+        ["wrap-missing", `${root}/hop-missing`],
+        ["hop-non-exec", `${root}/stale/tool`],
+        ["wrap-non-exec", `${root}/hop-non-exec`],
+        ["hop-dir", `${root}/dironly/tool`],
+        ["wrap-dir", `${root}/hop-dir`],
+        ["chain-0", "/bin/sh"],
+        ["mchain-0", `${root}/missing-interpreter`],
+        ...[1, 2, 3, 4, 5].flatMap((i) => [
+          [`chain-${i}`, `${root}/chain-${i - 1}`] as const,
+          [`mchain-${i}`, `${root}/mchain-${i - 1}`] as const,
+        ]),
+      ] as const) {
+        yield* fileSystem.writeFileString(`${root}/${file}`, `#!${target}\n`);
+        yield* fileSystem.chmod(`${root}/${file}`, 0o755);
+      }
+      // Linux reads 256 bytes and refuses an interpreter cut off there, so execvp runs `wrap-long`
+      // with the shell.
+      yield* fileSystem.writeFileString(`${root}/long-hop`, `#!${"/long".repeat(53)}/sh\n`);
+      yield* fileSystem.writeFileString(`${root}/wrap-long`, `#!${root}/long-hop\necho outer\n`);
+      yield* fileSystem.chmod(`${root}/long-hop`, 0o755);
+      yield* fileSystem.chmod(`${root}/wrap-long`, 0o755);
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -59,16 +82,51 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
       // EISDIR, which no access check can predict.
       const directoryOutcome = yield* outcome(directory).pipe(Effect.provide(NodeServices.layer));
-      const directoryCases =
-        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied"
+      const directoryDenied =
+        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied";
+      const directoryCases = directoryDenied
+        ? {
+            "a directory in PATH": ChildProcess.make("tool", [], {
+              env: { PATH: `${root}/dironly` },
+            }),
+            "a directory before an executable in PATH": ChildProcess.make("tool", [], {
+              env: { PATH: `${root}/dironly:${root}/fresh` },
+            }),
+            "an explicit path to a directory": directory,
+          }
+        : {};
+
+      const chainedMissing = ChildProcess.make(`${root}/wrap-missing`, []);
+      // Some hosts fail a script whose interpreter is a script with an errno other than the
+      // ENOENT, EACCES and ELOOP Linux gives, which no access check can predict.
+      const chainedMissingOutcome = yield* outcome(chainedMissing).pipe(
+        Effect.provide(NodeServices.layer),
+      );
+      const chainedCases =
+        "reason" in chainedMissingOutcome && chainedMissingOutcome.reason === "NotFound"
           ? {
-              "a directory in PATH": ChildProcess.make("tool", [], {
-                env: { PATH: `${root}/dironly` },
-              }),
-              "a directory before an executable in PATH": ChildProcess.make("tool", [], {
-                env: { PATH: `${root}/dironly:${root}/fresh` },
-              }),
-              "an explicit path to a directory": directory,
+              "a script chained to a missing interpreter": chainedMissing,
+              "a script chained to a non-executable interpreter": ChildProcess.make(
+                `${root}/wrap-non-exec`,
+                [],
+              ),
+              "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
+              "a script chained to a truncated interpreter": ChildProcess.make(
+                `${root}/wrap-long`,
+                [],
+              ),
+              "a six-script chain to a missing interpreter": ChildProcess.make(
+                `${root}/mchain-5`,
+                [],
+              ),
+              ...(directoryDenied
+                ? {
+                    "a script chained to a directory interpreter": ChildProcess.make(
+                      `${root}/wrap-dir`,
+                      [],
+                    ),
+                  }
+                : {}),
             }
           : {};
 
@@ -113,6 +171,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           `${root}/fresh/tool/x`,
           [Redacted.make("invalid\0argument")],
         ),
+        "a NUL cwd": ChildProcess.make("true", [], { cwd: `${root}/invalid\0cwd` }),
+        "a NUL env value takes precedence over ENOTDIR": ChildProcess.make(
+          `${root}/fresh/tool/x`,
+          [],
+          { env: { INVALID: "invalid\0value" } },
+        ),
+        "a NUL env key takes precedence over a missing command": ChildProcess.make(
+          "t3code-missing-command",
+          [],
+          { env: { "INVALID\0KEY": "1" } },
+        ),
         "a missing command in a cwd": ChildProcess.make("t3code-missing-command", [], {
           cwd: root,
         }),
@@ -130,6 +199,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
         "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
         ...directoryCases,
+        ...chainedCases,
       };
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
@@ -165,6 +235,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         ChildProcess.make("printf", ["a"], { cwd: directory }).pipe(
           ChildProcess.pipeTo(ChildProcess.make("cat", [], { cwd: directory })),
         ),
+        ChildProcess.make("true", [], {
+          cwd: directory,
+          env: { "INVALID\0KEY": undefined },
+        }),
       ];
       yield* Effect.forEach(commands, (command) =>
         ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.exitCode(command)).pipe(
@@ -173,7 +247,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       ).pipe(Effect.provide(NonBlockingSpawner.layer.pipe(Layer.provide(recording))));
 
       expect(received.map((command) => [command.command, command.options.cwd])).toEqual(
-        Array.from({ length: 6 }, () => ["/usr/bin/env", undefined]),
+        Array.from({ length: 7 }, () => ["/usr/bin/env", undefined]),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

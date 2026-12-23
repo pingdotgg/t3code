@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { KeyboardPaddedBody } from "./KeyboardPaddedBody";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -19,6 +20,7 @@ export function ScreenContent({
   surface = "sheet",
   insetHorizontal,
   fitToContents = false,
+  avoidsKeyboard = false,
   onLayout,
 }: {
   readonly children: ReactNode;
@@ -26,6 +28,7 @@ export function ScreenContent({
   /** Keeps the card off the window edge. Defaults to on wherever the workspace is split. */
   readonly insetHorizontal?: boolean;
   readonly fitToContents?: boolean;
+  readonly avoidsKeyboard?: boolean;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -52,7 +55,11 @@ export function ScreenContent({
           marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
         }}
       >
-        {children}
+        {avoidsKeyboard && !fitToContents ? (
+          <KeyboardPaddedBody>{children}</KeyboardPaddedBody>
+        ) : (
+          children
+        )}
       </View>
     </View>
   );
