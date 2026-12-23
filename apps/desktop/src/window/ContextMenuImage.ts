@@ -1,5 +1,6 @@
 import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
+import decodeImageScript from "./decodeContextMenuImage.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
@@ -72,24 +73,9 @@ export async function copyContextMenuImage(
   if (image.isEmpty()) {
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
-        code: `(async () => {
-          const source = Uint8Array.from(atob("${bytes.toString("base64")}"), char => char.charCodeAt(0));
-          const bitmap = await createImageBitmap(new Blob([source]));
-          try {
-            if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width * bitmap.height > ${MAX_IMAGE_BYTES / 4}) {
-              throw new Error("Image dimensions exceed the size limit");
-            }
-            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-            const context = canvas.getContext("2d");
-            if (!context) throw new Error("Image could not be decoded");
-            context.drawImage(bitmap, 0, 0);
-            const output = await canvas.convertToBlob({ type: "image/png" });
-            if (output.size > ${MAX_IMAGE_BYTES}) throw new Error("PNG exceeded the size limit");
-            return await output.arrayBuffer();
-          } finally {
-            bitmap.close();
-          }
-        })()`,
+        code: decodeImageScript
+          .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+          .replace("__base64__", bytes.toString("base64")),
       },
     ]);
     if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");

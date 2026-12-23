@@ -153,6 +153,7 @@ function TooltipPath({ children }: { children: string }) {
 function TooltipPopup({
   className,
   align = "center",
+  collisionAvoidance,
   sideOffset = 4,
   side = "top",
   variant = "default",
@@ -162,6 +163,7 @@ function TooltipPopup({
   ...props
 }: TooltipPrimitive.Popup.Props & {
   align?: TooltipPrimitive.Positioner.Props["align"];
+  collisionAvoidance?: TooltipPrimitive.Positioner.Props["collisionAvoidance"];
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   variant?: TooltipVariant;
@@ -173,6 +175,7 @@ function TooltipPopup({
     <TooltipPrimitive.Portal container={usePortalContainer()}>
       <TooltipPositioner
         align={align}
+        collisionAvoidance={collisionAvoidance}
         anchor={anchor}
         side={side}
         sideOffset={sideOffset}
@@ -195,7 +198,13 @@ function TooltipPopup({
           data-slot="tooltip-popup"
           {...props}
         >
-          <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
+          <div
+            className={cn(
+              "min-w-0 px-2 py-1",
+              !props.dir && variant !== "code" && "[unicode-bidi:plaintext]",
+            )}
+            data-slot="tooltip-viewport"
+          >
             {variant === "path" && typeof children === "string" ? (
               <TooltipPath>{children}</TooltipPath>
             ) : (

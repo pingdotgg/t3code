@@ -1,8 +1,8 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, msg, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
+import { Notice } from "../../components/ui/Notice";
 import {
-  type AgentFeedbackMode,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type ServerSettingsPatch,
@@ -13,7 +13,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -23,7 +23,6 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -44,6 +43,10 @@ export function SettingsLabsRouteScreen() {
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
 
+  // Preference load errors resolve to empty preferences, so this only waits out the first read.
+  if (!AsyncResult.isSuccess(preferences))
+    return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
+
   return (
     <SettingsScreen title={gt`Labs`}>
       <ScrollView
@@ -53,6 +56,16 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {preferences.value.labsWarningAccepted ? null : (
+          <Notice
+            tone="warning"
+            icon="exclamationmark.triangle"
+            title={gt`These are EXPERIMENTAL features.`}
+            message={gt`Things here can break, change and disappear at any point`}
+            dismissLabel={gt`Dismiss`}
+            onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
+          />
+        )}
         <View className="gap-3">
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow
@@ -62,6 +75,12 @@ export function SettingsLabsRouteScreen() {
               onValueChange={(value) => {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
+            />
+            <SettingsSwitchRow
+              icon="paintbrush"
+              label={gt`Group color background`}
+              value={preferences.value.sidebarThreadGroupTint === true}
+              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
             />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
@@ -73,7 +92,11 @@ export function SettingsLabsRouteScreen() {
           icon="square.grid.2x2"
           capability="threadGroups"
           setting="threadGroupsEnabled"
-          description={gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.`}
+          description={
+            Platform.OS === "ios"
+              ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
+              : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
+          }
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}
@@ -83,12 +106,24 @@ export function SettingsLabsRouteScreen() {
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
+          title={gt`Delete old tool calls`}
+          icon="trash"
+          capability="deleteOldToolCalls"
+          setting="deleteOldToolCalls"
+          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+        />
+        <MachineBetaSection
           title={gt`Background compaction`}
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        <AgentFeedbackSection />
+        <MachineBetaSection
+          title={gt`MCP gateway`}
+          icon="server.rack"
+          setting="mcpGatewayEnabled"
+          description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
+        />
       </ScrollView>
     </SettingsScreen>
   );
@@ -104,6 +139,7 @@ export function AutoSettleSettingsRows(props: {
   readonly write: (patch: ServerSettingsPatch) => void;
   readonly pending: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -153,7 +189,7 @@ export function AutoSettleSettingsRows(props: {
 
   const disabled = !canWriteSettings || props.pending;
   const disabledFor = (...keys: string[]) =>
-    disabled || managedSettingReason(displayTargets, keys) !== undefined;
+    disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
 
   return (
@@ -285,90 +321,10 @@ export function NewThreadSettingsSection() {
 
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
-
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
-  readonly mode: AgentFeedbackMode;
-  readonly label: string;
-  readonly description: string;
-}> = [
-  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
-  {
-    mode: "on-request",
-    label: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
-  },
-  {
-    mode: "auto",
-    label: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
-  },
-];
-
-/** One choice list per connected machine that offers it, since each machine's own setting decides. */
-function AgentFeedbackSection() {
-  const gt = useGT();
-  const m = useMessages();
-  const { environments } = useEnvironments();
-  const supported = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities.agentFeedback === true,
-  );
-  const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback beta update",
-    reportFailure: true,
-  });
-  if (supported.length === 0) return null;
-  return (
-    <View className="gap-3">
-      {supported.map((environment) => {
-        const policy = environment.serverConfig?.managedPolicy;
-        const managed = isManagedSettingPath(policy, "agentFeedback");
-        const mode = environment.serverConfig?.settings.agentFeedback.mode;
-        return (
-          <SettingsSection
-            key={environment.environmentId}
-            title={
-              supported.length === 1
-                ? gt`Beta: Agent feedback`
-                : gt`Beta: Agent feedback · ${{ label: environment.label }}`
-            }
-            {...(managed
-              ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
-              : {})}
-          >
-            {AGENT_FEEDBACK_CHOICES.map((choice, index) => (
-              <SettingsChoiceRow
-                key={choice.mode}
-                label={m(choice.label)}
-                description={m(choice.description)}
-                selected={mode === choice.mode}
-                separated={index > 0}
-                disabled={managed || !writable.has(environment.environmentId)}
-                onPress={() =>
-                  void updateSettings({
-                    environmentId: environment.environmentId,
-                    input: { patch: { agentFeedback: { mode: choice.mode } } },
-                  })
-                }
-              />
-            ))}
-          </SettingsSection>
-        );
-      })}
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
-          outline of recent turns. Turn on Include the conversation there to add the messages of the
-          turns the report is about.
-        </T>
-      </Text>
-    </View>
-  );
-}
+  | "backgroundCompactionEnabled"
+  | "mcpGatewayEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -380,7 +336,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

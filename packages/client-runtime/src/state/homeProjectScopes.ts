@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
@@ -51,7 +51,7 @@ export function buildHomeProjectScopes(
     readonly environmentId: EnvironmentId | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<HomeProjectScope> {
   const projects = input.projects.filter(
     (project) => input.environmentId === null || project.environmentId === input.environmentId,
@@ -193,6 +193,34 @@ export function sortHomeProjectScopes(input: {
   );
 }
 
+/** Home's project order across every environment, in the shape `sortProjectsByGroupOrder` takes. */
+export function homeProjectGroupOrder(
+  input: {
+    readonly projects: ReadonlyArray<EnvironmentProject>;
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly projectGroupingMode: SidebarProjectGroupingMode;
+  },
+  resolve: M = mSource,
+) {
+  return sortHomeProjectScopes({
+    scopes: buildHomeProjectScopes(
+      {
+        projects: input.projects,
+        environmentId: null,
+        projectGroupingMode: input.projectGroupingMode,
+      },
+      resolve,
+    ),
+    threads: input.threads,
+    pendingTasks: [],
+    projectSortOrder: "updated_at",
+  }).map((scope) => ({
+    memberProjectRefs: scope.projectRefs,
+    pinned: scope.pinned,
+    archived: scope.archived,
+  }));
+}
+
 /** Boring-mode folder scopes in activity order with archived projects last. */
 export function buildBoringProjectFolderScopes(input: {
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
@@ -209,7 +237,7 @@ export function buildBoringProjectFolderScopes(input: {
   return [...pickableProjectGroups(sorted), ...sorted.filter((scope) => scope.archived)];
 }
 
-/** Convert boring-mode folder scopes into `buildThreadListV2Items` folder groups. */
+/** Convert boring-mode folder scopes into `buildThreadListItems` folder groups. */
 export function toProjectFolderGroups(
   scopes: ReadonlyArray<HomeProjectScope>,
   filterActive: boolean,
