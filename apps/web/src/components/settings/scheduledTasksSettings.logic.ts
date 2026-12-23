@@ -48,7 +48,7 @@ export function scheduleLabel(
   timeZone?: string,
   runAt?: string | null,
   resolve: MessageResolver = mSource,
-  locale: string = getLocale(),
+  locale?: string,
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
