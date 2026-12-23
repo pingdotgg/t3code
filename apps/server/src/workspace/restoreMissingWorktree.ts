@@ -1,10 +1,7 @@
-import {
-  ThreadId,
-  type OrchestrationV2LinkOrigin,
-  type Project,
-  type ProjectId,
-  type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -267,7 +264,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd });
+    yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(

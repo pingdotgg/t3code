@@ -17,12 +17,14 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
-  type OrchestrationProjectShell,
-  type ProjectId,
+  PullRequestStack,
+  PullRequestSummary,
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
@@ -72,17 +74,17 @@ import {
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
   type PullRequestSubmitReviewInput,
-  PullRequestStack,
-  PullRequestSummary,
   type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestThreadCommentsInput,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateInput,
+} from "@t3tools/contracts/pullRequest";
+import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
-  type ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -189,6 +191,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -442,6 +445,8 @@ interface RepositoryBatch {
   readonly entries: ReadonlyArray<PullRequestListEntry>;
   readonly errors: ReadonlyArray<PullRequestListProjectError>;
   readonly truncated: boolean;
+  readonly thinned?: boolean | undefined;
+  readonly refillFailed?: boolean;
   readonly nextCursor: string | null;
 }
 
@@ -488,10 +493,11 @@ function nextListCursor(
   /** A provider may consume malformed offset-paged rows that never appear in `delivered`. */
   cursorAdvance = delivered.length,
   resumeAfter?: string,
+  thinned = false,
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
-    if (resumeAfter === undefined) return null;
+    if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
     return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
@@ -539,6 +545,9 @@ function repositoryReadError(
 ): string {
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  if (error?.reason === "rate-limited") {
+    return `${repository} could not be read due to a rate limit. Try again later.`;
   }
   return error?.accessHint === undefined
     ? `${repository} could not be read.`
@@ -1883,6 +1892,7 @@ const make = Effect.gen(function* () {
                   .map((item) => toEntry({ project, item, viewer, observedAt })),
                 errors: [],
                 truncated: page.truncated,
+                thinned: page.thinned,
                 nextCursor:
                   page.continues && page.truncated
                     ? nextListCursor(
@@ -1891,6 +1901,7 @@ const make = Effect.gen(function* () {
                         items,
                         page.cursorAdvance,
                         page.resumeAfter,
+                        page.thinned,
                       )
                     : null,
               };
@@ -1926,7 +1937,7 @@ const make = Effect.gen(function* () {
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
-          input.filters === undefined ||
+          (input.filters === undefined && batch.thinned !== true) ||
           cursor === null ||
           batch.errors.length > 0 ||
           batch.entries.length >= limit ||
@@ -1938,7 +1949,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
-              ? Effect.succeed(batch)
+              ? Effect.succeed({ ...batch, errors: next.errors, refillFailed: true })
               : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
           ),
         );
@@ -2210,6 +2221,7 @@ const make = Effect.gen(function* () {
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
+      ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
     };
   });
 
@@ -3941,9 +3953,10 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      // A failed continuation or refill is retried with the same key, so it must read again.
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
+        !(refillFailed in exit.value) &&
         (exit.value.errors.length === 0 ||
           (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
           ? LIST_CACHE_TTL
