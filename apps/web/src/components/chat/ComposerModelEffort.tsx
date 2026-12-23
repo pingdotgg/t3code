@@ -1,3 +1,4 @@
+import type { RunwayEffects } from "./runwayCasting";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -9,7 +10,7 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, ChevronUpIcon, CrownIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -89,7 +90,7 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = mSource,
-): { suffix: ReactNode; detail: string | null } {
+): { suffix: ReactNode; detail: string | null; effects?: RunwayEffects } {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
   if (!visibility.hasAnyControls) return { suffix: null, detail: null };
@@ -146,10 +147,33 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
+  const cyber = visibility.selectDescriptors.find((option) => option.id === "cyberAccessProgram");
+  const program = cyber
+    ? getDescriptorStringValue(cyber, modelSelection, traits.reportedModelSelection)
+    : null;
+  const level =
+    reasoning?.type === "select"
+      ? getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection)
+      : null;
+  const levels = reasoning?.type === "select" ? selectableProviderOptionChoices(reasoning) : [];
+  const ordinal = levels.findIndex((choice) => choice.id === level);
+  const effects: RunwayEffects = {
+    effort: ultrathink
+      ? 1
+      : reasoning?.type === "boolean"
+        ? Number(reasoning.currentValue === true)
+        : ordinal >= 0
+          ? ordinal / Math.max(1, levels.length - 1)
+          : undefined,
+    fast: !!display.speedIcon,
+    ultra: display.ultracode || level === "ultracode",
+    cyber: program === "daybreakRed" ? "red" : program === "daybreakBlue" ? "blue" : undefined,
+  };
   if (!word && !glyph && !display.speedIcon && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail: display.label, effects };
   return {
     detail: display.label,
+    effects,
     suffix: (
       <span
         className={cn(
@@ -167,7 +191,7 @@ export function describeComposerEffort(
         ) : null}
         {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
-          <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
+          <CrownIcon aria-hidden="true" data-composer-control-icon className="size-3" />
         ) : null}
         {contextWindow ? (
           <span
@@ -716,7 +740,10 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
         className={FOOTER_SEGMENT}
         onClick={() => traits.changeBoolean(ultracodeToggle.id, !on)}
       >
-        <WorkflowIcon aria-hidden="true" className="size-3" />
+        <CrownIcon
+          aria-hidden="true"
+          className={cn("size-3.5", on && "text-warning fill-current")}
+        />
         {ultracodeToggle.label}
       </button>
     </div>

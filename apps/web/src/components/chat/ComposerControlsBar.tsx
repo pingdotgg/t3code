@@ -221,6 +221,7 @@ export function ComposerControlsBar(props: {
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
+      runwayEffects={{ ...effort.effects, full: compatibleRuntimeMode === "full-access" }}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}
       triggerShortcuts={

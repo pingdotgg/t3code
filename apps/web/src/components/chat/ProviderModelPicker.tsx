@@ -1,4 +1,4 @@
-import { castCatalog, runwaySlot } from "./runwayCasting";
+import { castCatalog, runwaySlot, type RunwayEffects } from "./runwayCasting";
 import "./runway.css";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { Dialog, DialogPortal, DialogTrigger, DialogBackdrop } from "../ui/dialog";
@@ -136,6 +136,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
+  runwayEffects?: RunwayEffects;
   triggerSuffix?: ReactNode;
   /** Names the suffix for the tooltip and screen readers. */
   triggerDetail?: string | null;
@@ -462,6 +463,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             }}
           >
             <RunwayStage
+              effects={props.runwayEffects}
               trigger={triggerRef}
               open={isMenuOpen}
               provider={activeEntry?.displayName ?? ""}

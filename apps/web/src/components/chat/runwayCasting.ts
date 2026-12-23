@@ -27,15 +27,27 @@ const editions = new Map<string, number>([
   ["claude-sonnet-5-5", 8],
 ]);
 
-export function runwaySlot(slug: string) {
+function signature(slug: string) {
   const name = slug.toLowerCase().split("/").at(-1) ?? slug;
   const exact = editions.get(name.startsWith("claude-") ? name.replaceAll(".", "-") : name);
   if (exact !== undefined) return exact;
   if (/llama|muse-spark/.test(name)) return 24;
-  if (/gemini.*(pro|carbon)/.test(name)) return 2;
-  if (name === "deepseek-v4.1-flash") return 3;
-  if (name === "mistral-large-4") return 4;
-  if (name === "grok-4.7") return 5;
+  if (/gemini/.test(name)) return 2;
+  if (/deepseek/.test(name)) return 3;
+  if (/mistral|codestral|devstral/.test(name)) return 4;
+  if (/grok/.test(name)) return 5;
+  if (/^claude-/.test(name)) return 1;
+  return undefined;
+}
+
+export function remixLook(slug: string, slot: number) {
+  return signature(slug) !== slot;
+}
+
+export function runwaySlot(slug: string) {
+  const fixed = signature(slug);
+  if (fixed !== undefined) return fixed;
+  const name = slug.toLowerCase();
   let hash = 0;
   for (const char of name) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
   return 6 + (hash % 18);
@@ -47,10 +59,12 @@ export function castCatalog(groups: Iterable<readonly { slug: string }[]>) {
   for (const group of groups) for (const model of group) names.add(model.slug);
   const cast = new Map<string, number>();
   const used = new Set<number>();
-  const sorted = [...names].sort();
+  const sorted = [...names]
+    .sort()
+    .sort((a, b) => Number(signature(a) === undefined) - Number(signature(b) === undefined));
   for (const slug of sorted) {
     const slot = runwaySlot(slug);
-    if (!used.has(slot)) {
+    if (slot === 24 || !used.has(slot)) {
       used.add(slot);
       cast.set(slug, slot);
     }
@@ -71,4 +85,12 @@ export function castCatalog(groups: Iterable<readonly { slug: string }[]>) {
     cast.set(slug, slot);
   }
   return cast;
+}
+
+export interface RunwayEffects {
+  effort?: number | undefined;
+  fast?: boolean;
+  ultra?: boolean;
+  cyber?: "red" | "blue" | undefined;
+  full?: boolean;
 }

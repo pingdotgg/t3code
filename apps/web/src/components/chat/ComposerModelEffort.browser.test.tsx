@@ -168,3 +168,49 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });
+
+it("maps live picker choices to the runway without changing provider options", () => {
+  const traits = traitsInput(
+    [
+      { id: "thought_level", value: "high" },
+      { id: "cyberAccessProgram", value: "daybreakBlue" },
+      { id: "fastMode", value: true },
+      { id: "ultracode", value: true },
+    ],
+    () => {
+      throw new Error("Reading a look must not change provider options");
+    },
+  );
+  const input = {
+    ...traits,
+    models: models.map((model) => ({
+      ...model,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          ...(model.capabilities?.optionDescriptors ?? []),
+          { id: "fastMode", type: "boolean" as const, label: "Fast", currentValue: false },
+          { id: "ultracode", type: "boolean" as const, label: "Ultracode", currentValue: false },
+          {
+            id: "cyberAccessProgram",
+            type: "select" as const,
+            label: "Cyber Access",
+            currentValue: "standard",
+            options: [
+              { id: "standard", label: "Standard" },
+              { id: "daybreakBlue", label: "Daybreak Blue" },
+            ],
+          },
+        ],
+      }),
+    })),
+  };
+  expect(describeComposerEffort(input, "bars", "sm").effects).toEqual({
+    effort: 1,
+    cyber: "blue",
+    fast: true,
+    ultra: true,
+  });
+  expect(
+    describeComposerEffort({ ...input, modelOptions: [] }, "bars", "sm").effects,
+  ).toMatchObject({ effort: 0.5, fast: false, ultra: false });
+});

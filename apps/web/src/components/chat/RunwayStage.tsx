@@ -1,3 +1,4 @@
+import { remixLook, type RunwayEffects } from "./runwayCasting";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 
@@ -10,6 +11,7 @@ export function RunwayStage(props: {
   name: string;
   slug: string;
   slot: number;
+  effects: RunwayEffects | undefined;
   onKey: (key: string) => void;
 }) {
   const view = useOwnerWindow();
@@ -45,13 +47,23 @@ export function RunwayStage(props: {
     if (open) props.onKey(key);
   });
   const loaded = open || warm;
+  const { effort, fast, ultra, cyber, full } = props.effects ?? {};
+  const remix = remixLook(slug, slot);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pause the sandbox render loop when the dialog closes and sync the active catalog entry
   useEffect(() => {
     if (loaded && ready) {
+      const entry = {
+        provider,
+        name,
+        slug,
+        slot,
+        remix,
+        effects: { effort, fast, ultra, cyber, full },
+      };
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a transferred MessagePort only accepts a transfer list, not a window origin
-      ready.postMessage(open ? { provider, name, slug, slot } : null);
+      ready.postMessage(open ? entry : null);
     }
-  }, [loaded, ready, open, provider, name, slug, slot]);
+  }, [loaded, ready, open, provider, name, slug, slot, remix, effort, fast, ultra, cyber, full]);
   return (
     <div
       className="relative col-start-1 row-start-1  min-h-0 overflow-hidden bg-black"
@@ -75,7 +87,10 @@ export function RunwayStage(props: {
               } else if (typeof data === "string") handleKey(data);
             };
             event.currentTarget.contentWindow?.postMessage(
-              { type: "runway:connect", entry: { name, slug, provider, slot } },
+              {
+                type: "runway:connect",
+                entry: { name, slug, provider, slot, remix, effects: props.effects },
+              },
               "*",
               [channel.port2],
             );
