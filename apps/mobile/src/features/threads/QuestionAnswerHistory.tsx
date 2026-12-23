@@ -1,15 +1,45 @@
 import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
 import { Image } from "expo-image";
-import { Pressable, View } from "react-native";
+import { Image as RNImage, Pressable, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type {
   getQuestionAnswerHistory,
   QuestionAnswerParts,
 } from "@t3tools/client-runtime/work-log/user-input";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { contextChipIcon, contextChipPresentation } from "../../lib/composerChipPresentation";
+import { contextChipIconSource } from "../../lib/contextChipIconSource";
+import { useContextChipColor } from "../../native/useEnrichedLinkVariants";
 import { useAssetUrl } from "../../state/assets";
+import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+
+const SECRET_CHIP_ICON = contextChipIconSource(
+  contextChipIcon(contextChipPresentation("secret"), ""),
+);
+
+/** A saved key inside `text-sm` text, matching the link chip a sent message draws for it. */
+function SavedSecretChip(props: { name: string }) {
+  const { fontScale } = useWindowDimensions();
+  const iconSize = useScaledTextRole("footnote").fontSize * fontScale;
+  const color = useContextChipColor("secret");
+  return (
+    <Text className="font-t3-medium" style={{ color }}>
+      <RNImage
+        accessible={false}
+        source={SECRET_CHIP_ICON}
+        style={{
+          width: iconSize,
+          height: iconSize,
+          tintColor: color,
+          // Inline images stand on the baseline; this centers them on the capitals.
+          transform: [{ translateY: iconSize * 0.15 }],
+        }}
+      />
+      {`\u00a0${props.name}`}
+    </Text>
+  );
+}
 
 /** Inline content for a `Text`: each saved key shows as a lock and its name. */
 export function QuestionAnswerText(props: { parts: QuestionAnswerParts }) {
@@ -17,19 +47,7 @@ export function QuestionAnswerText(props: { parts: QuestionAnswerParts }) {
   return props.parts.map((part) => {
     const key = offset;
     offset += typeof part === "string" ? part.length : part.secret.length;
-    return typeof part === "string" ? (
-      part
-    ) : (
-      <Text key={key} className="font-medium">
-        <SymbolView
-          name={{ ios: "lock", android: "lock" }}
-          size={13}
-          tintColorClassName="accent-adaptive-emerald-600-400"
-          type="monochrome"
-        />
-        {` ${part.secret}`}
-      </Text>
-    );
+    return typeof part === "string" ? part : <SavedSecretChip key={key} name={part.secret} />;
   });
 }
 
