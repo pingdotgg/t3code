@@ -98,7 +98,7 @@ const escapeBlockStart = (match: string, indent?: string, rule?: string) => {
   if (indent === undefined) return match;
   return rule ? `${indent}${rule.replace(/[*_~]/g, "\\$&")}` : `${match}\\`;
 };
-const escapeBlockStarts = (text: string) => text.replace(BLOCK_START, escapeBlockStart);
+export const escapeBlockStarts = (text: string) => text.replace(BLOCK_START, escapeBlockStart);
 const protectVerbatim = (text: string) =>
   text ? CODE_BOUNDARY + text.replace(/(?<!\n)\n*$/, `${CODE_BOUNDARY}$&`) : "";
 

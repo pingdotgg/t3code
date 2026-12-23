@@ -186,6 +186,7 @@ import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
+  readPasteAsText,
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
@@ -2152,11 +2153,13 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const onClipboardPasteCapture = (event: React.ClipboardEvent<HTMLElement>) => {
-    onPaste(event, (plainTextOnly) => {
-      const paste = readPastedComposerClipboard(
-        event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && isInCode(editor.view)),
-      );
+    onPaste(event, (pasteAsText) => {
+      const paste = pasteAsText
+        ? readPasteAsText(event.clipboardData)
+        : readPastedComposerClipboard(
+            event.clipboardData,
+            literalText || (editor !== null && isInCode(editor.view)),
+          );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
     });

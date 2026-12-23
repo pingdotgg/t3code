@@ -5,6 +5,7 @@ import {
 import { getMessages, msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";
+import { forgetRenderedCopy } from "../../lib/renderedCopy";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
@@ -13,6 +14,7 @@ export async function copySnapshot(src: string, text: string, fragment: string):
       (await getMessages())(msg("Snapshot copying requires a secure browser connection.")),
     );
   }
+  forgetRenderedCopy();
   const formats = {
     "image/png": readMediaPng(src),
     "text/plain": new Blob([text], { type: "text/plain" }),

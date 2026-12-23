@@ -141,6 +141,7 @@ import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import { rememberRenderedCopy } from "../lib/renderedCopy";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
@@ -987,6 +988,8 @@ function useChatMarkdownState(
     if (!payload) return;
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload.text);
+    const view = event.currentTarget.ownerDocument.defaultView;
+    if (view) rememberRenderedCopy(payload.text, view);
     const fragment = event.clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
     event.clipboardData.setData(
       "text/html",

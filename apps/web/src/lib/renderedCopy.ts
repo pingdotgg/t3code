@@ -1,0 +1,30 @@
+import { unstyledMarkdown } from "@t3tools/shared/markdownUnstyled";
+
+let renderedCopy: string | null = null;
+const watched = new WeakSet<EventTarget>();
+
+/** For clipboard writes that fire no copy event; a watched window hears the others. */
+export function forgetRenderedCopy(): void {
+  renderedCopy = null;
+}
+
+/**
+ * A plain-text paste carries only `text/plain`, which for a rendered selection is its Markdown
+ * source, so the paste cannot tell that source from text the user wrote. The copy is trusted only
+ * while the clipboard is known to hold it: another copy, or focus leaving the window for a tab or
+ * app that may copy, forgets it.
+ */
+export function rememberRenderedCopy(markdown: string, view: EventTarget): void {
+  renderedCopy = markdown;
+  if (watched.has(view)) return;
+  watched.add(view);
+  // Capture runs before the handler that remembers, so only a later copy forgets.
+  view.addEventListener("copy", forgetRenderedCopy, true);
+  view.addEventListener("cut", forgetRenderedCopy, true);
+  view.addEventListener("blur", forgetRenderedCopy);
+}
+
+/** Paste as Text: the last rendered copy without its text styling, any other text as it is. */
+export function pasteAsTextOf(text: string): string {
+  return text === renderedCopy ? unstyledMarkdown(text) : text;
+}

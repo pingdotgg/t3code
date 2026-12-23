@@ -183,6 +183,7 @@
     "./threadFindText": "./src/threadFindText.ts",
     "./threadSearch": "./src/threadSearch.ts",
     "./markdownClipboard": "./src/markdownClipboard.ts",
+    "./markdownUnstyled": "./src/markdownUnstyled.ts",
     "./markdownLinks": "./src/markdownLinks.ts",
     "./markdownNativeAutolinks": "./src/markdownNativeAutolinks.ts",
     "./markdownScriptPunctuationAutolinks": "./src/markdownScriptPunctuationAutolinks.ts",

@@ -7,7 +7,12 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
+import { rememberRenderedCopy } from "../lib/renderedCopy";
+import {
+  importPastedComposerText,
+  readPasteAsText,
+  readPastedComposerClipboard,
+} from "./composerInlineTokenPaste";
 
 const thread = {
   environmentId: EnvironmentId.make("env-1"),
@@ -69,5 +74,19 @@ describe("importPastedComposerText", () => {
     expect(
       importPastedComposerText(clipboard({ "text/plain": "x\r\n\r\ny\rz" }), () => new Map()),
     ).toBe("x\n\ny\nz");
+  });
+});
+
+describe("readPasteAsText", () => {
+  it("drops the styling of a rendered copy only while the clipboard is known to hold it", () => {
+    const source = "# Heading\n\nsome **bold**";
+    const view = new EventTarget();
+    const paste = () => readPasteAsText({ getData: () => source }).text;
+    expect(paste()).toBe(source);
+    rememberRenderedCopy(source, view);
+    expect(paste()).toBe("Heading\n\nsome bold");
+    // Another tab or app may have copied the same characters as literal text.
+    view.dispatchEvent(new Event("blur"));
+    expect(paste()).toBe(source);
   });
 });

@@ -16,6 +16,7 @@ import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { forgetRenderedCopy } from "~/lib/renderedCopy";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
   LARGE_TEXT_MAX_BYTES,
@@ -339,6 +340,7 @@ export default function LargeTextViewer(props: {
     }
 
     session.writing = true;
+    forgetRenderedCopy();
     try {
       const text = readContents(true);
       if (view.navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {

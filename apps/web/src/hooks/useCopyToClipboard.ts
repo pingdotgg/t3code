@@ -8,6 +8,7 @@ import {
 import { msg, type Msg } from "gt-react";
 
 import { useStableCallback } from "./useStableCallback";
+import { forgetRenderedCopy } from "../lib/renderedCopy";
 import { focusedClipboard } from "../threadPopoutStore";
 
 /** `msg()` sentences, resolved when the error is shown, so users read whole ones. */
@@ -165,6 +166,7 @@ export async function writeTextToClipboard(
   }
 
   if (!value) return false;
+  forgetRenderedCopy();
   if (extraFlavors) {
     extraFlavors = Object.fromEntries(
       Object.entries(extraFlavors).filter(([type]) => type !== "text/plain"),

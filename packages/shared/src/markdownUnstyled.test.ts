@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { unstyledMarkdown } from "./markdownUnstyled.ts";
+
+describe("unstyledMarkdown", () => {
+  it.each([
+    ["# Release notes", "Release notes"],
+    [
+      "## Heading\n\nsome **bold**, *slanted* and ~~struck~~ text",
+      "Heading\n\nsome bold, slanted and struck text",
+    ],
+    // Everything that is not styling stays byte for byte.
+    ["- [x] **Deploy**\n- [ ] Verify", "- [x] Deploy\n- [ ] Verify"],
+    [
+      "See ![chart](docs/chart.png) and [**docs**](https://example.com) or `**code**`",
+      "See ![chart](docs/chart.png) and [docs](https://example.com) or `**code**`",
+    ],
+    ["```md\n# not a heading\n**kept**\n```", "```md\n# not a heading\n**kept**\n```"],
+    ["$a*b*c$ and \\*literal\\* ~5 min~", "$a*b*c$ and \\*literal\\* ~5 min~"],
+    // Text a cut leaves at the start of a line must not become a block of its own.
+    ["# 1. First steps", "1\\. First steps"],
+    ["intro\n**-** item", "intro\n\\- item"],
+    ["- item\n  # Tight heading\n  more", "- item\n  # Tight heading\n  more"],
+  ])("%j", (markdown, expected) => {
+    expect(unstyledMarkdown(markdown)).toBe(expected);
+  });
+});
