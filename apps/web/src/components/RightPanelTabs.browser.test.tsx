@@ -74,7 +74,6 @@ function panel(
     onCloseOtherSurfaces: noop,
     onCloseSurfacesToRight: noop,
     onCloseAllSurfaces: noop,
-    onCopyFilePath: noop,
     onAddBrowser: noop,
     onAddBrowserInProfile: noop,
     onAddTerminal: noop,

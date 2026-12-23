@@ -6,7 +6,10 @@ import {
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
+import { copyFilePath, type FilePathCopyAction, filePathCopyMenuItems } from "../fileContextMenu";
 import type { MessageResolver } from "../i18n/messages";
+import { relativeFilePathForCopy } from "@t3tools/client-runtime/media-actions";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -148,6 +151,9 @@ export interface RightPanelTabsProps {
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
+  /** The folder file tabs are relative to, and the project's own, which a worktree is not. */
+  workspaceRoot?: string | null;
+  projectRoot?: string | null;
   activeSurfaceId: string | null;
   pendingSurfaceIds: ReadonlySet<string>;
   previewSessions: Readonly<Record<string, PreviewSessionSnapshot>>;
@@ -168,7 +174,6 @@ export interface RightPanelTabsProps {
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
-  onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
@@ -257,7 +262,7 @@ type TabContextMenuAction =
   | "open-in-main-view"
   | "keep-open"
   | "rename"
-  | "copy-path"
+  | FilePathCopyAction
   | "duplicate"
   | "toggle-mute"
   | "close"
@@ -1528,9 +1533,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
-    if (surface.kind === "file" && surface.attachment === undefined) {
-      items.push({ id: "copy-path", label: gt`Copy path` });
-    }
+    const copyPaths =
+      surface.kind === "file" && surface.attachment === undefined
+        ? fileTabCopyPaths(surface.relativePath, props.workspaceRoot, props.projectRoot)
+        : null;
+    if (copyPaths) items.push(...filePathCopyMenuItems(copyPaths.relative !== null, messages));
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
@@ -1591,11 +1598,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       case "rename":
         setRenamingDevice(surface.id);
         break;
-      case "copy-path":
-        if (surface.kind === "file" && surface.attachment === undefined) {
-          props.onCopyFilePath(surface.relativePath);
+      case "copy-relative":
+      case "copy-full": {
+        const path = action === "copy-relative" ? copyPaths?.relative : copyPaths?.full;
+        if (copyPaths && path != null) {
+          copyFilePath({ action, path, hostPath: copyPaths.full, m: messages });
         }
         break;
+      }
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
         break;
@@ -2040,4 +2050,13 @@ function DeviceTabTooltip(props: {
       ) : null}
     </div>
   );
+}
+
+function fileTabCopyPaths(
+  path: string,
+  workspaceRoot: string | null | undefined,
+  projectRoot: string | null | undefined,
+) {
+  const full = workspaceRoot ? resolveWorkspaceFilePath(path, workspaceRoot) : path;
+  return { full, relative: relativeFilePathForCopy(full, workspaceRoot, projectRoot) };
 }

@@ -412,12 +412,15 @@ type ChatMarkdownAssetResource = Extract<
 export function threadPanelRoot(ref: ScopedThreadRef): string | undefined {
   const shell = readThreadShell(ref);
   if (!shell) return undefined;
-  return (
-    shell.worktreePath ??
-    (shell.projectId
-      ? readProject({ environmentId: ref.environmentId, projectId: shell.projectId })?.workspaceRoot
-      : undefined)
-  );
+  return shell.worktreePath ?? threadProjectRoot(ref);
+}
+
+/** The project's own folder, which a worktree thread does not run in. */
+export function threadProjectRoot(ref: ScopedThreadRef): string | undefined {
+  const projectId = readThreadShell(ref)?.projectId;
+  return projectId
+    ? readProject({ environmentId: ref.environmentId, projectId })?.workspaceRoot
+    : undefined;
 }
 
 // The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is

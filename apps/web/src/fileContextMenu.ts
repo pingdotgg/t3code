@@ -1,3 +1,5 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
@@ -11,6 +13,7 @@ import {
 } from "~/components/preview/fileExplorerLabel";
 import { useFileCopy } from "./components/files/useFileCopy";
 import { useEditorMenuIcons } from "./editorMenuIcons";
+import { writeTextToClipboard } from "./hooks/useCopyToClipboard";
 import { readLocalApi } from "./localApi";
 import {
   openRemoteEditorUrl,
@@ -21,7 +24,8 @@ import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
-import { toastManager } from "./components/ui/toast";
+import { focusedClipboard } from "./threadPopoutStore";
+import { stackedThreadToast, toastManager } from "./components/ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
@@ -250,4 +254,61 @@ export function useFileContextMenuHandler(environmentId: EnvironmentId | null) {
       event ? contextMenuSourceOf(event) : undefined,
     );
   };
+}
+
+export type FilePathCopyAction = "copy-relative" | "copy-full";
+
+export function filePathCopyMenuItems(
+  hasRelativePath: boolean,
+  m: MessageResolver,
+): { id: FilePathCopyAction; label: string }[] {
+  return [
+    ...(hasRelativePath
+      ? [{ id: "copy-relative" as const, label: m(msg("Copy relative path")) }]
+      : []),
+    { id: "copy-full", label: m(msg("Copy full path")) },
+  ];
+}
+
+export function copyFilePath(input: {
+  action: FilePathCopyAction;
+  path: string | Promise<string>;
+  /** Any path on the file's host; its style picks the separators. */
+  hostPath: string;
+  m: MessageResolver;
+  onError?: (error: unknown) => void;
+}): void {
+  const { action, path, hostPath, m } = input;
+  const write =
+    typeof path === "string"
+      ? writeTextToClipboard(formatFilePathForClipboard(path, hostPath))
+      : writePendingText(path.then((text) => formatFilePathForClipboard(text, hostPath)));
+  void write.catch((error: unknown) => {
+    input.onError?.(error);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title:
+          action === "copy-relative"
+            ? m(msg("Failed to copy relative path"))
+            : m(msg("Failed to copy full path")),
+        description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+      }),
+    );
+  });
+}
+
+function writePendingText(value: Promise<string>): Promise<unknown> {
+  // Start the write before the text is ready so Safari retains the user gesture.
+  const write = !focusedClipboard()?.writeText
+    ? // Plain http has no async clipboard; the helper falls back to a copy command.
+      value.then((text) => writeTextToClipboard(text))
+    : typeof focusedClipboard().write === "function" && typeof ClipboardItem !== "undefined"
+      ? focusedClipboard().write([
+          new ClipboardItem({
+            "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
+          }),
+        ])
+      : value.then((text) => focusedClipboard().writeText(text));
+  return Promise.all([write, value]);
 }

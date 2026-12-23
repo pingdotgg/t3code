@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
+import { relativeFilePathForCopy } from "@t3tools/client-runtime/media-actions";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
@@ -253,6 +254,7 @@ import {
   markdownImageCopy,
   resolvePanelFilePath,
   threadPanelRoot,
+  threadProjectRoot,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
@@ -1253,6 +1255,7 @@ function useChatMarkdownState(
         cwd,
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
+    const readProjectRoot = () => (threadRef ? threadProjectRoot(threadRef) : undefined);
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
@@ -1280,7 +1283,6 @@ function useChatMarkdownState(
             : fileLinkMeta.filePath
         }
         isAppBundle={isAppBundle}
-        workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         label={fileLinkLabel(
           {
@@ -1312,8 +1314,11 @@ function useChatMarkdownState(
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
         }
+        hasRelativeCopyPath={() =>
+          relativeFilePathForCopy(fileLinkMeta.filePath, cwd, readProjectRoot()) !== null
+        }
         resolveCopyPaths={async () =>
-          markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
+          markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd, readProjectRoot())
         }
         onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}

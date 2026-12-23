@@ -1,6 +1,6 @@
 import { formatFilePathPosition, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { relativeFilePathForCopy } from "@t3tools/client-runtime/media-actions";
 import type { MarkdownFileLinkMeta } from "./markdown-links";
 
 interface MarkdownFileHostPath {
@@ -36,13 +36,15 @@ export function markdownFileCopyPaths(
   meta: MarkdownFileLinkMeta,
   hostPath: MarkdownFileHostPath,
   cwd: string | undefined,
+  projectRoot?: string,
 ) {
   const fullPath = markdownFileEditorTarget(meta, hostPath);
   return {
     fullPath,
     relativePath: formatFilePathPosition({
       ...meta,
-      path: workspaceRelativeFilePath(hostPath.absolutePath, cwd) ?? hostPath.absolutePath,
+      path:
+        relativeFilePathForCopy(hostPath.absolutePath, cwd, projectRoot) ?? hostPath.absolutePath,
     }),
   };
 }
