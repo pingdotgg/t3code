@@ -2,6 +2,7 @@ import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
   type CommandId,
+  type ModelSelection,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
@@ -9,6 +10,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -19,6 +21,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -28,6 +31,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -61,6 +65,55 @@ const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
     .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
     .pipe(Effect.mapError(dispatchFailure));
   return { sequence: result.sequence };
+});
+
+/** Refuses a model switch that `delegate_task` and `t3_thread_launch` would refuse. */
+const requireThreadModel = Effect.fn("mcp.requireThreadModel")(function* (
+  thread: Pick<
+    OrchestrationV2ThreadProjection["thread"],
+    "modelSelection" | "projectId" | "worktreePath"
+  >,
+  { instanceId, model, options }: ModelSelection,
+) {
+  // An options-only change keeps a model the provider has since stopped listing.
+  if (thread.modelSelection.instanceId === instanceId && thread.modelSelection.model === model)
+    return;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const projects = yield* ProjectService.ProjectService;
+  // The thread runs in this folder, whose own provider config can add models.
+  const cwd =
+    thread.worktreePath ??
+    (yield* projects.getById(thread.projectId).pipe(
+      Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+      Effect.orElseSucceed(() => undefined),
+    ));
+  const check = (
+    providers: ReadonlyArray<ServerProvider>,
+  ): Effect.Effect<void, OrchestratorMcpFailure> => {
+    const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    return provider === undefined ||
+      OrchestrationMcp.antigravitySuffixedModel(provider, model) !== undefined ||
+      OrchestrationMcp.modelCatalogSwitchedByOptions(provider, model, options) !== undefined
+      ? Effect.void
+      : OrchestrationMcp.requireAdvertisedModel(provider, model);
+  };
+  const checked = check(yield* registry.getProviders);
+  yield* cwd === undefined
+    ? checked
+    : checked.pipe(
+        Effect.catchIf(
+          (error) => error.code === "model_unavailable",
+          () =>
+            projects.workspaceScanDirectory(cwd).pipe(
+              Effect.flatMap((scanCwd) =>
+                registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+              ),
+              Effect.flatMap(check),
+            ),
+        ),
+      );
 });
 
 /**
@@ -328,6 +381,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
+        yield* requireThreadModel(thread, modelSelection);
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })

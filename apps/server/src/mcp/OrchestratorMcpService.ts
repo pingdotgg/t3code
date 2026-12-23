@@ -461,7 +461,7 @@ const advertisedModel = (provider: ServerProvider, model: string) =>
   );
 
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
-function antigravitySuffixedModel(provider: ServerProvider, model: string) {
+export function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   if (provider.driver !== "antigravity" || advertisedModel(provider, model)) return;
   const separator = model.lastIndexOf("-");
   if (separator === -1) return;
