@@ -1160,7 +1160,7 @@ export function PullRequestScreen() {
     if (embedWidth <= 0) return;
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
-        prewarmMarkdown(pr.body, theme, m, { width: embedWidth });
+        prewarmMarkdown(pr.body, theme, m, { variant: "forge", width: embedWidth });
       }
       return;
     }
@@ -1174,6 +1174,7 @@ export function PullRequestScreen() {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
         prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
+          variant: "forge",
           width: commentWidth,
         });
         prewarmed += 1;
