@@ -75,7 +75,13 @@ function AccountChip({ email }: { readonly email: string }) {
       className="size-5 items-center justify-center rounded-full"
       style={{ backgroundColor: `hsl(${hue}, 45%, 82%)` }}
     >
-      <Text className="text-[9px] font-t3-bold" style={{ color: `hsl(${hue}, 45%, 28%)` }}>
+      {/* Wider than the chip, so initials scaled past its width stay on one line. */}
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.3}
+        className="w-10 text-center text-[9px] font-t3-bold"
+        style={{ color: `hsl(${hue}, 45%, 28%)` }}
+      >
         {emailInitials(email)}
       </Text>
     </View>
