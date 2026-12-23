@@ -510,6 +510,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             ResetCreditCoordinator.refreshAfterRedemption({
               outcome,
               before,
+              getSnapshot: snapshot.getSnapshot,
               refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
                 Effect.andThen(snapshot.refresh),
               ),
