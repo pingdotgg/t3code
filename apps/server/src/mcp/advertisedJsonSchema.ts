@@ -105,6 +105,7 @@ const compact = (
   schema: Json,
   optional: boolean,
   keepsNull: ReadonlySet<string> = new Set(),
+  path = "",
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
@@ -119,7 +120,12 @@ const compact = (
         ? Object.fromEntries(
             Object.entries(value).map(([name, property]) => [
               name,
-              compact(property, !required.has(name) && !keepsNull.has(name)),
+              compact(
+                property,
+                !required.has(name) && !keepsNull.has(`${path}/${name}`),
+                keepsNull,
+                `${path}/${name}`,
+              ),
             ]),
           )
         : compact(value, false);
@@ -142,20 +148,26 @@ const compact = (
   return result;
 };
 
+/** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
+const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
+  const encoded = SchemaAST.toEncoded(ast);
+  if (!SchemaAST.isObjects(encoded)) return [];
+  return encoded.propertySignatures.flatMap(({ name, type }) => {
+    const propertyPath = `${path}/${String(name)}`;
+    return [
+      ...(type.context?.annotations?.advertiseNull === true ? [propertyPath] : []),
+      ...advertiseNullPaths(type, propertyPath),
+    ];
+  });
+};
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
-  const parameters = tool.parametersSchema.ast;
-  const keepsNull = new Set(
-    SchemaAST.isObjects(parameters)
-      ? parameters.propertySignatures
-          .filter((property) => property.type.context?.annotations?.advertiseNull === true)
-          .map((property) => String(property.name))
-      : [],
-  );
+  const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
   return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;

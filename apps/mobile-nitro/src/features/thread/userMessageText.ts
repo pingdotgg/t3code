@@ -1,5 +1,6 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -37,6 +38,37 @@ export function inlineReferencedAttachmentIds(message: {
   );
 }
 
+/** A saved key reads as its name, as the bubble shows other context chips by their labels. */
+export function withSecretNames(text: string): string {
+  const secrets = pastedSecretReferenceFiles(text);
+  let named = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    named = named.slice(0, start) + name + named.slice(end);
+  }
+  return named;
+}
+
+/**
+ * A user message without its citations: the bubble draws each as a chip above the text, where
+ * apps/mobile draws it inline, so the text keeps only what was typed around it.
+ */
+export function withoutAssistantCitations(text: string): string {
+  const citations = collectAssistantCitations(text);
+  if (citations.length === 0) return text;
+  let typed = "";
+  let cursor = 0;
+  for (const citation of citations) {
+    typed += text.slice(cursor, citation.start);
+    cursor = citation.end;
+    // The composer follows a chip with one space, which would double the space before it.
+    if (text[cursor] === " " && (typed === "" || /\s$/.test(typed))) cursor += 1;
+  }
+  const rest = text.slice(cursor);
+  // A chip on its own first line leaves that line empty, and plain text would draw it.
+  return typed === "" ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : typed + rest;
+}
+
 const cache = new Map<string, string>();
 
 /**
@@ -50,7 +82,7 @@ export function userMessageMarkdown(source: string, shown: string): string | nul
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
-    markdown = assistantCitationsToPlainText(
+    markdown = withoutAssistantCitations(
       replaceComposerContextReferences(source, (reference) =>
         (reference.label || reference.kind)
           .replace(MARKDOWN_SYNTAX, "\\$&")

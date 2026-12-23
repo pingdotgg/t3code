@@ -510,7 +510,11 @@ function ProcessTreeName({
       )}
       <span className={cn("size-1.5 rounded-full", categoryDotClass(process.category))} />
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+        render={
+          <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
+            {name}
+          </span>
+        }
         label={process.command || process.name}
         variant="code"
       />
@@ -769,7 +773,7 @@ function HistoryProcessTable({
                 <td className="px-4 py-2 sm:pl-5">
                   <SharedTooltipTrigger
                     render={
-                      <span className="block truncate font-medium text-foreground">
+                      <span dir="ltr" className="block truncate font-medium text-foreground">
                         {process.name || process.command}
                       </span>
                     }
@@ -1113,7 +1117,7 @@ function ResourceTelemetryDiagnosticsBody({
                 : gt`Sampling every ...`}
             </div>
           </div>
-          <div className="grid grid-cols-1 divide-x divide-y divide-border/55 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 *:border-border/55 *:not-first:border-t sm:grid-cols-2 sm:*:nth-[-n+2]:border-t-0 sm:*:even:border-s lg:grid-cols-3 lg:*:nth-[-n+3]:border-t-0 lg:*:border-s lg:*:nth-[3n+1]:border-s-0">
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
