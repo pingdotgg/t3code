@@ -60,7 +60,11 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
 }
 
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
-  a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
+  a.length === b.length &&
+  a.every(
+    (entry, index) =>
+      entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
+  );
 
 /** The queued action as seen before the server took it; the thread itself when it cannot apply. */
 const applyQueuedTriage = (
