@@ -300,12 +300,20 @@ class RepositoryIdentityCacheKey extends Data.Class<{
   readonly isBare: boolean;
 }> {}
 
-const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
-  ...unsetInheritedRepositoryEnv(process.env, platform),
-  ...explicitBareRepositoryEnv(process.env, platform),
-  // `git config` alone reads only the file `GIT_CONFIG` names, and `git remote` reads all of them.
-  GIT_CONFIG: undefined,
-});
+const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = {
+    ...unsetInheritedRepositoryEnv(process.env, platform),
+    ...explicitBareRepositoryEnv(process.env, platform),
+    // `git config` alone reads only the file `GIT_CONFIG` names, and `git remote` reads all of them.
+    GIT_CONFIG: undefined,
+  };
+  if (platform === "win32") {
+    for (const key of Object.keys(process.env)) {
+      if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
+    }
+  }
+  return env;
+};
 
 const runGitProbe = (
   processRunner: ProcessRunner.ProcessRunner["Service"],
