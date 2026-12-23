@@ -75,7 +75,8 @@ describe("tokenizeCliArgs", () => {
         String.raw`Use regex=\d+$ for trailing digits`,
       ],
       [String.raw`"Use regex=\\d+\w"`, String.raw`Use regex=\d+\w`],
-      [String.raw`"\\d+\$"`, String.raw`\d+$`],
+      [String.raw`"\\d+\w"`, String.raw`\d+\w`],
+      [String.raw`"\\d\$"`, String.raw`\d$`],
     ]) {
       expect(tokenizeCliArgs(`${flag} ${quoted}`, "win32")).toEqual([flag, value]);
     }
