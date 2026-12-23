@@ -64,6 +64,8 @@ interface DiffPanelStoreState {
   selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
   reconcileTurnSelection: (ref: ScopedThreadRef, availableTurnIds: ReadonlyArray<RunId>) => void;
   removeThread: (ref: ScopedThreadRef) => void;
+  /** Takes the scope along to the machine a thread moved to; its turns and tool calls stay behind. */
+  moveThread: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
 }
 
 function normalizeBaseRef(baseRef: string | null): string | null {
@@ -226,6 +228,33 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             [threadKey]: { ...previous, turnId: latestTurnId },
           },
         });
+      },
+      moveThread: (from, to) => {
+        const fromKey = scopedThreadKey(from);
+        const toKey = scopedThreadKey(to);
+        set((state) => {
+          const selection = state.byThreadKey[fromKey];
+          // The path names a checkout on the machine the thread left.
+          const inRepository = fromKey in state.gitRepositoryPathByThreadKey;
+          if (
+            selection === undefined ||
+            toKey in state.byThreadKey ||
+            selection.kind === "turn" ||
+            selection.kind === "tool-call" ||
+            (inRepository && selection.kind === "commit")
+          ) {
+            return state;
+          }
+          const baseRef = state.branchBaseRefByThreadKey[fromKey];
+          return {
+            byThreadKey: { ...state.byThreadKey, [toKey]: selection },
+            branchBaseRefByThreadKey:
+              baseRef === undefined
+                ? state.branchBaseRefByThreadKey
+                : { ...state.branchBaseRefByThreadKey, [toKey]: baseRef },
+          };
+        });
+        get().removeThread(from);
       },
       removeThread: (ref) =>
         set((state) => {

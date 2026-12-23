@@ -1,3 +1,4 @@
+import type { SidePanel } from "@t3tools/client-runtime/moved-side-panel";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -15,6 +16,11 @@ import type {
   ThreadGroup,
   TurnItemId,
 } from "@t3tools/contracts";
+
+import type {
+  ThreadInspectorMode,
+  ThreadInspectorPreviewTarget,
+} from "./features/thread/threadInspectorContext.ts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -70,6 +76,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly subtitle: string;
+    /** The inspector pane it opens on, as the thread had it on the machine it moved from. */
+    readonly inspector?: SidePanel<ThreadInspectorMode, ThreadInspectorPreviewTarget>;
   };
   PullRequest: {
     readonly environmentId: EnvironmentId;

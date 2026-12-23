@@ -164,7 +164,11 @@ import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./threa
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
-import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
+import {
+  type ThreadInspectorMode,
+  type ThreadInspectorTarget,
+  ThreadSidePanelContext,
+} from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   forgetWorkspaceThread,
@@ -238,6 +242,8 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
+  /** The inspector pane it opens on, as the thread had it on the machine it moved from. */
+  readonly inspectorMode?: ThreadInspectorMode;
   readonly prompt?: string | string[];
 }>;
 
@@ -891,7 +897,9 @@ function ThreadRouteContent(
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
-  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(
+    params.inspectorMode ?? null,
+  );
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -1621,7 +1629,7 @@ function ThreadRouteContent(
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
-    <>
+    <ThreadSidePanelContext value={{ mode: chosenInspectorMode, target: previewTarget ?? null }}>
       {inspectorHeader}
       {!props.inspectorPresentation && inspectorContent ? (
         <Inspector
@@ -1757,7 +1765,7 @@ function ThreadRouteContent(
         onSubmitUserInput={requests.onSubmitUserInput}
         onDismissUserInput={requests.onDismissUserInput}
       />
-    </>
+    </ThreadSidePanelContext>
   );
 }
 

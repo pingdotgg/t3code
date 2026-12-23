@@ -236,9 +236,10 @@ export function PreviewView({
   usePreviewSession(threadRef);
 
   const tabId = requestedTabId ?? previewState.activeTabId;
-  const runtimeTabId = tabId
-    ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
-    : null;
+  const runtimeTabId = tabId ? previewRuntimeTabId(threadRef, previewState, tabId) : null;
+  const profileEnvironmentId =
+    (tabId ? previewState.adoptedByTabId[tabId]?.environmentId : undefined) ??
+    threadRef.environmentId;
   if (find !== null && find.tabId !== runtimeTabId) setFind(null);
   const recordingRuntimeTabId =
     tabId && runtimeTabId
@@ -572,11 +573,11 @@ export function PreviewView({
           resetZoom: handleResetZoom,
           clearCookies: () =>
             void previewBridge
-              ?.clearCookies(threadRef.environmentId, activeProfileId)
+              ?.clearCookies(profileEnvironmentId, activeProfileId)
               .catch(() => undefined),
           clearCache: () =>
             void previewBridge
-              ?.clearCache(threadRef.environmentId, activeProfileId)
+              ?.clearCache(profileEnvironmentId, activeProfileId)
               .catch(() => undefined),
           openDevTools: desktopCall(previewBridge.openDevTools),
           toggleNativePictureInPicture: () => handleNativePictureInPicture(),

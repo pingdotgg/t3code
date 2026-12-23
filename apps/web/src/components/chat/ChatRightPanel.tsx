@@ -47,7 +47,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   });
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
-    previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
+    previewRuntimeTabId(threadRef, previewState, tabId);
   if (!sheet) {
     return (
       <RightPanelTabs
