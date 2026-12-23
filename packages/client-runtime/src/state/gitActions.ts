@@ -2,7 +2,7 @@ import type {
   GitRunStackedActionInput,
   GitStackedAction,
   VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
 import { type ChangeRequestTerminology, sourceControlClients } from "../sourceControlClients.ts";
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -64,22 +64,16 @@ export function buildMenuItems(
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
-  const canPushWithoutUpstream = hasOriginRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
   const canPush =
-    !isBusy &&
-    hasBranch &&
-    !hasChanges &&
-    !isBehind &&
-    gitStatus.aheadCount > 0 &&
-    (gitStatus.hasUpstream || canPushWithoutUpstream);
+    !isBusy && hasBranch && !hasChanges && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
   const canCreatePr =
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
     (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
     !isBehind &&
-    (gitStatus.hasUpstream || canPushWithoutUpstream);
+    hasOriginRemote;
   const canOpenPr = !isBusy && hasOpenPr;
 
   return [
@@ -172,7 +166,7 @@ export function resolveQuickAction(
   }
 
   if (hasChanges) {
-    if (isBehind || (!gitStatus.hasUpstream && !hasOriginRemote)) {
+    if (isBehind || !hasOriginRemote) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Commit`),
         disabled: false,
@@ -196,6 +190,23 @@ export function resolveQuickAction(
     };
   }
 
+  const noRemotePushAction = (): GitQuickAction => ({
+    label: resolve(msg({ context: "verb, git action" })`Push`),
+    disabled: true,
+    kind: "show_hint",
+    hint: resolve(
+      msg`${select(
+        { kind: changeRequestKind(terminology) },
+        {
+          pr: 'Add an "origin" remote before pushing or creating a PR.',
+          mr: 'Add an "origin" remote before pushing or creating an MR.',
+          generic: 'Add an "origin" remote before pushing or creating a change request.',
+          other: part`Add an "origin" remote before pushing or creating ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
+        },
+      )}`,
+    ),
+  });
+
   if (!gitStatus.hasUpstream) {
     if (!hasOriginRemote) {
       if (hasOpenPr && !isAhead) {
@@ -205,22 +216,7 @@ export function resolveQuickAction(
           kind: "open_pr",
         };
       }
-      return {
-        label: resolve(msg({ context: "verb, git action" })`Push`),
-        disabled: true,
-        kind: "show_hint",
-        hint: resolve(
-          msg`${select(
-            { kind: changeRequestKind(terminology) },
-            {
-              pr: 'Add an "origin" remote before pushing or creating a PR.',
-              mr: 'Add an "origin" remote before pushing or creating an MR.',
-              generic: 'Add an "origin" remote before pushing or creating a change request.',
-              other: part`Add an "origin" remote before pushing or creating ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
-            },
-          )}`,
-        ),
-      };
+      return noRemotePushAction();
     }
     if (!isAhead) {
       if (hasOpenPr) {
@@ -271,6 +267,9 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
+    if (!hasOriginRemote) {
+      return noRemotePushAction();
+    }
     if (hasOpenPr || isDefaultBranch) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
@@ -296,6 +295,9 @@ export function resolveQuickAction(
   }
 
   if (hasDefaultBranchDelta && !isDefaultBranch) {
+    if (!hasOriginRemote) {
+      return noRemotePushAction();
+    }
     return {
       label: resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
       disabled: false,
@@ -350,7 +352,7 @@ export function getGitActionDisabledReason(
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
     }
-    if (!gitStatus.hasUpstream && !hasOriginRemote) {
+    if (!hasOriginRemote) {
       return resolve(msg('Add an "origin" remote before pushing.'));
     }
     if (!isAhead) {
@@ -375,7 +377,7 @@ export function getGitActionDisabledReason(
       )}`,
     );
   }
-  if (!gitStatus.hasUpstream && !hasOriginRemote) {
+  if (!hasOriginRemote) {
     return resolve(
       msg`${select(
         { kind: changeRequestKind(terminology) },

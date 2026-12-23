@@ -1,16 +1,19 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
-  type ChatAttachment,
   type MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type RunId,
-  type ServerSettingsError,
-  TextGenerationError,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -72,10 +75,7 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   if (output.length === 0) return "Title generation failed.";
   const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
-  const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
-  const last = detail.charCodeAt(keep - 1);
-  const end = keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  return `${detail.slice(0, end)}…`;
+  return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
 const make = Effect.gen(function* () {

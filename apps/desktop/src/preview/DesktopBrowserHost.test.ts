@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DesktopBrowserEvent } from "@t3tools/contracts";
+import { DesktopBrowserEvent } from "@t3tools/contracts/desktopBrowser";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -299,25 +299,32 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("re-sends shown to a backend that starts later and when a tab attaches again", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      host.attach(key, makeDebuggee().tab);
-      host.setShown(key, true);
-      const reader = yield* takeEvents(host, 5).pipe(Effect.forkScoped);
+  it.effect(
+    "re-sends shown and recording to a backend that starts later and when a tab attaches again",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        host.attach(key, makeDebuggee().tab);
+        host.setShown(key, false);
+        host.setRecording(key, true);
+        const reader = yield* takeEvents(host, 8).pipe(Effect.forkScoped);
 
-      yield* Effect.yieldNow;
-      host.detach(key);
-      host.attach(key, makeDebuggee().tab);
+        yield* Effect.yieldNow;
+        host.detach(key);
+        host.attach(key, makeDebuggee().tab);
+        host.setRecording(key, false);
 
-      expect(yield* Fiber.join(reader)).toEqual([
-        { type: "attached", ...key },
-        { type: "shown", ...key, shown: true },
-        { type: "detached", ...key },
-        { type: "attached", ...key },
-        { type: "shown", ...key, shown: true },
-      ]);
-    }),
+        expect(yield* Fiber.join(reader)).toEqual([
+          { type: "attached", ...key },
+          { type: "shown", ...key, shown: false },
+          { type: "recording", ...key, recording: true },
+          { type: "detached", ...key },
+          { type: "attached", ...key },
+          { type: "shown", ...key, shown: false },
+          { type: "recording", ...key, recording: true },
+          { type: "recording", ...key, recording: false },
+        ]);
+      }),
   );
 
   it.effect(
