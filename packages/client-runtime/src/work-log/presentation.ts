@@ -18,6 +18,7 @@ import {
   type T3McpToolDefinition,
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
@@ -1304,8 +1305,9 @@ function latestThoughtHeading(markdown: string): string | undefined {
 }
 
 export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
-  const heading = latestThoughtHeading(detail);
-  const source = heading ?? detail;
+  const shown = blankCodexQuestionFences(detail);
+  const heading = latestThoughtHeading(shown);
+  const source = heading ?? shown;
   const markdown = sliceSource ? sliceSource(source) : source;
   if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in

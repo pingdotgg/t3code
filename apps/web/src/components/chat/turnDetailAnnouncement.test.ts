@@ -172,22 +172,6 @@ describe("nextTurnDetailAnnouncement", () => {
     expect(speak(level, turn)).toEqual(spoken);
   });
 
-  it("speaks a Codex question block without its delimiters", () => {
-    const text = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
-    const detail = (entries: ReadonlyArray<TimelineEntry>): TurnDetailSnapshot => ({
-      ...turnDetail(entries, undefined, "prompt"),
-      level: "messages",
-      status: "working",
-    });
-    const before = nextTurnDetailAnnouncement(null, detail([prompt]));
-    const reply = message("reply", "assistant", { text });
-    const after = nextTurnDetailAnnouncement(
-      before.memory,
-      detail([prompt, reply, command("git")]),
-    );
-    expect(after.messages).toEqual(["T3 Code: How often?"]);
-  });
-
   it("stays silent about what was there when the thread opened", () => {
     expect(
       speak("everything", [

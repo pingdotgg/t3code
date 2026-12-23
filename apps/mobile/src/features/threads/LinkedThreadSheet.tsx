@@ -21,6 +21,7 @@ import {
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -185,7 +186,10 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
+    <SelectableMarkdownText
+      markdown={blankCodexQuestionFences(entry.message.text)}
+      textStyle={styles.nativeTextStyle}
+    />
   );
 }
 

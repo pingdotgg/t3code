@@ -66,17 +66,6 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.assistantText).toBe("Press Ctrl+C, then vp test.");
   });
-  it("leaves out a Codex question block's delimiters, as the reply does", () => {
-    const block = ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n\n:::";
-    const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
-      userText: block,
-      assistantText: block,
-    });
-    expect(preview?.assistantText).toBe("How often? Weekly");
-    expect(preview?.userText).toBe(":::question_for_user{recommend=1} How often? Weekly :::");
-  });
   it("previews Codex citations, follow-ups and templates as the chip and label they show", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",

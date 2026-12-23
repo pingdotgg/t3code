@@ -158,7 +158,7 @@ export function turnDetail(
     if (entry.kind === "message") {
       messages.push({
         id: entry.message.id,
-        text: blankCodexQuestionFences(entry.message.text),
+        text: entry.message.text,
         finished:
           !entry.message.streaming &&
           continuedRunIds.has(runId) &&
@@ -233,9 +233,10 @@ export function nextTurnDetailAnnouncement(
           (message.fresh || previous.messages.has(message.id)),
       )
       .map((message) => {
-        const cut = cutText(message.text, MESSAGE_MAX_LENGTH);
+        const text = blankCodexQuestionFences(message.text);
+        const cut = cutText(text, MESSAGE_MAX_LENGTH);
         return cut === null
-          ? markdownPlainText(message.text)
+          ? markdownPlainText(text)
           : m(msg`${{ text: markdownPlainText(cut) }} More in the thread.`);
       })
       .filter((text) => text !== "")
