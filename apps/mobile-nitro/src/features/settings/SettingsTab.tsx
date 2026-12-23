@@ -1,7 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
-import type { ComponentType } from "react";
-import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
@@ -9,7 +7,6 @@ import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
@@ -23,14 +20,10 @@ import {
   LicenseDetailScreen,
   LicensesScreen,
 } from "./AboutScreens.tsx";
-import { AccessClientScreen } from "./AccessClientScreen.tsx";
-import { AccessPermissionsScreen, AccessScreen } from "./AccessScreen.tsx";
-import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
-import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
-import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
+import { environmentScreens } from "./environmentStack.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import {
   TextGeneratorFormScreen,
@@ -41,7 +34,6 @@ import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.t
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
-import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import {
@@ -71,6 +63,7 @@ import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import { standardSettings } from "./standardSettings.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -85,19 +78,6 @@ const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();
 
-/** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
-function standardSettings<P extends object>(Component: ComponentType<P>): ComponentType<P> {
-  return function StandardSettingsScreen(props: P) {
-    return (
-      <>
-        {Platform.OS === "ios" ? <NavigationBar itemStyle="standard" /> : null}
-        <Component {...props} />
-      </>
-    );
-  };
-}
-
-const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -138,43 +118,7 @@ export function SettingsTab() {
         component={SettingsScreen}
         options={{ title: m(msg("Settings")) }}
       />
-      <SettingsStack.Screen
-        name="Environments"
-        component={EnvironmentsScreen}
-        getId={() => "Environments"}
-        options={{ title: m(msg("Environments")) }}
-      />
-      <SettingsStack.Screen
-        name="Environment"
-        component={StandardEnvironmentScreen}
-        options={{ title: m(msg("Environment")) }}
-      />
-      <SettingsStack.Screen
-        name="Access"
-        component={AccessScreen}
-        options={{ title: m(msg("Sharing & access")) }}
-      />
-      <SettingsStack.Screen
-        name="AccessPermissions"
-        component={AccessPermissionsScreen}
-        options={{ title: m(msg("Your permissions")) }}
-      />
-      <SettingsStack.Screen
-        name="AccessClient"
-        component={AccessClientScreen}
-        options={{ title: m(msg("Client")) }}
-      />
-      <SettingsStack.Screen
-        name="PairingLink"
-        component={PairingLinkScreen}
-        options={{ title: m(msg("New pairing link")) }}
-      />
-      <SettingsStack.Screen
-        name="AddEnvironment"
-        component={AddEnvironmentScreen}
-        getId={() => "AddEnvironment"}
-        options={{ title: m(msg("Add Environment")) }}
-      />
+      {environmentScreens(m)}
       <SettingsStack.Screen
         name="Notifications"
         component={StandardNotificationsScreen}

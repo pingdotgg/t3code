@@ -5,7 +5,7 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useNavigationState } from "@react-navigation/native";
 import { use } from "react";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -13,9 +13,9 @@ import { uuidv4 } from "../../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
+import { useOpenEnvironments } from "./useOpenEnvironments";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 
@@ -46,7 +46,7 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
 
 /** The thread list in the workspace's sidebar column. */
 export function WorkspaceThreadSidebar() {
-  const navigation = useNavigation();
+  const openEnvironments = useOpenEnvironments();
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
   const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
@@ -65,7 +65,7 @@ export function WorkspaceThreadSidebar() {
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
       onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
+      onOpenEnvironmentSettings={openEnvironments}
       onNewThreadInGroup={(group: ThreadGroup, projectRef: ScopedProjectRef) =>
         selectThreadRoute({
           draft: {

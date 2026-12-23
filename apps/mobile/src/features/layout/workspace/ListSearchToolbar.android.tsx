@@ -10,7 +10,7 @@ import type { SharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
-import { openSettings } from "../../settings/settings-navigation";
+import { useOpenEnvironments } from "./useOpenEnvironments";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
 /** Pull request and issue search share the thread list's Android header. */
@@ -21,6 +21,7 @@ export function ListSearchToolbar(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const openEnvironments = useOpenEnvironments();
   const { filters, tab: section } = props;
   const workspace = useWorkspaceTabControls()!;
   const { dispatch, getScrollOffset, recordScrollOffset, isTabActive } = workspace;
@@ -65,7 +66,7 @@ export function ListSearchToolbar(props: {
       titleContent={
         <WorkspaceConnectionTitle
           grow
-          onPress={() => openSettings(navigation, "SettingsEnvironments")}
+          onPress={openEnvironments}
           brand={<SharedSlotTitle tab={section} />}
         />
       }
