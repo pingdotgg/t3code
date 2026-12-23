@@ -241,7 +241,9 @@ const make = Effect.gen(function* () {
         if (Number(ignored.exitCode) !== 1) return false;
       }
       const words = new Set(
-        task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/^refs\/heads\/|\.$/g, "")),
+        task
+          .split(/[^\w./-]+|\.{2,}/)
+          .map((word) => word.replace(/^refs\/(?:heads|remotes)\/|\.$/g, "")),
       );
       // The other clone is of `origin`, and may know no other remote.
       const remotes = (yield* run(["remote"])).stdout.split("\n").filter(Boolean);
@@ -438,17 +440,14 @@ const make = Effect.gen(function* () {
       });
       yield* prepared.commit ?? Effect.void;
       // Storage cleanup keeps uncommitted work, which these edits are not: the parent has them.
-      yield* driver
-        .execute({
-          operation: "DelegatedWork.prepare",
-          cwd: repoRoot,
-          args: [
-            "config",
-            HandoffGit.copiedEditsConfigKey(delegatedBranch(workId)),
-            bundle.snapshot,
-          ],
-        })
-        .pipe(Effect.ignoreCause({ log: true }));
+      yield* Effect.gen(function* () {
+        const operation = "DelegatedWork.prepare";
+        const cwd = prepared.worktreePath;
+        const index = (yield* driver.execute({ operation, cwd, args: ["write-tree"] })).stdout;
+        const key = HandoffGit.copiedEditsConfigKey(delegatedBranch(workId));
+        const value = `${bundle.snapshot} ${index.trim()}`;
+        yield* driver.execute({ operation, cwd, args: ["config", key, value] });
+      }).pipe(Effect.ignoreCause({ log: true }));
       // The bundle brings the parent's commits only. A diff against a stale `origin/main` would
       // show the work of others as the parent's.
       yield* driver.resolvePrimaryRemoteName(repoRoot).pipe(

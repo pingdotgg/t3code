@@ -283,7 +283,7 @@ const copiedEdits = (checkout: string) =>
     Effect.flatMap((branch) =>
       git(checkout, ["config", HandoffGit.copiedEditsConfigKey(branch.trim())]),
     ),
-    Effect.map((snapshot) => snapshot.trim()),
+    Effect.map((copied) => copied.split(" ")[0]!),
   );
 
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
@@ -3208,7 +3208,7 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect(yield* review(`Review commit ${other}.`)).toBeNull();
       expect(yield* review(`Check it against ${laptopRepo}/notes/plan.md.`)).toBeNull();
       yield* git(laptopRepo, ["remote", "add", "upstream", path.join(root, "seed")]);
-      expect(yield* review("Review upstream/main...HEAD.")).toBeNull();
+      expect(yield* review("Review refs/remotes/upstream/main...HEAD.")).toBeNull();
       expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
 
       yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "// edited\n");

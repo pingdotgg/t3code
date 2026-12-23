@@ -3740,6 +3740,7 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(worktree, ["add", "-A"]);
         const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
         yield* command(worktree, ["reset", "--quiet"]);
+        const index = (yield* command(worktree, ["write-tree"])).stdout.trim();
         const snapshot = (yield* command(worktree, [
           "commit-tree",
           tree,
@@ -3748,16 +3749,24 @@ describe("storage cleanup reports and local file policies", () => {
           "-m",
           "copy",
         ])).stdout.trim();
-        yield* command(repo, ["config", `branch.${branch}.t3-copied-edits`, snapshot]);
+        yield* command(repo, [
+          "config",
+          `branch.${branch}.t3-copied-edits`,
+          `${snapshot} ${index}`,
+        ]);
 
-        yield* fs.writeFileString(`${worktree}/draft.txt`, "changed since\n");
-        expect((yield* service.runNow).entries[0]).toMatchObject({
-          outcome: "kept",
-          reason: "Has uncommitted changes (2 files)",
+        const expectKept = Effect.gen(function* () {
+          expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+          expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("copied edit\n");
         });
-        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("copied edit\n");
-
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "changed since\n");
+        yield* expectKept;
+        // The same files on disk, with another version of one staged.
+        yield* command(worktree, ["add", "draft.txt"]);
         yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* expectKept;
+
+        yield* command(worktree, ["reset", "--quiet"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
         expect(yield* fs.exists(worktree)).toBe(false);
       }),
