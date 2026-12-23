@@ -2,12 +2,16 @@ import { assert, it, describe } from "@effect/vitest";
 import {
   EventId,
   MessageId,
+  NodeId,
   PlanId,
+  ProviderThreadId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadHistoryPage,
   ProjectId,
   ProviderDriverKind,
@@ -205,6 +209,87 @@ const setup = Effect.gen(function* () {
   yield* createProject(projectId);
   yield* commit([thread(threadId, projectId), run()]);
   return yield* ProjectionStore.ProjectionStoreV2;
+});
+
+const sourceId = ThreadId.make("thread:find-source");
+const sourceRuns = ["completed", "held", "started", "steered", "stopped"] as const;
+type SourceRun = (typeof sourceRuns)[number];
+const sourceRunId = (name: SourceRun) => RunId.make(`run:source:${name}`);
+const sourceRun = (name: SourceRun, status: OrchestrationV2Run["status"]) => {
+  const event = run(sourceId, sourceRunId(name), sourceRuns.indexOf(name) + 1, status);
+  return name === "held" ? { ...event, payload: { ...event.payload, startedAt: null } } : event;
+};
+const sourceItem = (name: SourceRun, part: string, ordinal: number) => ({
+  ...item(`${name}:${part}`, ordinal, "needle", "assistant_message", sourceId),
+  runId: sourceRunId(name),
+});
+
+/** A fork of a thread whose runs were held, cancelled, steered and stopped. */
+const seedForkedHistory = Effect.gen(function* () {
+  const attempt = (
+    name: SourceRun,
+    status: OrchestrationV2RunAttempt["status"],
+  ): OrchestrationV2DomainEvent => ({
+    id: EventId.make(`attempt:${name}`),
+    threadId: sourceId,
+    occurredAt: at(1),
+    type: "run-attempt.created",
+    payload: {
+      id: RunAttemptId.make(`attempt:${name}`),
+      runId: sourceRunId(name),
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make(`node:${name}`),
+      providerInstanceId,
+      providerThreadId: ProviderThreadId.make("provider-thread:find-source"),
+      providerTurnId: null,
+      reason: "initial",
+      status,
+      startedAt: at(1),
+      completedAt: at(2),
+    },
+  });
+  yield* commit([
+    thread(sourceId, projectId),
+    sourceRun("completed", "completed"),
+    sourceRun("held", "cancelled"),
+    sourceRun("started", "cancelled"),
+    sourceRun("steered", "completed"),
+    sourceRun("stopped", "completed"),
+    attempt("held", "cancelled"),
+    attempt("started", "cancelled"),
+    attempt("steered", "superseded"),
+    attempt("stopped", "superseded"),
+  ]);
+  const interrupt = (name: SourceRun, part: string, ordinal: number) => ({
+    ...sourceItem(name, part, ordinal),
+    nodeId: NodeId.make(`node:${name}`),
+    message: "Stopped",
+  });
+  yield* putItems([
+    ...sourceRuns.map((name, index): OrchestrationV2TurnItem => {
+      const prompt = item(`${name}:prompt`, index * 10 + 1, "needle", "user_message", sourceId);
+      return prompt.type === "user_message"
+        ? { ...prompt, runId: sourceRunId(name), inputIntent: "queued_turn" }
+        : prompt;
+    }),
+    { ...interrupt("steered", "result", 32), type: "run_interrupt_result" },
+    { ...interrupt("stopped", "request", 42), type: "run_interrupt_request" },
+    { ...interrupt("stopped", "result", 43), type: "run_interrupt_result" },
+  ]);
+  const fork = thread(threadId, projectId);
+  if (fork.type !== "thread.created") return;
+  yield* commit([
+    {
+      ...fork,
+      id: EventId.make("find:fork"),
+      type: "thread.metadata-updated",
+      payload: {
+        ...fork.payload,
+        forkedFrom: { type: "run", threadId: sourceId, runId: sourceRunId("stopped") },
+      },
+    },
+  ]);
+  yield* putItems([item("local", 1, "needle")]);
 });
 
 const tracePayloadLoads = () => {
@@ -661,6 +746,80 @@ describe("V2 thread find", () => {
           1,
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reuses the timeline index a page already built", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      let indexBuilds = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "ProjectionStore.readTimelineIndex") indexBuilds++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const found = yield* projection
+        .getTimelinePage(threadId, { view: "messages", limit: 10 })
+        .pipe(
+          Effect.andThen(projection.searchThread({ threadId, query: "needle" })),
+          Effect.withTracer(tracer),
+        );
+      assert.isAbove(found.totalMatches, 0);
+      // The page indexes the fork and its source once; Find then builds neither again.
+      assert.equal(indexBuilds, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shows the canonical projection's rows for held, rolled-back and replaced turns", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      const check = Effect.fnUntraced(function* (owner: ThreadId) {
+        const canonical = yield* projection.getThreadProjection(owner);
+        const matches = canonical.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" || item.type === "assistant_message" ? [item.messageId] : [],
+        );
+        const found = yield* projection.searchThread({ threadId: owner, query: "needle" });
+        assert.equal(found.totalMatches, matches.length);
+        assert.deepEqual(
+          found.navigation?.map((entry) => entry.entryId),
+          matches,
+        );
+        const page = yield* projection.getTimelinePage(owner, { view: "activity", limit: 100 });
+        assert.deepEqual(page.items, canonical.visibleTurnItems);
+        return canonical.visibleTurnItems.map((row) => String(row.sourceItemId));
+      });
+      const shown = [
+        "completed:prompt",
+        "started:prompt",
+        "steered:prompt",
+        "stopped:prompt",
+        "stopped:request",
+        "stopped:result",
+      ];
+      const marker = `turn-item:fork:${threadId}`;
+      assert.deepEqual(yield* check(sourceId), shown);
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // The source undoes both cancelled runs. The fork keeps the one that had started.
+      yield* commit(
+        (["held", "started"] as const).map((name) => ({
+          ...sourceRun(name, "rolled_back"),
+          type: "run.updated" as const,
+        })),
+      );
+      assert.deepEqual(
+        yield* check(sourceId),
+        shown.filter((id) => id !== "started:prompt"),
+      );
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // A late source row reaches a fork whose index Find has cached.
+      yield* putItems([sourceItem("completed", "late", 2)]);
+      const late = shown.toSpliced(1, 0, "completed:late");
+      assert.deepEqual(yield* check(threadId), [...late, marker, "local"]);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("matches inline drive paths as code on a host that cannot open them", () =>
