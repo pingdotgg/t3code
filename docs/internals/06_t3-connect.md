@@ -94,7 +94,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
   HTTP surface, so while T3 Connect is on,
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
-  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
+  only the tailnet: a provider can put other customers on the VM's private network, and not every
+  provider answers the metadata check that recognizes a cloud. The server's own host
   stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
   it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
   does not, because every new service is installed with it.
