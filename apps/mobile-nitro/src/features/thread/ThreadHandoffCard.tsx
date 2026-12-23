@@ -145,16 +145,20 @@ function ThreadHandoffCardContent(props: ThreadHandoffCardProps) {
     if (connectedThere) {
       const leaving = latestRef.current;
       const to = scopeThreadRef(current.environmentId, current.threadId);
-      void continueThreadBrowserTabs(
+      const tabs = continueThreadBrowserTabs(
         scopeThreadRef(leaving.thread.environmentId, leaving.thread.id),
         to,
       );
-      leaving.navigation.replace("Thread", {
-        ...to,
-        title: leaving.thread.title,
-        subtitle: "",
-        inspector: movedSidePanel(leaving.sidePanel, to),
-      });
+      const open = () =>
+        leaving.navigation.replace("Thread", {
+          ...to,
+          title: leaving.thread.title,
+          subtitle: "",
+          inspector: movedSidePanel(leaving.sidePanel, to),
+        });
+      // The browser pane closes itself while a thread has no tabs, so they arrive first.
+      if (leaving.sidePanel.mode === "browser") void tabs.then(open, open);
+      else open();
       return;
     }
     if (followTried.has(current.environmentId)) return;

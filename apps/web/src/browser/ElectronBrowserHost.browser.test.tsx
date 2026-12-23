@@ -216,6 +216,14 @@ describe("ElectronBrowserHost", () => {
         setPreviewAwaitsPages(movedRef, false);
       });
     });
+    // The first list of a machine this window had not followed arrives after the page.
+    await act(async () => {
+      reconcilePreviewServerSessions(movedRef, {
+        sessions: [moved],
+        serverEpoch: "server-b",
+        revision: 1,
+      });
+    });
     expect(webviews()).toHaveLength(1);
     expect(webviews()[0]!.isSameNode(page!)).toBe(true);
     expect(page!.isConnected).toBe(true);

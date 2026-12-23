@@ -1099,5 +1099,17 @@ describe("rightPanelStore", () => {
     store.openFile(refB, "README.md");
     store.moveThread(refB, moved, move);
     expect(selectActiveRightPanelSurface(panels(), moved)?.id).toBe("browser:tab_9");
+
+    // A tab that stayed behind joins the old panel again, which can then move once more.
+    const browsing = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-browsing"));
+    store.openBrowser(refA, "tab_2");
+    store.openBrowser(refA, "tab_1");
+    store.moveThread(refA, browsing, move);
+    store.reconcileBrowserSurfaces(refA, ["tab_2"], new Set(), new Map());
+    store.moveThread(refA, browsing, { ...move, tabIds: new Map() });
+    expect(selectThreadRightPanelState(panels(), browsing)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:tab_9",
+    });
   });
 });
