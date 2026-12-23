@@ -42,8 +42,9 @@ export function ArgumentRows({
   };
   // A one-line input would run pasted lines together.
   const paste = (id: string, event: ClipboardEvent<HTMLInputElement>) => {
-    const pasted = event.clipboardData.getData("text/plain").replace(/^[\r\n]+|[\r\n]+$/g, "");
-    if (!addsArgumentLines("", pasted)) return;
+    const pasted = event.clipboardData.getData("text/plain");
+    // A single line copied with its line break stays in its row.
+    if (!addsArgumentLines("", pasted.replace(/^[\r\n]+|[\r\n]+$/g, ""))) return;
     event.preventDefault();
     const { value, selectionStart, selectionEnd } = event.currentTarget;
     const start = selectionStart ?? value.length;
