@@ -589,4 +589,57 @@ describe("AgentScope service", () => {
       }),
     ),
   );
+
+  it.effect("launches the agent when systemd stops creating scopes after startup", () =>
+    Effect.gen(function* () {
+      const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true })),
+      );
+      const refuse = NodePath.join(bin, "refuse");
+      const scripts = {
+        // systemd's answer when the user's runtime directory is full.
+        "systemd-run": [
+          `if [ -e '${refuse}' ]; then`,
+          "  echo 'Failed to start transient scope unit: Unit run-p1-i1.scope not found.' >&2",
+          "  exit 1",
+          "fi",
+          'while [ "$1" != "--" ]; do shift; done',
+          "shift",
+          'exec "$@"',
+        ],
+        systemctl: ["exit 0"],
+        agent: ["echo started"],
+      };
+      for (const [name, lines] of Object.entries(scripts)) {
+        NodeFS.writeFileSync(NodePath.join(bin, name), ["#!/bin/sh", ...lines, ""].join("\n"), {
+          mode: 0o755,
+        });
+      }
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const scope = yield* make.pipe(
+        Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: false }),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, { PATH: bin, XDG_RUNTIME_DIR: bin }),
+      );
+      const launch = Effect.gen(function* () {
+        const { command, args } = yield* scope.wrap({ command: "agent", args: [], name: "t" });
+        return yield* runner.run({ command, args });
+      });
+      const healthy = yield* launch;
+      expect(healthy.stdout, healthy.stderr).toBe("started\n");
+
+      NodeFS.writeFileSync(refuse, "");
+      const refused = yield* launch;
+      expect(refused.stdout, refused.stderr).toBe("started\n");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        ProcessRunner.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-scope-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
 });
