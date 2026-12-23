@@ -42,7 +42,6 @@ interface MarkdownFileLinkProps {
   isAppBundle?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
-  line?: number | undefined;
   label: string;
   /** Whether read aloud says this chip's file, rather than passing over it. */
   spoken: boolean;
@@ -50,7 +49,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  onOpenInPanel: (panelPath: string, line: number | undefined) => void;
+  onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -61,6 +60,7 @@ interface MarkdownFileLinkProps {
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   revealLabel?: string | undefined;
   onDownload?: (() => void) | undefined;
+  onCopyFile?: (() => void) | undefined;
   /** A link's own label. When set, it renders as an ordinary text link instead of a chip. */
   children?: ReactNode;
 }
@@ -75,7 +75,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   isAppBundle = false,
   workspaceRelativePath,
   panelPath,
-  line,
   label,
   spoken,
   copyMarkdown,
@@ -90,6 +89,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   onReveal,
   revealLabel,
   onDownload,
+  onCopyFile,
   resolveCopyPaths,
   resolveDragPath,
   children,
@@ -138,7 +138,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-      onOpenInPanel(panelPath, line);
+      onOpenInPanel(panelPath, isDirectory);
       return;
     }
     if (onOpenMedia) {
@@ -281,6 +281,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
                 { id: "download", label: gt({ context: "verb, saves a file" })`Download` },
               ] as const)
             : []),
+          ...(onCopyFile && !isDirectory
+            ? ([{ id: "copy-file", label: gt`Copy file` }] as const)
+            : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
         ] as const,
         position,
@@ -309,6 +312,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "download") {
         onDownload?.();
+        return;
+      }
+      if (clicked === "copy-file") {
+        onCopyFile?.();
         return;
       }
       if (clicked === "copy-relative" || clicked === "copy-full") {
@@ -473,7 +480,6 @@ function areMarkdownFileLinkPropsEqual(
     previous.environmentId === next.environmentId &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
-    previous.line === next.line &&
     previous.label === next.label &&
     previous.spoken === next.spoken &&
     previous.copyMarkdown === next.copyMarkdown &&
@@ -491,6 +497,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.resolveDragPath === next.resolveDragPath &&
     previous.revealLabel === next.revealLabel &&
     previous.onDownload === next.onDownload &&
+    previous.onCopyFile === next.onCopyFile &&
     previous.children === next.children
   );
 }

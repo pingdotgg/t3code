@@ -667,11 +667,14 @@ function LiveActivityContent({
           className={cn(
             "block truncate",
             highlighted && "text-foreground",
-            active && "live-tool-shine",
+            active && "live-tool-shine relative",
           )}
           dir={dir}
         >
           {label}
+          {active ? (
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={
@@ -708,7 +711,7 @@ export function LiveWorkEntryTimelineRow({
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
+      ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
   const thoughtPreview =

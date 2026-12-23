@@ -1566,6 +1566,65 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const steered = yield* turn.steer("then run $zebra-probe").pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      // Either the skill is bound to the steer, or the steer is declined and runs as its own turn.
+      const steers = controller.requests().filter((request) => request.method === "turn/steer");
+      if (steered._tag === "Failure") {
+        assert.equal(steered.failure._tag, "ProviderAdapterSteerDeclinedError");
+        assert.lengthOf(steers, 0);
+      } else {
+        const params = steers[0]?.params as
+          | { readonly input: ReadonlyArray<{ readonly type: string }> }
+          | undefined;
+        assert.isTrue(
+          params?.input.some((item) => item.type === "skill"),
+          "the steer carried the skill mention as plain text",
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -1782,6 +1841,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               transport: { type: "stdio", command: "node", args: [], env: [] },
             },
             {
+              name: "devtools",
+              transport: {
+                type: "stdio",
+                command: "C:\\Program Files\\nodejs\\npx.cmd",
+                args: ["chrome-devtools-mcp@latest"],
+                env: [],
+              },
+            },
+            {
               name: "switched",
               transport: { type: "http", url: "https://example.com/mcp", headers: [] },
             },
@@ -1811,7 +1879,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           fingerprint: "a",
         },
       });
-      const { controller } = yield* openCodexHarness({
+      const { controller, harness } = yield* openCodexHarness({
         scenario,
         client: {
           onRequest: (method, _params, _ctrl, fallback) =>
@@ -1820,6 +1888,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   config: {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
+                      playwright: {
+                        command: "npx",
+                        args: ["-y", "@playwright/mcp@latest"],
+                        startup_timeout_sec: 60,
+                      },
+                      gateway: {
+                        command: "node",
+                        args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
+                      },
+                      wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
                       shared: { command: "node" },
                       switched: { command: "node" },
                       remote: { url: "https://example.com/mcp" },
@@ -1835,8 +1913,35 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
-      assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
+      // A gateway that only gets a browser server's package as an argument is another server.
+      for (const name of ["envprobe", "gateway", "wrapped"])
+        assert.equal(config[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
+      // Codex finds a server's saved tools by its env, so a browser server's is the same in every
+      // thread. The start limit is what differs, or Codex could share the browser.
+      assert.notProperty(config, "mcp_servers.playwright.env.T3CODE_THREAD_ID");
+      const playwrightLimit = Number(config["mcp_servers.playwright.startup_timeout_sec"]);
+      assert.isTrue(playwrightLimit > 60 && playwrightLimit < 61);
+      const devtools = config["mcp_servers.devtools"] as {
+        readonly env: unknown;
+        readonly startup_timeout_sec: number;
+      };
+      assert.deepEqual(devtools.env, { T3CODE_MCP_SERVER: "1" });
+      assert.isTrue(devtools.startup_timeout_sec > 30 && devtools.startup_timeout_sec < 31);
+      // Threads with the same limit could share a browser. A string hash gave these two the same.
+      for (const id of [
+        "b6b85e5f-d5c3-4f34-94c3-0d77bfc71c33",
+        "9c72d4d3-9975-4615-bcaa-035b864fac69",
+      ])
+        yield* harness.ensureThread({ threadId: ThreadId.make(id) });
+      const limits = controller
+        .requests()
+        .filter((request) => request.method === "thread/start")
+        .map(({ params }) => {
+          const { config } = params as { readonly config: Record<string, unknown> };
+          return config["mcp_servers.playwright.startup_timeout_sec"];
+        });
+      assert.equal(new Set(limits).size, 3);
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
@@ -6488,6 +6593,68 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not leave a finished child running when a fresh session only messages it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-message-finished-child-after-restart",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const phase of ["started", "completed"] as const) {
+                yield* controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "subAgentActivity",
+                    id: "message-after-restart",
+                    kind: "interacted",
+                    agentThreadId: childThreadId,
+                    agentPath: "/root/worker",
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      assert.notEqual(harness.subagents().at(-1)?.status, "running");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("interrupts a messaged child that wakes after Stop without recording it", () =>
+    Effect.gen(function* () {
+      const interruptedTurn = yield* Deferred.make<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-messaged-child-wakes-after-stop",
+        client: {
+          onTurnInterrupt: ({ turnId }) => Deferred.succeed(interruptedTurn, turnId),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "message-before-stop",
+                  kind: "interacted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      yield* controller.emitTurnStarted({ threadId: childThreadId, turnId: "late-child-turn" });
+      assert.equal(yield* Deferred.await(interruptedTurn), "late-child-turn");
+      assert.lengthOf(harness.subagents(), 0);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { mode: "shutdown" as const, expectedStatus: "cancelled" as const },
     { mode: "stale-running" as const, expectedStatus: "completed" as const },
@@ -6571,6 +6738,10 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           },
         });
         yield* thread.turn("Spawn.");
+        const parentStillWorks = harness.session.hasPendingBackgroundWorkForThread!(
+          thread.currentProviderThread(),
+        );
+        assert.isTrue(yield* parentStillWorks);
         const rootTurn = makeSourceTurn({
           id: "provider-turn-root",
           ordinal: 1,
@@ -6598,6 +6769,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
             e.providerTurn.status === "interrupted",
         );
         assert.equal(interruptedChild.providerTurn.status, "interrupted");
+        assert.isFalse(yield* parentStillWorks);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -7464,10 +7636,56 @@ describe("CodexAdapter native goals", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "shows the current goal without clearing or replacing it on /goal edit with extra text",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-edit-with-text",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get") {
+                const p = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(p.threadId, "active", 42) });
+              }
+              if (method === "thread/goal/clear") {
+                return Effect.succeed({ cleared: true });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as {
+                  readonly threadId: string;
+                  readonly objective?: string;
+                  readonly status?: string;
+                };
+                return Effect.succeed({
+                  goal: {
+                    ...codexGoal(p.threadId, p.status ?? "active", 0),
+                    objective: p.objective ?? objective,
+                  },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/goal edit Add a regression test");
+        const methods = controller.requests().map((r) => r.method);
+        assert.include(methods, "thread/goal/get");
+        assert.notInclude(methods, "thread/goal/clear");
+        assert.notInclude(methods, "thread/goal/set");
+        assert.notInclude(methods, "turn/start");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter file-change approval paths", () => {
-  type FileUpdateChange = CodexSchema.V2ItemStartedNotification__FileUpdateChange;
+  type FileUpdateChange = CodexSchema.V2FileUpdateChange;
   const addA: FileUpdateChange = { path: "/w/a.ts", kind: { type: "add" }, diff: "export {};" };
   const updateB: FileUpdateChange = {
     path: "/w/b.ts",

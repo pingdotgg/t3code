@@ -3,9 +3,11 @@ import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassifi
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -15,6 +17,9 @@ const SSH_PORT = 22;
 // Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
 const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
+// sshd's default MaxStartups 10:30:100 drops connections past 10 unauthenticated
+// ones; Docker hosts list a gateway address per running bridge network.
+const SSH_PROBE_BATCH = 4;
 
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
@@ -53,9 +58,11 @@ export const make = Effect.gen(function* () {
   });
 
   const sshdListensOnAny = (addresses: Iterable<string>) =>
-    Effect.forEach(addresses, (address) => net.hasListenerOnHost(SSH_PORT, address), {
-      concurrency: "unbounded",
-    }).pipe(Effect.map((listening) => listening.includes(true)));
+    Effect.findFirst(Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH), (batch) =>
+      Effect.forEach(batch, (address) => net.hasListenerOnHost(SSH_PORT, address), {
+        concurrency: "unbounded",
+      }).pipe(Effect.map((listening) => listening.includes(true))),
+    ).pipe(Effect.map(Option.isSome));
 
   const discoverTargets = Effect.gen(function* () {
     const username = yield* HostProcess.Username;
