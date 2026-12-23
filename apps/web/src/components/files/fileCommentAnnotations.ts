@@ -1,6 +1,7 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -58,6 +59,32 @@ export function remapFileCommentAnnotations(
         };
       }),
     },
+  }));
+}
+
+/** The composer draft's comments on this file. Quotes have no text and are never shown inline. */
+export function restoreFileCommentAnnotations(
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  relativePath: string,
+): FileCommentLineAnnotation[] {
+  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
+  for (const comment of reviewComments) {
+    if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
+    const endLine = comment.endIndex + 1;
+    const entry: FileCommentAnnotationEntry = {
+      id: comment.id,
+      kind: "comment",
+      startLine: comment.startIndex + 1,
+      endLine,
+      text: comment.text,
+    };
+    const entries = entriesByLine.get(endLine);
+    if (entries) entries.push(entry);
+    else entriesByLine.set(endLine, [entry]);
+  }
+  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
+    lineNumber,
+    metadata: { entries },
   }));
 }
 
