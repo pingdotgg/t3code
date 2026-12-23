@@ -6534,6 +6534,92 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not leave a resumed child running when interacted starts no child turn", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-existing-child-interacted-no-turn";
+      let parentTurns = 0;
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              parentTurns += 1;
+              if (parentTurns === 2) {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "commandExecution",
+                    id: "parent-turn-2-cmd",
+                    command: "echo wake",
+                    cwd: "/tmp",
+                    status: "completed",
+                    aggregatedOutput: "wake\n",
+                    exitCode: 0,
+                  },
+                });
+              }
+              const activity = {
+                type: "subAgentActivity" as const,
+                id: `interacted-idle-child-${parentTurns}`,
+                kind: "interacted" as const,
+                agentThreadId: childThreadId,
+                agentPath: "/root/worker",
+              };
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: activity,
+              });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: activity,
+              });
+              if (parentTurns === 2) {
+                yield* controller.emitTurnStarted({
+                  threadId: childThreadId,
+                  turnId: "child-turn-followup",
+                });
+                yield* controller.emitAgentText({
+                  threadId: childThreadId,
+                  turnId: "child-turn-followup",
+                  text: "CODEX_FOLLOWUP_DONE",
+                });
+                yield* controller.completeTurn({
+                  threadId: childThreadId,
+                  turnId: "child-turn-followup",
+                  status: "completed",
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Check settled child.");
+
+      assert.lengthOf(harness.subagents(), 0);
+      assert.isFalse(harness.turnItems().some((item) => item.type === "subagent"));
+      assert.isFalse(yield* hasPendingBackgroundWork);
+
+      yield* thread.turn("Wake child.");
+      const precedingCommand = harness
+        .turnItems()
+        .find((item) => item.type === "command_execution" && item.input === "echo wake");
+      const subagentItem = harness.turnItems().find((item) => item.type === "subagent");
+      assert.isDefined(precedingCommand);
+      assert.isDefined(subagentItem);
+      assert.equal(subagentItem!.runId, precedingCommand!.runId);
+      assert.isAbove(subagentItem!.ordinal, precedingCommand!.ordinal);
+      assert.equal(harness.subagents().at(-1)?.status, "completed");
+      assert.equal(harness.subagents().at(-1)?.result, "CODEX_FOLLOWUP_DONE");
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { mode: "shutdown" as const, expectedStatus: "cancelled" as const },
     { mode: "stale-running" as const, expectedStatus: "completed" as const },

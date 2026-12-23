@@ -1695,10 +1695,12 @@ interface CodexSubagentThreadContext {
   readonly subagentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childThreadId: ThreadId;
+  nativeToolCallId: string;
   readonly nativeTurnIds: Set<string>;
   startedAt: DateTime.Utc;
   readonly turnItemId: OrchestrationV2TurnItem["id"];
-  readonly turnItemOrdinal: number;
+  turnItemOrdinal: number;
+  parentNodeEmitted: boolean;
   task: OrchestrationV2Subagent;
 }
 
@@ -3962,6 +3964,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             readonly reopen?: boolean;
             readonly progress?: string;
           }) {
+            if (!input.subagent.parentNodeEmitted && !input.reopen) return;
             const now = yield* DateTime.now;
             const prior = input.reopen
               ? (({ progress: _staleProgress, ...rest }) => rest)(input.subagent.task)
@@ -4132,6 +4135,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             };
             beginTurnTokenUsage(activeContext);
             endSessionApprovalsOnModeChange(activeContext);
+            // Emit the parent subagent node before publishing activeContext so approval requests
+            // arriving on the child turn cannot reference an unemitted parentNodeId.
+            if (!subagent.parentNodeEmitted) {
+              subagent.turnItemOrdinal = yield* resolveItemOrdinal(
+                subagent.parentContext,
+                subagent.task.nativeTaskRef?.nativeId ?? subagent.nativeToolCallId,
+              );
+              subagent.parentNodeEmitted = true;
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: {
+                  id: subagent.subagentNodeId,
+                  threadId: subagent.parentContext.projectionThreadId,
+                  runId: subagent.parentContext.projectionRunId,
+                  parentNodeId: subagent.parentContext.itemParentNodeId,
+                  rootNodeId: subagent.parentContext.rootNodeId,
+                  kind: "subagent",
+                  status: "running",
+                  countsForRun: false,
+                  providerThreadId: subagent.providerThread.id,
+                  providerTurnId: subagent.parentContext.providerTurnId,
+                  nativeItemRef: codexNativeItemRef(subagent.nativeToolCallId),
+                  runtimeRequestId: null,
+                  checkpointScopeId: null,
+                  startedAt: turn.startedAt,
+                  completedAt: null,
+                },
+              });
+            }
             yield* Ref.update(activeTurns, (current) => {
               const updated = new Map(current);
               updated.set(turn.nativeTurnId, activeContext);
@@ -4141,7 +4174,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               subagent,
               status: "running",
               startedAt: turn.startedAt,
-              ...(providerTurnOrdinal > 1 ? { reopen: true, result: null } : {}),
+              ...(providerTurnOrdinal > 1 || !isOrchestrationV2WorkActive(subagent.task.status)
+                ? { reopen: true, result: null }
+                : {}),
             });
             const now = yield* DateTime.now;
             yield* emitProviderEvent({
@@ -4263,6 +4298,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             modelSelection,
             updatedAt: yield* DateTime.now,
           };
+          if (!subagent.parentNodeEmitted) return;
           yield* emitProviderEvent({
             type: "subagent.updated",
             driver: CODEX_PROVIDER,
@@ -4310,7 +4346,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               driver: CODEX_PROVIDER,
               nativeThreadId: input.nativeThreadId,
             });
-            const turnItemOrdinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
+            const turnItemOrdinal =
+              input.resumed === true
+                ? 0
+                : yield* resolveItemOrdinal(input.context, input.nativeItemId);
             const providerThread = {
               id: idAllocator.derive.providerThread({
                 driver: CODEX_PROVIDER,
@@ -4360,7 +4399,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...reportedSelection,
                   }
                 : undefined,
-              status: "running",
+              status: input.resumed === true ? "idle" : "running",
               result: null,
               startedAt: now,
               completedAt: null,
@@ -4397,6 +4436,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               subagentNodeId,
               childRootNodeId,
               childThreadId,
+              nativeToolCallId: input.nativeToolCallId,
               nativeTurnIds: new Set<string>(),
               startedAt: now,
               turnItemId: idAllocator.derive.turnItemFromProviderItem({
@@ -4404,6 +4444,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 nativeItemId: input.nativeItemId,
               }),
               turnItemOrdinal,
+              parentNodeEmitted: input.resumed !== true,
               task,
             } satisfies CodexSubagentThreadContext;
 
@@ -4436,27 +4477,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               appThread: childThread,
               ...(input.resumed === true ? { createOnly: true } : {}),
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: {
-                id: subagentNodeId,
-                threadId: input.context.projectionThreadId,
-                runId: input.context.projectionRunId,
-                parentNodeId: input.context.itemParentNodeId,
-                rootNodeId: input.context.rootNodeId,
-                kind: "subagent",
-                status: "running",
-                countsForRun: false,
-                providerThreadId: providerThread.id,
-                providerTurnId: input.context.providerTurnId,
-                nativeItemRef: codexNativeItemRef(input.nativeToolCallId),
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt: now,
-                completedAt: null,
-              },
-            });
+            // A resumed interaction on an already-idle child may never start a turn; wait until a
+            // child turn starts before publishing a running subagent row on the parent.
+            if (input.resumed !== true)
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: {
+                  id: subagentNodeId,
+                  threadId: input.context.projectionThreadId,
+                  runId: input.context.projectionRunId,
+                  parentNodeId: input.context.itemParentNodeId,
+                  rootNodeId: input.context.rootNodeId,
+                  kind: "subagent",
+                  status: "running",
+                  countsForRun: false,
+                  providerThreadId: providerThread.id,
+                  providerTurnId: input.context.providerTurnId,
+                  nativeItemRef: codexNativeItemRef(input.nativeToolCallId),
+                  runtimeRequestId: null,
+                  checkpointScopeId: null,
+                  startedAt: now,
+                  completedAt: null,
+                },
+              });
             // A resumed child's next turn gets its own root node.
             if (input.resumed !== true)
               yield* emitProviderEvent({
@@ -4518,10 +4562,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnItem: promptArtifacts.turnItem,
               });
             }
-            yield* emitSubagentTaskUpdate({
-              subagent,
-              status: "running",
-            });
+            if (input.resumed !== true)
+              yield* emitSubagentTaskUpdate({
+                subagent,
+                status: "running",
+              });
 
             const pendingTurns = yield* Ref.modify(pendingSubagentTurns, (current) => {
               const pending = current.get(input.nativeThreadId) ?? [];
@@ -4646,6 +4691,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
             const subagent = registeredSubagents.get(input.item.agentThreadId);
             if (subagent === undefined) {
+              return;
+            }
+
+            if (
+              input.item.kind === "interacted" &&
+              !subagent.parentNodeEmitted &&
+              input.context !== undefined
+            ) {
+              subagent.parentContext = input.context;
+              subagent.nativeToolCallId = input.item.id;
               return;
             }
 
@@ -6818,7 +6873,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.item.type === "subAgentActivity" &&
               payload.item.kind !== "started" &&
               (payload.item.kind !== "interacted" ||
-                (yield* Ref.get(subagentThreads)).has(payload.item.agentThreadId))
+                (yield* Ref.get(subagentThreads)).get(payload.item.agentThreadId)
+                  ?.parentNodeEmitted === true)
             ) {
               yield* registerSubagentActivity({ item: payload.item });
               return;
