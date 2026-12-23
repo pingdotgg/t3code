@@ -804,6 +804,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   .live-activity-focus-aligned {
+    /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
     width: calc(100% - var(--live-activity-focus-width));
     margin-inline: 0;
     margin-left: var(--live-activity-focus-width);
