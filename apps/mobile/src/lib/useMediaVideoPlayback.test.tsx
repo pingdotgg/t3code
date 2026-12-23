@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn<() => Promise<string | null>>(),
   replace: vi.fn<() => Promise<void>>(),
   thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
+  presentVideo: vi.fn<(source: unknown) => void>(),
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
 vi.mock("react-native", () => ({
@@ -108,7 +109,12 @@ vi.mock("../components/ui/FilePreviewGallery", () => ({
   useFilePreviewGallery: () => (value: unknown) => value,
 }));
 vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+vi.mock("../components/ui/VideoPreviewModal", () => ({
+  VideoPreviewModal: (props: { source: unknown }) => {
+    if (props.source) mocks.presentVideo(props.source);
+    return null;
+  },
+}));
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
 import {
@@ -160,6 +166,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   mocks.refresh.mockReset().mockResolvedValue("https://media.example/clip.mp4");
   mocks.replace.mockReset().mockResolvedValue();
   mocks.thumbnail.mockReset().mockResolvedValue(null);
+  mocks.presentVideo.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
   // Configured like the app's registry: the React default keeps unmounted atoms for 400ms,
@@ -167,6 +174,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test");
   return {
+    container,
     render(visible = true) {
       if (kind === "files") mocks.focused = visible;
       act(() =>
@@ -238,6 +246,13 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
     },
   };
 }
+
+it("opens a thread video in the native fullscreen player when tapped on iOS", async () => {
+  using screen = setup("thread");
+  screen.render();
+  await act(async () => screen.container.querySelector("button")!.click());
+  expect(mocks.presentVideo).toHaveBeenCalledWith(expect.objectContaining({ name: "clip.mp4" }));
+});
 
 it.each(["thread"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",
