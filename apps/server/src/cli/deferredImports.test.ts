@@ -15,6 +15,8 @@ const deferred = new Set([
   NodeUrl.pathToFileURL("src/server.ts").href,
   NodeUrl.pathToFileURL("src/persistence/DatabaseMaintenance.ts").href,
   NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
+  NodeUrl.pathToFileURL("src/project/ProjectService.ts").href,
+  NodeUrl.pathToFileURL("src/workspace/WorkspaceFolders.ts").href,
   NodeUrl.pathToFileURL("src/claudeHistoryWorker.ts").href,
 ]);
 
