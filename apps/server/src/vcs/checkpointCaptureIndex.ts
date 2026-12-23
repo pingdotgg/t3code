@@ -374,6 +374,8 @@ export const make = (
       readonly excludePaths: ReadonlyArray<string>;
       readonly head: string;
       readonly indexFile: string;
+      /** Leaves the scope's index in place, for its next capture. */
+      readonly copy: boolean;
       readonly env: NodeJS.ProcessEnv;
       readonly indexConfig: ReadonlyArray<string>;
     }) {
@@ -387,10 +389,11 @@ export const make = (
         !(yield* fileSystem.exists(path.join(location.directory, "meta.json")))
           ? recent
           : location;
+      const moved = source === location && !input.copy;
       const metaFile = path.join(source.directory, "meta.json");
       const raw = yield* fileSystem.readFileString(metaFile);
       // Claimed before use: a capture that fails from here on leaves nothing to trust.
-      if (source === location) yield* fileSystem.remove(metaFile);
+      if (moved) yield* fileSystem.remove(metaFile);
       const meta = yield* decodeMeta(raw);
       if (
         meta.scope !== source.scope ||
@@ -400,11 +403,11 @@ export const make = (
         return undefined;
       }
       const index = path.join(source.directory, `index.${meta.tree}`);
-      if (source === location) {
+      if (moved) {
         // A rename keeps the index's timestamp, which Git's racy-entry check depends on.
         yield* fileSystem.rename(index, input.indexFile);
       } else {
-        // Leave the other scope's index available for its own diff and next capture. A copy
+        // Leave the index available for its scope's own diff and next capture. A copy
         // advances the timestamp Git uses to detect racy edits, so round it down to the source's.
         const { mtime } = yield* fileSystem.stat(index);
         if (Option.isNone(mtime)) return undefined;

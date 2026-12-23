@@ -15,6 +15,7 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +43,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import {
+  makeDynamicToolItem,
   makeProviderThread,
   makeRun,
   makeThread,
@@ -667,6 +669,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly capture: (ordinal: number) => Effect.Effect<void>;
       readonly commits: Ref.Ref<number>;
       readonly threadId: ThreadId;
+      readonly scopeId: CheckpointScopeId;
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
       /** The git commands run since the last call, each as its subcommand and arguments. */
@@ -815,7 +818,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   modelSelection,
                   providerThreadId: repositoryProviderThreadId,
                   rootNodeId: nodeId,
-                  status: "waiting",
+                  status: "completed",
                 }),
                 now,
               ),
@@ -828,7 +831,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   repositoryRootScopeId,
                   repositoryProviderThreadId,
                   now,
-                  { status: "waiting" },
+                  { status: "completed" },
                 ),
                 now,
               ),
@@ -852,6 +855,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               ordinalWithinScope: ordinal - 1,
               thread: { projectId, worktreePath: null },
             });
+            yield* checkpoints.captureTurnStart({ scope: rootScope, ordinalWithinScope: ordinal });
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -882,6 +886,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           capture: captureRun,
           commits,
           threadId: repositoryThreadId,
+          scopeId: repositoryRootScopeId,
           ids: yield* IdAllocator.IdAllocatorV2,
           diffs: yield* CheckpointDiffQuery.CheckpointDiffQuery,
           takeGitCommands: Effect.sync(() => {
@@ -892,6 +897,79 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         });
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
+
+  it.effect("keeps edits made between turns out of the next turn", () =>
+    withTrackedRepositories("edits-between-turns", (thread) =>
+      Effect.gen(function* () {
+        const { root, scopeId, threadId } = thread;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = yield* DateTime.now;
+        const readme = `${root}/README.md`;
+        const patch = (fromTurnCount: number, toTurnCount: number) =>
+          thread.diffs
+            .getTurnDiff({ threadId, fromTurnCount, toTurnCount })
+            .pipe(Effect.map(({ diff }) => diff));
+        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
+          thread
+            .turn(ordinal, edits)
+            .pipe(Effect.map((recorded) => recorded.flatMap((entry) => entry.files ?? [])));
+        const toolCall = (text: string, startedAt: DateTime.Utc) =>
+          checkpoints
+            .noteTurnItem(
+              scopeId,
+              makeDynamicToolItem(threadId, TurnItemId.make(`item:${text}`), now, {
+                startedAt,
+                status: "running",
+              }),
+            )
+            .pipe(Effect.andThen(thread.write(readme, `${text}\n`)));
+        yield* thread.initRepository(root);
+        yield* turn(1, thread.write(readme, "first\n"));
+
+        // Another thread, or the user, edits the folder while this one is idle.
+        yield* thread.write(readme, "outside\n");
+        yield* thread.write(`${root}/other.txt`, "outside\n");
+        assert.deepEqual(yield* turn(2, Effect.void), []);
+        assert.strictEqual(yield* patch(1, 2), "");
+
+        // A file edited both before and during the turn shows only the turn's edit.
+        yield* thread.write(readme, "outside again\n");
+        const later = DateTime.add(now, { milliseconds: 1 });
+        assert.deepEqual(yield* turn(3, toolCall("third", later)), ["README.md"]);
+        const third = yield* patch(2, 3);
+        assert.include(third, "-outside again");
+        assert.include(third, "+third");
+        // Several turns together still show everything that changed across them.
+        assert.include(yield* patch(1, 3), "-first");
+
+        // Work the agent left running can make edits until it ends, so those stay listed.
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const watcher = (status: "running" | "completed") =>
+          projectionStore.apply(
+            turnItemUpdatedEvent(
+              `event:watcher:${status}`,
+              makeDynamicToolItem(threadId, TurnItemId.make("item:watcher"), now, {
+                input: { persistent: true },
+                status,
+              }),
+            ),
+          );
+        yield* turn(4, watcher("running").pipe(Effect.orDie));
+        yield* thread.write(readme, "watched\n");
+        yield* watcher("completed");
+        assert.deepEqual(yield* turn(5, Effect.void), ["README.md"]);
+
+        // An agent quicker than the snapshot, which then already holds its edit.
+        yield* thread.write(readme, "sixth\n");
+        assert.deepEqual(yield* turn(6, toolCall("sixth", now)), ["README.md"]);
+
+        // The turn did not delete a file it only made Git ignore.
+        yield* thread.write(`${root}/coverage.txt`, "outside\n");
+        const ignore = thread.write(`${root}/.gitignore`, "coverage.txt\n");
+        assert.deepEqual(yield* turn(7, ignore), [".gitignore"]);
+      }),
+    ),
+  );
 
   it.effect("captures a turn without re-reading the previous checkpoint", () =>
     withTrackedRepositories("capture-git-commands", (thread) =>

@@ -1,4 +1,5 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -2386,6 +2387,11 @@ export const layer: Layer.Layer<
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
+              Stream.tap((event) =>
+                event.type === "turn_item.updated"
+                  ? checkpointService.noteTurnItem(input.checkpointScope.id, event.turnItem)
+                  : Effect.void,
+              ),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
@@ -2787,6 +2793,22 @@ export const layer: Layer.Layer<
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           Effect.tap(() => launches.accepted(input.attempt.id)),
+          // The provider already has the message, so it does not wait for this. An agent that woke
+          // itself or was restarted has already worked, and a command or skill can run scripts
+          // before any tool call.
+          Effect.tap(() =>
+            input.attempt.reason !== "initial" ||
+            input.message.creationSource === "provider" ||
+            /^\s*\//u.test(input.message.text) ||
+            input.message.text.search(SKILL_MENTION_PATTERN) !== -1
+              ? Effect.void
+              : checkpointService
+                  .captureTurnStart({
+                    scope: input.checkpointScope,
+                    ordinalWithinScope: input.run.ordinal,
+                  })
+                  .pipe(Effect.forkIn(scope)),
+          ),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

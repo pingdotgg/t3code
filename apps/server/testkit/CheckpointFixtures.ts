@@ -158,6 +158,7 @@ export function checkpointStoreTestLayer(
     hasCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+    captureTurnStart: unused("CheckpointStore.captureTurnStart"),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
     saveIndex: unused("CheckpointStore.saveIndex"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),

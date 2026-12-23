@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { EXECUTION_TURN_ITEM_TYPES } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -143,6 +144,19 @@ export const layer: Layer.Layer<
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
         const capturesBeforeLock = yield* checkpoints.capturesSoFar(scope.cwd);
+        // Checked before the files are read: work that ends in between can still have edited them.
+        // An agent that was stopped or failed can even edit after its run ended.
+        const { providerThreads, turnItems } = yield* projections.getThreadRecords(
+          input.threadId,
+          ["providerThreads", "turnItems"],
+          {
+            turnItemTypes: [...EXECUTION_TURN_ITEM_TYPES],
+            turnItemStatuses: ["pending", "running", "waiting"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          },
+        );
+        const agentIdle =
+          run.status === "completed" && turnItems.length === 0 && providerThreads.length === 0;
         const threadStartCheckpoint =
           baselineOrdinalWithinScope === 0 || isPreserved(0) ? null : yield* materializeBaseline(0);
         const baselineCheckpoint = isPreserved(baselineOrdinalWithinScope)
@@ -157,6 +171,7 @@ export const layer: Layer.Layer<
           capturedAt,
           forceMissing: sideChat,
           capturesBeforeLock,
+          agentIdle,
           ...excluded(scope),
         });
         return { threadStartCheckpoint, baselineCheckpoint, checkpoint };

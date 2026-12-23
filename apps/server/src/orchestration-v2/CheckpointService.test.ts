@@ -300,6 +300,58 @@ it.effect.each([
 );
 
 it.effect(
+  "a turn's checkpoint waits at most two seconds for its start, without the folder's lock",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("turn-start", "/repo/shared");
+      const looking = yield* Deferred.make<void>();
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              captureCheckpoint: () => Effect.succeed(null),
+              captureTurnStart: () =>
+                Deferred.succeed(looking, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const capture = (ordinalWithinScope: number) =>
+          checkpoints.capture({
+            scope,
+            ordinalWithinScope,
+            runId: scope.runId,
+            nodeId: scope.nodeId,
+            appRunOrdinal: ordinalWithinScope,
+            capturedAt: scope.createdAt,
+            agentIdle: true,
+          });
+        yield* capture(1);
+        yield* checkpoints
+          .captureTurnStart({ scope, ordinalWithinScope: 2 })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(looking);
+        const checkpoint = yield* capture(2).pipe(Effect.forkChild({ startImmediately: true }));
+        // Another thread's message waits for its own baseline of the folder.
+        yield* checkpoints.captureBaseline({
+          scope: scopeFor("other-thread", scope.cwd),
+          ordinalWithinScope: 0,
+        });
+        assert.isUndefined(checkpoint.pollUnsafe());
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual((yield* Fiber.join(checkpoint)).status, "ready");
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>
     Effect.gen(function* () {
