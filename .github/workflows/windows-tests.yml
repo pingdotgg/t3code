@@ -102,10 +102,11 @@ jobs:
           "path=$storePath" >> $env:GITHUB_OUTPUT
           "pnpm_config_cache_dir=$metadataDir" >> $env:GITHUB_ENV
           "verified=$(Join-Path $metadataDir 'lockfile-verified.jsonl')" >> $env:GITHUB_OUTPUT
-          if ([string]::IsNullOrWhiteSpace($env:PACKAGE)) {
+          $pkg = $env:PACKAGE.Trim()
+          if ([string]::IsNullOrWhiteSpace($pkg) -or $pkg -match '^\.[/\\]*$') {
             "namespace=full" >> $env:GITHUB_OUTPUT
           } else {
-            $slug = ($env:PACKAGE.Trim() -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
+            $slug = ($pkg -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
             "namespace=filtered-$slug" >> $env:GITHUB_OUTPUT
           }
 
@@ -132,10 +133,11 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:PACKAGE)) {
+          $pkg = $env:PACKAGE.Trim()
+          if ([string]::IsNullOrWhiteSpace($pkg) -or $pkg -match '^\.[/\\]*$') {
             vp install
           } else {
-            vp install --filter "{./$($env:PACKAGE.Trim())}..." --filter "@t3tools/shared..." --filter "@t3tools/monorepo"
+            vp install --filter "{./$pkg}..." --filter "@t3tools/shared..." --filter "@t3tools/monorepo"
           }
 
       - name: Save lockfile verification
