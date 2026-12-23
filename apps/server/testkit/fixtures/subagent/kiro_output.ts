@@ -9,6 +9,7 @@ import {
   assertSemanticProjectionIntegrity,
   assertTurnItemTypes,
   assertUserMessagesInclude,
+  assistantTexts,
   projectionFor,
   SUBAGENT_PROMPT,
 } from "../shared.ts";
@@ -37,9 +38,7 @@ export function assertKiroSubagentOutput(
 
   assert.lengthOf(projection.subagents, 2);
   assert.lengthOf(result.shellSnapshot.threads, 3);
-  const parentText = projection.turnItems
-    .flatMap((item) => (item.type === "assistant_message" ? [item.text] : []))
-    .join("\n");
+  const parentText = assistantTexts(projection.turnItems).join("\n");
   for (const subagent of projection.subagents) {
     assert.equal(subagent.status, "completed");
     assert.equal(subagent.origin, "provider_native");

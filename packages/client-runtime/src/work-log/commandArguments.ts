@@ -186,6 +186,9 @@ export function shellWrapperTarget(
 
 const TIMEOUT_OPTION =
   /^(?:-(?:[fpv]+|[fpv]*[ks].+)|--(?:foreground|preserve-status|verbose)|--(?:kill-after|signal)=.+)$/u;
+// GNU and BSD `/usr/bin/time`; the shell's own `time` takes only `-p`.
+const TIME_OPTION =
+  /^(?:-(?:[ahlpqv]+|[ahlpqv]*[fo].+)|--(?:append|portability|quiet|verbose)|--(?:format|output)=.+)$/su;
 export const SHELL_REDIRECTION_OPERATOR =
   /^((?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-|<<|<>|>>|>\||<&|>&|<|>))|&>>|&>)(.*)$/su;
 
@@ -236,6 +239,23 @@ export function wrappedCommand(
         if (!/^[+-]?\d+$/u.test(tokens[targetIndex + 1] ?? "")) return null;
         targetIndex += 2;
       } else if (/^(?:(?:-n|--adjustment=)[+-]?|--?)\d+$/u.test(option)) targetIndex += 1;
+      else return null;
+    }
+  }
+
+  if (wrapper === "time" || wrapper === "gtime") {
+    let targetIndex = index + 1;
+    while (true) {
+      const option = tokens[targetIndex];
+      const redirection = SHELL_REDIRECTION_OPERATOR.exec(option ?? "");
+      if (redirection) {
+        targetIndex += redirection[2] ? 1 : 2;
+        continue;
+      }
+      if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+      if (!option?.startsWith("-")) return option ? targetIndex : null;
+      if (/^(?:-[ahlpqv]*[fo]|--(?:format|output))$/u.test(option)) targetIndex += 2;
+      else if (TIME_OPTION.test(option)) targetIndex += 1;
       else return null;
     }
   }

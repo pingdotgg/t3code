@@ -4048,3 +4048,38 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("names the running command while a Read sent with it waits its turn", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const running = { status: "running" as const, completedAt: null };
+  const runningCommand: OrchestrationV2TurnItem = {
+    ...base("item-command", at, 1),
+    ...running,
+    type: "command_execution",
+    input: "vp check",
+  };
+  const queuedRead: OrchestrationV2TurnItem = {
+    ...base("item-read", at, 2),
+    ...running,
+    type: "dynamic_tool",
+    toolName: "Read",
+    viewedImagePath: "/repo/shot.png",
+    input: { file_path: "/repo/shot.png" },
+  };
+  const feed = deriveThreadFeedPresentation(
+    buildThreadFeed(
+      [userMessage(), runningCommand, queuedRead].map((item, position) =>
+        projected(item, position),
+      ),
+    ),
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+  );
+
+  expect(feed.find((entry) => entry.type === "work-toggle")).toMatchObject({
+    live: true,
+    summary: "Running vp",
+  });
+});

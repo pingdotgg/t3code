@@ -185,7 +185,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
     threadId,
   )([
     { id: pending, status: "pending" },
-    { id: resolved, status: "resolved" },
+    { id: resolved, status: "resolved", answers: { first: "Sent" } },
   ]);
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");

@@ -377,6 +377,7 @@ describe("makeManagedServerProvider", () => {
         yield* TestClock.adjust("5 minutes");
         yield* TestClock.adjust("1 minute");
 
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
         assert.strictEqual((yield* provider.getSnapshot).status, "ready");
         assert.deepStrictEqual(
           (yield* Ref.get(published)).filter((snapshot) => snapshot.status === "error"),

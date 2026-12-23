@@ -202,85 +202,47 @@ function setup() {
   return { reply, registry };
 }
 
-it.each([{ legacy: false, encoded: false }])(
-  "resolves an unloaded thread with its icon and the correct destination, %j",
-  async ({ legacy, encoded }) => {
-    const { reply, registry } = setup();
-    using _registry = { [Symbol.dispose]: () => registry.dispose() };
-    const environmentId = EnvironmentId.make("environment");
-    const threadId = ThreadId.make(encoded ? "older%2Dthread" : "older-thread");
-    await using screen = await render(
-      <RegistryContext value={registry}>
-        <MarkdownThreadLink
-          environmentId={environmentId}
-          link={{ environmentId: legacy ? null : environmentId, threadId }}
-          label={null}
-        />
-      </RegistryContext>,
-    );
-    await expect
-      .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
-      .toBeVisible();
-    await act(() => registry.set(reply, AsyncResult.failure(Cause.fail("offline"))));
-    await expect
-      .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
-      .toBeVisible();
-    await act(() =>
-      registry.set(
-        reply,
-        AsyncResult.success({
-          [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
-          ...(encoded
-            ? {
-                "older-thread": {
-                  title: "Decoded essay",
-                  projectId: ProjectId.make("essay-project"),
-                },
-              }
-            : {}),
-        }),
-      ),
-    );
-    const link = screen.getByRole("link", { name: "Thread, Older essay" });
-    await expect.element(link).toBeVisible();
-    await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
-    await link.click();
-    await vi.waitFor(() =>
-      expect(screen.router?.state.location.pathname).toBe(
-        `/environment/${encodeURIComponent(threadId)}`,
-      ),
-    );
-    if (encoded) {
-      await act(() =>
-        registry.set(
-          reply,
-          AsyncResult.success({
-            "older-thread": { title: "Decoded essay", projectId: ProjectId.make("essay-project") },
-          }),
-        ),
-      );
-      const decoded = screen.getByRole("link", { name: "Thread, Decoded essay" });
-      await expect.element(decoded).toBeVisible();
-      await decoded.click();
-      await vi.waitFor(() =>
-        expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
-      );
-    }
-    await act(() => registry.set(reply, AsyncResult.success({})));
-    if (legacy) {
-      const remote = screen.getByRole("link", { name: "Thread, Remote thread" });
-      await expect.element(remote).toBeVisible();
-      await remote.click();
-      await vi.waitFor(() =>
-        expect(screen.router?.state.location.pathname).toBe("/remote/older-thread"),
-      );
-    } else {
-      await expect
-        .element(screen.getByText("Thread no longer available", { exact: true }))
-        .toBeVisible();
-    }
-  },
-);
+it("resolves an unloaded thread with its icon and the correct destination", async () => {
+  const { reply, registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("environment");
+  const threadId = ThreadId.make("older-thread");
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={environmentId}
+        link={{ environmentId, threadId }}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await expect
+    .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
+    .toBeVisible();
+  await act(() => registry.set(reply, AsyncResult.failure(Cause.fail("offline"))));
+  await expect
+    .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
+    .toBeVisible();
+  await act(() =>
+    registry.set(
+      reply,
+      AsyncResult.success({
+        [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
+      }),
+    ),
+  );
+  const link = screen.getByRole("link", { name: "Thread, Older essay" });
+  await expect.element(link).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
+  await link.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
+  );
+  await act(() => registry.set(reply, AsyncResult.success({})));
+  await expect
+    .element(screen.getByText("Thread no longer available", { exact: true }))
+    .toBeVisible();
+});
 
 it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm" }])(
   "opens a thread on $name as a read through the link",

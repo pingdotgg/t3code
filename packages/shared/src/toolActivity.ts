@@ -465,8 +465,9 @@ export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-  if (query && target) {
-    return `Searched ${query} in ${target}`;
+  const scope = target ?? glob;
+  if (query && scope) {
+    return `Searched ${query} in ${scope}`;
   }
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;

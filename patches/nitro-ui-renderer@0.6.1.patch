@@ -1961,18 +1961,19 @@ index 0000000000000000000000000000000000000000..feda0db43d6aa673364ade7ca9604b04
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3aef27042f 100644
+index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a30dacdcb 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-@@ -38,6 +38,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -38,6 +38,8 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
        require(recognizer is AndroidGesture) { "Unsupported Android gesture recognizer." }
        recognizer
      }
 +  private val ripple: PressRipple?
++  private val takesTaps = handlers.any { it is HybridTapGestureRecognizer }
  
    init {
      if (view is GestureHost) view.observeTouch = { event -> onTouch(view, event) }
-@@ -48,6 +49,17 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -48,6 +50,17 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
            it is HybridLongPressGestureRecognizer && it.minimumPressDuration == 0.0
        }
      if (clickable) view.setOnClickListener { for (handler in handlers) handler.onClick(host.owner) }
@@ -1990,19 +1991,26 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
      val longClickable = handlers.any { it is HybridLongPressGestureRecognizer }
      if (longClickable)
        view.setOnLongClickListener {
-@@ -60,6 +72,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -60,17 +73,26 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
  
    override fun onTouch(v: View, event: MotionEvent): Boolean {
      if (!v.isEnabled) return false
+-    for (handler in handlers) handler.onTouch(host, event)
 +    ripple?.onTouch(event)
-     for (handler in handlers) handler.onTouch(host, event)
++    if (takesTaps && event.actionMasked == MotionEvent.ACTION_DOWN) tapTarget = this
++    val losesTap = event.actionMasked == MotionEvent.ACTION_UP && tapTarget !== this
++    for (handler in handlers) {
++      if (losesTap && handler is HybridTapGestureRecognizer) handler.cancel(host.owner)
++      else handler.onTouch(host, event)
++    }
      return true
    }
-@@ -67,10 +80,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+ 
    override fun onViewAttachedToWindow(v: View) {}
  
    override fun onViewDetachedFromWindow(v: View) {
 +    ripple?.cancel()
++    if (tapTarget === this) tapTarget = null
      for (handler in handlers) handler.cancel(host.owner)
    }
  
@@ -2011,6 +2019,19 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
      for (handler in handlers) handler.cancel(host.owner)
      if (view is GestureHost) view.observeTouch = null else view.setOnTouchListener(null)
      view.setOnClickListener(null)
+@@ -79,4 +101,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+     view.isLongClickable = false
+     view.removeOnAttachStateChangeListener(this)
+   }
++
++  private companion object {
++    /**
++     * The innermost tappable view under the finger, the only one a tap reaches, as on iOS. Parents see
++     * each event before their children, so the last view to claim the touch is the innermost.
++     */
++    var tapTarget: GestureDispatcher? = null
++  }
+ }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt

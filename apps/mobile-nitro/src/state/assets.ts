@@ -1,10 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
   type AssetUrlState,
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  type OpenAssetUrl,
+  retainLoadedAssetUrl,
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
@@ -16,7 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { environmentPresentations } from "./environments.ts";
+import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
@@ -73,7 +75,7 @@ export function useShownAssetUrl(
 ): { readonly state: AssetUrlState; readonly refused: boolean } {
   const { state, waiting } = useAssetUrlQuery(environmentId, resource);
   const connectionPhase = useAtomValue(
-    environmentId !== null
+    environmentId !== null && state._tag === "Failure"
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
@@ -121,13 +123,34 @@ export function watchAssetUrlState(
   };
 }
 
-/** A signed URL for `resource` on the environment, or null while it is minted or refused. */
+/** {@link useShownAssetUrl}'s URL, or null while it is first minted or once it is refused. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useAssetUrlState(environmentId, resource);
+  const { state } = useShownAssetUrl(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
+}
+
+/** The URL of an open file (see `retainLoadedAssetUrl`), and whether the file has loaded. */
+export function useUnloadedAssetUrl(url: string | null) {
+  const [open, setOpen] = useState<OpenAssetUrl>({ url, isLoaded: false });
+  const next = retainLoadedAssetUrl(open, url);
+  if (next !== open) setOpen(next);
+  return {
+    url: next.url,
+    /** Call with false when the file fails after all. */
+    setLoaded: (isLoaded: boolean) =>
+      setOpen((current) => (current.isLoaded === isLoaded ? current : { ...current, isLoaded })),
+  };
+}
+
+/** Runs `onSession` each time the environment has connected again. */
+export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, onSession);
 }
 
 /** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */

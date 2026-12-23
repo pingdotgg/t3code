@@ -125,6 +125,22 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
 export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 
 /**
+ * Where the policy itself lives, for administrators who deploy only a pointer. `url` serves a JWT
+ * signed by an Ed25519 key whose SPKI PEM is in `publicKeys`; its claims are the policy document
+ * plus `aud` (the URL). Pinning two keys lets one replace the other.
+ */
+export const ManagedPolicyRemote = Schema.Struct({
+  url: HttpsUrl,
+  publicKeys: Schema.NonEmptyArray(TrimmedNonEmptyString),
+  /**
+   * `false` starts unrestricted with neither a download nor a saved copy, instead of refusing to
+   * start. Users can bring that about: they own the copy and can block the download.
+   */
+  required: Schema.optionalKey(Schema.Boolean),
+});
+export type ManagedPolicyRemote = typeof ManagedPolicyRemote.Type;
+
+/**
  * The machine-wide policy file an administrator deploys. Decoded with excess properties
  * rejected: a key this build does not know might be a restriction it cannot enforce, and
  * starting anyway would look managed without being managed.
@@ -136,7 +152,16 @@ export const ManagedPolicyDocument = Schema.Struct({
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
-});
+  /** Replaces this document with the one it points at, so it excludes `settings` and `limits`. */
+  remote: Schema.optionalKey(ManagedPolicyRemote),
+}).check(
+  Schema.makeFilter(
+    (document) =>
+      document.remote === undefined ||
+      (document.settings === undefined && document.limits === undefined),
+    { expected: "a policy with either `remote` or its own `settings` and `limits`, not both" },
+  ),
+);
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
 /** What clients learn about the policy: enough to explain a locked control, no values. */

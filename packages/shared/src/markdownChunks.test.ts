@@ -136,6 +136,26 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(text, 1).definitions).toBe("[label]:\n\\[");
   });
 
+  it("collects a definition right after display math only where web math ends the block", () => {
+    const text = [
+      "$$\nx\n$$\n[dollar]: /a",
+      "\\[\nx\n\\]\n[bracket]: /b",
+      "> $$\n> x\n> $$\n[quoted]: /c",
+      "$$x$$\n[inline]: /d",
+      "> prose\n> $$\n[lazy]: /e",
+      "$$\nx\n\ny\n$$ tail\n[paragraph]: /f",
+    ].join("\n\n");
+    const definitions = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;
+    expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
+    expect(definitions(false)).toBe("");
+    // The renderer still has math open at these definitions.
+    for (const unpaired of ["$$$\nx\n$$", "$$\nx\n\\$$\n$$\n$$", "$$\nx\n$$ tail\n$$\n$$"]) {
+      const { definitions } = splitMarkdown(`${unpaired}\n[a]: /a`, 1, { mathHtmlBlocks: true });
+      expect(definitions).toBe("");
+    }
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
@@ -225,6 +245,25 @@ describe("splitMarkdown", () => {
       "<details>",
       "```json",
     ]);
+    const list = ["- a", "  <details>", "- b", "", "inside", ""];
+    // The item's wrapper is gone, the one around the list still holds its cut.
+    expect(starts(["<details>", "", ...list, "</details>", "", "after"].join("\n"))).toEqual([
+      "<details>",
+      "after",
+    ]);
+    expect(starts([...list, "after"].join("\n"))).toEqual(["- a", "inside", "after"]);
+    // On a marker line too, closed after a blank line or left open.
+    const marker = ["- <details>", "", "  </details>", "- <details>", "", "inside", ""];
+    expect(starts(["<details>", "", ...marker, "</details>", "", "after"].join("\n"))).toEqual([
+      "<details>",
+      "after",
+    ]);
+    expect(starts([...marker, "after"].join("\n"))).toEqual(["- <details>", "inside", "after"]);
+    const inner = ["- a", "  <div>x</div>", "- <details>", "", "  inner", "", "  </details>", ""];
+    const outer = ["<details>", "", ...inner, "x".repeat(5000), "", "inside", "", "</details>"];
+    expect(
+      splitLargeMarkdown([...outer, "", "after"].join("\n")).map((chunk) => chunk.text.slice(0, 5)),
+    ).toEqual(["<deta", "after"]);
   });
 
   it("waits for the target size before cutting", () => {
@@ -677,6 +716,22 @@ describe("chunked Markdown footnotes", () => {
     ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
     ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
     ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
+    ["list item after an HTML block in the item before", "- a\n  <div>x</div>\n- b [^1]", ["1"]],
+    [
+      "list item after an image tag in the item before",
+      '- a\n\n  <img src="i.png">\n- b [^1]',
+      ["1"],
+    ],
+    [
+      "HTML block on the marker line after an HTML block in the item before",
+      "- a\n  <div>x</div>\n- <div>\n  hidden [^2]\n  </div>\n\n[^1]",
+      ["1"],
+    ],
+    [
+      "HTML block that stays in its list item",
+      "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
+      ["1"],
+    ],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;

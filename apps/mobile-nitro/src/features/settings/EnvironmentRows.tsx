@@ -506,7 +506,7 @@ export function ConnectionEnvironmentRow(props: {
               >
                 <Icon name="checkmark" size={13} color={theme.primaryForeground} />
                 <Text fontSize={12} fontWeight="bold" color={theme.primaryForeground}>
-                  {m(msg("Save")).toLocaleUpperCase()}
+                  {m(msg("Save")).toUpperCase()}
                 </Text>
               </Pressable>
             )}

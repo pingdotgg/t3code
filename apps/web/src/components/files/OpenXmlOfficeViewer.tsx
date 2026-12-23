@@ -28,6 +28,7 @@ export default function OfficeViewer(
 ) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const gt = useGT();
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +76,7 @@ export default function OfficeViewer(
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       clearTimeout(timer);
+      if (event.data.type !== "error") handleLoad();
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
       else if (event.data.type === "error")
         failure(new Error(previewFailureText(event.data, readMessages())));

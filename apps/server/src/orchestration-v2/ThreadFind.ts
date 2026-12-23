@@ -61,7 +61,6 @@ type CompletedScans = Map<
   {
     sequence: number;
     documents: readonly FindDocument[];
-    sourceThreadIds: readonly ThreadId[];
   }
 >;
 // Segments may retain slices of their source text, so the budget includes both.
@@ -71,7 +70,6 @@ interface RenderedSnapshot {
         key: string;
         sequence: number;
         documents: readonly RenderedDocument[];
-        sourceThreadIds: readonly ThreadId[];
       }
     | undefined;
 }
@@ -162,6 +160,9 @@ function countSegments(segments: readonly string[], query: string) {
 }
 
 const LARGE_TEXT_CAPACITY = 32;
+
+/** Source characters counted in already rendered messages before other work gets a turn. */
+const RENDERED_SCAN_BATCH_LENGTH = 65_536;
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
@@ -321,7 +322,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }),
     ),
   );
-  const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
   const encodeSources = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(Schema.Struct({ threadId: ThreadId, id: TurnItemId }))),
   );
@@ -395,28 +395,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     }),
     idleTimeToLive: "1 minute",
   });
-  const readRevision = Effect.fn("ThreadFind.readRevision")(function* (
-    threadIds: readonly ThreadId[],
-  ) {
-    const sources = yield* encodeThreadIds(threadIds);
-    const revision = yield* sql<{ sequence: number }>`
-      WITH RECURSIVE source_threads(thread_id) AS (
-        SELECT value FROM json_each(${sources})
-        UNION
-        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
-        FROM orchestration_v2_projection_threads t
-        JOIN source_threads s ON s.thread_id = t.thread_id
-        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-      )
-      SELECT COALESCE(MAX(sequence), 0) AS sequence FROM orchestration_events
-      -- The planner otherwise walks every V2 event backwards from the newest,
-      -- which takes seconds for a thread that has been idle a long time.
-      INDEXED BY idx_orch_events_stream_sequence
-      WHERE application_event_version = 2 AND aggregate_kind = 'thread'
-        AND stream_id IN (SELECT thread_id FROM source_threads)
-    `;
-    return revision[0]?.sequence ?? 0;
-  });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
     function* (
       input: OrchestrationV2SearchThreadInput,
@@ -424,12 +402,30 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       renderedSnapshot: RenderedSnapshot,
     ) {
       const { threadId, theme, noneSelectedLabel } = input;
-      const active = yield* sql<{ cwd: string | null }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
+      // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
+      // the thread answers a cached search in one round trip.
+      const active = yield* sql<{ cwd: string | null; sequence: number }>`
+      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
+        WITH RECURSIVE source_threads(thread_id) AS (
+          SELECT ${threadId}
+          UNION
+          SELECT json_extract(source.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads source
+          JOIN source_threads s ON s.thread_id = source.thread_id
+          WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
+        )
+        SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+        -- The planner otherwise walks every V2 event backwards from the newest,
+        -- which takes seconds for a thread that has been idle a long time.
+        INDEXED BY idx_orch_events_stream_sequence
+        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+          AND stream_id IN (SELECT thread_id FROM source_threads)
+      ) AS sequence
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
       WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
     `;
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+      const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
       const cacheKey = yield* encodeCacheKey({
         threadId,
@@ -441,7 +437,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
-      if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
+      if (cached?.sequence === sequence) {
         const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
@@ -455,22 +451,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
       const rendered = renderedSnapshot.current;
-      if (
-        rendered?.key === documentKey &&
-        rendered.sequence === (yield* readRevision(rendered.sourceThreadIds))
-      ) {
-        return {
-          rendered: rendered.documents,
-          cwd,
-          sequence: rendered.sequence,
-          cacheKey,
-          documentKey,
-          sourceThreadIds: rendered.sourceThreadIds,
-        };
-      }
+      if (rendered?.key === documentKey && rendered.sequence === sequence)
+        return { rendered: rendered.documents, cwd, sequence, cacheKey, documentKey };
       const index = yield* readIndex(threadId);
-      const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
         .filter((row) =>
@@ -517,7 +500,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         sequence,
         cacheKey,
         documentKey,
-        sourceThreadIds,
       };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
@@ -537,7 +519,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const data = yield* snapshot(input, scans, renderedSnapshot);
         if (data.result) return Stream.succeed(data.result);
-        const { cwd, sequence, cacheKey, documentKey, sourceThreadIds } = data;
+        const { cwd, sequence, cacheKey, documentKey } = data;
         const payloads = data.payloads ?? [];
         const toolPayloads = data.toolPayloads ?? [];
         const decode = (row: FindPayload) =>
@@ -615,6 +597,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
+        let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
           if (cached) return cached;
@@ -642,7 +625,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             count: countSegments(rendered.segments, input.query),
           };
           documents.set(row.position, document);
-          yield* Effect.yieldNow;
+          // Parsing a message can be slow; counting in rendered text is not, so it yields per batch.
+          scannedLength += rendered.sourceLength;
+          if (!("segments" in row) || scannedLength >= RENDERED_SCAN_BATCH_LENGTH) {
+            scannedLength = 0;
+            yield* Effect.yieldNow;
+          }
           return document;
         });
         const finish = Effect.gen(function* () {
@@ -655,7 +643,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
               0,
             ) <= 2_097_152
-              ? { key: documentKey, sequence, documents: ordered, sourceThreadIds }
+              ? { key: documentKey, sequence, documents: ordered }
               : undefined;
           scans.delete(cacheKey);
           scans.set(cacheKey, {
@@ -663,7 +651,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             documents: ordered.map(
               ({ segments: _segments, sourceLength: _sourceLength, ...document }) => document,
             ),
-            sourceThreadIds,
           });
           if (scans.size > 8) {
             const oldest = scans.keys().next().value;

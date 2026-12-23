@@ -27,7 +27,6 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import type { ActivityEvent } from "./pullRequestTimeline.ts";
 import { Avatar } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
@@ -439,39 +438,6 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
     </TimelineEvent>
   );
 });
-
-/** One timeline row; comments get apps/mobile's footer with reactions and edit. */
-export function ActivityEventRow(props: {
-  readonly event: ActivityEvent;
-  readonly params: PullRequestParams;
-  readonly pr: PullRequestDetail | null;
-  readonly permissions: PullRequestPermissions;
-  readonly nowMs: number;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
-}) {
-  const { event } = props;
-  switch (event.kind) {
-    case "comment":
-      return (
-        <TimelineCommentRow
-          comment={event.comment}
-          params={props.params}
-          pr={props.pr}
-          permissions={props.permissions}
-          nowMs={props.nowMs}
-          expanded={props.expanded}
-          onToggleExpanded={props.onToggleExpanded}
-        />
-      );
-    case "discussion":
-      return (
-        <TimelineDiscussionRow thread={event.thread} params={props.params} nowMs={props.nowMs} />
-      );
-    case "commit":
-      return <TimelineCommitRow commit={event.commit} />;
-  }
-}
 
 const KINDS = [
   { id: "all", title: msg("All activity") },

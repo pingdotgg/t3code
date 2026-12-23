@@ -129,12 +129,11 @@ const readRestartTranscript = Effect.fn("readRestartTranscript")(function* (
   });
 });
 
-const runRestart = Effect.fn("runRestart")(function* (input: {
-  readonly resumedPrompts: ReadonlyArray<string>;
-  readonly userMessagesAfterRestart: ReadonlyArray<string>;
-  readonly continueThreadsAfterServerUpdate: boolean;
-}) {
-  const transcript = yield* readRestartTranscript(input.resumedPrompts);
+const runRestart = Effect.fn("runRestart")(function* () {
+  const transcript = yield* readRestartTranscript([
+    `${NOTE}\n\nUser message:\n${FIRST_AFTER_RESTART}`,
+    SECOND_AFTER_RESTART,
+  ]);
   const workspace = yield* checkpointWorkspace(SCENARIO);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -147,7 +146,8 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
     fixtureInput: {
       steps: [
         { type: "message", text: CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT },
-        ...input.userMessagesAfterRestart.map((text) => ({ type: "message" as const, text })),
+        { type: "message", text: FIRST_AFTER_RESTART },
+        { type: "message", text: SECOND_AFTER_RESTART },
       ],
     },
     driver: ProviderDriverKind.make("claudeAgent"),
@@ -235,7 +235,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
         ProviderReplayHarness.layerProviderReplay(restartScenario, harness, {
           databaseLayer: snapshotDatabase,
           recoverOnStartup: true,
-          continueThreadsAfterServerUpdate: input.continueThreadsAfterServerUpdate,
+          continueThreadsAfterServerUpdate: true,
         }),
       ),
     ),
@@ -251,7 +251,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   const after = yield* Effect.scoped(
     runOrchestratorV2ProviderReplayScenario(scenario("after-restart", phase2Steps), harness, {
       databaseLayer: snapshotDatabase,
-      continueThreadsAfterServerUpdate: input.continueThreadsAfterServerUpdate,
+      continueThreadsAfterServerUpdate: true,
     }),
   );
 
@@ -265,18 +265,11 @@ const userTexts = (projection: ReturnType<typeof projectionFor>) =>
   projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item.text] : []));
 
 describe("restart-cancelled background work", () => {
-  it.effect.each([true])(
-    "keeps the thread settled and tells the next user turn once when continuation is %s",
-    (continueThreadsAfterServerUpdate) =>
+  it.effect(
+    "keeps the thread settled and tells the next user turn once when continuation is true",
+    () =>
       Effect.gen(function* () {
-        const projection = yield* runRestart({
-          resumedPrompts: [
-            `${NOTE}\n\nUser message:\n${FIRST_AFTER_RESTART}`,
-            SECOND_AFTER_RESTART,
-          ],
-          userMessagesAfterRestart: [FIRST_AFTER_RESTART, SECOND_AFTER_RESTART],
-          continueThreadsAfterServerUpdate,
-        });
+        const projection = yield* runRestart();
         assert.deepEqual(
           projection.runs.map((run) => run.status),
           ["completed", "completed", "completed"],

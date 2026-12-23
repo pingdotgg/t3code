@@ -3,34 +3,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": {
-      "types": "./src/client.ts",
-      "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
-    },
-    "./server/MuseUsageHome": {
-      "types": "./src/server/MuseUsageHome.ts",
-      "import": "./src/server/MuseUsageHome.ts"
-    },
-    "./server/usage": {
-      "types": "./src/server/usage.ts",
-      "import": "./src/server/usage.ts"
-    },
-    "./testing": {
-      "types": "./src/testing.ts",
-      "import": "./src/testing.ts"
-    }
+    "./client": "./src/client.ts",
+    "./settings": "./src/settings.ts",
+    "./server": "./src/server.ts",
+    "./server/driver": "./src/server/driver.ts",
+    "./server/MuseUsageHome": "./src/server/MuseUsageHome.ts",
+    "./server/usage": "./src/server/usage.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir ."

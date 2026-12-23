@@ -717,6 +717,7 @@ const unreadableSettings = (
   ...managed.defaults,
   continueThreadsAfterServerUpdate: false,
   usageHistoryRetentionDays: "unlimited",
+  deleteOldToolCalls: false,
   requireConnectDeviceApproval: true,
   enablePreviewTunnel: false,
   enableAgentBrowserAccess: false,

@@ -218,7 +218,10 @@ export const readInheritedHandoffItems = Effect.fn(
     const { threadId, runId } = current.forkedFrom;
     seen.add(threadId);
     const source = yield* projectionStore
-      .getThreadRecords(threadId, ["runs", "attempts"])
+      .getThreadRecords(threadId, ["runs", "attempts"], {
+        throughRunId: runId,
+        supersededAttemptsOnly: true,
+      })
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
     const forkRun = source?.runs.find((run) => run.id === runId);
     if (source === null || forkRun === undefined) break;

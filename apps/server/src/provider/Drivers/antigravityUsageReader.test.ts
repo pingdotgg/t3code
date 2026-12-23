@@ -12,7 +12,7 @@ import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 
-import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
+import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePricing.ts";
 
 import {
   decodeAntigravityUsageCache,
@@ -251,7 +251,7 @@ describe("readAntigravityUsage", () => {
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
       });
-      const priced = records(result).map((record) => priceUsage(table, record));
+      const priced = records(result).map((record) => priceUsageWithCacheSavings(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
         Array(5).fill("modelPriced"),

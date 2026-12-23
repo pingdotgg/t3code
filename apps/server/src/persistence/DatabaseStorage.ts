@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -24,6 +25,9 @@ import { forkParked } from "../serverActivation.ts";
 const RECLAIM_PAGES_PER_PASS = 1024;
 const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
+// Below this, old steps cost too little to delete.
+const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
+const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -48,6 +52,7 @@ const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -170,13 +175,38 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
-    const result = yield* maintenance.pruneEventStore(betweenPages);
+    const events = yield* maintenance.pruneEventStore(betweenPages);
+    const { databaseBytes, reclaimableBytes } = yield* readPages;
+    const steps = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // Subscribed before the read, so a change between the two is not missed.
+        const changes = yield* settings.subscribeChanges;
+        const { deleteOldToolCalls } = yield* settings.getSettings;
+        if (!deleteOldToolCalls || databaseBytes - reclaimableBytes < MIN_BYTES_TO_PRUNE_STEPS)
+          return NO_STEPS_PRUNED;
+        // A pass can take hours at this pace, so turning the setting off ends it.
+        return yield* maintenance.pruneSteps({ betweenPages }).pipe(
+          Effect.raceFirst(
+            changes.pipe(
+              Stream.filter((next) => !next.deleteOldToolCalls),
+              Stream.concat(Stream.never),
+              Stream.runHead,
+              Effect.as(NO_STEPS_PRUNED),
+            ),
+          ),
+        );
+      }),
+    );
+    const result = { ...events, ...steps };
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0
+      result.purgedRowCount > 0 ||
+      result.deletedStepCount > 0 ||
+      result.expiredOutputCount > 0 ||
+      result.deletedNodeCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }

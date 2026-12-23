@@ -3,6 +3,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
+  isActiveSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -704,14 +705,16 @@ export function ThreadStatusPills(props: {
   );
 }
 
-/** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
+/** Cards above the composer for running workflows. The turn also lists finished ones, which would pile up over the chat. */
 export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const subagents = turn?.subagents ?? [];
   const workflowEntries = useMemo(() => {
+    const subagents = (turn?.subagents ?? []).filter(
+      (subagent) => subagent.workflow !== undefined && isActiveSubagentStatus(subagent.status),
+    );
     const groups = new Map(
       deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
         group.workflow.id,
@@ -722,7 +725,7 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
       const group = groups.get(subagent.id);
       return group === undefined ? [] : [{ subagent, group }];
     });
-  }, [m, subagents]);
+  }, [m, turn]);
 
   if (workflowEntries.length === 0) return null;
   return (

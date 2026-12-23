@@ -7,10 +7,12 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 
@@ -350,6 +352,65 @@ describe("source file focus", () => {
     editorHasFocus();
   });
 
+  it("types where the user clicked in a file shown in another window", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width: 700px; height: 400px";
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popoutWin = frame.contentWindow!;
+    const popoutDoc = frame.contentDocument!;
+    // As a pop-out does, so nodes keep this page's prototypes.
+    popoutDoc.createElement = document.createElement.bind(document);
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    popoutDoc.head.append(style);
+    const contents = "const alpha = 1;\nconst bravo = 2;\n";
+    state.file = {
+      relativePath: "server.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWin}>
+          <div style={{ display: "flex", flexDirection: "column", height: "400px" }}>
+            {filePreview("server.ts")}
+          </div>
+        </OwnerWindowContext>,
+        popoutDoc.body,
+      ),
+    );
+    const content = await vi.waitFor(() => {
+      const element = popoutDoc
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    const line = content.querySelector<HTMLElement>('[data-line="2"]')!;
+    const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const popout = frame.getBoundingClientRect();
+    const box = line.getBoundingClientRect();
+    // Past the end of the line's text, which puts the caret after its last character.
+    for (const type of ["mousePressed", "mouseReleased"] as const) {
+      await cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: outer.left + popout.left + box.left + 300,
+        y: outer.top + popout.top + box.top + box.height / 2,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    }
+    await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
+    await userEvent.keyboard("xy");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
+  });
+
   it("does not undo a reload from disk back over the reloaded file", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
@@ -447,6 +508,63 @@ describe("source file focus", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("source file line selection", () => {
+  it("selects the dragged line numbers in another window", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width: 800px; height: 600px";
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popout = frame.contentDocument!;
+    const { PointerEvent: PopoutPointerEvent } = frame.contentWindow as Window & typeof globalThis;
+    // A thread pop-out makes its nodes with the main window's document.
+    popout.createElement = document.createElement.bind(document);
+    const container = document.createElement("div");
+    container.style.cssText = "display: flex; height: 600px";
+    popout.body.append(container);
+
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+      byteLength: 39,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("server.ts"), { container });
+    const lineNumber = (line: number) =>
+      container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`);
+    await vi.waitFor(() => expect(lineNumber(3)).toBeTruthy());
+    const point = (type: string, line: number) => {
+      const cell = lineNumber(line)!;
+      const box = cell.getBoundingClientRect();
+      return act(() => {
+        cell.dispatchEvent(
+          new PopoutPointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            pointerId: 1,
+            pointerType: "mouse",
+            clientX: box.x + box.width / 2,
+            clientY: box.y + box.height / 2,
+          }),
+        );
+      });
+    };
+    await point("pointerdown", 1);
+    await point("pointermove", 3);
+    await point("pointerup", 3);
+
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
+        "Comment on lines L1 to L3",
+      ),
+    );
   });
 });
 

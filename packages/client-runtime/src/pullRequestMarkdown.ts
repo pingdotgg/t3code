@@ -2,7 +2,7 @@ import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
+import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
@@ -694,18 +694,21 @@ function splitBodyAt(
 }
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
+// emojibase leaves U+FE0F off a single symbol that shows as text without it.
+const textSymbol = /^\P{Emoji_Presentation}$/u;
 
 /** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
   githubEmojiByAlias ??= new Map(
-    GITHUB_EMOJI_ALIASES.trim()
-      .split("\n")
-      .map((line) => {
-        const space = line.indexOf(" ");
-        return [line.slice(0, space), line.slice(space + 1)] as const;
-      }),
+    Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
+      const symbol = String.fromCodePoint(
+        ...hexcode.split("-").map((hex) => Number.parseInt(hex, 16)),
+      );
+      const emoji = textSymbol.test(symbol) ? `${symbol}\uFE0F` : symbol;
+      return [aliases].flat().map((alias) => [alias, emoji] as const);
+    }),
   );
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;

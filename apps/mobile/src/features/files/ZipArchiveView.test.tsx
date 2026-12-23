@@ -17,6 +17,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
 vi.mock("../../state/assets", () => ({
+  useNewSession: () => undefined,
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
@@ -219,10 +220,11 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
+  const archive = Uint8Array.from(files.get("file:///first.zip")!);
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
-    headers: new Headers(),
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+    headers: new Headers({ "content-length": String(archive.byteLength) }),
+    body: new Response(archive).body,
   }));
   await act(async () =>
     screen.root.render(

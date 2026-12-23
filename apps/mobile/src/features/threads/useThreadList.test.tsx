@@ -12,7 +12,10 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
+import {
+  buildThreadListRowItems,
+  threadListRowsAreEqual,
+} from "@t3tools/client-runtime/state/thread-list";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
@@ -307,7 +310,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     ),
   );
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map();
   const queuedThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
@@ -521,7 +524,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   ];
 
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map();
   const queuedThreadKeys = new Set<string>();
   let latest: ReturnType<typeof useThreadList> | undefined;
   function Probe(props: {

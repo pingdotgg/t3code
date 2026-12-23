@@ -3,26 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./auth": {
-      "types": "./src/auth.ts",
-      "import": "./src/auth.ts"
-    },
-    "./command": {
-      "types": "./src/command.ts",
-      "import": "./src/command.ts"
-    },
-    "./config": {
-      "types": "./src/config.ts",
-      "import": "./src/config.ts"
-    },
-    "./errors": {
-      "types": "./src/errors.ts",
-      "import": "./src/errors.ts"
-    },
-    "./tunnel": {
-      "types": "./src/tunnel.ts",
-      "import": "./src/tunnel.ts"
-    }
+    "./auth": "./src/auth.ts",
+    "./command": "./src/command.ts",
+    "./config": "./src/config.ts",
+    "./errors": "./src/errors.ts",
+    "./tunnel": "./src/tunnel.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir ."

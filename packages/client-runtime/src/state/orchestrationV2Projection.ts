@@ -208,6 +208,7 @@ function shouldShowLocalTurnItem(
 
 function activeVisibleTurnItems(
   projection: OrchestrationV2ThreadProjection,
+  restoreQueued?: { readonly runId?: OrchestrationV2Run["id"] },
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   const isVisible = createOrchestrationV2TurnItemVisibility({
@@ -215,17 +216,54 @@ function activeVisibleTurnItems(
     attempts: projection.attempts,
     items: projection.turnItems,
   });
+  // A queued message may already be visible, especially when reopening a cache. Match
+  // those rows during the visibility pass instead of searching the timeline for each one.
+  let queued: Map<OrchestrationV2TurnItem["id"], OrchestrationV2TurnItem> | undefined;
+  if (restoreQueued !== undefined) {
+    for (const item of projection.turnItems) {
+      if (
+        item.type === "user_message" &&
+        item.inputIntent === "queued_turn" &&
+        (restoreQueued.runId === undefined || item.runId === restoreQueued.runId) &&
+        isVisible(item)
+      ) {
+        queued ??= new Map();
+        queued.set(item.id, item);
+      }
+    }
+  }
   let next: Array<(typeof rows)[number]> | null = null;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    const keep = row.visibility !== "local" || isVisible(row.item);
-    if (!keep) {
-      next ??= rows.slice(0, index);
-      continue;
+    if (row.visibility === "local") {
+      if (!isVisible(row.item)) {
+        next ??= rows.slice(0, index);
+        continue;
+      }
+      const item = queued?.get(row.sourceItemId);
+      if (item && item.threadId === row.sourceThreadId && item.ordinal === row.item.ordinal) {
+        queued?.delete(item.id);
+        if (item !== row.item) {
+          next ??= rows.slice(0, index);
+          next.push({ ...row, item });
+          continue;
+        }
+      }
     }
     next?.push(row);
   }
-  return next === null ? rows : renumberVisibleItems(next);
+  let visibleTurnItems = next === null ? rows : renumberVisibleItems(next);
+  if (queued) {
+    for (const item of queued.values()) {
+      visibleTurnItems = upsertVisibleTurnItem(
+        { ...projection, visibleTurnItems },
+        item,
+        false,
+        null,
+      );
+    }
+  }
+  return visibleTurnItems;
 }
 
 function oldestLocalTurnOrdinal(
@@ -379,42 +417,12 @@ function upsertVisibleTurnItem(
   return updated;
 }
 
-// A user item retained for a queued run stays hidden until the run leaves the
-// queue, and its update can arrive before or after that run update. Items in
-// `turnItems` were loaded or streamed, so they skip the partial-window check;
-// items never received stay absent.
-function restoreQueuedUserItems(
-  projection: OrchestrationV2ThreadProjection,
-  runId?: OrchestrationV2Run["id"],
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  let visibleTurnItems = projection.visibleTurnItems;
-  for (const item of projection.turnItems) {
-    if (
-      (runId !== undefined && item.runId !== runId) ||
-      item.type !== "user_message" ||
-      item.inputIntent !== "queued_turn"
-    )
-      continue;
-    if (!shouldShowLocalTurnItem(projection, item)) continue;
-    visibleTurnItems = upsertVisibleTurnItem(
-      { ...projection, visibleTurnItems },
-      item,
-      false,
-      null,
-    );
-  }
-  return visibleTurnItems;
-}
-
 // Older caches can retain delivered queued input hidden by the former visibility rule.
 // Request cards retained outside the window must not be pulled into the timeline.
 export function restoreCachedProjectionVisibility(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const visibleTurnItems = restoreQueuedUserItems({
-    ...projection,
-    visibleTurnItems: activeVisibleTurnItems(projection),
-  });
+  const visibleTurnItems = activeVisibleTurnItems(projection, {});
   return visibleTurnItems === projection.visibleTurnItems
     ? projection
     : { ...projection, visibleTurnItems };
@@ -481,11 +489,11 @@ export function applyOrchestrationV2ProjectionEvent(
           ? { ...event.payload, output: known.output }
           : event.payload;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
-      const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
-      const wasQueued = known?.status === "queued";
-      return wasQueued && event.payload.status !== "queued"
-        ? { ...visible, visibleTurnItems: restoreQueuedUserItems(visible, event.payload.id) }
-        : visible;
+      const leftQueue = known?.status === "queued" && run.status !== "queued";
+      return {
+        ...next,
+        visibleTurnItems: activeVisibleTurnItems(next, leftQueue ? { runId: run.id } : undefined),
+      };
     }
     case "run.background-work-cancelled":
       return {

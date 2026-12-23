@@ -11,15 +11,12 @@ import {
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayConfiguration from "../Config.ts";
 
 export class EnvironmentPublishSignatureExpired extends Schema.TaggedError<EnvironmentPublishSignatureExpired>()(
@@ -41,14 +38,7 @@ export class EnvironmentPublishSignatureInvalid extends Schema.TaggedError<Envir
     environmentId: Schema.String,
     threadId: Schema.String,
     reason: RelayAgentActivityPublishProofInvalidReason,
-    stage: Schema.Literals([
-      "decode_token",
-      "verify_proof",
-      "validate_claims",
-      "validate_expiration",
-      "generate_replay_thumbprint",
-      "consume_nonce",
-    ]),
+    stage: Schema.Literals(["decode_token", "verify_proof", "validate_claims"]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -59,12 +49,12 @@ export class EnvironmentPublishSignatureInvalid extends Schema.TaggedError<Envir
 
 export type EnvironmentPublishSignatureError =
   | EnvironmentPublishSignatureExpired
-  | EnvironmentPublishSignatureInvalid
-  | DpopProofs.DpopProofReplayPersistenceError;
+  | EnvironmentPublishSignatureInvalid;
 
 export class EnvironmentPublishSignatures extends Context.Service<
   EnvironmentPublishSignatures,
   {
+    /** Does not detect reuse: `AgentActivityRows.write` refuses a proof it already applied. */
     readonly verify: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
@@ -74,25 +64,11 @@ export class EnvironmentPublishSignatures extends Context.Service<
   }
 >()("t3code-relay/environments/EnvironmentPublishSignatures") {}
 
-function environmentPublishReplayThumbprintData(input: {
-  readonly environmentId: string;
-  readonly environmentPublicKey: string;
-}) {
-  return new TextEncoder().encode(
-    stableStringify({
-      environmentId: input.environmentId,
-      environmentPublicKey: input.environmentPublicKey,
-    }),
-  );
-}
-
-const formatEnvironmentPublishReplayThumbprint = (digest: Uint8Array) =>
-  `env-publish:${Base64Url.encode(digest)}`;
+// The activity row stores each recent `jti`; hosts send UUIDs.
+const MAX_PROOF_JTI_LENGTH = 255;
 
 const make = Effect.gen(function* () {
-  const proofReplay = yield* DpopProofs.DpopProofReplay;
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const crypto = yield* Digest.Digest;
   const signature = yield* Signature.Signature;
 
   return EnvironmentPublishSignatures.of({
@@ -147,6 +123,7 @@ const make = Effect.gen(function* () {
         proof.environmentId !== input.environmentId ||
         proof.threadId !== input.threadId ||
         proof.sub !== input.environmentId ||
+        proof.jti.length > MAX_PROOF_JTI_LENGTH ||
         stableStringify(proof.state) !== stableStringify(input.request.state) ||
         (input.request.state !== null &&
           (input.request.state.environmentId !== input.environmentId ||
@@ -157,50 +134,6 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           reason: "invalid_signature_or_payload",
           stage: "validate_claims",
-        });
-      }
-      const expiresAt = DateTime.make(proof.exp * 1_000);
-      if (expiresAt._tag === "None") {
-        return yield* new EnvironmentPublishSignatureInvalid({
-          environmentId: input.environmentId,
-          threadId: input.threadId,
-          reason: "invalid_signature_or_payload",
-          stage: "validate_expiration",
-        });
-      }
-      const thumbprint = yield* crypto
-        .digest(
-          Digest.sha256,
-          environmentPublishReplayThumbprintData({
-            environmentId: input.environmentId,
-            environmentPublicKey: input.environmentPublicKey,
-          }),
-        )
-        .pipe(
-          Effect.map(formatEnvironmentPublishReplayThumbprint),
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentPublishSignatureInvalid({
-                environmentId: input.environmentId,
-                threadId: input.threadId,
-                reason: "invalid_signature_or_payload",
-                stage: "generate_replay_thumbprint",
-                cause,
-              }),
-          ),
-        );
-      const consumedNonce = yield* proofReplay.consume({
-        thumbprint,
-        jti: proof.jti,
-        iat: proof.iat,
-        expiresAt: expiresAt.value,
-      });
-      if (!consumedNonce) {
-        return yield* new EnvironmentPublishSignatureInvalid({
-          environmentId: input.environmentId,
-          threadId: input.threadId,
-          reason: "replayed_nonce",
-          stage: "consume_nonce",
         });
       }
       return { jti: proof.jti };

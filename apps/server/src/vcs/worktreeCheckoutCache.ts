@@ -584,26 +584,28 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       });
       if (restated === null) return yield* reject(base);
       if (base.tree === target.tree || changes === null) return target;
-      // On a case-insensitive volume an added path can land on a file the cached tree kept.
-      const deleted = new Set(changes.deleted);
-      const kept = restated.paths.filter((file) => !deleted.has(file));
-      const names = new Set(kept.map((file) => foldCase(file)));
-      // A new folder whose name differs only in case would keep the cached spelling.
-      const keptFolders = parentDirectories(kept);
-      for (const [index, file] of restated.paths.entries()) {
-        if (restated.stats[index]?.kind === "directory" && !deleted.has(file))
-          keptFolders.add(file);
-      }
-      const spellings = new Map(
-        [...keptFolders].map((directory) => [foldCase(directory), directory]),
-      );
-      for (const file of changes.added) {
-        if (names.has(foldCase(file))) return null;
-        names.add(foldCase(file));
-        for (const directory of parentDirectories([file])) {
-          const existing = spellings.get(foldCase(directory));
-          if (existing !== undefined && existing !== directory) return null;
-          spellings.set(foldCase(directory), directory);
+      if (changes.added.length > 0) {
+        // On a case-insensitive volume an added path can land on a file the cached tree kept.
+        const deleted = new Set(changes.deleted);
+        const kept = restated.paths.filter((file) => !deleted.has(file));
+        const names = new Set(kept.map((file) => foldCase(file)));
+        // A new folder whose name differs only in case would keep the cached spelling.
+        const keptFolders = parentDirectories(kept);
+        for (const [index, file] of restated.paths.entries()) {
+          if (restated.stats[index]?.kind === "directory" && !deleted.has(file))
+            keptFolders.add(file);
+        }
+        const spellings = new Map(
+          [...keptFolders].map((directory) => [foldCase(directory), directory]),
+        );
+        for (const file of changes.added) {
+          if (names.has(foldCase(file))) return null;
+          names.add(foldCase(file));
+          for (const directory of parentDirectories([file])) {
+            const existing = spellings.get(foldCase(directory));
+            if (existing !== undefined && existing !== directory) return null;
+            spellings.set(foldCase(directory), directory);
+          }
         }
       }
       // A smudge filter run here would see the cached index, not the one Git builds from scratch.

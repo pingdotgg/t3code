@@ -1035,16 +1035,17 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   const active = host.getRootNode().activeElement;
   if (active == null || !(active === host || host.contains(active))) return null;
   if (textControl) return active;
+  const caretScope = target ?? host;
   const doc = host.ownerDocument;
   const selection = doc?.defaultView?.getSelection?.();
   if (
     selection &&
     doc?.createRange &&
     (selection.rangeCount === 0 ||
-      !(selection.anchorNode && host.contains(selection.anchorNode as FocusCandidate)))
+      !(selection.anchorNode && caretScope.contains(selection.anchorNode as FocusCandidate)))
   ) {
     const range = doc.createRange();
-    range.selectNodeContents(target ?? host);
+    range.selectNodeContents(caretScope);
     range.collapse(false);
     selection.removeAllRanges();
     selection.addRange(range);

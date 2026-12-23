@@ -310,11 +310,6 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         );
 
-      // Leaves the row as the only guard, as it will be once publishes stop writing nonces.
-      const forgetNonces = Story.do("forget nonces", ({ ctx }) =>
-        Effect.promise(() => ctx.db.delete(RelaySchema.relayDpopProofs)),
-      );
-
       return story(
         Story.User.link(alice, box, { managedTunnelsEnabled: false }),
         Story.User.registerDevice(alice, pad),
@@ -330,7 +325,6 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.advance("15 seconds"),
         Story.Host.publishActivity(box, "windowed", { removed: true }),
         Story.ok(),
-        forgetNonces,
         Story.Host.replayActivity("end of window"),
         Story.status(401, { reason: "replayed_nonce" }),
 
@@ -342,7 +336,6 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           captureAs: "second",
         }),
         Story.ok(),
-        forgetNonces,
         Story.Host.replayActivity("first"),
         Story.status(401, { reason: "replayed_nonce" }),
         Story.Host.replayActivity("second"),
@@ -387,7 +380,6 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
         Story.ok(),
         Story.cron(),
-        forgetNonces,
         Story.Host.replayActivity("completed"),
         Story.status(401, { reason: "replayed_nonce" }),
         Story.Host.replayActivity("old"),
