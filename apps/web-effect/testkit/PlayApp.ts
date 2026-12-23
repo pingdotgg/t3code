@@ -19,6 +19,7 @@ import {
   seedBearerConnection,
 } from "@t3tools/client-runtime/testkit/FakePlatform";
 import {
+  type FakeRelay,
   makeFakeDpopSigner,
   makeFakeRelay,
   TEST_RELAY_URL,
@@ -38,6 +39,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
 import { DesktopBridgeRef, desktopWindowAtom } from "../src/lib/desktop.ts";
+import { cloudConfiguredAtom } from "../src/cloud/publicConfig.ts";
+import { clerkTokenOf, layerClerk } from "./FakeClerk.ts";
 import { DESKTOP_WINDOW, fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
@@ -80,6 +83,11 @@ export class PlayServers extends Context.Service<
     readonly get: (environmentId: EnvironmentId) => FakeServer;
   }
 >()("@t3tools/web-effect/testkit/PlayApp/PlayServers") {}
+
+/** The T3 Connect relay a Play's account signs in to, with what it was asked. */
+export class PlayRelay extends Context.Service<PlayRelay, FakeRelay>()(
+  "@t3tools/web-effect/testkit/PlayApp/PlayRelay",
+) {}
 
 /** This device as the app's connections see it: its network, wakeups, cloud sign-in. */
 export class PlayDevice extends Context.Service<PlayDevice, FakePlatform>()(
@@ -165,6 +173,11 @@ export interface PlayAppOptions {
    * that hosts nothing; a browser's when omitted. Its webviews need a DOM the test host lacks.
    */
   readonly desktopPreview?: Partial<DesktopPreviewHost.DesktopPreviewHost["Service"]>;
+  /**
+   * A build with T3 Connect, signed in as this account over the fake relay (`PlayRelay`); a
+   * build without it when omitted.
+   */
+  readonly connectAccountId?: string;
 }
 
 const originOf = (url: string) => {
@@ -209,6 +222,16 @@ const servers = (options: PlayAppOptions) =>
     const byOrigin = new Map<string, FakeHost>();
     for (const { host } of all) for (const origin of host.origins) byOrigin.set(origin, host);
     const relay = yield* makeFakeRelay(TEST_RELAY_URL);
+    // A cloud sign-in covers this device's relay session too, as the app's CloudSession does.
+    const cloudAccount =
+      options.connectAccountId === undefined
+        ? {}
+        : {
+            initialCloudAccount: {
+              accountId: options.connectAccountId,
+              clerkToken: clerkTokenOf(options.connectAccountId),
+            },
+          };
 
     // The page's own requests are relative; they go to the primary, the page's server.
     const fetch: typeof globalThis.fetch = (input, init) => {
@@ -238,6 +261,7 @@ const servers = (options: PlayAppOptions) =>
       });
     }
     const platform = yield* makeFakePlatform({
+      ...cloudAccount,
       storage,
       initialPlatformRegistrations: [
         new PrimaryConnectionRegistration({
@@ -287,6 +311,7 @@ const servers = (options: PlayAppOptions) =>
             ).pipe(Layer.provide(DesktopPreviewHost.layerDisabled)),
       ),
       Layer.merge(Layer.succeed(PlayDevice, platform)),
+      Layer.merge(Layer.succeed(PlayRelay, relay)),
       Layer.merge(
         Layer.sync(PlayServers, () => {
           const byId = new Map(all.map((server) => [server.host.environmentId, server]));
@@ -343,7 +368,10 @@ const appOver = (options: PlayAppOptions) =>
     ),
     Layer.provideMerge(
       AtomRegistry.layerOptions({
-        initialValues: [[desktopWindowAtom, options.desktop !== undefined]],
+        initialValues: [
+          [desktopWindowAtom, options.desktop !== undefined],
+          [cloudConfiguredAtom, options.connectAccountId !== undefined],
+        ],
       }),
     ),
   );
@@ -377,6 +405,7 @@ export const playAppHost = (options: PlayAppOptions = {}) =>
     layerStartTime,
     layerWindowReferences,
     desktopOf(options),
+    layerClerk(options.connectAccountId),
   );
 
 /** `makePlayApp`'s fake servers, app services, Router and atom registry, over `playAppHost`. */
@@ -392,6 +421,7 @@ export const makeBrowserApp = (options: PlayAppOptions = {}) =>
       Layer.mergeAll(
         layerWindowReferences,
         desktopOf(options),
+        layerClerk(options.connectAccountId),
         layerPageStorage(options.storage?.local ?? {}),
       ),
     ),

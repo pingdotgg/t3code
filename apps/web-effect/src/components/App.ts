@@ -116,7 +116,8 @@ import {
 } from "./app/desktopWebLinks.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
 import { resolveThreadStatus } from "./sidebar/sidebarLogic.ts";
-import { isElectron } from "../lib/desktop.ts";
+import { DesktopWindow, isElectron } from "../lib/desktop.ts";
+import { CloudConfigured } from "../cloud/publicConfig.ts";
 import { NO_FOCUS_CONTEXT, WorkspaceFocus } from "./app/workspaceFocus.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, keybindingsOf } from "../lib/keybindings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
@@ -627,6 +628,8 @@ export const AppNoDeps = Html.component({
   restore: (model) => ({ ...model, request: null }),
   reads: {
     sidebarOpenPreference: SidebarOpenPreference,
+    desktop: DesktopWindow,
+    cloudConfigured: CloudConfigured,
     rightPanelStore: RightPanelStore,
     terminalStore: TerminalStore,
   },
@@ -2342,6 +2345,8 @@ export const AppNoDeps = Html.component({
         sidebarOpen: plain.narrow === true ? plain.overlayOpen : h.reads.sidebarOpenPreference,
         panels: panelStoresOf(h.reads),
         keybindings: keybindingsOf(h.queries.config),
+        // apps/web's DesktopHostRequestNotice: join requests show on the desktop only.
+        hostRequestNotices: h.reads.desktop && h.reads.cloudConfigured,
       };
       // Thread-scoped toasts show while their thread is the open one; a draft's is the thread it
       // starts as, as apps/web's useActiveThreadRefFromRoute.
