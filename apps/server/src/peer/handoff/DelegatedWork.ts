@@ -249,12 +249,17 @@ const make = Effect.gen(function* () {
     function* (scope, environmentId, { files, workId }) {
       const outDir = yield* tempDirectory;
       const folder = path.join(outDir, "files");
-      yield* Effect.forEach(files, (file, index) => {
-        const target = path.join(folder, sentFilePath(file, index));
-        return fileSystem
+      const copies = files.flatMap((file, index) =>
+        file.holds.map(({ from, to }) => ({
+          from,
+          target: path.join(folder, sentFilePath(file, index), to),
+        })),
+      );
+      yield* Effect.forEach(copies, ({ from, target }) =>
+        fileSystem
           .makeDirectory(path.dirname(target), { recursive: true })
-          .pipe(Effect.andThen(fileSystem.copy(file.path, target)));
-      }).pipe(Effect.mapError(() => failed("A file the task names could not be read.")));
+          .pipe(Effect.andThen(fileSystem.copyFile(from, target))),
+      ).pipe(Effect.mapError(() => failed("A file the task names could not be read.")));
       const packed = yield* git
         .packFolder({ folder, handoffId: workId, outDir, withIgnored: true })
         .pipe(Effect.mapError((error) => refused(error.message)));

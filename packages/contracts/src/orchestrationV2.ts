@@ -1225,6 +1225,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   label: Schema.String,
   /** The title it launched with there; absent on tasks recorded before it was kept. */
   title: Schema.optional(Schema.String),
+  /** Tells the parent's agent what went along with the task. */
+  placement: Schema.optional(Schema.String),
   /** The branch here its commits come back on, when it works in a checkout of its own there. */
   returnBranch: Schema.optional(GitRefName),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */

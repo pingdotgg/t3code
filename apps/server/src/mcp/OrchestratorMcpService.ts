@@ -2554,6 +2554,9 @@ const make = Effect.gen(function* () {
         ? {}
         : {
             remoteChild: task.remoteChild,
+            ...(task.remoteChild.placement === undefined
+              ? {}
+              : { placement: task.remoteChild.placement }),
             link: formatThreadLink(task.remoteChild, task.remoteChild.title),
           }),
       childRunId: null,
@@ -3542,11 +3545,7 @@ const make = Effect.gen(function* () {
                     ...(cwd === undefined ? {} : { copyOf: { cwd, branch: parent.thread.branch } }),
                   },
                 );
-          if (placedTask !== null) {
-            const { taskId, placement } = placedTask;
-            const started = yield* startedThere(taskId);
-            return placement === undefined ? started : { ...started, placement };
-          }
+          if (placedTask !== null) return yield* startedThere(placedTask.taskId);
         }
         if (
           input.isolation === "worktree" &&
