@@ -14,6 +14,7 @@ import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { GitHubIcon, GoogleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -126,8 +127,12 @@ function SignedOutGate({
   const clerk = useClerk();
   // Pending sessions count as signed in, as in Connect setup, so they never see this again.
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  // A failed Clerk load leaves nothing to sign in with; local setup goes on.
-  if (clerk.status === "error" || (isLoaded && isSignedIn)) return children;
+  // A failed Clerk load leaves nothing to sign in with; local setup goes on, and stays on if a
+  // late Clerk script loads after all.
+  const loadFailed = useClerkLoadFailed();
+  const [movedOn, setMovedOn] = useState(false);
+  if (loadFailed && !movedOn) setMovedOn(true);
+  if (loadFailed || movedOn || (isLoaded && isSignedIn)) return children;
   // Undefined while Clerk loads, so no method is clickable before it is known to work.
   const methods = isLoaded ? availableMethods(clerk) : undefined;
   if (methods?.length === 0) return children;

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
 import { clerkAppearance } from "./clerkAppearance";
+import { startClerkLoadDeadline } from "./clerkLoadFailure";
 import { preloadClerkScript } from "./preloadClerkScript";
 
 /** Lazy-load Clerk so cloudless local mode never downloads it. */
@@ -14,6 +15,7 @@ export default function BrowserManagedAuthShell({
   readonly publishableKey: string;
   readonly children: ReactNode;
 }) {
+  startClerkLoadDeadline();
   preloadClerkScript(clerkJSScriptUrl({ publishableKey }));
   preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (

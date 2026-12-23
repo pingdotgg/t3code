@@ -1,0 +1,104 @@
+diff --git a/dist/loadClerkJsScript.js b/dist/loadClerkJsScript.js
+index d5c9b8992d0950a5a981036b035c2591306a5c8e..471911c3260431641d1aa177c14adebc5e665a27 100644
+--- a/dist/loadClerkJsScript.js
++++ b/dist/loadClerkJsScript.js
+@@ -85,16 +85,18 @@ const loadClerkJSScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkProperlyLoaded, rejectWith());
+-	require_loadScript.loadScript(scriptUrl, {
++	try {
++		await require_loadScript.loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkJSScriptAttributes(opts))
+-	}).catch((error) => {
+-		throw rejectWith(error);
+ 	});
+-	return loadPromise;
++	} catch (error) {
++		throw rejectWith(error);
++	}
++	if (!isClerkProperlyLoaded()) throw rejectWith();
++	return null;
+ };
+ const loadClerkUIScript = async (opts) => {
+ 	const timeout = opts?.scriptLoadTimeout ?? 15e3;
+@@ -116,16 +118,18 @@ const loadClerkUIScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkUIProperlyLoaded, rejectWith());
+-	require_loadScript.loadScript(scriptUrl, {
++	try {
++		await require_loadScript.loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkUIScriptAttributes(opts))
+-	}).catch((error) => {
+-		throw rejectWith(error);
+ 	});
+-	return loadPromise;
++	} catch (error) {
++		throw rejectWith(error);
++	}
++	if (!isClerkUIProperlyLoaded()) throw rejectWith();
++	return null;
+ };
+ const clerkJSScriptUrl = (opts) => {
+ 	const { __internal_clerkJSUrl, __internal_clerkJSVersion, proxyUrl, domain, publishableKey } = opts;
+diff --git a/dist/loadClerkJsScript.mjs b/dist/loadClerkJsScript.mjs
+index 22755924f53e1b9f0ef8c10ed23ba1f8ce92b4bb..4be3a604bd6eae3228ce78bdfa20015a19acc71f 100644
+--- a/dist/loadClerkJsScript.mjs
++++ b/dist/loadClerkJsScript.mjs
+@@ -83,16 +83,18 @@ const loadClerkJSScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkProperlyLoaded, rejectWith());
+-	loadScript(scriptUrl, {
++	try {
++		await loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkJSScriptAttributes(opts))
+-	}).catch((error) => {
+-		throw rejectWith(error);
+ 	});
+-	return loadPromise;
++	} catch (error) {
++		throw rejectWith(error);
++	}
++	if (!isClerkProperlyLoaded()) throw rejectWith();
++	return null;
+ };
+ const loadClerkUIScript = async (opts) => {
+ 	const timeout = opts?.scriptLoadTimeout ?? 15e3;
+@@ -114,16 +116,18 @@ const loadClerkUIScript = async (opts) => {
+ 	} catch {
+ 		existingScript.remove();
+ 	}
+-	const loadPromise = waitForPredicateWithTimeout(timeout, isClerkUIProperlyLoaded, rejectWith());
+-	loadScript(scriptUrl, {
++	try {
++		await loadScript(scriptUrl, {
+ 		async: true,
+ 		crossOrigin: "anonymous",
+ 		nonce: opts.nonce,
+ 		beforeLoad: applyAttributesToScript(buildClerkUIScriptAttributes(opts))
+-	}).catch((error) => {
+-		throw rejectWith(error);
+ 	});
+-	return loadPromise;
++	} catch (error) {
++		throw rejectWith(error);
++	}
++	if (!isClerkUIProperlyLoaded()) throw rejectWith();
++	return null;
+ };
+ const clerkJSScriptUrl = (opts) => {
+ 	const { __internal_clerkJSUrl, __internal_clerkJSVersion, proxyUrl, domain, publishableKey } = opts;

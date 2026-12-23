@@ -2,12 +2,13 @@ import { useClerk } from "@clerk/react";
 
 import { isElectron } from "../../env";
 import { resolveClerkSignInProps } from "./authRedirect";
-import { retryClerkLoad } from "./clerkLoadFailure";
+import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
 
 export function useT3ConnectAuthPrompt() {
   const clerk = useClerk();
+  const loadFailed = useClerkLoadFailed();
   const openAuthPrompt = () => {
-    if (clerk.status === "error") {
+    if (loadFailed) {
       retryClerkLoad();
       return;
     }
