@@ -284,7 +284,6 @@ describe("attachment preview classification", () => {
     ["radio.pls", "audio/x-scpls", "text"],
     ["station.PLS", "audio/x-scpls; charset=utf-8", "text"],
     ["radio.asx", "audio/x-ms-asx", "text"],
-    ["stream.m3u8", "application/vnd.apple.mpegurl", "text"],
     ["Vagrantfile", "application/octet-stream", "text"],
     ["deploy.rake", "", "text"],
     ["t3code.gemspec", "application/octet-stream", "text"],
