@@ -63,9 +63,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const [commentText, setCommentText] = useState(
     () => (unsentScope && readUnsentLineComment(unsentScope)?.text) ?? "",
   );
+  // The keyboard can still send a late correction while the sheet closes.
+  const sent = useRef(false);
   const handleCommentTextChange = (text: string) => {
     setCommentText(text);
-    if (unsentScope) saveUnsentLineComment(unsentScope, text);
+    if (unsentScope && !sent.current) saveUnsentLineComment(unsentScope, text);
   };
   const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
@@ -194,6 +196,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
     replaceAttachments([]);
+    sent.current = true;
     if (unsentScope) saveUnsentLineComment(unsentScope, "");
     dismissComposer();
   };

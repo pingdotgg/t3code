@@ -10,7 +10,7 @@ import {
   isFileReviewSectionId,
 } from "@t3tools/shared/reviewCommentFormat";
 import { msg, plural, part } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -52,6 +52,8 @@ export function ReviewCommentScreen() {
     () => (unsentScope === null ? undefined : readUnsentLineComment(unsentScope)?.text) ?? "",
   );
   const [comment, setComment] = useState(savedText);
+  // The keyboard can still send a late correction while the sheet closes.
+  const sent = useRef(false);
   const diffTheme = createNativeReviewDiffTheme(theme, dark);
 
   if (target === null) {
@@ -93,6 +95,7 @@ export function ReviewCommentScreen() {
       );
       return;
     }
+    sent.current = true;
     if (unsentScope !== null) saveUnsentLineComment(unsentScope, "");
     appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
     navigation.goBack();
@@ -191,7 +194,8 @@ export function ReviewCommentScreen() {
             placeholder={m(msg("Leave a comment..."))}
             onTextChanged={(change) => {
               setComment(change.text);
-              if (unsentScope !== null) saveUnsentLineComment(unsentScope, change.text);
+              if (unsentScope !== null && !sent.current)
+                saveUnsentLineComment(unsentScope, change.text);
             }}
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
           />

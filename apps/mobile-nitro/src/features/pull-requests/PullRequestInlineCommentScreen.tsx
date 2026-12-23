@@ -43,9 +43,11 @@ export function PullRequestInlineCommentScreen() {
   const [editedBody, setEditedBody] = useState(
     () => readUnsentLineComment(unsentScope)?.text ?? null,
   );
+  // Stays set once the sheet closes for good: the keyboard can still send a late correction.
+  const pending = useRef(false);
   const setBody = (text: string) => {
     setEditedBody(text);
-    saveUnsentLineComment(unsentScope, text);
+    if (!pending.current) saveUnsentLineComment(unsentScope, text);
   };
   const body = editedBody ?? saved?.body ?? "";
   const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
@@ -60,7 +62,6 @@ export function PullRequestInlineCommentScreen() {
     onChangeText: setBody,
   });
   const stale = pr !== null && pr.headSha !== params.headSha;
-  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const canSave =
     store.ready &&
@@ -93,9 +94,9 @@ export function PullRequestInlineCommentScreen() {
     saveUnsentLineComment(unsentScope, "");
     // false when the write failed; the store's error says why.
     const written = await store.flush();
-    pending.current = false;
     setBusy(false);
-    if (written) navigation.goBack();
+    if (written && navigation.isFocused()) navigation.goBack();
+    else pending.current = false;
   };
 
   const remove = async () => {
