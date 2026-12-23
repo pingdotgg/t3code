@@ -373,12 +373,25 @@ export interface SourceControlDefinition {
   };
   /** True when the host renders a single newline in change request text as a line break. */
   readonly hardLineBreaks?: boolean;
+  /** True when the host renders GitHub's `:alias:` emoji in change request text. */
+  readonly githubEmoji?: boolean;
+  /**
+   * What the host lets a writer add inside a link to choose how it reads, as GitLab's
+   * `/-/issues/12+` shows the title. The address does not open until it is removed.
+   * Matches from the start of the link; the first group is what stays before the removed part.
+   */
+  readonly referenceFormat?: RegExp;
   /**
    * True for a root-relative path in change request text that the host resolves against the
    * repository's web URL rather than its origin.
    */
   readonly isRepositoryRelativePath?: (path: string) => boolean;
-  /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */
+  /**
+   * True when the host leaves a `../` link in change request or issue text as written, so it
+   * resolves against the page's own URL.
+   */
+  readonly pageRelativeLinks?: boolean;
+  /** True when activity alone cannot reliably tell whether the viewer has approved. */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
