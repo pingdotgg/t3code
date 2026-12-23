@@ -88,7 +88,7 @@ export class EnvironmentThemeRefusedError extends Schema.TaggedError<Environment
   },
 ) {
   override get message(): string {
-    const known = this.known ? ` Available: ${this.known.join(", ")}.` : "";
+    const known = this.known ? ` Available: ${this.known.join(", ") || "none"}.` : "";
     return `Theme "${this.themeId}" ${this.problem}${known}`;
   }
 }

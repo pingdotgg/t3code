@@ -1,13 +1,14 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
-import type { ReadAloudSettings } from "@t3tools/contracts";
+import type { EnvironmentId, ReadAloudSettings } from "@t3tools/contracts";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
+import { threadLinkOrigins } from "./MarkdownThreadLink";
 
 /** Shows `title` and the error when reading message `id` failed. */
 export function toastReadAloudError(id: string, title: string) {
@@ -19,6 +20,7 @@ export function toastReadAloudError(id: string, title: string) {
 type ReadAloudButtonProps = {
   id: string;
   text: string;
+  environmentId: EnvironmentId;
   /** The reply's host's `windowsDrivePaths` capability. */
   windowsDrivePaths: boolean | undefined;
 };
@@ -33,6 +35,7 @@ function EnabledReadAloudButton({
   id,
   text,
   settings,
+  environmentId,
   windowsDrivePaths,
 }: ReadAloudButtonProps & { settings: ReadAloudSettings }) {
   const action = useSyncExternalStore(readAloudController.subscribe, () =>
@@ -64,7 +67,10 @@ function EnabledReadAloudButton({
             aria-label={label}
             aria-pressed={reading}
             onClick={async () => {
-              await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
+              await readAloudController.toggle(id, text, settings, {
+                windowsDrivePaths,
+                appOrigins: threadLinkOrigins(environmentId),
+              });
               toastReadAloudError(id, gt`Could not read aloud`);
             }}
           >
