@@ -159,7 +159,12 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
   const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
-  const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
+  // A chunk of the contracts' server module gets the same name; only the entry has this export.
+  const servers = files.filter(
+    (file) =>
+      /^server-.*\.mjs$/.test(file) &&
+      NodeFS.readFileSync(NodePath.join(dist, file), "utf8").includes("layerApplication"),
+  );
   if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
   const server = servers[0];
   if (!server) throw new Error("Missing bundled server entry");
