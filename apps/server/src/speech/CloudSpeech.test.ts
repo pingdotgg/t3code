@@ -245,6 +245,38 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   }),
 );
 
+it.effect("grows the pieces of a reply whose words are aligned, at sentence ends", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(2)));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("xai", Redacted.make("speech-key"));
+    const sentence = "This sentence is exactly fifty characters long ok.";
+    const endless = "word ".repeat(300).trim();
+    const text = `${Array.from({ length: 40 }, () => sentence).join(" ")}\n${endless}`;
+    yield* service
+      .stream("xai", { text, model: "grok-tts", voice: "", speed: 1, language: "en" }, true)
+      .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const inputs = upstream.mock.calls.map(
+      ([, init]) => (JSON.parse(String(init?.body)) as { text: string }).text,
+    );
+    expect(inputs.map((input) => input.split(sentence).length - 1)).toEqual([
+      1, 2, 4, 9, 18, 6, 0, 0,
+    ]);
+    expect(inputs.every((input) => input.length <= 1000)).toBe(true);
+    expect(inputs.join(" ")).toBe(text.replace("\n", " "));
+  }),
+);
+
 it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (input) =>
