@@ -3288,6 +3288,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   },
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
+                  ...(turnInput.onPromptOffer === undefined
+                    ? {}
+                    : { onPromptReady: turnInput.onPromptOffer }),
                 })
                 .pipe(Effect.mapError(classifyCursorRejection(turnInput.modelSelection, platform)));
               return {

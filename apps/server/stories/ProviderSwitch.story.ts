@@ -274,6 +274,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  it.effect(
+    "a queued message steered onto another provider hands over every run in context",
+    () => {
+      const t1 = Thread.ref("promote-across-providers");
+      return story(
+        Story.when(Thread.create(t1)),
+        // The handoff picks its runs from the fresh session on, so a run left unread is lost.
+        ...["first", "second", "third"].flatMap((name, index) => [
+          Story.when(Thread.send(t1, `${name} request`, index === 0 ? { freshContext: true } : {})),
+          Story.turnStarts(t1, new RegExp(`${name} request`)),
+          Story.emit(Provider.assistantMessage(t1, `${name} reply`)),
+          Story.emit(Provider.turnCompleted(t1)),
+        ]),
+        Story.when(Thread.send(t1, "active request")),
+        Story.turnStarts(t1, /active request/),
+        Story.when(Thread.queue(t1, "continue on Claude", { modelSelection: claudeModel })),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t1,
+          /first reply[\s\S]*second reply[\s\S]*third reply[\s\S]*continue on Claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
   const recording = ChatFileAttachment.make({
     type: "file",
     id: ChatAttachmentId.make("voice-note-12345678-1234-1234-1234-123456789abc"),
