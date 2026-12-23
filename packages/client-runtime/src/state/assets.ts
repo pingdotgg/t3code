@@ -150,6 +150,21 @@ export function retainShownAssetUrl(
   return refused ? null : kept;
 }
 
+export interface OpenAssetUrl {
+  readonly url: string | null;
+  readonly isLoaded: boolean;
+}
+
+/**
+ * The URL an open file uses. One minted again, as after a reconnect, replaces it only while the
+ * file has not loaded, so what is on screen does not load a second time.
+ */
+export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null): OpenAssetUrl {
+  return latest === null || latest === open.url || open.isLoaded
+    ? open
+    : { url: latest, isLoaded: false };
+}
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };
