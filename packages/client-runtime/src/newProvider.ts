@@ -305,6 +305,7 @@ function holdsSentProvider(
   if (
     held === undefined ||
     held.driver !== sent.driver ||
+    held.enabled !== sent.enabled ||
     held.displayName !== sent.displayName ||
     held.accentColor !== sent.accentColor
   ) {
