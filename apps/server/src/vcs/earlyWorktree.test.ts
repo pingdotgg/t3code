@@ -112,18 +112,23 @@ it.layer(layerTest)("early worktree", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is not used by another checkout of the repository, which can be sparse", () =>
+  it.effect.each([
+    { label: "sparse", args: ["sparse-checkout", "set", "--no-cone", "/a.txt"] },
+    { label: "configured differently", args: ["config", "--worktree", "lfs.fetchexclude", "x"] },
+  ])("is not used by another checkout of the repository that is not $label", ({ args }) =>
     Effect.gen(function* () {
       const { root, repo, worktrees, driver, create } = yield* setup;
-      const sparse = NodePath.join(root, "sparse");
-      git(repo, "worktree", "add", "-q", "--detach", sparse);
-      git(sparse, "sparse-checkout", "set", "--no-cone", "/a.txt");
+      const other = NodePath.join(root, "other");
+      git(repo, "config", "extensions.worktreeConfig", "true");
+      git(repo, "worktree", "add", "-q", "--detach", other);
+      git(other, ...args);
       yield* driver.prepareWorktree(
-        { cwd: sparse, refName: "main" },
+        { cwd: other, refName: "main" },
         { worktreesDirectory: worktrees },
       );
       const created = yield* create(null);
       assert.isTrue(NodeFS.existsSync(NodePath.join(created, "same.txt")));
+      assert.notInclude(git(created, "config", "--list"), "lfs.fetchexclude");
     }).pipe(Effect.scoped),
   );
 
@@ -133,7 +138,7 @@ it.layer(layerTest)("early worktree", (it) => {
       const recordsDir = NodePath.join(root, "records");
       NodeFS.mkdirSync(recordsDir);
       const stopped = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
-      const folder = (server: number) => NodePath.join(root, `early-${server}`);
+      const folder = (server: number) => NodePath.join(root, `.t3-early-${server}-x`);
       for (const server of [stopped, process.ppid]) {
         git(repo, "worktree", "add", "-q", "--detach", folder(server));
         NodeFS.writeFileSync(
@@ -141,9 +146,14 @@ it.layer(layerTest)("early worktree", (it) => {
           `${NodePath.join(repo, ".git")}\0${folder(server)}`,
         );
       }
+      // Damaged: names a folder it did not make.
+      const other = NodePath.join(root, "other");
+      NodeFS.mkdirSync(other);
+      NodeFS.writeFileSync(NodePath.join(recordsDir, `${stopped}-a`), `${repo}\0${other}`);
       const { execute } = yield* makeGitVcsDriverCore();
       const early = yield* makeEarlyWorktrees({ execute, recordsDir });
       yield* early.discardAbandoned;
+      assert.isTrue(NodeFS.existsSync(other));
       assert.isFalse(NodeFS.existsSync(folder(stopped)));
       assert.isTrue(NodeFS.existsSync(folder(process.ppid)));
       assert.notInclude(git(repo, "worktree", "list"), folder(stopped));

@@ -1,4 +1,3 @@
-import { GitCommandError } from "@t3tools/contracts/git";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -7,19 +6,30 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { WORKSPACE_GIT_HARDENED_CONFIG_ARGS } from "./VcsProcess.ts";
 
 const madeHere = new Set<string>();
+const folderName = (record: string) => `.t3-early-${record}`;
 const UNUSED_MS = 5 * 60 * 1000;
 // Updating more files than this takes longer than checking out a new worktree.
 const MAX_CHANGED_FILES = 5_000;
 // Settings that decide which files a checkout writes, and how.
 const CHECKOUT_CONFIG = "^(core|filter)\\.";
-const SPARSE_CHECKOUT = /(?:^|\0)core\.sparsecheckout(?!\nfalse\0)/;
+const SPARSE_CHECKOUT = /(?:^|\0)core\.sparsecheckout(?:\0|\n(?!false\0))/;
 const NULL_OID = "0".repeat(40);
+
+class EarlyWorktreeError extends Schema.TaggedError<EarlyWorktreeError>()(
+  "EarlyWorktreeError",
+  {},
+) {
+  override get message(): string {
+    return "The early worktree was not checked out.";
+  }
+}
 
 interface EarlyWorktree {
   readonly cwd: string;
@@ -28,7 +38,7 @@ interface EarlyWorktree {
   readonly record: string;
   readonly settings: string;
   readonly commit: string;
-  readonly checkedOut: Deferred.Deferred<void, GitCommandError>;
+  readonly checkedOut: Deferred.Deferred<void, EarlyWorktreeError>;
   requestedAt: number;
   fiber?: Fiber.Fiber<void>;
 }
@@ -105,8 +115,12 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
           return fileSystem.readFileString(record).pipe(
             Effect.flatMap((contents) => {
               const [repository, folder] = contents.split("\0");
-              return repository && folder ? discard(repository, folder, record) : Effect.void;
+              // A damaged record could name any folder.
+              return repository && folder && path.basename(folder) === folderName(name)
+                ? discard(repository, folder, record)
+                : fileSystem.remove(record);
             }),
+            Effect.ignore,
           );
         },
         { discard: true },
@@ -145,11 +159,10 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
       "--verify",
       `${request.refName}^{commit}`,
     ])).trim();
-    const id = yield* random.uuidV4();
-    const name = `${process.pid}-${id}`;
+    const name = `${process.pid}-${yield* random.uuidV4()}`;
     const early: EarlyWorktree = {
       cwd: request.cwd,
-      path: path.join(request.parent, `.t3-early-${id}`),
+      path: path.join(request.parent, folderName(name)),
       record: path.join(input.recordsDir, name),
       settings,
       commit,
@@ -176,7 +189,7 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
           commit,
         ],
         null,
-      ).pipe(Effect.asVoid, Deferred.into(early.checkedOut));
+      ).pipe(Effect.andThen(Deferred.succeed(early.checkedOut, undefined)));
       // Git re-reads every file stamped in the index's own second, so rewrite the index after it.
       // Not interrupted: stopping Git midway can leave its lock.
       yield* Effect.sleep("1100 millis");
@@ -190,6 +203,8 @@ export const makeEarlyWorktrees = Effect.fn("EarlyWorktrees.make")(function* (in
       }
     }).pipe(
       Effect.ignore({ log: "Debug" }),
+      // Does nothing once checked out; otherwise a waiting `take` would never go on.
+      Effect.ensuring(Deferred.fail(early.checkedOut, new EarlyWorktreeError())),
       Effect.ensuring(
         // `take` removes the entry first, and then owns the folder.
         Effect.suspend(() => {

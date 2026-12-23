@@ -10860,7 +10860,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* new GitCommandError({
         operation: "GitVcsDriver.createWorktree",
         command: "git worktree add",
-        cwd: cwd,
+        cwd,
         detail: `Cannot create a worktree from "${cwd}" because it is not tracked by the Git repository at "${repositoryRoot ?? "an ancestor folder"}" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository.`,
       });
     }
