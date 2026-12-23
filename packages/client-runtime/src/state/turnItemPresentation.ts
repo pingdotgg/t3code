@@ -29,6 +29,15 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
+/** A project-folder run is also `preparing` while the server pulls, but it gets no worktree. */
+export function isPreparingProjectFolder(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "workspacePreparation">>,
+): boolean {
+  return runs.some(
+    (run) => run.status === "preparing" && run.workspacePreparation?.type === "root",
+  );
+}
+
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">

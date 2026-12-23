@@ -127,7 +127,10 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  isPreparingProjectFolder,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -1449,7 +1452,11 @@ function ThreadRouteContent(
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
-        ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
+        ? {
+            kind: "preparing",
+            preparingWorktree: !isPreparingProjectFolder(selectedThreadDetail?.runs ?? []),
+            serverOwned: true,
+          }
         : null;
     }
     if (selectedThreadCreation.outcome?.kind === "failed") {

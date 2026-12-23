@@ -59,7 +59,7 @@ import {
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -690,6 +690,27 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  // The interval pull leaves a checkout alone while it is on another branch, so a folder just
+  // switched back to its default branch can be far behind when its next thread starts.
+  const pullProjectFolder = Effect.fn("ThreadLaunchService.pullProjectFolder")(
+    function* (input: PreparationInput, threadId: ThreadId, workspaceRoot: string) {
+      const { settings } = resolveProjectSettings(
+        yield* serverSettings.getSettings,
+        input.projectId,
+      );
+      if (!settings.defaultAutoPull) return;
+      // The repository's hooks are its own code, so a restricted launch pulls without them.
+      const commands = yield* projectCommandsFor(input, threadId);
+      yield* git.autoPullCheckout(workspaceRoot).pipe(
+        Effect.provideService(GitVcsDriver.RepositoryHooks, {
+          _tag: commands === "permitted" ? "all" : "none",
+        }),
+      );
+    },
+    // Offline or refused, the thread still starts, on the code the folder has.
+    Effect.catch((cause) => Effect.logWarning("Project pull before a thread failed", { cause })),
+  );
+
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
     threadId: ThreadId,
@@ -1214,6 +1235,9 @@ const make = Effect.gen(function* () {
         yield* stopBranchName;
       }
 
+      if (runId !== null && input.workspaceStrategy.type === "root") {
+        yield* pullProjectFolder(input, threadId, project.workspaceRoot);
+      }
       if (runId !== null && worktreePath !== null) {
         yield* threads
           .dispatch({

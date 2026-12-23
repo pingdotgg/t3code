@@ -248,7 +248,6 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   settings = DEFAULT_SERVER_SETTINGS,
   pacing?: AutoPullPacing,
 ) {
-  const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
   const workspaceRoots = [
     ...new Set(
@@ -272,24 +271,17 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         let notARepository = false;
         const failure = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
-          // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
-          const remote = yield* git
-            .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
+          const result = yield* workflow
+            .autoPullCheckout(cwd)
             .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-          const skip = (reason: string) =>
-            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
-          if (!remote.isRepo) {
-            notARepository = true;
-            return yield* skip("not-a-repository");
+          if (result === "up-to-date") return;
+          if (typeof result === "string") {
+            notARepository = result === "not-a-repository";
+            return yield* Effect.logDebug("Skipped automatic project pull", {
+              cwd,
+              reason: result,
+            });
           }
-          if (!remote.isDefaultBranch || remote.branch === null)
-            return yield* skip("not-on-default-branch");
-          if (!remote.hasUpstream) return yield* skip("no-upstream");
-          if (remote.aheadCount > 0) return yield* skip("local-commits");
-          if (remote.behindCount <= 0) return;
-
-          const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
-          if (typeof result === "string") return yield* skip(result);
           yield* Effect.logDebug("Automatic project pull completed", {
             cwd,
             status: result.status,

@@ -37,7 +37,10 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  isPreparingProjectFolder,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -1649,7 +1652,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
   );
   const preparingWorktree =
-    worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
+    worktreeSetupProps === null &&
+    (latestRun?.status === "preparing" || shellPreparing) &&
+    !isPreparingProjectFolder(projection?.runs ?? []);
 
   useEffect(() => {
     syncWorktreeSetupDetails(worktreeSetupProps);
