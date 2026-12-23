@@ -4,6 +4,7 @@ import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
   HOST_CONTEXT_CHANGED_METHOD,
+  INERT_LINKS_FRAGMENT_KEY,
   OPEN_LINK_METHOD,
   SIZE_CHANGED_METHOD,
   THEME_FRAGMENT_KEY,
@@ -42,7 +43,7 @@ function installTheme(sheet) {
   });
 }
 
-function listenForLinks() {
+function listenForLinks(inertLinks) {
   let nextId = 0;
   document.addEventListener(
     "click",
@@ -54,6 +55,11 @@ function listenForLinks() {
       try {
         url = new URL(link.getAttribute("href"), document.baseURI);
       } catch {
+        return;
+      }
+      // A desktop frame shows an error page in place of the report for a scheme its policy blocks.
+      if (inertLinks && !/^(?:https?|blob|javascript):$/.test(url.protocol)) {
+        event.preventDefault();
         return;
       }
       if (!/^https?:$/.test(url.protocol) || url.href.split("#")[0] === location.href.split("#")[0])
@@ -115,8 +121,9 @@ function reportSize() {
 const sheet = document.getElementById("t3-theme");
 if (sheet) {
   const containScroll = new RegExp(`[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
+  const inertLinks = new RegExp(`[#&]${INERT_LINKS_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
   installTheme(sheet);
-  listenForLinks();
+  listenForLinks(inertLinks);
   document.addEventListener(
     "click",
     (event) => {
