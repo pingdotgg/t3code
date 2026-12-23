@@ -73,6 +73,7 @@
     "./connect-device-notices": "./src/connectDeviceNotices.ts",
     "./host-pressure-dismissals": "./src/hostPressureDismissals.ts",
     "./host-storage": "./src/hostStorage.ts",
+    "./unread-preferences": "./src/unreadPreferences.ts",
     "./github-star-prompt": "./src/githubStarPrompt.ts",
     "./environment": "./src/environment/index.ts",
     "./markdown-images": "./src/markdownImages.ts",
