@@ -159,6 +159,8 @@ export const FilePreviewProps = Schema.Struct({
   active: Schema.optional(Schema.Boolean),
   /** apps/web's workspace mutation id: a change reads the file again. */
   workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Shown over the chat to read one file: Markdown opens rendered, remembered apart. */
+  dialog: Schema.optional(Schema.Boolean),
 });
 export type FilePreviewProps = typeof FilePreviewProps.Type;
 
@@ -959,7 +961,7 @@ export const FilePreviewNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const showSource = !prefersRendered(renderedOf($.props.relativePath));
+    const showSource = !prefersRendered(renderedOf($.props.relativePath), $.props.dialog === true);
     const sourceShown = sourceShownOf($.props, { showSource, revealHandled: 0 });
     const step = $.set({
       mediaUrl: null,
@@ -1058,7 +1060,7 @@ export const FilePreviewNoDeps = Html.component({
       const save =
         fileOf($.queries.file)?.binary === true
           ? null
-          : saveRendered(renderedOf($.props.relativePath), !showSource);
+          : saveRendered(renderedOf($.props.relativePath), !showSource, $.props.dialog === true);
       const page =
         showsPage($.props.relativePath, showSource) && $.model.mediaUrl === null
           ? createMediaUrl($.props)

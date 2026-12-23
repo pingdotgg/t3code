@@ -139,6 +139,9 @@ import {
   resumeCompactionDismissal,
 } from "./composer/noticeDismissals.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
+import { FileLinkDialog } from "./thread/FileLinkDialog.ts";
+import { isMarkdownPath } from "./files/fileActions.ts";
+import { keepDialogMarkdownView } from "./files/richPreview.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 const PreviewMiniPlayer = Component.lazy("PreviewMiniPlayer", () =>
   import("./preview/PreviewMiniPlayer.ts").then((module) => module.PreviewMiniPlayer),
@@ -536,6 +539,10 @@ export const ThreadViewModel = Schema.Struct({
   sideChatStarting: Schema.Boolean,
   /** What the thread's composer and right panel publish of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
+  /** apps/web's file dialog: the chat file link shown over the conversation. */
+  fileDialog: Schema.NullOr(
+    Schema.Struct({ path: Schema.String, line: Schema.Number, reveal: Schema.Number }),
+  ),
   findOpen: Schema.Boolean,
   /**
    * What the find bar's live region last said: each search's or step's outcome, once. Streaming
@@ -2100,6 +2107,7 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       return ThreadViewMessage.RequestedOpenFileInPanel({
         path: event.path,
         line: event.line ?? 1,
+        link: true,
         ...(event.isDirectory ? { directory: true } : {}),
         ...(event.lookupPath === undefined || event.rowId === undefined
           ? {}
@@ -2352,6 +2360,7 @@ const ThreadViewBase = Html.component({
         operateGranted: null,
         settingsWriteGranted: false,
         shortcutContext: {},
+        fileDialog: null,
         findOpen: false,
         findAnnouncement: "",
         findQuery: "",
@@ -3305,7 +3314,7 @@ const ThreadViewBase = Html.component({
               ),
             ),
       FoundPreviewMedia: ($, { path, kind }) => $.run(previewMedia($.props, path, kind)),
-      RequestedOpenFileInPanel: ($, { path, line, directory, lookup }) =>
+      RequestedOpenFileInPanel: ($, { path, line, directory, lookup, link }) =>
         lookup !== undefined && $.props.cwd.length > 0
           ? $.run(
               FindChatFileLink.make({
@@ -3325,15 +3334,44 @@ const ThreadViewBase = Html.component({
                 ),
               }).pipe(
                 Command.map((found) =>
-                  ThreadViewMessage.RequestedOpenFileInPanel({ path: found ?? path, line }),
+                  ThreadViewMessage.RequestedOpenFileInPanel({
+                    path: found ?? path,
+                    line,
+                    ...(link === true ? { link } : {}),
+                  }),
                 ),
               ),
             )
-          : askPanel(
-              $,
-              PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
-              $.props.diffPanelOpen,
-            ),
+          : link === true &&
+              directory !== true &&
+              opensFileLinksInDialog($.props, $.queries.settings, path)
+            ? $.evolve({
+                fileDialog: { path, line, reveal: ($.model.fileDialog?.reveal ?? 0) + 1 },
+              })
+            : askPanel(
+                $,
+                PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
+                $.props.diffPanelOpen,
+              ),
+      ClosedFileDialog: ($) => $.evolve({ fileDialog: null }),
+      PressedFileDialogOpenInPanel: ($) => {
+        const file = $.model.fileDialog;
+        if (file === null) return $;
+        // The panel remembers its own Markdown view; it keeps the one being read.
+        const keep = isMarkdownPath(file.path) ? [keepDialogMarkdownView()] : [];
+        return askPanel(
+          $.evolve({ fileDialog: null }).run(...keep),
+          PanelAsk.OpenFile({ path: file.path, line: file.line }),
+          $.props.diffPanelOpen,
+        );
+      },
+      // Anything the dialog opens in the side panel would land behind it, so it gives way.
+      RequestedFileDialogFolder: ($, { path }) =>
+        askPanel(
+          $.evolve({ fileDialog: null }),
+          PanelAsk.OpenFile({ path, line: 1, directory: true }),
+          $.props.diffPanelOpen,
+        ),
       RequestedOpenInDiff: ($, { path, scope }) =>
         askPanel($, PanelAsk.RevealDiff({ path, scope }), $.props.diffPanelOpen),
       RequestedToolCallDiffInPanel: ($, { itemId, path }) =>
@@ -4589,6 +4627,38 @@ const ThreadViewBase = Html.component({
                   }
                 },
               }),
+            model.fileDialog !== null &&
+              h.props.cwd.length > 0 &&
+              FileLinkDialog(h, m, {
+                file: model.fileDialog,
+                environmentId: h.props.environmentId,
+                threadId: h.props.threadId,
+                cwd: h.props.cwd,
+                projectName: h.props.projectTitle,
+                theme: h.props.theme,
+                editor: model.editor,
+                onClose: () => ThreadViewMessage.ClosedFileDialog(),
+                openInPanel: ThreadViewMessage.PressedFileDialogOpenInPanel(),
+                onEvent: (event) => {
+                  switch (event._tag) {
+                    case "RequestedOpenFile":
+                      return ThreadViewMessage.RequestedOpenFileInPanel({
+                        path: event.path,
+                        line: 0,
+                        link: true,
+                      });
+                    case "RequestedRevealFolder":
+                      return ThreadViewMessage.RequestedFileDialogFolder({
+                        path: event.path || ".",
+                      });
+                    case "RequestedMention":
+                      return ThreadViewMessage.RequestedComposerInsert({
+                        text: serializeComposerFileLink(event.path),
+                      });
+                  }
+                  return undefined;
+                },
+              }),
             ConfirmDialog.Root(h, {
               m,
               state: model.confirmingDelete,
@@ -5839,6 +5909,20 @@ type ThreadViewStep<R, L> = Component.Step<
  * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
  */
 /** Hands the right panel an ask, opening the panel for it. */
+/** apps/web's openFileLinkFromChat: a file, not a folder, opens in the dialog unless set otherwise. */
+const opensFileLinksInDialog = (
+  props: Pick<ThreadViewProps, "cwd">,
+  settings: AsyncResult.AsyncResult<{ readonly fileLinkOpenTarget: "dialog" | "panel" }, unknown>,
+  path: string,
+) =>
+  props.cwd.length > 0 &&
+  path !== "." &&
+  !/[\\/]$/.test(path) &&
+  Option.match(AsyncResult.value(settings), {
+    onNone: () => true,
+    onSome: (loaded) => loaded.fileLinkOpenTarget === "dialog",
+  });
+
 /** "Open subagents and side chats in", the side panel until the settings load. */
 const sideThreadPreference = (
   settings: AsyncResult.AsyncResult<{ readonly sideThreadOpenTarget: "panel" | "main" }, unknown>,

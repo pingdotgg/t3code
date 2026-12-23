@@ -35,7 +35,7 @@ export const events =
         ? handlers.onOpen?.()
         : undefined;
 
-export type DialogSize = "sm" | "md" | "default" | "xl" | "lg" | "3xl" | "4xl";
+export type DialogSize = "sm" | "md" | "default" | "xl" | "lg" | "3xl" | "4xl" | "5xl";
 
 const SIZES: Record<DialogSize, string> = {
   sm: "max-w-sm",
@@ -45,6 +45,7 @@ const SIZES: Record<DialogSize, string> = {
   lg: "max-w-2xl",
   "3xl": "max-w-3xl",
   "4xl": "max-w-4xl",
+  "5xl": "max-w-5xl",
 };
 
 // apps/web/src/components/ui/dialog-styles.ts. The viewport counts as "outside" for the kit, so a

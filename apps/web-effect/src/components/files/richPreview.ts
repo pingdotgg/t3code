@@ -51,17 +51,30 @@ const renderedStores = {
   mermaid: { store: storedJson("t3code.renderMermaid", Schema.Boolean), initial: true },
 } as const;
 
+// apps/web's chat file dialog reads one file: its Markdown opens rendered, remembered apart.
+const dialogMarkdown = {
+  store: storedJson("t3code.renderMarkdownInDialog", Schema.Boolean),
+  initial: true,
+};
+
+const renderedStore = (kind: Exclude<RenderedKind, "notebook">, dialog: boolean) =>
+  dialog && kind === "markdown" ? dialogMarkdown : renderedStores[kind];
+
 /** Whether a file of `kind` opens rendered, from the reader's last choice. */
-export const prefersRendered = (kind: RenderedKind | null): boolean => {
+export const prefersRendered = (kind: RenderedKind | null, dialog = false): boolean => {
   if (kind === null) return false;
   if (kind === "notebook") return true;
-  const { store, initial } = renderedStores[kind];
+  const { store, initial } = renderedStore(kind, dialog);
   return store.readOr(initial);
 };
 
 /** The silent Command that remembers the choice, or null for a kind that has no toggle. */
-export const saveRendered = (kind: RenderedKind | null, rendered: boolean) =>
-  kind === null || kind === "notebook" ? null : renderedStores[kind].store.save(rendered);
+export const saveRendered = (kind: RenderedKind | null, rendered: boolean, dialog = false) =>
+  kind === null || kind === "notebook" ? null : renderedStore(kind, dialog).store.save(rendered);
+
+/** apps/web's "Open in panel" from the dialog: the panel shows Markdown as it was being read. */
+export const keepDialogMarkdownView = () =>
+  renderedStores.markdown.store.save(dialogMarkdown.store.readOr(dialogMarkdown.initial));
 
 /** apps/web's preview-mode toggle labels. */
 export const renderedToggleLabel = (m: Messages, kind: RenderedKind, rendered: boolean) => {
