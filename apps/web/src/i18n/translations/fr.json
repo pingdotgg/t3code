@@ -4446,6 +4446,8 @@
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "3c3c80c2618f768d": ["Approbation requise par ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
+  "40adb5cd08074f76": "Sortie tronquée",
+  "08f051faff6541de": "Copier le chemin du journal",
   "410ca2b79a82f31f": ["Impossible de charger la sortie : ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Chargement de la sortie…",
   "890b662798f00182": "Aucune sortie.",

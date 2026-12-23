@@ -4580,6 +4580,8 @@
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "3c3c80c2618f768d": ["Genehmigung nötig für ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "40adb5cd08074f76": "Ausgabe gekürzt",
+  "08f051faff6541de": "Protokollpfad kopieren",
   "410ca2b79a82f31f": ["Ausgabe konnte nicht geladen werden: ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Ausgabe wird geladen…",
   "890b662798f00182": "Keine Ausgabe.",

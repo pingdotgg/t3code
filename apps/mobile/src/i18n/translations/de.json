@@ -2594,6 +2594,8 @@
   "98766e54ad2d4470": "Keine Ausgabe.",
   "e49f3905197ce71b": "Ausgabe konnte nicht geladen werden.",
   "cebc83d08a9ca1ac": "Die Ausgabe ist nicht mehr verfügbar.",
+  "40adb5cd08074f76": "Ausgabe gekürzt",
+  "08f051faff6541de": "Protokollpfad kopieren",
   "2a114c4f5385d50d": "Ausgabe wird geladen…",
   "6c7a46304d5a10a9": ["Nutzungslimit erreicht. Versuche es nach ", ["resetTime"], " erneut."],
   "1879b8ed43369156": "Nutzungslimit erreicht.",

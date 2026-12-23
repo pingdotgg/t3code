@@ -4379,6 +4379,8 @@
   "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
   "3c3c80c2618f768d": ["Aprovação necessária de ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
+  "40adb5cd08074f76": "Saída truncada",
+  "08f051faff6541de": "Copiar caminho do log",
   "410ca2b79a82f31f": ["Não foi possível carregar a saída: ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Carregando a saída…",
   "890b662798f00182": "Sem saída.",
