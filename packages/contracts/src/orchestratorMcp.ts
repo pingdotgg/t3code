@@ -333,6 +333,12 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
+  modelFallback: Schema.optional(Schema.String).annotate({
+    description: "Set when the requested model was out of usage and the user's fallback runs.",
+  }),
+  contextWarning: Schema.optional(Schema.String).annotate({
+    description: "Set when the finished child's context is large.",
+  }),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 

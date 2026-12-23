@@ -9213,7 +9213,7 @@
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8c7ad7f810c97e18": "No disponible",
-  "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
+  "6a9c406ae956f502": "Se usa para los nuevos hilos y los subagentes delegados cuando el proveedor de su modelo se queda sin uso.",
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "367731ba52fe87d8": "Ninguno",

@@ -77,6 +77,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -86,6 +87,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -196,6 +198,9 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_RESULT_MAX_BYTES = 30_000;
+
+/** Below the absolute size, how full a model's window is before more work belongs elsewhere. */
+const LARGE_CONTEXT_FRACTION = 0.7;
 
 function promptTitle(prompt: string): string {
   return graphemePrefix(firstLineTitle(prompt) ?? "", 80);
@@ -2134,6 +2139,96 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** The user's fallback model when the target's provider is out of usage. One that cannot run keeps the target. */
+  const resolveUsageFallback = Effect.fn("OrchestratorMcpService.resolveUsageFallback")(function* (
+    input: Omit<Parameters<typeof resolveTargetRechecking>[0], "target"> & {
+      readonly target: ResolvedTarget;
+      readonly runtimeMode: OrchestratorMcpDelegateTaskInput["runtimeMode"];
+    },
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const requested = input.target.modelSelection;
+    const { selection, fallback } = resolveNewThreadModelSelection({
+      defaultSelection: requested,
+      fallbackSelection: settings.fallbackModelSelection,
+      providers: input.providers,
+      settings,
+      projectId: input.parent.thread.projectId,
+      now: yield* Clock.currentTimeMillis,
+    });
+    if (fallback === null || selection === null) return undefined;
+    const target = yield* resolveTargetRechecking({
+      ...input,
+      target: {
+        providerInstanceId: selection.instanceId,
+        model: selection.model,
+        options: selection.options ?? [],
+      },
+    }).pipe(
+      Effect.tap((candidate) =>
+        resolveRuntimeMode(input.parent.thread.runtimeMode, input.runtimeMode, candidate),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(target)) return undefined;
+    const until = fallback.resetsAt === null ? "" : ` until ${fallback.resetsAt}`;
+    return {
+      target: target.value,
+      note: `${requested.model} (${requested.instanceId}) is out of usage${until}, so the user's fallback ${selection.model} (${selection.instanceId}) runs this task. Tell the user.`,
+    };
+  });
+
+  /** Tells a parent that a finished child is too full to be a good place for more work. */
+  const childContextWarning = Effect.fn("OrchestratorMcpService.childContextWarning")(function* (
+    child: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "providerTurns">,
+  ) {
+    const providerThread = child.providerThreads.find(
+      (candidate) => candidate.id === child.thread.activeProviderThreadId,
+    );
+    if (providerThread === undefined) return undefined;
+    const reported = child.providerTurns
+      .flatMap((turn) =>
+        turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined
+          ? [turn.tokenUsage]
+          : [],
+      )
+      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+    const usage = reported ?? providerThread.contextUsage;
+    if (usage == null) return undefined;
+    const { usedTokens } = usage;
+    const maxTokens = usage.maxTokens ?? null;
+    const window = reported?.autoCompactThreshold ?? maxTokens;
+    if (
+      usedTokens < COMPACTION_SUGGESTION_MIN_TOKENS &&
+      (window === null || usedTokens < window * LARGE_CONTEXT_FRACTION)
+    )
+      return undefined;
+    // Usage from before a compaction describes the context it discarded.
+    const reportedAt =
+      reported === undefined
+        ? DateTime.toEpochMillis(providerThread.updatedAt)
+        : Date.parse(reported.updatedAt);
+    const { turnItems } = yield* threadManagement
+      .getThreadRecords(child.thread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
+      .pipe(Effect.mapError(threadManagementFailure));
+    const compacted = turnItems.some(
+      (item) =>
+        item.type === "compaction" &&
+        item.status === "completed" &&
+        (item.providerThreadId == null || item.providerThreadId === providerThread.id) &&
+        DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) > reportedAt,
+    );
+    if (compacted) return undefined;
+    const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+    const size =
+      maxTokens === null
+        ? `${thousands(usedTokens)} tokens`
+        : `${thousands(usedTokens)} of ${thousands(maxTokens)} tokens`;
+    return `This child's context is large (${size}). Give further work to a new delegate_task with a focused brief, unless the user wants to keep working with this one.`;
+  });
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -2331,6 +2426,9 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const contextWarning = isTerminalTaskStatus(status)
+      ? yield* childContextWarning(childControls)
+      : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2370,6 +2468,7 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(contextWarning === undefined ? {} : { contextWarning }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -3370,14 +3469,25 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const cwd = yield* parentWorkspaceCwd(parent);
+      const requestedTarget = yield* resolveTargetRechecking({
         parent,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const usageFallback = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* resolveUsageFallback({
+            parent,
+            target: requestedTarget,
+            providers,
+            cwd,
+            runtimeMode: input.runtimeMode,
+          });
+      const target = usageFallback?.target ?? requestedTarget;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3535,9 +3645,12 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const started = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          return usageFallback === undefined
+            ? started
+            : { ...started, modelFallback: usageFallback.note };
         }),
       );
     }),
