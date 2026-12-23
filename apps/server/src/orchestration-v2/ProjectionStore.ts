@@ -841,6 +841,8 @@ export interface ProjectionDelegatedStopTargets {
   /** Descendants a Stop may have to reach, parents before their children. */
   readonly threads: ReadonlyArray<{
     readonly threadId: ThreadId;
+    /** Levels below the stopped thread. */
+    readonly depth: number;
     /**
      * `task_active`: its task is active in the thread that delegated it. `may_be_live`: it may
      * have live work of its own. `may_resume`: its last run ended, but may continue by itself.
@@ -849,6 +851,7 @@ export interface ProjectionDelegatedStopTargets {
   }>;
   /** Tasks in linked environments. */
   readonly remoteTasks: ReadonlyArray<{
+    readonly depth: number;
     readonly parentThreadId: ThreadId;
     readonly taskId: NodeId;
     readonly hasResult: boolean;
@@ -935,6 +938,8 @@ export interface ProjectionStoreV2Shape {
   /** What a Stop of this thread may have to stop below it, without reading each finished child. */
   readonly getDelegatedStopTargets: (
     threadId: ThreadId,
+    /** Descendants already stopped. They are left out, but what they delegated is not. */
+    stopped?: ReadonlySet<ThreadId>,
   ) => Effect.Effect<ProjectionDelegatedStopTargets, ProjectionStoreV2Error>;
   /** The thread that delegated this app-owned task. */
   readonly findAppOwnedTaskThreadId: (
@@ -14112,12 +14117,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getDelegatedStopTargets: ProjectionStoreV2Shape["getDelegatedStopTargets"] = Effect.fn(
       "ProjectionStore.getDelegatedStopTargets",
     )(
-      function* (threadId) {
-        const descendants = new Set<ThreadId>();
+      function* (threadId, stopped) {
+        const descendants = new Map<ThreadId, number>();
         const active = new Set<ThreadId>();
         const remoteTasks: Array<ProjectionDelegatedStopTargets["remoteTasks"][number]> = [];
         let level: ReadonlyArray<ThreadId> = [threadId];
-        while (level.length > 0) {
+        for (let depth = 1; level.length > 0; depth++) {
           // CASE keeps SQLite from parsing the payload of a task that has a thread here.
           const tasks = yield* sql<{
             readonly thread_id: ThreadId;
@@ -14143,6 +14148,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (childThreadId === null) {
               if (task.is_remote === 1) {
                 remoteTasks.push({
+                  depth,
                   parentThreadId: task.thread_id,
                   taskId: task.subagent_id,
                   hasResult: task.has_result === 1,
@@ -14153,15 +14159,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (isOrchestrationV2WorkActive(task.status)) active.add(childThreadId);
             // Follow-up tasks reuse a child thread.
             if (childThreadId === threadId || descendants.has(childThreadId)) continue;
-            descendants.add(childThreadId);
+            descendants.set(childThreadId, depth);
             next.push(childThreadId);
           }
           level = next;
         }
-        if (descendants.size === 0) {
-          return { threads: [], remoteTasks };
-        }
-        const rows = yield* sql<{ readonly thread_id: ThreadId; readonly may_be_live: number }>`
+        // An active task already settles its thread, so a small running tree needs no more reads.
+        const unknown = [...descendants.keys()].filter(
+          (id) => !active.has(id) && !stopped?.has(id),
+        );
+        const rows =
+          unknown.length === 0
+            ? []
+            : yield* sql<{ readonly thread_id: ThreadId; readonly may_be_live: number }>`
           SELECT thread_id, may_be_live FROM (
             SELECT t.thread_id,
               (
@@ -14201,23 +14211,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS may_resume
             FROM orchestration_v2_projection_threads t
-            WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList([...descendants])}))
+            WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList(unknown)}))
               AND t.deleted_at IS NULL
           )
           WHERE may_be_live OR may_resume
         `;
         const mayBeLive = new Map(rows.map((row) => [row.thread_id, row.may_be_live === 1]));
         const threads = [...descendants].flatMap(
-          (id): ProjectionDelegatedStopTargets["threads"] => {
-            if (active.has(id)) return [{ threadId: id, state: "task_active" }];
+          ([id, depth]): ProjectionDelegatedStopTargets["threads"] => {
+            if (stopped?.has(id)) return [];
+            if (active.has(id)) return [{ threadId: id, depth, state: "task_active" }];
             const live = mayBeLive.get(id);
             if (live === undefined) return [];
-            return [{ threadId: id, state: live ? "may_be_live" : "may_resume" }];
+            return [{ threadId: id, depth, state: live ? "may_be_live" : "may_resume" }];
           },
         );
         return { threads, remoteTasks };
       },
-      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+      (effect, threadId, _stopped) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
     const activeListedShellSql = sql`

@@ -38,6 +38,8 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -57,6 +59,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -1163,4 +1166,150 @@ it.effect("Stop reaches a running delegated task before older finished ones", ()
       (yield* orchestrator.getThreadProjection(limited.threadId)).thread.limitRecovery,
     ).toMatchObject({ runId: limited.run.id, autoResume: false });
   }).pipe(Effect.scoped, Effect.provide(makeLayer())),
+);
+
+// regression: #30653 every attempt waited for the first held child, so its siblings kept running
+it.effect("a held delegated task delays neither its siblings nor their tasks", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadLocks = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const parentId = ThreadId.make("thread:stop-held:parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("stop-held:create"),
+      threadId: parentId,
+      projectId: ProjectId.make("project:stop-held"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (name: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`stop-held:${name}`),
+        threadId: parentId,
+        messageId: MessageId.make(`stop-held:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("work");
+    const delegate = Effect.fnUntraced(function* (name: string, from: ThreadId) {
+      const run = (yield* orchestrator.getThreadProjection(from)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`stop-held:${name}`),
+        parentThreadId: from,
+        parentRunId: run.id,
+        parentNodeId: run.rootNodeId!,
+        task: name,
+        title: name,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "settled_only",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const { subagents } = yield* orchestrator.getThreadProjection(from);
+      return subagents.find((task) => task.title === name)!.childThreadId!;
+    });
+    const held = yield* delegate("held", parentId);
+    const heldGrandchild = yield* delegate("held grandchild", held);
+    // The walk lists tasks by start time, so the held one comes first.
+    yield* TestClock.adjust("1 second");
+    const free = yield* delegate("free", parentId);
+    const freeGrandchild = yield* delegate("free grandchild", free);
+
+    const locked = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    yield* threadLocks
+      .withLock(
+        held,
+        Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(locked);
+
+    const stopCommandId = CommandId.make("stop-held:stop");
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: stopCommandId,
+      threadId: parentId,
+    });
+    yield* send("replacement");
+    const replacement = (yield* orchestrator.getThreadProjection(parentId)).runs.at(-1)!;
+    const status = (threadId: ThreadId) =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ runs }) => runs.map((run) => run.status).join()));
+
+    const replacementStarted = yield* Deferred.make<string>();
+    const layerExecutor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+      execute: (effect) => {
+        const failed = Effect.mapError(
+          (cause: unknown) =>
+            new EffectWorker.OrchestrationEffectExecutionError({
+              effectId: effect.id,
+              effectType: effect.request.type,
+              cause,
+            }),
+        );
+        if (effect.request.type === "delegated-tasks.stop") {
+          return threads
+            .stopDelegatedTasks({ threadId: effect.threadId, commandId: effect.commandId })
+            .pipe(failed);
+        }
+        return effect.request.type === "provider-turn.start" &&
+          effect.request.runId === replacement.id
+          ? status(held).pipe(
+              Effect.flatMap((runs) => Deferred.succeed(replacementStarted, runs)),
+              Effect.asVoid,
+              failed,
+            )
+          : Effect.void;
+      },
+    });
+    const layerWorker = EffectWorker.layerWithOptions({ workerId: "stop-held" }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+    const stopped = new Map(
+      [free, freeGrandchild, heldGrandchild].map((id) => [id, Deferred.makeUnsafe<void>()]),
+    );
+    yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        (event) => event.type === "run.updated" && event.payload.status === "interrupted",
+      ),
+      Stream.runForEach(({ threadId }) => {
+        const done = stopped.get(threadId);
+        return done === undefined ? Effect.void : Deferred.succeed(done, undefined);
+      }),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Effect.gen(function* () {
+      yield* EffectWorker.runDaemonWithOptions({}).pipe(Effect.forkScoped);
+      yield* Deferred.await(stopped.get(free)!);
+      // The first attempt goes on to their tasks well before its 30-second deadline.
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(stopped.get(freeGrandchild)!);
+      yield* Deferred.await(stopped.get(heldGrandchild)!);
+      expect(yield* status(held)).toBe("starting");
+      expect(yield* Deferred.isDone(replacementStarted)).toBe(false);
+
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Deferred.await(replacementStarted)).toBe("interrupted");
+    }).pipe(Effect.provide(layerWorker));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(makeLayer().pipe(Layer.provideMerge(ThreadCommandExecutor.layer))),
+  ),
 );

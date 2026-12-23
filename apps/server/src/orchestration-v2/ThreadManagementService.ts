@@ -47,6 +47,7 @@ import {
   type RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
+  type NodeId,
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
@@ -707,6 +708,8 @@ function latestSteerableRun(
 const AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
+/** How long the rest of a delegated-task stop waits for a busy thread. That stop itself waits on. */
+const HELD_STOP_PATIENCE = "5 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
@@ -2404,34 +2407,56 @@ const make = Effect.gen(function* () {
             },
       ).pipe(collectFailure({ parentThreadId, taskId }));
     };
-    // The worker bounds this walk and the thread's next message waits for it, so running work
-    // goes first. A thread stops before its own tasks, or their end could wake it.
-    const reached = new Set<ThreadId>();
-    while (true) {
-      const live = targets.threads.filter(
-        ({ threadId, state }) => state !== "may_resume" && !reached.has(threadId),
+    // Each stop takes its own thread's lock, so one that waits for a busy thread must not hold
+    // back the others. Unbounded, because held stops would fill any limit.
+    const waiting: Array<Fiber.Fiber<void>> = [];
+    const stopTogether = Effect.fnUntraced(function* (stops: ReadonlyArray<Effect.Effect<void>>) {
+      const fiber = yield* Effect.forkChild(
+        Effect.all(stops, { concurrency: "unbounded", discard: true }),
       );
-      if (live.length === 0) break;
-      for (const { threadId } of live) reached.add(threadId);
-      yield* Effect.forEach(live, stopThread, { discard: true });
+      const done = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(HELD_STOP_PATIENCE));
+      if (Option.isNone(done)) waiting.push(fiber);
+    });
+    const reachedThreadIds = new Set<ThreadId>();
+    const reachedTaskIds = new Set<NodeId>();
+    const stopLevel = (
+      threads: typeof targets.threads,
+      remoteTasks: typeof targets.remoteTasks,
+    ) => {
+      for (const { threadId } of threads) reachedThreadIds.add(threadId);
+      for (const { taskId } of remoteTasks) reachedTaskIds.add(taskId);
+      // Remote tasks of one thread share its lock, so they take turns.
+      const remoteByParent = Map.groupBy(remoteTasks, (task) => task.parentThreadId);
+      return stopTogether([
+        ...threads.map(stopThread),
+        ...[...remoteByParent.values()].map((tasks) =>
+          Effect.forEach(tasks, stopRemoteTask, { discard: true }),
+        ),
+      ]);
+    };
+    // The thread's next message waits for this walk, so running work goes first.
+    while (true) {
+      const threads = targets.threads.filter(({ threadId }) => !reachedThreadIds.has(threadId));
+      const remoteTasks = targets.remoteTasks.filter(({ taskId }) => !reachedTaskIds.has(taskId));
+      const liveThreads = threads.filter(({ state }) => state !== "may_resume");
+      const openTasks = remoteTasks.filter(({ hasResult }) => !hasResult);
+      if (liveThreads.length > 0 || openTasks.length > 0) {
+        // A thread stops before its own tasks, or their end could wake it.
+        const depths = new Set([...liveThreads, ...openTasks].map(({ depth }) => depth));
+        for (const depth of [...depths].toSorted((left, right) => left - right)) {
+          yield* stopLevel(
+            liveThreads.filter((thread) => thread.depth === depth),
+            openTasks.filter((task) => task.depth === depth),
+          );
+        }
+      } else {
+        if (threads.length > 0 || remoteTasks.length > 0) yield* stopLevel(threads, remoteTasks);
+        if (waiting.length === 0) break;
+        yield* Fiber.joinAll(waiting.splice(0));
+      }
       // Until its own stop, a thread could still delegate.
-      targets = yield* orchestrator.getDelegatedStopTargets(input.threadId);
+      targets = yield* orchestrator.getDelegatedStopTargets(input.threadId, reachedThreadIds);
     }
-    yield* Effect.forEach(
-      targets.remoteTasks.filter((task) => !task.hasResult),
-      stopRemoteTask,
-      { discard: true },
-    );
-    yield* Effect.forEach(
-      targets.threads.filter(({ threadId }) => !reached.has(threadId)),
-      stopThread,
-      { discard: true },
-    );
-    yield* Effect.forEach(
-      targets.remoteTasks.filter((task) => task.hasResult),
-      stopRemoteTask,
-      { discard: true },
-    );
     if (failures[0] !== undefined) return yield* failures[0];
   });
 

@@ -622,6 +622,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly getDelegatedStopTargets: (
     threadId: ThreadId,
+    stopped?: ReadonlySet<ThreadId>,
   ) => Effect.Effect<ProjectionDelegatedStopTargets, OrchestratorV2Error>;
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
@@ -21181,9 +21182,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getDelegatedStopTargets: Effect.fn("OrchestratorV2.getDelegatedStopTargets")(
-      function (threadId) {
+      function (threadId, stopped) {
         return projectionStore
-          .getDelegatedStopTargets(threadId)
+          .getDelegatedStopTargets(threadId, stopped)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
