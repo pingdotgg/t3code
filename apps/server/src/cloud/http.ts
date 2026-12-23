@@ -67,6 +67,9 @@ const connectErrorCases = {
   CloudLinkAuthorizationMissingError: unauthorized,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
+  // Not a 401: the proof may be valid under a key this host has not discovered yet.
+  CloudLinkProofUnavailableError: (error: CloudLink.CloudLinkProofUnavailableError) =>
+    Effect.fail(new EnvironmentHttpInternalServerError({ message: error.message })),
   CloudLinkTunnelSupersededError: conflict,
   ManagedPolicyRefusedError: (error: ManagedLimits.ManagedPolicyRefusedError) =>
     Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),

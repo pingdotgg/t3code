@@ -16,7 +16,12 @@ export function makeAltMenuTap(open: () => void) {
   return {
     onKey(input: AltMenuKeyInput) {
       if (input.type === "keyDown") {
-        if (input.isAutoRepeat) return;
+        if (input.isAutoRepeat) {
+          // On refocus this can be the first evidence that a key is still down.
+          held.add(input.code);
+          if (input.code !== armedCode) armedCode = null;
+          return;
+        }
         const loneAlt =
           input.key === "Alt" && held.size === 0 && !input.control && !input.shift && !input.meta;
         armedCode = loneAlt ? input.code : null;
