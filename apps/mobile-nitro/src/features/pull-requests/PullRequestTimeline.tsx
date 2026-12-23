@@ -1,4 +1,7 @@
-import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
+  isGitLabApprovalWithdrawal,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
@@ -7,7 +10,7 @@ import type {
   PullRequestDetail,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -304,20 +307,37 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
+  const historical = comment.approvalConfirmed === false;
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      {...(approved ? { tone: "success" as const } : changes ? { tone: "danger" as const } : {})}
+      {...(approved && !historical
+        ? { tone: "success" as const }
+        : changes
+          ? { tone: "danger" as const }
+          : {})}
     >
       <EventHeader
         author={comment.author}
         verb={
           approved
-            ? m(msg({ context: "timeline event, follows the author's name" })`approved`)
+            ? historical
+              ? m(
+                  msg({
+                    context: "timeline event, follows the author's name",
+                  })`previously approved`,
+                )
+              : m(msg({ context: "timeline event, follows the author's name" })`approved`)
             : changes
               ? m(msg({ context: "timeline event, follows the author's name" })`requested changes`)
-              : m(msg({ context: "timeline event, follows the author's name" })`commented`)
+              : isGitLabApprovalWithdrawal(comment, props.pr?.provider)
+                ? m(
+                    msg({
+                      context: "timeline event, follows the author's name",
+                    })`withdrew approval`,
+                  )
+                : m(msg({ context: "timeline event, follows the author's name" })`commented`)
         }
         date={comment.createdAt}
         nowMs={props.nowMs}

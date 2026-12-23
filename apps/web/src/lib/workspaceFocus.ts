@@ -459,7 +459,11 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const onUserInput = () => {
     cancelBusyRecovery();
-    if (cancelOnInput) cancelRequest();
+    if (!cancelOnInput) return;
+    const recovery = deferredRecovery;
+    cancelRequest();
+    // The key or click may move focus itself, and recovery must not get ahead of it.
+    if (recovery) requestAnimationFrame(recovery);
   };
   const onPointerDown = () => {
     unmarkKeyboardArea();
