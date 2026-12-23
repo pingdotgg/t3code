@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
@@ -40,8 +41,10 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
@@ -102,6 +105,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -211,7 +215,7 @@ import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
   useQuietThreadStructure,
-  useQuietVisibleTurnItems,
+  useQuietVisibleTurnItemsValue,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
 import {
@@ -468,6 +472,13 @@ const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
 
+const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
+  rows.some(
+    ({ item }) =>
+      item.type === "user_message" &&
+      ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
+  );
+
 /**
  * Isolated sibling that owns `isolatedTimelineVisibleTurnItemsAtom` and `buildThreadFeed` so
  * tool updates stay inside the timeline instead of cascading through `ThreadDetailScreen`,
@@ -521,7 +532,12 @@ function ThreadTimelineFeed(
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
-  return <ThreadFeed {...feedProps} feed={feed} />;
+  // A message on its way is already taking the merged context along.
+  const mergeBackPending =
+    feedProps.queuedMessages.length === 0 &&
+    pendingAcknowledgments.length === 0 &&
+    hasPendingMergeBack(feedProps.threadId, structure?.projection.contextTransfers);
+  return <ThreadFeed {...feedProps} feed={feed} mergeBackPending={mergeBackPending} />;
 }
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
@@ -550,6 +566,7 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
@@ -658,7 +675,6 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  // The turn still names an archived child; the agents sheet leaves it out.
   const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
@@ -958,7 +974,12 @@ function ThreadDetailBody(
   const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
-      ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
+      ? presentProviderGoal(
+          props.selectedThread.goal,
+          props.activeThreadBusy,
+          messages,
+          formattingLocale,
+        )
       : null;
   const goalControls =
     props.selectedThread.goal !== null
@@ -1088,25 +1109,31 @@ function ThreadDetailBody(
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
-  const quietVisibleTurnItems = useQuietVisibleTurnItems(
-    selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
-  );
+  const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const selectJumpMessageInRows = useMemo(
+    () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
+      rows.some(({ item }) => {
+        if (item.type === "user_message" || item.type === "assistant_message") {
+          return item.messageId === jumpMessageId;
+        }
+        return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+      }),
+    [jumpMessageId],
+  );
+  const jumpMessageInRows = useQuietVisibleTurnItemsValue(
+    jumpMessageId === null ? null : rowsRef,
+    selectJumpMessageInRows,
+  );
   const jumpMessageLoaded =
     jumpMessageId !== null &&
     (selectedThreadFeed !== undefined
       ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
-      : props.pendingCreationMessage?.messageId === jumpMessageId ||
-        quietVisibleTurnItems.some(({ item }) => {
-          if (item.type === "user_message" || item.type === "assistant_message") {
-            return item.messageId === jumpMessageId;
-          }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
-        }));
+      : props.pendingCreationMessage?.messageId === jumpMessageId || jumpMessageInRows);
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1172,6 +1199,10 @@ function ThreadDetailBody(
     canRunThreadCommand &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
+  const rowsHaveCompactableMessage = useQuietVisibleTurnItemsValue(
+    rowsRef,
+    selectHasCompactableMessage,
+  );
   const hasCompactableConversation =
     (selectedThreadFeed !== undefined
       ? selectedThreadFeed.some(
@@ -1181,11 +1212,7 @@ function ThreadDetailBody(
             ((entry.message.attachments?.length ?? 0) > 0 ||
               entry.message.text.trim().toLowerCase() !== "/compact"),
         )
-      : quietVisibleTurnItems.some(
-          ({ item }) =>
-            item.type === "user_message" &&
-            ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
-        )) ||
+      : rowsHaveCompactableMessage) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
   const composerOverlapHeight =

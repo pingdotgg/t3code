@@ -70,7 +70,7 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
 export function pendingProviderStartup(
-  projection: ThreadStructure | null,
+  projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null,
   instanceId: ProviderInstanceId,
 ): { readonly phase: string | undefined } | null {
   const session = projection?.providerSessions.findLast(
@@ -189,7 +189,7 @@ export function presentProviderStarting(input: {
 
 // A session shared by several threads names the one thread its phase describes.
 function startupPhaseFor(
-  projection: ThreadStructure,
+  projection: Pick<ThreadStructure, "thread">,
   session: OrchestrationV2ProviderSession | undefined,
 ) {
   return session?.startupPhaseThreadId === undefined ||
@@ -323,7 +323,9 @@ export function deriveProviderSubagentStatus(
   };
 }
 
-export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
+export function deriveReportedModelSelection(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads">,
+): ModelSelection | null {
   const providerThread = projection.providerThreads.find(
     (candidate) =>
       candidate.id === projection.thread.activeProviderThreadId &&
@@ -865,7 +867,14 @@ export interface PendingBackgroundWorkPresentation {
 
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   if (parts.length <= 1) return parts.join("");
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }} and ${{ last: parts.at(-1)! }}`);
+  const items = parts
+    .slice(0, -1)
+    .reduceRight((rest, first) =>
+      resolve(
+        msg({ context: "an item followed by the rest of a list" })`${{ first }}, ${{ rest }}`,
+      ),
+    );
+  return resolve(msg`${{ items }} and ${{ last: parts.at(-1)! }}`);
 }
 
 export function compactBackgroundWorkLabels<Label>(
@@ -924,6 +933,18 @@ export function isBackgroundWorkStopPending(
 const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]);
 
 /**
+ * The shell's background work, or null while only the loaded detail can tell: the shell tracks
+ * work outside the history window but suppresses the roster during a live run.
+ */
+export function shellPendingBackgroundTasks(
+  shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null,
+) {
+  return shell !== null && shell.runtime?.activeRunId == null && shell.runtime?.status !== "queued"
+    ? shell.pendingBackgroundTasks
+    : null;
+}
+
+/**
  * Background work the provider still runs after an earlier run ended. It
  * stays listed while a later run is live; that live run's own items are its
  * foreground work, so they never count as background. The provider roster is
@@ -933,10 +954,8 @@ export function deriveThreadPendingBackgroundTasks(
   projection: ThreadStructure | null,
   shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null = null,
 ) {
-  // The shell tracks work outside the history window but suppresses the roster during a live run.
-  if (shell !== null && shell.runtime?.activeRunId == null && shell.runtime?.status !== "queued") {
-    return shell.pendingBackgroundTasks;
-  }
+  const tracked = shellPendingBackgroundTasks(shell);
+  if (tracked !== null) return tracked;
   if (projection === null) return [];
   const sessionError =
     projection.providerSessions.findLast(
@@ -1116,25 +1135,34 @@ const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string
   complete: msg("Goal complete"),
 };
 
-function formatGoalTokens(tokens: number): string {
+const goalMillionFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+function formatGoalTokens(tokens: number, locale: string | undefined): string {
   if (tokens < 1_000) return `${tokens}`;
   const thousands = Math.round(tokens / 1_000);
   if (thousands < 1_000) return `${thousands}k`;
-  return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+  let format = goalMillionFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    goalMillionFormats.set(locale, format);
+  }
+  return `${format.format(tokens / 1_000_000)}m`;
 }
 
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
   resolve: M = mSource,
+  locale: string | undefined,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
     usage.push(
       goal.tokenBudget == null
-        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed) }} tokens`)
+        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} tokens`)
         : resolve(
-            msg`${{ used: formatGoalTokens(goal.tokensUsed) }} / ${{ budget: formatGoalTokens(goal.tokenBudget) }} tokens`,
+            msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} / ${{ budget: formatGoalTokens(goal.tokenBudget, locale) }} tokens`,
           ),
     );
   }
