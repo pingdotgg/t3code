@@ -139,8 +139,6 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  /** The last settled answer a detail read gave these watches; unknown before the first. */
-  readonly mergeability: PullRequestDetail["mergeability"];
   /** What the last fingerprint answered, read or not. */
   readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
   readonly pendingChecks?: string;
@@ -224,6 +222,18 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
 const hostStateMoved = (last: LastRead, fingerprint: ProviderChangeRequestWatchFingerprint) =>
   last.status !== fingerprint.status || last.seenMergeability !== fingerprint.mergeability;
 
+// GitHub answers unknown after every push to the base branch, to the detail read that follows
+// as well. Settling on the answer every watch already holds is no news.
+const watchesHoldAnswer = (
+  group: WatchGroup,
+  last: LastRead,
+  { status, mergeability }: ProviderChangeRequestWatchFingerprint,
+) =>
+  last.status === status &&
+  mergeability !== undefined &&
+  mergeability !== "unknown" &&
+  group.targets.every(({ watch }) => watch.conflicting === (mergeability === "conflicting"));
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -253,17 +263,11 @@ function planRead(
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
-  // GitHub answers unknown after every push to the base branch, to the detail read that follows
-  // as well. Settling on the answer the watches already hold is no news.
-  const repeatsLastRead =
-    last.status === fingerprint.status &&
-    fingerprint.mergeability !== "unknown" &&
-    fingerprint.mergeability === last.mergeability;
   return {
     detail:
       activity ||
       checksDue ||
-      (hostStateMoved(last, fingerprint) && !repeatsLastRead) ||
+      (hostStateMoved(last, fingerprint) && !watchesHoldAnswer(group, last, fingerprint)) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
@@ -895,11 +899,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
-      // A fingerprint that gives mergeability says when it settles, so only checks stay pending.
+      // A fingerprint that is itself unknown says when the host settles. One that is already
+      // settled will not move again, so the unknown detail is still owed a read.
       inFlight:
-        (detail.mergeability === "unknown" && fingerprint?.mergeability === undefined) || running,
-      mergeability:
-        detail.mergeability === "unknown" && !newWatch ? last.mergeability : detail.mergeability,
+        (detail.mergeability === "unknown" && fingerprint?.mergeability !== "unknown") || running,
       seenMergeability: fingerprint?.mergeability,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {

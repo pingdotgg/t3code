@@ -1436,6 +1436,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const { threadId, key } = yield* createWatchedThread("recompute");
       let fingerprint: PullRequestDetail["mergeability"] = "mergeable";
       let mergeability: PullRequestDetail["mergeability"] = "mergeable";
+      let headSha = "a";
       let reads = 0;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -1443,7 +1444,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               watchFingerprint: () =>
-                Effect.succeed({ status: "same", remarks: "same", mergeability: fingerprint }),
+                Effect.succeed({ status: headSha, remarks: "same", mergeability: fingerprint }),
               detail: ({ projectId, number }) =>
                 Effect.sync(() => {
                   if (projectId === `${threadId}-project`) reads++;
@@ -1454,6 +1455,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                       at: "2026-10-02T12:00:00.000Z",
                     }),
                     mergeability,
+                    headSha,
                   };
                 }),
             }),
@@ -1479,18 +1481,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         // A conflict from a push after this fingerprint is told once a fingerprint shows it.
         { fingerprint: "mergeable", detail: "conflicting", reads: 8, alerts: 1 },
         { fingerprint: "conflicting", detail: "conflicting", reads: 9, alerts: 2 },
+        // A push that leaves the conflict is news for the new head.
+        { head: "b", fingerprint: "unknown", detail: "unknown", reads: 10, alerts: 2 },
+        { fingerprint: "conflicting", detail: "conflicting", reads: 11, alerts: 3 },
+        { fingerprint: "mergeable", detail: "mergeable", reads: 12, alerts: 3 },
+        // A settled fingerprint will not move again, so an unknown detail is read until it answers.
+        { fingerprint: "conflicting", detail: "unknown", reads: 13, alerts: 3 },
+        { fingerprint: "conflicting", detail: "conflicting", reads: 14, alerts: 4 },
       ] as const;
       for (const [index, step] of steps.entries()) {
         fingerprint = step.fingerprint;
         mergeability = step.detail;
+        if ("head" in step) headSha = step.head;
         yield* reactor.sweep;
         const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-        const alerts = messages.flatMap((message) => message.notification?.summary ?? []);
-        assert.deepEqual(
-          [reads, alerts],
-          [step.reads, Array.from({ length: step.alerts }, () => "#7: merge conflict")],
-          `step ${index}`,
-        );
+        // The new head's failed check wakes the thread too.
+        const alerts = messages.filter((message) =>
+          message.notification?.summary?.includes("merge conflict"),
+        ).length;
+        assert.deepEqual([reads, alerts], [step.reads, step.alerts], `step ${index}`);
         yield* TestClock.adjust("2 minutes");
       }
       yield* orchestrator.dispatch({
