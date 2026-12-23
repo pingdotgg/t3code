@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { Tool } from "effect/ai";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
@@ -28,6 +29,11 @@ const MAC_WORK = /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|maco
 const taskNamesThisMachine = (task: string) => LOCAL_REFERENCE.test(task);
 const taskNeedsMac = (task: string) => MAC_WORK.test(task);
 
+/** Where a machine clones repositories to. */
+export type Clones = NonNullable<
+  Tool.Success<typeof EnvironmentToolkit.tools.t3_environment_read>["clones"]
+>;
+
 /** Picks the machine a subagent starts on, by the rule Auto uses for new threads. */
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -45,10 +51,12 @@ export const make = Effect.gen(function* () {
   return Effect.fn("LeastBusyMachine.choose")(function* (
     scope: McpInvocationContext.McpInvocationScope,
     task: string,
-    /** The project the task runs in there; fails when that machine cannot run it. */
+    /** The project the task runs in there, null when it is missing; fails when it cannot run there. */
     projectThere: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<ProjectId, OrchestratorMcpFailure>,
+    ) => Effect.Effect<ProjectId | null, OrchestratorMcpFailure>,
+    /** Starts bringing the project to a machine that lacks it, for later tasks. */
+    bringProject: (environmentId: EnvironmentId, clones: Clones) => Effect.Effect<void>,
   ) {
     const { enabled, weights } = yield* settings.getSettings.pipe(
       Effect.map((current) => current.autoPlacement),
@@ -73,7 +81,7 @@ export const make = Effect.gen(function* () {
         // A narrower link would lower the subagent's modes, and it could then stop for approvals.
         const link = Option.getOrUndefined(yield* links.get(environmentId));
         if (link?.access !== "full-access") return [];
-        const [{ machine, platform: there }, projectId] = yield* Effect.all(
+        const [{ machine, platform: there, clones }, projectId] = yield* Effect.all(
           [
             forwarding.call(scope, EnvironmentToolkit.tools.t3_environment_read, environmentId, {}),
             projectThere(environmentId),
@@ -83,10 +91,12 @@ export const make = Effect.gen(function* () {
         // An older server does not count its threads, so its share cannot be judged.
         if (machine?.workingThreads === undefined) return [];
         if (taskNeedsMac(task) && there.os !== "darwin") return [];
+        if (projectId === null && clones === undefined) return [];
         return [
           {
             environmentId,
             projectId,
+            clones,
             alwaysOn: machine.alwaysOn,
             workingThreads: machine.workingThreads,
             resources: {
@@ -115,28 +125,38 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
 
-    // No yield from here on, so subagents starting together see each other's choice.
+    // No yield until the choice is kept, so subagents starting together see each other's.
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     unseen = unseen.filter(({ until }) => now < until);
     const machines = there.flat();
-    const chosen = chooseLoadBalancedEnvironment(
-      [here, ...machines].map((machine) => ({
-        ...machine,
-        receivedAt: now,
-        weight: weightOf(machine.environmentId),
-        workingThreads:
-          machine.workingThreads +
-          unseen.filter(({ environmentId }) => environmentId === machine.environmentId).length,
-      })),
-      now,
+    const leastBusy = <M extends (typeof machines)[number]>(among: ReadonlyArray<M>) => {
+      const chosen = chooseLoadBalancedEnvironment(
+        [here, ...among].map((machine) => ({
+          ...machine,
+          receivedAt: now,
+          weight: weightOf(machine.environmentId),
+          workingThreads:
+            machine.workingThreads +
+            unseen.filter(({ environmentId }) => environmentId === machine.environmentId).length,
+        })),
+        now,
+      );
+      return among.find(({ environmentId }) => environmentId === chosen);
+    };
+    const best = leastBusy(machines);
+    const target = leastBusy(
+      machines.flatMap((machine) =>
+        machine.projectId === null ? [] : [{ ...machine, projectId: machine.projectId }],
+      ),
     );
-    if (chosen === null) return undefined;
-    const target = machines.find(({ environmentId }) => environmentId === chosen);
     const placed = {
       environmentId: target?.environmentId ?? scope.environmentId,
       until: now + (target === undefined ? UNSEEN_HERE_MS : UNSEEN_THERE_MS),
     };
     unseen = [...unseen, placed];
+    if (best?.projectId === null && best.clones !== undefined) {
+      yield* bringProject(best.environmentId, best.clones);
+    }
     return target === undefined
       ? undefined
       : {
