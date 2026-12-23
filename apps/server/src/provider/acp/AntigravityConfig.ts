@@ -87,6 +87,10 @@ export const AntigravityProviderCapabilities = {
     ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
   },
+  turns: {
+    ...AcpProviderCapabilities.turns,
+    runsSlashCommandsAnywhereInPrompt: true,
+  },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 const Configuration = Schema.Record(Schema.String, Schema.Unknown);

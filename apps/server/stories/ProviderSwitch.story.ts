@@ -7,6 +7,7 @@ import {
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { AntigravityProviderCapabilities } from "../src/provider/acp/AntigravityConfig.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -667,9 +668,119 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     providers: {
       codex: { driver: "codex" },
       claude: { driver: "claudeAgent" },
+      antigravity: {
+        driver: "antigravity",
+        capabilities: { turns: AntigravityProviderCapabilities.turns },
+      },
     },
   });
-  const { codex, claude } = story.providers;
+  const { codex, claude, antigravity } = story.providers;
+  const antigravityModel = { instanceId: ProviderInstanceId.make("antigravity"), model: "neon" };
+
+  it.effect(
+    "[#59390] hands history to the first skill prompt after switching to Antigravity",
+    () => {
+      const t = Thread.ref("antigravity-skill-handoff");
+      return story(
+        Story.runningTurn(t, "Review the release plan"),
+        Story.emit(Provider.assistantMessage(t, "Ship the cache fix first.")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, antigravityModel)),
+        Story.when(Thread.send(t, "/agent-delivery proceed")),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t,
+          /Ship the cache fix first\.[\s\S]*User message:\n\/agent-delivery proceed$/,
+          { provider: antigravity },
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "What changed?")),
+        Story.turnStarts(t, "What changed?", { provider: antigravity }),
+        Story.emit(Provider.turnCompleted(t)),
+      );
+    },
+  );
+
+  it.effect("[#59390] sends /goal and an instructed /compact to Antigravity unchanged", () => {
+    const t = Thread.ref("antigravity-control-handoff");
+    return story(
+      Story.runningTurn(t, "Review the release plan"),
+      Story.emit(Provider.assistantMessage(t, "Ship the cache fix first.")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.switchProvider(t, antigravityModel)),
+      Story.when(Thread.send(t, "/goal ship the cache fix")),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t, "/goal ship the cache fix", { provider: antigravity }),
+      Story.emit(Provider.turnCompleted(t)),
+      // The ACP adapter matches this at the start of the prompt to resend its instructions.
+      Story.when(Thread.send(t, "/compact keep the plan")),
+      Story.turnStarts(t, "/compact keep the plan", { provider: antigravity }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "What changed?")),
+      Story.turnStarts(t, /Ship the cache fix first\.[\s\S]*What changed\?$/, {
+        provider: antigravity,
+      }),
+      Story.emit(Provider.turnCompleted(t)),
+    );
+  });
+
+  it.effect("[#59390] sends an unanswered file once when a skill's history cannot fit", () => {
+    const t = Thread.ref("antigravity-over-budget-skill");
+    const recording = ChatFileAttachment.make({
+      type: "file",
+      id: ChatAttachmentId.make("voice-note-22345678-1234-1234-1234-123456789abc"),
+      name: "recording.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 1,
+    });
+    // Leaves no room for history in the default context window.
+    const skill = `/agent-delivery ${"a".repeat(96_000)}`;
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "", { attachments: [recording] })),
+      Story.turnStarts(t, "", { provider: codex }),
+      Story.emit(
+        Provider.turnFailed(t, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+      Story.when(Thread.switchProvider(t, antigravityModel)),
+      Story.when(Thread.send(t, skill)),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.call(antigravity.startTurn, { threadId: t, text: skill, attachments: [] }),
+      Story.succeed(antigravity.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "What changed?")),
+      Story.call(antigravity.startTurn, {
+        threadId: t,
+        text: /What changed\?$/,
+        attachments: ["recording.wav"],
+      }),
+      Story.succeed(antigravity.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+    );
+  });
+
+  it.effect("[#59390] keeps the side chat digest off an Antigravity skill prompt", () => {
+    const parent = Thread.ref("antigravity-side-parent");
+    const side = Thread.ref("antigravity-side-chat");
+    return story(
+      Story.when(Thread.create(parent, { modelSelection: antigravityModel })),
+      Story.when(Thread.send(parent, "Explain /teamwork in detail")),
+      Story.turnStarts(parent, /Explain \/teamwork in detail$/, { provider: antigravity }),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "/agent-delivery proceed")),
+      Story.turnStarts(side, "/agent-delivery proceed", { provider: antigravity }),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.send(side, "What changed?")),
+      Story.turnStarts(side, /SIDE_CHAT_FINDING[\s\S]*What changed\?$/, { provider: antigravity }),
+    );
+  });
 
   it.effect(
     "[PR #40670] preserves handoff context on the next turn when the first switched turn fails",
