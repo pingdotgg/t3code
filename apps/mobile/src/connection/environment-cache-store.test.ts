@@ -494,35 +494,48 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("returns cached threads before their pull request links, which load after", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const link: ThreadPullRequestLink = {
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 42,
-        url: "https://github.com/pingdotgg/t3code/pull/42",
-        source: "agent",
-        linkedAt: "2026-07-29T12:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      };
-      const linked = { ...SHELL_SNAPSHOT.threads[0]!, pullRequests: [link] };
-      const unlinked = { ...SHELL_SNAPSHOT.threads[0]!, id: ThreadId.make("thread-2") };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [linked, unlinked],
-      });
+  it.effect(
+    "returns cached threads with their pull request links unless a link is unreadable",
+    () =>
+      Effect.gen(function* () {
+        const memory = makeDatabase();
+        const store = yield* make().pipe(
+          Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+        );
+        const link: ThreadPullRequestLink = {
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 42,
+          url: "https://github.com/pingdotgg/t3code/pull/42",
+          source: "agent",
+          linkedAt: "2026-07-29T12:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const linked = { ...SHELL_SNAPSHOT.threads[0]!, pullRequests: [link] };
+        const unlinked = { ...SHELL_SNAPSHOT.threads[0]!, id: ThreadId.make("thread-2") };
+        yield* store.saveShell(ENVIRONMENT_ID, {
+          ...SHELL_SNAPSHOT,
+          threads: [linked, unlinked],
+        });
 
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([undefined, undefined]);
-      const links = yield* Effect.forkChild(shell.loadPullRequests!);
-      yield* TestClock.adjust("1 millis");
-      expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
-    }),
+        const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+        expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([[link], undefined]);
+        expect(shell.loadPullRequests).toBeUndefined();
+
+        const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
+        const damaged = JSON.parse(memory.values.get(id)!);
+        damaged.snapshot.threads[1].pullRequests = [{ ...link, url: 42 }];
+        memory.values.set(id, JSON.stringify(damaged));
+        const deferred = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+        expect(deferred.threads.map((thread) => thread.pullRequests)).toEqual([
+          undefined,
+          undefined,
+        ]);
+        const links = yield* Effect.forkChild(deferred.loadPullRequests!);
+        yield* TestClock.adjust("1 millis");
+        expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
+      }),
   );
 
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>

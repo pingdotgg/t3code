@@ -13,7 +13,6 @@ import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persi
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -59,137 +58,8 @@ const decodeStoredServerConfig = Schema.decodeUnknownEffect(
 );
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
 
-type CachedShellSnapshot = Persistence.CachedShellSnapshot;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const THREAD_REQUIRED_DATE_KEYS = ["createdAt", "updatedAt"] as const;
-const THREAD_OPTIONAL_DATE_KEYS = [
-  "latestRunRequestedAt",
-  "latestRunStartedAt",
-  "latestRunCompletedAt",
-  "activityRunStartedAt",
-  "latestUserMessageAt",
-  "latestUserAuthoredMessageAt",
-  "archivedAt",
-  "settledAt",
-  "unsettledAt",
-  "snoozedUntil",
-  "snoozedAt",
-  "pinnedAt",
-  "autoSettleDisabledAt",
-  "activeOrderAt",
-  "lastVisitedAt",
-  "deletedAt",
-] as const;
-
-function reviveUtc(value: unknown): DateTime.Utc | null {
-  if (typeof value !== "string") return null;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : DateTime.makeUnsafe(ms);
-}
-
-function reviveThreadRow(row: unknown): boolean {
-  if (!isRecord(row) || typeof row.id !== "string" || typeof row.projectId !== "string") {
-    return false;
-  }
-  for (const key of THREAD_REQUIRED_DATE_KEYS) {
-    const dt = reviveUtc(row[key]);
-    if (dt === null) return false;
-    row[key] = dt;
-  }
-  for (const key of THREAD_OPTIONAL_DATE_KEYS) {
-    const value = row[key];
-    if (value === undefined || value === null) continue;
-    const dt = reviveUtc(value);
-    if (dt === null) return false;
-    row[key] = dt;
-  }
-  if (isRecord(row.pendingRuntimeRequest)) {
-    const dt = reviveUtc(row.pendingRuntimeRequest.createdAt);
-    if (dt === null) return false;
-    row.pendingRuntimeRequest.createdAt = dt;
-  } else if (row.pendingRuntimeRequest !== null) {
-    return false;
-  }
-  if (isRecord(row.latestVisibleMessage)) {
-    const dt = reviveUtc(row.latestVisibleMessage.updatedAt);
-    if (dt === null) return false;
-    row.latestVisibleMessage.updatedAt = dt;
-  } else if (row.latestVisibleMessage !== null) {
-    return false;
-  }
-  if (isRecord(row.titleRegeneration)) {
-    const dt = reviveUtc(row.titleRegeneration.startedAt);
-    if (dt === null) return false;
-    row.titleRegeneration.startedAt = dt;
-  }
-  if (isRecord(row.lastTitleRegeneration)) {
-    const dt = reviveUtc(row.lastTitleRegeneration.completedAt);
-    if (dt === null) return false;
-    row.lastTitleRegeneration.completedAt = dt;
-  }
-  if (row.pendingBackgroundTasks === undefined) row.pendingBackgroundTasks = [];
-  if (row.providerInstanceHistory === undefined) row.providerInstanceHistory = [];
-  return true;
-}
-
-/**
- * Fast-path decoder for locally written `shell.json` files: revives ISO timestamps into
- * `DateTime.Utc` directly without running Effect Schema AST validation on every field of every
- * cached thread on Hermes. Returns `null` on any unexpected shape so the caller falls back to
- * full Schema decoding (or cache discard).
- */
-function tryFastDecodeStoredShell(
-  raw: string,
-  expectedEnvironmentId: EnvironmentId,
-): Option.Option<CachedShellSnapshot> | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || parsed.schemaVersion !== ORCHESTRATION_CACHE_SCHEMA_VERSION) {
-      return null;
-    }
-    if (typeof parsed.environmentId !== "string") return null;
-    if (parsed.environmentId !== expectedEnvironmentId) return Option.none();
-    const snapshot = parsed.snapshot;
-    if (
-      !isRecord(snapshot) ||
-      typeof snapshot.schemaVersion !== "number" ||
-      typeof snapshot.snapshotSequence !== "number" ||
-      !Array.isArray(snapshot.projects) ||
-      !Array.isArray(snapshot.threads) ||
-      !Array.isArray(snapshot.archivedThreads)
-    ) {
-      return null;
-    }
-    const origin = parsed.origin;
-    if (origin !== undefined) {
-      if (
-        !isRecord(origin) ||
-        typeof origin.serverVersion !== "string" ||
-        (origin.databaseMigration !== null && typeof origin.databaseMigration !== "number") ||
-        typeof origin.omitIdleSubagents !== "boolean" ||
-        typeof origin.omitOlderSettled !== "boolean" ||
-        typeof origin.snapshotAt !== "number"
-      ) {
-        return null;
-      }
-    }
-    for (const row of snapshot.threads) {
-      if (!reviveThreadRow(row)) return null;
-    }
-    for (const row of snapshot.archivedThreads) {
-      if (!reviveThreadRow(row)) return null;
-    }
-    const result = (origin === undefined
-      ? snapshot
-      : { ...snapshot, origin }) as unknown as CachedShellSnapshot;
-    return Option.some(result);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Fast-path decoder for locally written `server-config.json` files: validates the small `settings`
@@ -339,8 +209,6 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       read(paths.shell(environmentId), "load-shell").pipe(
         Effect.flatMap((raw) => {
           if (raw === undefined) return Effect.succeedNone;
-          const fast = tryFastDecodeStoredShell(raw, environmentId);
-          if (fast !== null) return Effect.succeed(fast);
           return decodeOrDiscardOrchestrationCache(
             decodeStoredShellSnapshot(raw).pipe(
               Effect.map((stored) =>

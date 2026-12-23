@@ -34,7 +34,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
-import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
+import { subscribeDynamic, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
@@ -261,7 +261,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       typeof subscription.environmentThemes === "function"
         ? subscription.environmentThemes(supervisor.target)
         : subscription.environmentThemes === true;
-    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
+    // Built per session: the settings digest encodes every default, which a launch from the cache
+    // does not need yet.
+    const makeInput = () => ({
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
       ...(keybindingsOverridesOnly
         ? {
@@ -283,7 +285,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
-    }).pipe(
+    });
+    const configUpdates = subscribeDynamic(WS_METHODS.subscribeServerConfig, () =>
+      Effect.sync(makeInput),
+    ).pipe(
       Stream.map((event): Update => (current) => {
         const next = applyServerConfigProjection(current, event);
         return fetchedCatalogs.length === 0

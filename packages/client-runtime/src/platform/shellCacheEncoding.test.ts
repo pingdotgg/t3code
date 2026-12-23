@@ -1,6 +1,7 @@
 import {
   CommandId,
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -15,6 +16,7 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   StoredOrchestrationShellSnapshot,
 } from "./orchestrationCache.ts";
+import { reviveStoredShellSnapshot } from "./shellCacheDecoding.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -95,6 +97,9 @@ describe("cooperative shell cache encoding", () => {
   const encodeOriginal = Schema.encodeEffect(
     Schema.fromJsonString(StoredOrchestrationShellSnapshot),
   );
+  const decodeOriginal = Schema.decodeEffect(
+    Schema.fromJsonString(StoredOrchestrationShellSnapshot),
+  );
   const stored = {
     schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
     environmentId: ENVIRONMENT_ID,
@@ -143,6 +148,31 @@ describe("cooperative shell cache encoding", () => {
       expect(parsed.snapshot.threads[0].activityRunStartedAt).toBe(DateTime.formatIso(NOW));
       expect(parsed.snapshot.threads[1].activityRunStartedAt).toBeNull();
       expect(parsed.snapshot.archivedThreads[0].archivedAt).toBe(DateTime.formatIso(NOW));
+    }),
+  );
+
+  it.effect("revives a written record to the same value as a schema decode", () =>
+    Effect.gen(function* () {
+      const written = yield* encodeStoredShellSnapshot({
+        ...stored,
+        snapshot: {
+          ...stored.snapshot,
+          threads: stored.snapshot.threads.map((thread) => ({
+            ...thread,
+            tags: ["tag"],
+            pinnedAt: NOW,
+            latestVisibleMessage: {
+              id: MessageId.make("message-1"),
+              role: "assistant" as const,
+              text: "Done",
+              updatedAt: NOW,
+            },
+          })),
+        },
+      });
+      expect(reviveStoredShellSnapshot(JSON.parse(written))).toEqual(
+        yield* decodeOriginal(written),
+      );
     }),
   );
 
