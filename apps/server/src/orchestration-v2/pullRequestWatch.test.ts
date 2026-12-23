@@ -1074,9 +1074,19 @@ describe("evaluatePullRequestWatch", () => {
       detail({ ...anywhere, checks: [{ ...held, description: "Planning..." }] }),
       noRemarks,
     );
-    assert.deepEqual(anHourLater(planning.next, detail({ ...anywhere, checks: [held] })).flat(), [
-      "checks-awaiting-approval",
-    ]);
+    const alone = detail({ ...anywhere, checks: [held] });
+    // A push to another branch can clear the pending answer in between.
+    for (const checksPending of [true, undefined]) {
+      assert.deepEqual(anHourLater({ ...planning.next, checksPending }, alone).flat(), [
+        "checks-awaiting-approval",
+      ]);
+    }
+    // Hosts still count the told status as pending, and watching again starts from their answer.
+    const waiting = evaluate(watch({ awaitingBaseline: "all" }), alone, noRemarks, 0);
+    const told = evaluate(waiting.next, alone, noRemarks, 60 * 60_000);
+    const again = { ...told.next, checksPending: true };
+    assert.deepEqual(anHourLater(again, alone).flat(), []);
+    assert.isFalse(evaluate(again, alone, noRemarks, 0).next.checksPending);
   });
 });
 

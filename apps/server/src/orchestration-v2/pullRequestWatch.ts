@@ -263,37 +263,37 @@ export function evaluatePullRequestWatch(
         : required.length > 0
           ? gateNames
           : [...new Set([...told, ...gateNames])];
-    if (passedNow && held.length > 0) {
-      // Told under names of their own, so a held status passing later is still news.
-      const heldNames = held.map((check) => `${check.name} (held)`);
-      if (heldNames.some((name) => !told.includes(name))) {
-        changes.push({ kind: "checks-awaiting-approval", checks: held });
-      }
-      passedChecks = [...new Set([...passedChecks, ...heldNames])];
-    }
   }
 
+  // Told under names of their own, so a held status passing later is still news.
+  const heldNames = held.map((check) => `${check.name} (held)`);
+  const heldNews = heldNames.some((name) => !passedChecks.includes(name));
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
-  // Only a head never read with checks, or left with only held statuses, waits for more; a legacy
-  // watch's clock starts at its next push. CI can register late on any host, so every host waits.
-  // Running out of time is news wherever a status is held, but an empty list is news only where a
-  // host always reports checks: elsewhere it can mean there are none.
+  // Only a head never read with checks, or with nothing but an untold held status, waits for more;
+  // a legacy watch's clock starts at its next push. CI can register late on any host, so every host
+  // waits, but an empty list is news only where a host always reports checks: elsewhere it can mean
+  // there are none.
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
       ? nowIso
-      : (watch.checksAwaitedSince ?? (held.length > 0 && checksPending ? nowIso : null));
+      : (watch.checksAwaitedSince ?? (heldNews ? nowIso : null));
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-  if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (held.length > 0) {
-      changes.push({ kind: "checks-awaiting-approval", checks: held });
-    } else if (detail.capabilities.checksAlwaysReport === true) {
+  const timedOut = !unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS;
+  if (heldNews && (checks.length > 0 ? passedNow && !unread : timedOut)) {
+    changes.push({ kind: "checks-awaiting-approval", checks: held });
+    passedChecks = [...new Set([...passedChecks, ...heldNames])];
+  }
+  if (timedOut) {
+    if (held.length === 0 && detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
     checksPending = true;
+  } else if (checks.length === 0 && held.length > 0) {
+    checksPending = false;
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
