@@ -155,10 +155,13 @@ class PcmReplayTest {
           }
         }
       }
+
       override fun finish() {
         ended.complete(Unit)
       }
+
       override fun verifyConsumed() = Unit
+
       override fun close() = Unit
     }
     try {

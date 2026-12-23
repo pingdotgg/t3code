@@ -228,16 +228,20 @@ class LivePcmCaptureTest {
     val unblocked = CountDownLatch(1)
     val source = object : PcmCaptureSource {
       override val capacityBytes = 32000
+
       override fun start() = Unit
+
       override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
         enteredRead.countDown()
         // Models AOSP AudioRecord.read(READ_BLOCKING) returning 0 when interrupted by stop().
         assertTrue(unblocked.await(5, TimeUnit.SECONDS))
         return 0
       }
+
       override fun stop() {
         unblocked.countDown()
       }
+
       override fun release() = Unit
     }
     val output = Output()
