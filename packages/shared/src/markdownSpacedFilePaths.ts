@@ -1,6 +1,9 @@
 import type { Root, RootContent } from "mdast";
-import type { Plugin } from "unified";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified, type Plugin } from "unified";
 import { spacedFilePathDestinationEnd } from "./markdownLinks.ts";
+import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 function hasSpacedDestinationAfterBracket(source: string): boolean {
   let pos = source.indexOf("](");
@@ -376,9 +379,16 @@ function wrapSpacedFilePaths(source: string, tree: Root, parse: (markdown: strin
   return wrapped && { ...wrapped, markdown: bom + wrapped.markdown };
 }
 
+let defaultParser: { parse(markdown: string): Root } | undefined;
+
+function defaultParse(markdown: string): Root {
+  defaultParser ??= unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+  return defaultParser.parse(markdown);
+}
+
 export function markdownWithSpacedFilePaths(
   source: string,
-  parse: (markdown: string) => Root,
+  parse: (markdown: string) => Root = defaultParse,
 ): string {
   if (!hasSpacedFilePathCandidate(source)) return source;
   return wrapSpacedFilePaths(source, parse(source), parse)?.markdown ?? source;

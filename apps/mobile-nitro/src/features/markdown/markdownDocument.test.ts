@@ -4,6 +4,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithSpacedFilePaths } from "@t3tools/shared/markdownSpacedFilePaths";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -184,6 +185,28 @@ describe("markdownParts", () => {
       { kind: "markdown", line: 1, text: "Next line" },
     ]);
   });
+
+  it("handles bare local file and media paths with spaces", () => {
+    const image = '![My Shot](/Users/julius/My Shots/a.png "Title")';
+    expect(markdownParts(image)).toEqual([
+      { kind: "image", line: 0, image: { alt: "My Shot", url: "/Users/julius/My Shots/a.png" } },
+    ]);
+    const listed = "- ![My Shot](/Users/julius/My Shots/a.png)";
+    expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/Users/julius/My Shots/a.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(
+        listed,
+        new Map([["/Users/julius/My Shots/a.png", "https://signed"]]),
+      ),
+    ).toBe("- ![My Shot](<https://signed>)");
+    const prepared = preparedMarkdown("See [spec](/Users/julius/My Docs/spec.md:10).", true);
+    expect(prepared).toBe("See [spec](</Users/julius/My Docs/spec.md:10>).");
+    expect(
+      JSON.parse(markdownLinksJson(prepared, "#0096af")).map(
+        (entry: { pill: { label: string } }) => entry.pill.label,
+      ),
+    ).toEqual(["spec.md · L10"]);
+  });
 });
 
 describe("inline markdown image extraction and rewriting", () => {
@@ -360,7 +383,7 @@ describe("markdownLinksJson", () => {
 describe("a streaming reply", () => {
   const replies = {
     "file links, a fence and a path split across lines": [
-      "See `src/index.ts` for details and [the implementation](/tmp/app.ts:12).",
+      "See `src/index.ts` for details and [the implementation](/tmp/My Folder/app.ts:12).",
       "```ts\nconst m = new Map<string, number>();\n\nconst path = `src/a.ts`;\n```",
       "Open `/Users/me/Mobile\nDocuments/spec.md` or https://example.com/a_b, then `src/index.ts`.",
     ].join("\n\n"),
@@ -384,7 +407,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithSpacedFilePaths(markdownWithHtmlImages(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );
