@@ -58,6 +58,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldSearchText } from "@t3tools/shared/path";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
@@ -284,8 +285,7 @@ function slashItems(input: {
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
-  const query = input.trigger.query.toLowerCase();
-  const nfcQuery = query.normalize("NFC");
+  const query = foldSearchText(input.trigger.query);
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -332,9 +332,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      const name = command.name.toLowerCase();
-      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
-      if (name === "fork") continue;
+      if (!foldSearchText(command.name).includes(query)) continue;
+      if (command.name.toLowerCase() === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -356,7 +355,7 @@ function slashItems(input: {
   }
   const ranked = visibleSkills
     .flatMap((skill) => {
-      const score = scoreSlashSkillQuery(skill, query);
+      const score = scoreSlashSkillQuery(skill, input.trigger.query);
       return score === null ? [] : [{ skill, score }];
     })
     .sort((left, right) => left.score - right.score)
@@ -887,7 +886,7 @@ function MenuPopover(props: {
           ? m(msg("Loading…"))
           : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
-  const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
+  const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
