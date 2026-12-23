@@ -620,37 +620,39 @@ const promotedMessage = Effect.gen(function* () {
   };
 });
 
-it.effect("applies a self-archive requested after reading a Send now message", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const { sink, active, now, steer } = yield* promotedMessage;
-    const threadId = active.threadId;
-    yield* sink.write({
-      events: [turnItemUpdatedEvent("read", { ...steer, status: "completed", completedAt: now })],
-    });
-    expect(yield* orchestrator.hasUnreadSteer(threadId, steer.messageId)).toBe(false);
-    yield* TestClock.adjust("1 second");
-    const attempted = yield* Deferred.make<void>();
-    const close = orchestrator.closeThreadIfUnchanged;
-    vi.spyOn(orchestrator, "closeThreadIfUnchanged").mockImplementation((input) =>
-      close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
-    );
-    const result = yield* threads.closeThread({
-      threadId,
-      action: "archive",
-      byOwnAgent: true,
-      commandId: CommandId.make("organize"),
-    });
-    expect(result).toEqual({ archivesWhenTurnEnds: true });
-    const completedAt = yield* DateTime.now;
-    yield* sink.write({
-      events: [runEvent("done", "run.updated", { ...active, status: "completed", completedAt })],
-    });
-    yield* Deferred.await(attempted);
-    const { thread } = yield* orchestrator.getThreadProjection(threadId);
-    expect(thread.archivedAt).not.toBeNull();
-  }).pipe(Effect.provide(makeLayer())),
+it.effect.each(["archive"] as const)(
+  "applies a self-%s requested after reading a Send now message",
+  (action) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { sink, active, now, steer } = yield* promotedMessage;
+      const threadId = active.threadId;
+      yield* sink.write({
+        events: [turnItemUpdatedEvent("read", { ...steer, status: "completed", completedAt: now })],
+      });
+      expect(yield* orchestrator.hasUnreadSteer(threadId, steer.messageId)).toBe(false);
+      yield* TestClock.adjust("1 second");
+      const attempted = yield* Deferred.make<void>();
+      const close = orchestrator.closeThreadIfUnchanged;
+      vi.spyOn(orchestrator, "closeThreadIfUnchanged").mockImplementation((input) =>
+        close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
+      );
+      const result = yield* threads.closeThread({
+        threadId,
+        action,
+        byOwnAgent: true,
+        commandId: CommandId.make("organize"),
+      });
+      expect(result).toEqual({ archivesWhenTurnEnds: true });
+      const completedAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [runEvent("done", "run.updated", { ...active, status: "completed", completedAt })],
+      });
+      yield* Deferred.await(attempted);
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      expect(thread.archivedAt).not.toBeNull();
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect.each([
