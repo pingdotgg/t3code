@@ -39,6 +39,8 @@ const HOLD = Duration.minutes(60);
 const MAX_SOCKETS = 32;
 /** Browser tabs share one sign-in, and an app that starts afresh leaves its earlier hold behind. */
 const MAX_HOLDS_PER_OWNER = 4;
+/** Unlinking a machine, or a link that runs out, ends its open sockets within this time. */
+const LINK_CHECK = Duration.minutes(1);
 /**
  * How much of a socket may be unconfirmed. Beyond it, reading waits for a client that is here, and
  * the socket closes for one that is away: a fresh catch-up is smaller than a long replay.
@@ -147,22 +149,33 @@ const make = Effect.gen(function* () {
       Effect.forever,
       Effect.forkScoped,
     );
-    while (true) {
-      if (held.outbox.waitingBytes(id) >= WINDOW_BYTES) {
-        if (held.line === undefined) {
-          const reason = "too far behind";
-          return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason }));
+    const toClient = Effect.gen(function* () {
+      while (true) {
+        if (held.outbox.waitingBytes(id) >= WINDOW_BYTES) {
+          if (held.line === undefined) {
+            const reason = "too far behind";
+            return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason }));
+          }
+          upstream.room.closeUnsafe();
+          // Opens when the client confirms or leaves, so check again which it was.
+          yield* upstream.room.await;
+          continue;
         }
-        upstream.room.closeUnsafe();
-        // Opens when the client confirms or leaves, so check again which it was.
-        yield* upstream.room.await;
-        continue;
+        for (const message of yield* reader.pull) {
+          const kind = typeof message === "string" ? HeldFrameKind.Text : HeldFrameKind.Binary;
+          send(held, kind, id, message);
+        }
       }
-      for (const message of yield* reader.pull) {
-        const kind = typeof message === "string" ? HeldFrameKind.Text : HeldFrameKind.Binary;
-        send(held, kind, id, message);
-      }
-    }
+    });
+    const linkEnds = linkedUrl(payload).pipe(
+      Effect.delay(LINK_CHECK),
+      // Links that cannot be read right now say nothing about this one.
+      Effect.repeat({ until: (now) => "refused" in now && now.refused.code !== 1011 }),
+      Effect.map((now) => {
+        if ("refused" in now) send(held, HeldFrameKind.Close, id, encodeJson(now.refused));
+      }),
+    );
+    return yield* Effect.raceFirst(toClient, linkEnds);
   });
 
   const open = Effect.fnUntraced(function* (held: Held, id: number, payload: Uint8Array) {

@@ -52,7 +52,7 @@ A client pays for a new connection to every environment each time it wakes. A se
 linked to, and hand over what arrived in the meantime.
 
 - **Linked addresses only.** Any other target is refused, or a client could use the server to reach
-  the rest of its network.
+  the rest of its network. Open sockets are checked again every minute, so unlinking ends them too.
 - **The client signs in to each environment itself.** The holding server never uses its own link
   token for a held socket, but it can read what it forwards. That fits one person's machines, not
   guests.
