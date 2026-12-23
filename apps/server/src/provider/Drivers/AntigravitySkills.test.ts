@@ -207,6 +207,45 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect("marks disable-model-invocation skills as user-only", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.userHome, ".gemini", "config", "skills");
+      const otterPath = yield* writeSkill(
+        path.join(root, "otter"),
+        "---\nname: otter\ndisable-model-invocation: false\n---\n",
+      );
+      const shipPath = yield* writeSkill(
+        path.join(root, "ship"),
+        "---\nname: ship\ndescription: Ship it.\ndisable-model-invocation: true\n---\n",
+      );
+      const triagePath = yield* writeSkill(
+        path.join(root, "triage"),
+        "---\nname: triage\ndisable-model-invocation: TRUE\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "otter", path: otterPath, scope: "user", enabled: true },
+        {
+          name: "ship",
+          description: "Ship it.",
+          path: shipPath,
+          scope: "user",
+          enabled: true,
+          userInvocationOnly: true,
+        },
+        {
+          name: "triage",
+          path: triagePath,
+          scope: "user",
+          enabled: true,
+          userInvocationOnly: true,
+        },
+      ]);
+    }),
+  );
+
   it.effect("reads the built-in skills agy bundles in the instance's profile", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

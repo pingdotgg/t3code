@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   type ProviderSetupError,
   type ServerProviderModel,
+  type ServerProviderSkill,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -73,6 +74,10 @@ import {
   diagnoseAntigravityExit,
 } from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import {
+  antigravityMentionedSkills,
+  hasAntigravitySkillMention,
+} from "../../provider/Drivers/AntigravitySkills.ts";
 import {
   makeAcpAdapter,
   type AcpAdapterFlavor,
@@ -149,6 +154,7 @@ export interface AntigravityAdapterOptions {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  readonly discoverSkills?: (cwd: string) => Effect.Effect<ReadonlyArray<ServerProviderSkill>>;
 }
 
 /**
@@ -188,10 +194,48 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+function makeAntigravitySkillRewriter(
+  options: Pick<AntigravityAdapterOptions, "discoverSkills"> &
+    Pick<AntigravityFlavorServices, "fileSystem">,
+) {
+  // Antigravity expands a native `/name` only at the start of a prompt and keeps user-only skills
+  // out of the model's catalog. Inline the file: client reads outside the cwd are refused.
+  return Effect.fn("AntigravityAdapter.rewriteUserText")(function* (input: {
+    readonly text: string;
+    readonly createdBy: string;
+    readonly cwd: string | null | undefined;
+    readonly inlineContextLength?: number | undefined;
+  }) {
+    if (input.createdBy !== "user") return input.text;
+    // Mentions in inline handoff history were invoked on an earlier turn.
+    const ownText = input.text.slice(input.inlineContextLength ?? 0);
+    if (
+      options.discoverSkills === undefined ||
+      !input.cwd ||
+      !hasAntigravitySkillMention(ownText)
+    ) {
+      return input.text;
+    }
+    const mentioned = antigravityMentionedSkills(ownText, yield* options.discoverSkills(input.cwd));
+    const blocks = (yield* Effect.forEach(mentioned, (skill) =>
+      options.fileSystem.readFileString(skill.path).pipe(
+        Effect.map((contents) => [
+          `<skill name="${skill.name}" path="${skill.path}">\n${contents.trim()}\n</skill>`,
+        ]),
+        Effect.orElseSucceed(() => []),
+      ),
+    )).flat();
+    return blocks.length === 0
+      ? input.text
+      : `${input.text}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
+  });
+}
+
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  const rewriteSkillMentions = makeAntigravitySkillRewriter(options);
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -409,6 +453,13 @@ export function makeAntigravityAcpAdapterFlavor(
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
+    rewriteUserText: (text, turnInput) =>
+      rewriteSkillMentions({
+        text,
+        createdBy: turnInput.message.createdBy,
+        cwd: turnInput.runtimePolicy.cwd,
+        inlineContextLength: turnInput.inlineContextLength,
+      }),
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
         input: text,
@@ -566,7 +617,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  return yield* makeAcpAdapter({
+  const adapter = yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
@@ -575,4 +626,52 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
+  const discoverSkills = options.discoverSkills;
+  if (discoverSkills === undefined) return adapter;
+  const rewriteSkillMentions = makeAntigravitySkillRewriter({
+    discoverSkills,
+    fileSystem: services.fileSystem,
+  });
+  return {
+    ...adapter,
+    openSession: (openInput) =>
+      adapter.openSession(openInput).pipe(
+        Effect.map((session) => {
+          let activeCwd = openInput.runtimePolicy.cwd;
+          return {
+            ...session,
+            get providerSession() {
+              return session.providerSession;
+            },
+            startTurn: (turnInput) => {
+              activeCwd = turnInput.runtimePolicy.cwd;
+              return session.startTurn(turnInput);
+            },
+            ...(session.resumeTurn === undefined
+              ? {}
+              : {
+                  resumeTurn: (turnInput) => {
+                    activeCwd = turnInput.runtimePolicy.cwd;
+                    return session.resumeTurn!(turnInput);
+                  },
+                }),
+            // Shared ACP prompt-steering sends `steerInput.message.text` verbatim without `rewriteUserText`.
+            steerTurn: (steerInput) =>
+              rewriteSkillMentions({
+                text: steerInput.message.text,
+                createdBy: steerInput.message.createdBy,
+                cwd: activeCwd,
+              }).pipe(
+                Effect.flatMap((text) =>
+                  session.steerTurn(
+                    text === steerInput.message.text
+                      ? steerInput
+                      : { ...steerInput, message: { ...steerInput.message, text } },
+                  ),
+                ),
+              ),
+          };
+        }),
+      ),
+  };
 });
