@@ -247,7 +247,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       mountedRoutingScope.current = null;
     };
   }, [draftId, activeProjectKey]);
-  const readRouting = useStableCallback(() => input);
+  const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -308,22 +308,23 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           shallow(latestDraft, {
             ...originalDraft,
             branch: latestDraft.branch,
+            // The store adds the field with the first change.
+            loadBalancedEnvironmentId: originalDraft.loadBalancedEnvironmentId ?? null,
             environmentSelection:
               !shouldBalance && latestDraft.environmentSelection === "manual"
                 ? "manual"
                 : (originalDraft.environmentSelection ?? "auto"),
           }));
       return mountedRoutingScope.current === scope &&
-        current.draftId === draftId &&
-        current.activeProjectKey === activeProjectKey &&
-        current.selectedProvider === selectedProvider &&
-        current.activeProviderInstanceId === activeProviderInstanceId &&
+        current.input.draftId === draftId &&
+        current.input.activeProjectKey === activeProjectKey &&
+        current.input.selectedProvider === selectedProvider &&
+        current.input.activeProviderInstanceId === activeProviderInstanceId &&
         draftMatches &&
-        // Machines that come or go meanwhile do not stop the send.
+        // Machines that come or go meanwhile, even the last alternative, do not stop the send.
         (!shouldBalance ||
-          (current.automaticEnvironment &&
-            !current.composerHasAttachments &&
-            current.loadBalancingSettings.loadBalancingWeights ===
+          (!current.input.composerHasAttachments &&
+            current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
             useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
         ? current
@@ -358,10 +359,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         )
       : [];
     const candidates = macs.length > 0 ? macs : loadBalancingCandidates;
-    return loadBalancing.refreshSelection(candidates).then(async (balancedTo) => {
+    return loadBalancing.refreshSelection(candidates).then(async (picked) => {
       const current = readCurrentRouting();
       if (!current) return false;
-      const cloneTarget = current.cloneTargets.find(
+      // A machine that dropped out since cannot take the thread.
+      const balancedTo = current.loadBalancingCandidates.find((id) => id === picked) ?? null;
+      const cloneTarget = current.input.cloneTargets.find(
         (candidate) => candidate.environmentId === balancedTo,
       );
       const source = readProject(
@@ -386,7 +389,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (cloned === null) return readCurrentRouting() !== null;
       const balancedProjectId =
         cloned ??
-        current.logicalProjectEnvironments.find(
+        current.input.logicalProjectEnvironments.find(
           (candidate) => candidate.environmentId === balancedTo,
         )?.projectId;
       // With no machine to pick, the draft starts where it is, as it does without Auto.
@@ -409,7 +412,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         !latest ||
         (moved &&
           cloned === undefined &&
-          !latest.logicalProjectEnvironments.some(
+          !latest.input.logicalProjectEnvironments.some(
             (candidate) =>
               candidate.environmentId === projectRef.environmentId &&
               candidate.projectId === projectRef.projectId,
