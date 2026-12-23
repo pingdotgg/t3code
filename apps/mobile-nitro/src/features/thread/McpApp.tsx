@@ -29,6 +29,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { platformFetch } from "../../platform/globals.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
@@ -519,9 +520,11 @@ export function McpAppFrame(props: {
           else setClosed(true);
         });
       },
-      toolOutputImageUrl: (index) => {
+      fetchToolOutputImage: async (index) => {
         const { environmentId, input } = scope();
-        return refreshAssetUrl(environmentId, { _tag: "tool-output-image", ...input, index });
+        const resource = { _tag: "tool-output-image" as const, ...input, index };
+        const url = await refreshAssetUrl(environmentId, resource);
+        return url === null ? null : platformFetch(url);
       },
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;

@@ -440,16 +440,16 @@ export function McpAppFrame(props: {
           if (hostRef.current === host) setClosed(true);
         });
       },
-      toolOutputImageUrl: async (index) => {
+      fetchToolOutputImage: async (index) => {
         const { environmentId, input } = scope();
         const result = await readLive().createAssetUrl({
           environmentId,
           input: { resource: { _tag: "tool-output-image", ...input, index } },
         });
         const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-        return result._tag === "Success" && httpBaseUrl
-          ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl)
-          : null;
+        if (result._tag !== "Success" || !httpBaseUrl) return null;
+        const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+        return url === null ? null : fetch(url);
       },
       onSizeChanged: (size) => {
         // Ignore fullscreen height when restoring inline sizing.

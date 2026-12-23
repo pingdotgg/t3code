@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- The bridge runs in the client, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The bridge runs in the client, outside an Effect runtime.
 import { MCP_APP_PROTOCOL_VERSION, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { MAX_TOOL_OUTPUT_IMAGES, readToolOutputImage } from "@t3tools/shared/toolOutput";
 import * as Base64 from "effect/encoding/Base64";
@@ -103,8 +103,8 @@ export interface McpAppHostOptions {
   readonly downloadFile: (files: ReadonlyArray<McpAppDownload>) => Promise<void>;
   readonly onRequestTeardown: () => void;
   readonly onSizeChanged: (size: { readonly width?: number; readonly height?: number }) => void;
-  /** URL of the stored result's image at this `tool-output-image` index. */
-  readonly toolOutputImageUrl: (index: number) => Promise<string | null>;
+  /** Downloads the stored result's image at this `tool-output-image` index. */
+  readonly fetchToolOutputImage: (index: number) => Promise<Response | null>;
 }
 
 export interface McpAppHost {
@@ -181,14 +181,18 @@ function normalizeMcpAppToolResult(result: McpAppCallToolResult): McpAppCallTool
   };
 }
 
-async function fetchImageData(
-  imageUrl: McpAppHostOptions["toolOutputImageUrl"],
-  index: number,
-): Promise<string | undefined> {
-  const url = await imageUrl(index);
-  if (url === null) return undefined;
-  const response = await fetch(url);
-  return response.ok ? Base64.encode(new Uint8Array(await response.arrayBuffer())) : undefined;
+/** Storage leaves `sizeBytes` where it removed an image for good; only item detail's markers can load. */
+function isOmittedImage(block: unknown): boolean {
+  return (
+    Predicate.isObject(block) &&
+    block.source === undefined &&
+    block.sizeBytes === undefined &&
+    readToolOutputImage(block)?.data === undefined
+  );
+}
+
+async function readImageData(response: Response | null): Promise<string | undefined> {
+  return response?.ok ? Base64.encode(new Uint8Array(await response.arrayBuffer())) : undefined;
 }
 
 /**
@@ -197,13 +201,13 @@ async function fetchImageData(
  */
 function loadOmittedImages(
   result: McpAppCallToolResult,
-  imageUrl: McpAppHostOptions["toolOutputImageUrl"],
+  fetchImage: McpAppHostOptions["fetchToolOutputImage"],
 ): Promise<McpAppCallToolResult> | undefined {
   if (!Array.isArray(result.content)) return undefined;
   const images = result.content
     .filter((block) => readToolOutputImage(block) !== null)
     .slice(0, MAX_TOOL_OUTPUT_IMAGES);
-  if (images.every((block) => readToolOutputImage(block)?.data !== undefined)) return undefined;
+  if (!images.some(isOmittedImage)) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), IMAGE_LOAD_TIMEOUT_MS);
@@ -211,9 +215,11 @@ function loadOmittedImages(
   const load = async (block: unknown): Promise<unknown> => {
     const index = images.indexOf(block);
     const image = readToolOutputImage(block);
-    if (index === -1 || image === null || image.data !== undefined) return block;
+    if (index === -1 || image === null || !isOmittedImage(block)) return block;
     const data = await Promise.race([
-      fetchImageData(imageUrl, index).catch(() => undefined),
+      fetchImage(index)
+        .then(readImageData)
+        .catch(() => undefined),
       timeout,
     ]);
     return data === undefined ? block : { type: "image", data, mimeType: image.mimeType };
@@ -256,7 +262,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   const sendToolResult = (result: McpAppCallToolResult) => {
     const send = (complete: McpAppCallToolResult) =>
       notify("ui/notifications/tool-result", normalizeMcpAppToolResult(complete));
-    const loading = loadOmittedImages(result, options.toolOutputImageUrl);
+    const loading = loadOmittedImages(result, options.fetchToolOutputImage);
     if (loading === undefined) send(result);
     else loadingToolResult = loading.then(send);
   };

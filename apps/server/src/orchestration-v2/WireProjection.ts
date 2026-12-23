@@ -587,9 +587,7 @@ function boundMcpAppResult(result: unknown): unknown {
   }
   const { content, ...rest } = result;
   const blocks = omitToolOutputImageData(content) as ReadonlyArray<unknown>;
-  // Clients load an omitted image by its position among the markers, so no marker may be cut.
-  const markers = toolOutputImageBlocks(blocks);
-  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: markers });
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
   if (remaining < 0) {
     return {
       content: [
@@ -600,6 +598,14 @@ function boundMcpAppResult(result: unknown): unknown {
       ],
       isError: true,
     };
+  }
+  // Clients load an omitted image by its position among the markers, so only trailing ones may go.
+  const markers: unknown[] = [];
+  for (const marker of toolOutputImageBlocks(blocks)) {
+    const bytes = jsonBytes(marker) + (markers.length > 0 ? 1 : 0);
+    if (bytes > remaining) break;
+    markers.push(marker);
+    remaining -= bytes;
   }
   const bounded: unknown[] = [];
   let full = false;

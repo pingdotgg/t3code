@@ -299,6 +299,24 @@ describe("orchestration V2 wire projection", () => {
     expect(withImageResult.content[1]).toEqual({ type: "image", mimeType: "image/png" });
     expect(Buffer.byteLength(JSON.stringify(withImageResult), "utf8")).toBeLessThanOrEqual(262_144);
 
+    // The app's structured fields outrank an image marker that does not fit beside them.
+    const structuredContent = { chart: "x".repeat(262_080) };
+    expect(
+      projectTurnItemForDetail({
+        ...base,
+        type: "dynamic_tool" as const,
+        toolName: "repro.tasks",
+        input: {},
+        output: {
+          t3McpApp,
+          result: {
+            content: [{ type: "image", mimeType: "image/png", data: "iVBORw==" }],
+            structuredContent,
+          },
+        },
+      }),
+    ).toMatchObject({ output: { result: { content: [], structuredContent } } });
+
     // JSON escaping grows this text sixfold; it must still be cut, not dropped.
     const escaped = projectTurnItemForDetail({
       ...base,

@@ -528,9 +528,11 @@ export function ThreadMcpApp(props: {
           else setClosed(true);
         });
       },
-      toolOutputImageUrl: (index) => {
+      fetchToolOutputImage: async (index) => {
         const { environmentId, input } = scope();
-        return refreshAssetUrl(environmentId, { _tag: "tool-output-image", ...input, index });
+        const resource = { _tag: "tool-output-image" as const, ...input, index };
+        const url = await refreshAssetUrl(environmentId, resource);
+        return url === null ? null : fetch(url);
       },
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;
