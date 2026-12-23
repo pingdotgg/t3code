@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  GitRefName,
   CALM_HOST_PRESSURE,
   CommandId,
   EnvironmentId,
@@ -3328,6 +3329,73 @@ it.effect("Auto brings the project to an idle box that lacks it, for the next re
       expect(
         yield* git(checkout, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
       ).toBe(`${path.join(root, "projects/github.com/me/handoff-app/.git")}\n`);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.effect("Auto starts an agent's thread on the idle box, once for a repeated request", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const lostReplies = yield* Ref.make(1);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns, Effect.never, lostReplies);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+      yield* a.settings.updateSettings({
+        autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+      });
+      const launch = (message: string, clientRequestId: string) =>
+        a.delegation.launchOnLeastBusy(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session:laptop",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          {
+            projectId: ProjectId.make("project:laptop"),
+            title: "Fix the flake",
+            message,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: GitRefName.make("origin/main"),
+              startFromOrigin: true,
+            },
+            clientRequestId,
+          },
+        );
+
+      expect(yield* launch(`Fix ${laptopRepo}/app.ts.`, "names-a-file-here")).toBeNull();
+      expect((yield* Effect.flip(launch("Fix the flake.", "fix"))).message).toContain(
+        `environment ${box.environmentId}`,
+      );
+      const started = yield* launch("Fix the flake.", "fix");
+      expect(started).toMatchObject({ environmentId: box.environmentId, projectId: "project:box" });
+      const { threads } = yield* b.orchestrator.getShellSnapshot();
+      expect(threads.map(({ id, title }) => ({ id, title }))).toEqual([
+        { id: started!.threadId, title: "Fix the flake" },
+      ]);
+
+      // The agent lost that answer and asks again while the box is out of reach.
+      yield* a.links.unlink(box.environmentId);
+      expect((yield* Effect.flip(launch("Fix the flake.", "fix"))).message).toContain(
+        `environment ${box.environmentId}`,
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

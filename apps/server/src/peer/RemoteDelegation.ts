@@ -129,6 +129,16 @@ interface PlacedRun {
   readonly copyOf?: DelegatedWork.CopiedCheckout | undefined;
 }
 
+type LaunchInput = Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>;
+
+/** A launch as it would run here: the project is this machine's, the rest holds on any. */
+type ThreadToPlace = Omit<LaunchInput, "environmentId"> & {
+  readonly projectId: ProjectId;
+  readonly message: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+};
+
 type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
   readonly environmentId: EnvironmentId;
 };
@@ -161,6 +171,20 @@ export class RemoteDelegation extends Context.Service<
       input: OrchestratorMcpDelegateTaskInput,
       run: PlacedRun,
     ) => Effect.Effect<{ readonly taskId: NodeId } | null, OrchestratorMcpFailure>;
+    /**
+     * Launches a top-level thread on the least busy linked machine when Auto is on, or returns
+     * null, with nothing started, when it should start here.
+     */
+    readonly launchOnLeastBusy: (
+      scope: ThreadScope,
+      input: ThreadToPlace,
+    ) => Effect.Effect<
+      | (Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch> & {
+          readonly environmentId: EnvironmentId;
+        })
+      | null,
+      OrchestratorMcpFailure
+    >;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
@@ -944,22 +968,79 @@ const make = Effect.gen(function* () {
   /** When a task last failed on each machine, as one whose setup or account is broken fails them all. */
   const failedThere = new Map<EnvironmentId, number>();
 
+  const remember = (
+    commandId: CommandId,
+    /** Without the caller's own key, no request repeats this one. */
+    clientRequestId: string | undefined,
+    placed: (ReturnType<typeof placements.get> & {}) | null,
+  ) => {
+    if (clientRequestId === undefined) return;
+    placements.delete(commandId);
+    placements.set(commandId, placed);
+    if (placements.size <= MAX_REMEMBERED_PLACEMENTS) return;
+    for (const [oldest, kept] of placements) {
+      if (kept?.launching === true) continue;
+      placements.delete(oldest);
+      return;
+    }
+  };
+
+  /** The least busy machine that can run `task` in this project, undefined for this one. */
+  const chooseFor = (
+    scope: ThreadScope,
+    parentProjectId: ProjectId,
+    task: string,
+    runs: PlacedRun["runs"],
+  ) =>
+    chooseLeastBusy(
+      scope,
+      task,
+      Effect.fnUntraced(function* (environmentId) {
+        const failed = failedThere.get(environmentId);
+        if (
+          failed !== undefined &&
+          DateTime.toEpochMillis(yield* DateTime.now) - failed < FAILED_THERE_MS
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: "A task failed there a short while ago.",
+          });
+        }
+        const { key } = yield* repositoryHere(parentProjectId);
+        const [matches, canRun] = yield* Effect.all(
+          [projectsThere(scope, environmentId, key), canRunThere(scope, environmentId, runs)],
+          { concurrency: "unbounded" },
+        );
+        if (matches.length > 1) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Several projects there have this repository.",
+          });
+        }
+        if (canRun) return matches[0]?.id ?? null;
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: "It cannot run this task's model or profile.",
+        });
+      }),
+      (environmentId, clones) =>
+        bringProject(scope, environmentId, parentProjectId, clones).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Auto could not bring a project to a linked machine", {
+              environmentId,
+              reason: error.message,
+            }),
+          ),
+          Effect.forkIn(followers),
+          Effect.asVoid,
+        ),
+    );
+
   const delegateToLeastBusy: RemoteDelegation["Service"]["delegateToLeastBusy"] = Effect.fn(
     "RemoteDelegation.delegateToLeastBusy",
   )(function* (scope, input, run) {
     const key = input.clientRequestId ?? (yield* random.uuidV4());
     const commandId = remoteDelegateCommandId(scope, key);
-    const remember = (placed: (ReturnType<typeof placements.get> & {}) | null) => {
-      if (input.clientRequestId === undefined) return;
-      placements.delete(commandId);
-      placements.set(commandId, placed);
-      if (placements.size <= MAX_REMEMBERED_PLACEMENTS) return;
-      for (const [oldest, kept] of placements) {
-        if (kept?.launching === true) continue;
-        placements.delete(oldest);
-        return;
-      }
-    };
     const choose = Effect.gen(function* () {
       // Below full access the subagent stops for approvals, which are not shown here.
       if (run.runtimeMode !== "full-access") return null;
@@ -973,48 +1054,11 @@ const make = Effect.gen(function* () {
         );
       const task = taskPrompt(input);
       const copyOf = run.copyOf && (yield* delegatedWork.checkoutNamedIn(run.copyOf, task));
-      const chosen = yield* chooseLeastBusy(
+      const chosen = yield* chooseFor(
         scope,
+        thread.projectId,
         copyOf === undefined ? task : DelegatedWork.withCheckoutPath(task, copyOf.cwd, "."),
-        Effect.fnUntraced(function* (environmentId) {
-          const failed = failedThere.get(environmentId);
-          if (
-            failed !== undefined &&
-            DateTime.toEpochMillis(yield* DateTime.now) - failed < FAILED_THERE_MS
-          ) {
-            return yield* new OrchestratorMcpFailure({
-              code: "provider_unavailable",
-              message: "A task failed there a short while ago.",
-            });
-          }
-          const { key } = yield* repositoryHere(thread.projectId);
-          const [matches, canRun] = yield* Effect.all(
-            [projectsThere(scope, environmentId, key), canRunThere(scope, environmentId, run.runs)],
-            { concurrency: "unbounded" },
-          );
-          if (matches.length > 1) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "Several projects there have this repository.",
-            });
-          }
-          if (canRun) return matches[0]?.id ?? null;
-          return yield* new OrchestratorMcpFailure({
-            code: "provider_unavailable",
-            message: "It cannot run this task's model or profile.",
-          });
-        }),
-        (environmentId, clones) =>
-          bringProject(scope, environmentId, thread.projectId, clones).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Auto could not bring a project to a linked machine", {
-                environmentId,
-                reason: error.message,
-              }),
-            ),
-            Effect.forkIn(followers),
-            Effect.asVoid,
-          ),
+        run.runs,
       );
       if (chosen === undefined) return null;
       if (copyOf !== undefined && !(yield* delegatedWork.copySuffices(copyOf.cwd, task))) {
@@ -1030,7 +1074,7 @@ const make = Effect.gen(function* () {
         if (before !== null) return before;
         const known = placements.get(commandId);
         const placed = known === undefined ? yield* choose : known;
-        remember(placed);
+        remember(commandId, input.clientRequestId, placed);
         if (placed === null) return null;
         const { environmentId, projectId, copyOf } = placed;
         const request = { ...input, isolation: "worktree" as const, target: { environmentId } };
@@ -1041,7 +1085,7 @@ const make = Effect.gen(function* () {
           });
           yield* placed.release;
           yield* discardCheckout(scope, environmentId, projectId, workIdFor(scope, key));
-          remember(null);
+          remember(commandId, input.clientRequestId, null);
           return null;
         });
         const prepared = yield* prepareLaunch(scope, request, key, {
@@ -1070,6 +1114,76 @@ const make = Effect.gen(function* () {
             (error) => runHere(error.message),
           ),
         );
+      }),
+    );
+  });
+
+  const launchOnLeastBusy: RemoteDelegation["Service"]["launchOnLeastBusy"] = Effect.fn(
+    "RemoteDelegation.launchOnLeastBusy",
+  )(function* (scope, input) {
+    // Below full access the thread stops for approvals; there, no one may be watching for them.
+    if (input.runtimeMode !== "full-access") return null;
+    const clientRequestId = input.clientRequestId ?? (yield* random.uuidV4());
+    // Apart from a task's, which may use the same key.
+    const commandId = CommandId.make(`${remoteDelegateCommandId(scope, clientRequestId)}:launch`);
+    return yield* starting.withLock(
+      commandId,
+      Effect.gen(function* () {
+        const known = placements.get(commandId);
+        const chosen =
+          known === undefined
+            ? yield* chooseFor(
+                scope,
+                input.projectId,
+                input.message,
+                input.placementProfile === undefined
+                  ? { modelSelection: input.modelSelection }
+                  : { placementProfile: input.placementProfile },
+              )
+            : known;
+        const placed = chosen ? { copyOf: undefined, launching: false, ...chosen } : null;
+        remember(commandId, input.clientRequestId, placed);
+        if (placed === null) return null;
+        const { environmentId, projectId } = placed;
+        const { modelSelection, ...request } = input;
+        placed.launching = true;
+        return yield* forwarding
+          .call(scope, ProjectToolkit.tools.t3_thread_launch, environmentId, {
+            ...request,
+            ...(input.placementProfile === undefined ? { modelSelection } : {}),
+            projectId,
+            clientRequestId,
+          })
+          .pipe(
+            Effect.timeoutOrElse({
+              duration: LAUNCH_TIMEOUT,
+              orElse: () => Effect.fail(transportFailure.replyLost),
+            }),
+            Effect.map((launched) => ({ ...launched, environmentId })),
+            Effect.tap(() => {
+              // Repeating the request there finds the same thread.
+              placed.launching = false;
+              return placed.release;
+            }),
+            Effect.catch(
+              Effect.fnUntraced(function* (error) {
+                // From the first request that may have arrived, the thread can be there.
+                if (known !== undefined || mayHaveLaunched(error)) {
+                  return yield* new OrchestratorMcpFailure({
+                    code: error.code,
+                    message: `${error.message} Auto picked environment ${environmentId} for this thread: pass that environmentId to look for it there.`,
+                  });
+                }
+                yield* Effect.logWarning(
+                  "A thread starts here: the least busy machine did not take it",
+                  { environmentId, reason: error.message },
+                );
+                yield* placed.release;
+                remember(commandId, input.clientRequestId, null);
+                return null;
+              }),
+            ),
+          );
       }),
     );
   });
@@ -1925,6 +2039,7 @@ const make = Effect.gen(function* () {
     accepted,
     delegate,
     delegateToLeastBusy,
+    launchOnLeastBusy,
     followUp,
     cancel,
     runStatus,

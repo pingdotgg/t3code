@@ -1,6 +1,7 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
+  EnvironmentId,
   GitRefName,
   NonNegativeInt,
   ModelSelection,
@@ -221,6 +222,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
   success: Schema.Struct({
+    /** Set when Auto started it on a linked machine; tools need it beside the ids there. */
+    environmentId: Schema.optional(EnvironmentId),
     threadId: ThreadId,
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
