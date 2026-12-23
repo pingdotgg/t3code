@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isMoveThreadTarget,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { T, useGT, useMessages } from "gt-react";
 import { FolderIcon, FolderPlusIcon } from "lucide-react";
 import { use, useState } from "react";
@@ -53,11 +56,7 @@ export function ThreadProjectPicker(props: {
       // Every project on the thread's machine is its own destination, also when the sidebar groups some.
       groups: groups.flatMap((group) =>
         group.memberProjects
-          .filter(
-            (project) =>
-              project.environmentId === thread.environmentId &&
-              (project.id !== shell?.projectId || shell.worktreePath !== null),
-          )
+          .filter((project) => isMoveThreadTarget(project, thread.environmentId, shell))
           .map((project) => ({
             ...group,
             displayName: project.title,

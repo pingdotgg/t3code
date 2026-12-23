@@ -155,6 +155,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readThreadShell,
   readVisibleThreadShells,
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
@@ -705,6 +706,9 @@ function OpenCommandPaletteDialog(props: {
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
     const request = Symbol();
+    const view = viewGeneration.current;
+    const readThread = () => (addProjectThread === null ? null : readThreadShell(addProjectThread));
+    const thread = readThread();
     latestProjectOpen.set(draftId, request);
     let draftProjectChanged = false;
     const assignment =
@@ -725,6 +729,15 @@ function OpenCommandPaletteDialog(props: {
         latestProjectOpen.set(draftId, request);
       },
       isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
+      // Going back, or moving the thread another way, leaves it there when this add finishes.
+      canMoveThread: () => {
+        const latest = readThread();
+        return (
+          viewGeneration.current === view &&
+          latest?.projectId === thread?.projectId &&
+          latest?.worktreePath === thread?.worktreePath
+        );
+      },
       [Symbol.dispose]: () => {
         unsubscribe?.();
         if (latestProjectOpen.get(draftId) === request) {
@@ -756,10 +769,13 @@ function OpenCommandPaletteDialog(props: {
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
     projectOpen: ReturnType<typeof captureProjectOpen>,
+    title = project?.title,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
     if (addProjectThread !== null) {
-      await moveThreadToProject(addProjectThread, projectRef.projectId);
+      if (projectOpen.canMoveThread()) {
+        await moveThreadToProject(addProjectThread, projectRef.projectId, title);
+      }
       return;
     }
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
@@ -2434,6 +2450,9 @@ function OpenCommandPaletteDialog(props: {
       cwd,
     );
     if (existing) {
+      // Choosing this project replaces an add that is still pending for the same thread.
+      using projectOpen = addProjectThread === null ? null : captureProjectOpen();
+      if (projectOpen !== null) onProjectOpen(projectOpen.claim);
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
         const unarchived = updateProject({
@@ -2443,11 +2462,15 @@ function OpenCommandPaletteDialog(props: {
           reportProjectFailure(gt`Failed to unarchive project`, result, messages);
           return result._tag === "Success";
         });
-        if (addProjectThread !== null && !(await unarchived)) return;
+        if (projectOpen !== null && !(await unarchived)) return;
       }
-      if (addProjectThread !== null) {
+      if (projectOpen !== null) {
         closeProjectView();
-        await moveThreadToProject(addProjectThread, existing.id);
+        await openSyncedProject(
+          scopeProjectRef(existing.environmentId, existing.id),
+          existing,
+          projectOpen,
+        );
         return;
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
@@ -2873,7 +2896,12 @@ function OpenCommandPaletteDialog(props: {
     const paletteAfterSync = useCommandPaletteStore.getState();
     if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
     const navigationResult = await settlePromise(() =>
-      openSyncedProject(projectRef, project, projectOpen),
+      openSyncedProject(
+        projectRef,
+        project,
+        projectOpen,
+        project?.title ?? inferProjectTitleFromPath(destinationPath),
+      ),
     );
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
@@ -3448,7 +3476,9 @@ function OpenCommandPaletteDialog(props: {
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
     const folderSelectionIsStale = () =>
-      (addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
+      (addProjectCloneFlow?.step === "confirm" ||
+        workspaceFolder !== null ||
+        addProjectThread !== null) &&
       (useCommandPaletteStore.getState() !== paletteAtPick ||
         cloneLookupGeneration.current !== flowGeneration);
 
@@ -3556,6 +3586,16 @@ function OpenCommandPaletteDialog(props: {
             pickedPath: selection.linuxPath,
             cloneDirectoryName: pinnedCloneDirectoryName,
             caseSensitive: true,
+          }),
+        );
+        return;
+      }
+      if (addProjectThread !== null && selection.environmentId !== addProjectThread.environmentId) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to add project`,
+            description: gt`Choose a folder on the thread's machine.`,
           }),
         );
         return;

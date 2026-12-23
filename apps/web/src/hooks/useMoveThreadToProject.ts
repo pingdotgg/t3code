@@ -9,13 +9,20 @@ import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 
-/** Moves a thread to a project, or to No project for `null`, and reports the result in a toast. */
+/**
+ * Moves a thread to a project, or to No project for `null`, and reports the result in a toast.
+ * `title` names a project this client has not synced yet.
+ */
 export function useMoveThreadToProject() {
   const gt = useGT();
   const m = useMessages();
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
 
-  return async ({ environmentId, threadId }: ScopedThreadRef, projectId: ProjectId | null) => {
+  return async (
+    { environmentId, threadId }: ScopedThreadRef,
+    projectId: ProjectId | null,
+    title?: string,
+  ) => {
     const result = await move({
       environmentId,
       input: {
@@ -33,7 +40,7 @@ export function useMoveThreadToProject() {
       description:
         projectId === null
           ? gt`No project`
-          : readProject(scopeProjectRef(environmentId, projectId))?.title,
+          : (readProject(scopeProjectRef(environmentId, projectId))?.title ?? title),
     });
   };
 }
