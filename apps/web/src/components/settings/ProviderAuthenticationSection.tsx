@@ -1,6 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
+  isProviderAuthActive,
+  type ProviderAuthError,
+  providerAuthErrorApplies,
+} from "@t3tools/client-runtime/state/provider-auth";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -10,6 +15,7 @@ import type {
   ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
+  ProviderAuthState,
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
@@ -80,16 +86,10 @@ function SignInCode({ code, disabled }: { readonly code: string; readonly disabl
 }
 
 interface SignInDialogSession {
-  readonly previousFlowId: string | null;
+  readonly openedAt: ProviderAuthState | null;
 }
 
-interface SignInAttempt {
-  readonly flowId: string | null;
-  readonly active: boolean;
-  readonly signedIn: boolean;
-}
-
-type SignInError = { readonly message: string } & (SignInAttempt | { readonly linkId: string });
+type SignInError = ProviderAuthError | { readonly message: string; readonly linkId: string };
 
 export function ProviderAuthenticationSection({
   environmentId,
@@ -124,8 +124,7 @@ export function ProviderAuthenticationSection({
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
-  const active =
-    auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+  const active = isProviderAuthActive(auth);
   // The server only replays the last 16,384 characters of terminal output.
   const keepTerminal = active && interaction?.type === "terminal";
   const signedIn =
@@ -197,7 +196,9 @@ export function ProviderAuthenticationSection({
     session !== null &&
     auth?.phase === "succeeded" &&
     auth.flowId !== null &&
-    auth.flowId !== session.previousFlowId;
+    (auth.flowId !== session.openedAt?.flowId || session.openedAt.phase !== "succeeded");
+  // Another client's sign-in has no flow id here, so the method picker says how it ended.
+  const showEnding = !hasMethodChoice || (session !== null && auth !== session.openedAt);
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -209,15 +210,11 @@ export function ProviderAuthenticationSection({
 
   // Success can win the race against a cancel.
   const stopping = pending === "cancel" && auth?.phase !== "succeeded";
-  const attempt: SignInAttempt = { flowId: auth?.flowId ?? null, active, signedIn };
-  // A failed sign-out can clear the flow id, and its error must stay.
   const errorApplies =
     error !== null &&
     ("linkId" in error
       ? auth?.phase === "waiting" && error.linkId === draftId
-      : error.active === active &&
-        error.signedIn === signedIn &&
-        (error.flowId === attempt.flowId || (!active && attempt.flowId === null)));
+      : providerAuthErrorApplies(error, auth, signedIn));
   const shownError =
     (errorApplies ? error.message : null) ?? query.error ?? (pending ? null : statusMessage);
 
@@ -235,6 +232,7 @@ export function ProviderAuthenticationSection({
     action: NonNullable<typeof pending> = "other",
   ) {
     if (pendingRef.current) return false;
+    const from = action === "signOut" ? action : auth;
     pendingRef.current = true;
     setPending(action);
     setError(null);
@@ -245,7 +243,8 @@ export function ProviderAuthenticationSection({
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setError({
-          ...attempt,
+          signedIn,
+          from,
           message:
             failure instanceof Error
               ? (thrownErrorMessage(failure, m) ?? failure.message)
@@ -253,7 +252,7 @@ export function ProviderAuthenticationSection({
         });
       }
     } catch {
-      setError({ ...attempt, message: gt`Provider sign-in failed. Try again.` });
+      setError({ signedIn, from, message: gt`Provider sign-in failed. Try again.` });
     }
     pendingRef.current = false;
     setPending(null);
@@ -284,7 +283,7 @@ export function ProviderAuthenticationSection({
   // With one way to sign in the dialog starts it at once, as the row's button did.
   function openDialog() {
     setError(null);
-    setSession({ previousFlowId: active ? null : (auth?.flowId ?? null) });
+    setSession({ openedAt: auth });
     if (!hasMethodChoice && canStart) void startSignIn();
   }
 
@@ -452,8 +451,8 @@ export function ProviderAuthenticationSection({
                   terminalQueue.current = [];
                   if (!isAtomCommandInterrupted(result))
                     setError({
-                      ...attempt,
-                      flowId: input.flowId,
+                      signedIn,
+                      from: { ...auth, flowId: input.flowId },
                       message: gt`The provider sign-in terminal is no longer available.`,
                     });
                   break;
@@ -463,7 +462,8 @@ export function ProviderAuthenticationSection({
               .catch(() => {
                 terminalQueue.current = [];
                 setError({
-                  ...attempt,
+                  signedIn,
+                  from: auth,
                   message: gt`Could not send input to the provider sign-in terminal.`,
                 });
               })
@@ -580,7 +580,7 @@ export function ProviderAuthenticationSection({
             {accountDescription}
           </p>
         </div>
-      ) : !hasMethodChoice && !shownError && (auth?.phase === "cancelled" || signedIn) ? (
+      ) : showEnding && !shownError && (auth?.phase === "cancelled" || signedIn) ? (
         <p role="status" className="text-sm text-muted-foreground">
           {auth?.phase === "cancelled" ? gt`Sign-in stopped.` : accountDescription}
         </p>

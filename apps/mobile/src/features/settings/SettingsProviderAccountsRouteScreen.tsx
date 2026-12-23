@@ -1,4 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isProviderAuthActive,
+  type ProviderAuthError,
+  providerAuthErrorApplies,
+} from "@t3tools/client-runtime/state/provider-auth";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -17,6 +22,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -175,18 +181,24 @@ function ProviderAccount({
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const pendingRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
-  const interaction = state?.interaction;
+  // Success can win the race against a cancel.
+  const stopping = cancelling && state?.phase !== "succeeded";
+  const interaction = stopping ? null : state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
-  const active =
-    state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const active = isProviderAuthActive(state);
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const error =
+    attemptError && providerAuthErrorApplies(attemptError, state, signedIn)
+      ? attemptError.message
+      : null;
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -201,9 +213,17 @@ function ProviderAccount({
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
-      : state?.authorizationUrl;
+      : stopping
+        ? null
+        : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+  function setError(message: string | null, from: ProviderAuthError["from"] = state) {
+    setAttemptError(message === null ? null : { message, signedIn, from });
+  }
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    from?: ProviderAuthError["from"],
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -218,6 +238,7 @@ function ProviderAccount({
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
           : gt`Could not update provider sign-in.`,
+        from,
       );
     }
     return false;
@@ -272,8 +293,9 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
+  const status = stopping
+    ? gt`Stopping…`
+    : active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? gt`Turned off`
@@ -323,7 +345,7 @@ function ProviderAccount({
           text: gt`Sign out`,
           style: "destructive",
           onPress: () => {
-            void run(() => logout(target));
+            void run(() => logout(target), "signOut");
           },
         },
       ],
@@ -393,7 +415,10 @@ function ProviderAccount({
       accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
       onPress={() => {
-        void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
+        setCancelling(true);
+        void run(() =>
+          cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }),
+        ).finally(() => setCancelling(false));
       }}
     />
   ) : signedIn && !active && accountActions.length > 0 ? (
@@ -539,6 +564,18 @@ function ProviderAccount({
             </Text>
           ) : null}
         </View>
+      ) : null}
+      {interaction?.type === "deviceCode" ? (
+        <SettingsActionRow
+          icon="doc.on.doc"
+          label={gt`Copy code`}
+          disabled={disabled}
+          onPress={() => {
+            void tryCopyTextWithHaptic(interaction.userCode, { target: "sign-in code" }).then(
+              (copied) => setError(copied ? null : gt`Could not copy`),
+            );
+          }}
+        />
       ) : null}
       {url ? (
         <SettingsActionRow

@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isProviderAuthActive,
+  type ProviderAuthError,
+  providerAuthErrorApplies,
+} from "@t3tools/client-runtime/state/provider-auth";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
@@ -23,6 +28,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 
 import { environmentPresentations } from "../../state/environments.ts";
+import { copyText } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -138,23 +144,29 @@ function ProviderAccount(props: {
   const authError =
     authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
   }>({ id: "", fields: {} });
-  const interaction = state?.interaction;
+  // Success can win the race against a cancel.
+  const stopping = cancelling && state?.phase !== "succeeded";
+  const interaction = stopping ? null : state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
   const setField = (name: string, value: string) =>
     setValues({ id: draftId, fields: { ...fields, [name]: value } });
 
-  const active =
-    state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const active = isProviderAuthActive(state);
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const error =
+    attemptError !== null && providerAuthErrorApplies(attemptError, state, signedIn)
+      ? attemptError.message
+      : null;
   const discovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -173,7 +185,9 @@ function ProviderAccount(props: {
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
-      : state?.authorizationUrl) ?? null;
+      : stopping
+        ? null
+        : state?.authorizationUrl) ?? null;
   const needsConsent =
     interaction?.type === "browser" && interaction.requiresConsent && consented !== interaction.id;
   const showCallback =
@@ -181,7 +195,12 @@ function ProviderAccount(props: {
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
-  const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
+  const setError = (message: string | null, from: ProviderAuthError["from"] = state) =>
+    setAttemptError(message === null ? null : { message, signedIn, from });
+  const run = async (
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    from?: ProviderAuthError["from"],
+  ) => {
     if (pending) return false;
     setPending(true);
     setError(null);
@@ -194,6 +213,7 @@ function ProviderAccount(props: {
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
           : m(msg("Could not update provider sign-in.")),
+        from,
       );
     }
     return false;
@@ -227,8 +247,9 @@ function ProviderAccount(props: {
       ),
     );
 
-  const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
+  const status = stopping
+    ? m(msg("Stopping…"))
+    : active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? m(msg("Turned off"))
@@ -259,7 +280,10 @@ function ProviderAccount(props: {
       ],
     );
     if (choice !== 1) return;
-    void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+    void run(
+      () => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target),
+      "signOut",
+    );
   };
 
   return (
@@ -281,9 +305,17 @@ function ProviderAccount(props: {
         </View>
       ) : null}
       {interaction?.type === "deviceCode" ? (
-        <TextBlock
-          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
-        />
+        <>
+          <TextBlock
+            lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
+          />
+          <ActionRow
+            icon="doc.on.doc"
+            title={m(msg("Copy code"))}
+            disabled={disabled}
+            onPress={() => copyText(interaction.userCode)}
+          />
+        </>
       ) : null}
       {url !== null && !needsConsent ? (
         <>
@@ -311,7 +343,7 @@ function ProviderAccount(props: {
           <FieldRow
             key={`${draftId}:input`}
             placeholder={m(msg("Terminal response"))}
-            defaultValue=""
+            defaultValue={fields.input ?? ""}
             onChange={(text) => setField("input", text)}
           />
           <ActionRow
@@ -332,7 +364,7 @@ function ProviderAccount(props: {
             <FieldRow
               key={`${draftId}:${entry.name}`}
               placeholder={entry.label}
-              defaultValue=""
+              defaultValue={fields[entry.name] ?? ""}
               onChange={(text) => setField(entry.name, text)}
             />
           ))}
@@ -366,7 +398,7 @@ function ProviderAccount(props: {
           <FieldRow
             key={`${draftId}:callback`}
             placeholder={m(msg("Final localhost URL"))}
-            defaultValue=""
+            defaultValue={fields.callback ?? ""}
             onChange={(text) => setField("callback", text)}
           />
           <ActionRow
@@ -384,12 +416,13 @@ function ProviderAccount(props: {
           disabled={pending}
           onPress={() => {
             const flowId = state.flowId!;
+            setCancelling(true);
             void run(() =>
               runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderAuth, {
                 environmentId,
                 input: { instanceId, flowId },
               }),
-            );
+            ).finally(() => setCancelling(false));
           }}
         />
       ) : null}
