@@ -5,9 +5,9 @@ import {
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
