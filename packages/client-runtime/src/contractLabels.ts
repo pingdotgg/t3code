@@ -195,11 +195,11 @@ export function managedCapabilityDenial(
 }
 
 export const backgroundCompactionDescription = msg(
-  "Summarize the conversation in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex (CLI 0.163+), Claude, Pi and OpenCode.",
+  "Summarize in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex 0.163+, Claude, Pi, OpenCode 1.x, and 2.3.1+ after a server restart.",
 );
 
 export const mcpGatewayDescription = msg(
-  "Sign in to MCP servers once in T3 Code, and supported agents can use them without keeping your token. Claude also starts command servers on first use. Applies when the agent restarts.",
+  "Sign in to MCP servers once in T3 Code, and supported agents can use them without your token. Once T3 Code knows the tools, Claude starts command servers on first use. Applies on agent restart.",
 );
 
 export const promptSuggestionsDescription = msg(
