@@ -27,7 +27,7 @@ import {
   type ZipEntry,
   type ZipTreeRow,
 } from "@t3tools/client-runtime/zip/tree";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
