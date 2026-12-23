@@ -1336,6 +1336,12 @@ export interface ProjectionStoreV2Shape {
       readonly exclude?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /**
+   * Ends the provider turns, threads and sessions deleted threads left open. Deleting a thread
+   * purges its events and recovery skips it, so nothing else can. Only for startup, when no
+   * provider process is running.
+   */
+  readonly endDeletedThreadProviderWork: Effect.Effect<void, ProjectionStoreV2Error>;
   readonly getUnreadableThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
@@ -7851,6 +7857,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return rows.map((row) => ThreadId.make(row.thread_id));
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const endDeletedThreadProviderWork = Effect.gen(function* () {
+      const deletedAt = (table: string) => sql`(
+        SELECT deleted_at FROM orchestration_v2_projection_threads AS owner
+        WHERE owner.thread_id = ${sql(table)}.thread_id
+      )`;
+      const turnEndedAt = deletedAt("orchestration_v2_projection_provider_turns");
+      yield* sql`
+        UPDATE orchestration_v2_projection_provider_turns
+          INDEXED BY orchestration_v2_projection_provider_turns_live_idx
+        SET status = 'cancelled',
+          completed_at = ${turnEndedAt},
+          payload_json = json_set(
+            payload_json, '$.status', 'cancelled', '$.completedAt', ${turnEndedAt}
+          )
+        -- The partial index needs its own WHERE term.
+        WHERE status IN ('starting', 'running', 'waiting') AND ${turnEndedAt} IS NOT NULL
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_provider_threads
+          INDEXED BY orchestration_v2_projection_provider_threads_instance_status_idx
+        SET status = 'idle', payload_json = json_set(payload_json, '$.status', 'idle')
+        WHERE status = 'active'
+          AND ${deletedAt("orchestration_v2_projection_provider_threads")} IS NOT NULL
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_provider_sessions
+          INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+        SET status = 'stopped', payload_json = json_set(payload_json, '$.status', 'stopped')
+        WHERE status NOT IN ('stopped', 'error')
+          AND ${deletedAt("orchestration_v2_projection_provider_sessions")} IS NOT NULL
+      `;
+    }).pipe(
+      sql.withTransaction,
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      Effect.withSpan("ProjectionStore.endDeletedThreadProviderWork"),
     );
 
     const getUnreadableThreadIds = Effect.fn("ProjectionStore.getUnreadableThreadIds")(
@@ -14869,6 +14912,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
+      endDeletedThreadProviderWork,
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
