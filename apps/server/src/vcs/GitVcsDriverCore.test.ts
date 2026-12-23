@@ -8093,6 +8093,78 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each([
+      { progress: false, preserveAskpass: false },
+      { progress: true, preserveAskpass: false },
+      { progress: true, preserveAskpass: true },
+    ])(
+      "makes worktree submodule checkout non-interactive (progress: $progress, preserve askpass: $preserveAskpass)",
+      ({ progress, preserveAskpass }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const tempDir = yield* makeTmpDir("git-vcs-driver-ssh-env-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const sshLogPath = pathService.join(tempDir, "ssh-env.txt");
+          const sshWrapperPath = yield* pathService.fromFileUrl(
+            new URL("./testing/GitVcsDriverCore.fixture.sh", import.meta.url),
+          );
+          // Git runs GIT_SSH_COMMAND through sh, so the checkout path needs shell quoting.
+          const shellQuotedSshWrapperPath = `'${sshWrapperPath.replaceAll("'", `'\\''`)}'`;
+
+          yield* writeTextFile(
+            cwd,
+            ".gitmodules",
+            '[submodule "private"]\n\tpath = private\n\turl = ssh://example.invalid/private.git\n',
+          );
+          yield* git(cwd, ["add", ".gitmodules"]);
+          const gitlink = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+          yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${gitlink},private`]);
+          yield* git(cwd, ["commit", "-m", "add private submodule"]);
+
+          const finished = yield* Ref.make<ReadonlyArray<boolean>>([]);
+          yield* Effect.gen(function* () {
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+            yield* driver.createWorktree(
+              {
+                cwd,
+                path: pathService.join(tempDir, "worktree"),
+                refName: initialBranch,
+                newRefName: "feature/private-submodule",
+              },
+              {
+                progress: {
+                  onSubmodulesFinished: ({ ok }) => Ref.update(finished, (all) => [...all, ok]),
+                  ...(progress ? { onSubmoduleLine: () => Effect.void } : {}),
+                },
+              },
+            );
+            const log = yield* fileSystem.readFileString(sshLogPath);
+            assert.deepEqual(log.trim().split(/\r?\n/), [
+              "GCM_INTERACTIVE=never",
+              `GIT_ASKPASS=${preserveAskpass ? "git-askpass" : ""}`,
+              "GIT_TERMINAL_PROMPT=0",
+              "SSH_ASKPASS=",
+              "SSH_ASKPASS_REQUIRE=never",
+            ]);
+          }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...(yield* HostProcess.Environment),
+              GIT_SSH_COMMAND: shellQuotedSshWrapperPath,
+              GCM_INTERACTIVE: "always",
+              GIT_ASKPASS: "git-askpass",
+              GIT_TERMINAL_PROMPT: "1",
+              SSH_ASKPASS: "ssh-askpass",
+              SSH_ASKPASS_REQUIRE: "force",
+              T3_TEST_SSH_ASKPASS_LOG: sshLogPath,
+              T3CODE_GIT_PRESERVE_ASKPASS: preserveAskpass ? "1" : "0",
+            }),
+          );
+          assert.deepEqual(yield* Ref.get(finished), [false]);
+        }),
+    );
+
     it.effect("reuses the no-upstream fallback ahead count for default-branch delta", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
