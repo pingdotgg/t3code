@@ -80,7 +80,7 @@ export function useThreadLinkedPullRequest(input: {
     ) {
       useRightPanelStore
         .getState()
-        .openPullRequest(serverThreadRef, withPullRequestUrlHost(replacement));
+        .openPullRequest(serverThreadRef, withPullRequestUrlHost(replacement), true);
     }
 
     relinkWriteRef.current = relinkWriteRef.current.then(async () => {

@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -15,6 +15,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  userOpenedInPanel,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -851,6 +852,19 @@ describe("rightPanelStore", () => {
     ).toMatchObject({ url });
     expect(state.surfaces[1]).not.toHaveProperty("url");
     expect(state.surfaces[0]).not.toHaveProperty("revealUrl");
+  });
+
+  it("does not take a replaced pull request for one the user opened", () => {
+    const store = useRightPanelStore.getState();
+    const first = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4909 };
+    const byUser: boolean[] = [];
+    const unsubscribe = useRightPanelStore.subscribe((state, previous) =>
+      byUser.push(userOpenedInPanel(state, previous, scopedThreadKey(refA))),
+    );
+    store.openPullRequest(refA, first);
+    store.openPullRequest(refA, { ...first, number: 4910 }, true);
+    unsubscribe();
+    expect(byUser).toEqual([true, false]);
   });
 
   it("tracks split panes and the active pane within a terminal surface", () => {
