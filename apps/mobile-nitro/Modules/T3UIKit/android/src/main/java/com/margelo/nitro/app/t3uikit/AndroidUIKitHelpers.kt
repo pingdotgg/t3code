@@ -36,6 +36,7 @@ import com.google.android.material.button.MaterialButton
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -211,7 +212,8 @@ internal object AttachmentImporter {
     val canKeepOriginal = !needsRotation &&
       longest <= maxEdge &&
       sourceBytes <= maxBytes &&
-      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
+      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes) &&
+      !isTruncatedJpeg(source)
 
     if (canKeepOriginal) {
       val ext = extensionFor(displayName, mime, "jpg")
@@ -296,6 +298,34 @@ internal object AttachmentImporter {
       height = finalH.toDouble(),
       thumbnailPath = thumbRel,
     )
+  }
+
+  // isTruncatedJpeg in packages/client-runtime/src/imageAttachmentSize.ts; keep in sync.
+  private fun isTruncatedJpeg(file: File): Boolean {
+    RandomAccessFile(file, "r").use { input ->
+      if (input.length() < 4 || input.readUnsignedShort() != 0xffd8) return false
+      input.seek(input.length() - 2)
+      if (input.readUnsignedShort() == 0xffd9) return false
+    }
+    val bytes = file.readBytes()
+    fun at(index: Int) = bytes[index].toInt() and 0xff
+    var offset = 2
+    while (offset + 1 < bytes.size) {
+      if (at(offset) != 0xff) {
+        offset += 1
+        continue
+      }
+      when (at(offset + 1)) {
+        0xd9 -> return false
+        0xff -> offset += 1
+        0x00, 0x01, in 0xd0..0xd8 -> offset += 2
+        else -> {
+          if (offset + 3 >= bytes.size) return true
+          offset += 2 + ((at(offset + 2) shl 8) or at(offset + 3))
+        }
+      }
+    }
+    return true
   }
 
   private fun encodeJpegWithinBytes(

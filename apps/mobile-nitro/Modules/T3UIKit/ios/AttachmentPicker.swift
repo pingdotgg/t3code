@@ -229,7 +229,8 @@ private enum AttachmentPicker {
   }
 
   /// apps/mobile's composer image fit: a supported original under the byte cap keeps its bytes
-  /// unless a PNG or JPEG edge is over the limit; anything else renders as JPEG until it fits.
+  /// unless a PNG or JPEG edge is over the limit or a JPEG is cut off; anything else renders as JPEG
+  /// until it fits.
   private static func fitImage(
     _ file: URL, name: String, mimeType: String, keepsFormat: Bool,
     options: AttachmentPickerOptions
@@ -246,11 +247,11 @@ private enum AttachmentPicker {
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
     let downscalable = mimeType == "image/png" || mimeType == "image/jpeg"
-    if fitsBytes && (!downscalable || longest <= maxEdge) {
+    if fitsBytes && (!downscalable || (longest <= maxEdge && !isTruncatedJpeg(file))) {
       return FittedImage(
         url: file, name: name, mimeType: mimeType, width: size.width, height: size.height)
     }
-    // An oversized edge rescales in its own format; anything else becomes a JPEG.
+    // An oversized edge or cut-off JPEG renders in its own format; anything else becomes a JPEG.
     let sameFormat = fitsBytes && downscalable
     let png = sameFormat && mimeType == "image/png"
     let outputMime = sameFormat ? mimeType : "image/jpeg"
@@ -280,6 +281,33 @@ private enum AttachmentPicker {
       edge = max(1, floor(edge * sqrt(options.maxImageBytes / bytes) * 0.9))
     }
     throw RuntimeError("\(name) exceeds the attachment limit.")
+  }
+
+  /// isTruncatedJpeg in packages/client-runtime/src/imageAttachmentSize.ts; keep in sync. ImageIO
+  /// reports a cut-off file as complete.
+  private static func isTruncatedJpeg(_ file: URL) -> Bool {
+    guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
+    return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+      let count = bytes.count
+      guard count >= 2, bytes[0] == 0xff, bytes[1] == 0xd8 else { return false }
+      if bytes[count - 2] == 0xff && bytes[count - 1] == 0xd9 { return false }
+      var offset = 2
+      while offset + 1 < count {
+        guard bytes[offset] == 0xff else {
+          offset += 1
+          continue
+        }
+        switch bytes[offset + 1] {
+        case 0xd9: return false
+        case 0xff: offset += 1
+        case 0x00, 0x01, 0xd0...0xd8: offset += 2
+        default:
+          guard offset + 3 < count else { return true }
+          offset += 2 + (Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3]))
+        }
+      }
+      return true
+    }
   }
 
   private static func render(_ source: CGImageSource, maxEdge: Double) -> CGImage? {

@@ -3,13 +3,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AcpProcessExitedError } from "effect-acp/errors";
+import { AcpProcessExitedError, AcpRequestError } from "effect-acp/errors";
 
 const isStorageFullExit = Schema.is(
   Schema.TaggedStruct("AcpProcessExitedError", {
     cause: Schema.Struct({ reason: Schema.Literal("storageFull") }),
   }),
 );
+
+const isAcpRequestError = Schema.is(AcpRequestError);
+
+// agy decodes every image before the turn starts and refuses the whole prompt over a damaged one.
+const DAMAGED_IMAGE_REJECTION =
+  /^Invalid prompt: prompt\[\d+\]: image: invalid image\/[\w.+-]+ payload: invalid or corrupt /u;
 
 // agy redirects diagnostics to its per-process log. A Go stack dump can follow the abort, and
 // when the log shares the full disk, writes stop before the abort is recorded.
@@ -43,13 +49,24 @@ export const diagnoseAntigravityExit = Effect.fnUntraced(function* (
   });
 });
 
-export const antigravityPromptFailure = (cause: unknown) =>
-  isStorageFullExit(cause)
-    ? makeProviderFailure({
-        class: "provider_error",
-        code: "provider_storage_full",
-        message:
-          "Antigravity could not save the turn because its disk or database was full. Check free space on the machine running T3 Code before retrying.",
-        retryable: false,
-      })
-    : undefined;
+export const antigravityPromptFailure = (cause: unknown) => {
+  if (isStorageFullExit(cause)) {
+    return makeProviderFailure({
+      class: "provider_error",
+      code: "provider_storage_full",
+      message:
+        "Antigravity could not save the turn because its disk or database was full. Check free space on the machine running T3 Code before retrying.",
+      retryable: false,
+    });
+  }
+  if (isAcpRequestError(cause) && DAMAGED_IMAGE_REJECTION.test(cause.errorMessage)) {
+    return makeProviderFailure({
+      class: "provider_error",
+      code: "invalid_image",
+      message:
+        "Antigravity rejected this message because an attached image is damaged or incomplete. Send it again without that image, or with a new copy of it.",
+      retryable: false,
+    });
+  }
+  return undefined;
+};

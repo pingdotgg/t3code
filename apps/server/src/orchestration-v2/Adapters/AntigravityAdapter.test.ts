@@ -1877,6 +1877,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("says that a damaged image made agy reject the message", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: () =>
+            Effect.fail(
+              EffectAcpErrors.AcpRequestError.invalidParams(
+                "Invalid prompt: prompt[1]: image: invalid image/jpeg payload: invalid or corrupt image/jpeg: invalid JPEG format: short Huffman data",
+              ),
+            ),
+        },
+      });
+      const { failure } = yield* (yield* agy.thread.startTurn("read this")).awaitTerminal();
+      assert.equal(failure?.code, "invalid_image");
+      assert.include(failure!.message, "image is damaged or incomplete");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
