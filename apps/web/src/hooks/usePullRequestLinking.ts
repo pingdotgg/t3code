@@ -1,4 +1,6 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";

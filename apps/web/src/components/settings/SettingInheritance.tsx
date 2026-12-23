@@ -1,14 +1,16 @@
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   IdleCompactionMode,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import {
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
-  resolveEnvironmentMachineKind,
-  type ServerSettings,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/t3ProjectFile";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
