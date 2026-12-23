@@ -1266,19 +1266,21 @@ function TerminalSessionViewport({
             fallbackToBrowser();
             return;
           }
-          void openLinkInPreview(text, event.metaKey || event.ctrlKey, fallbackToBrowser).catch(
-            (error: unknown) => {
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: readMessages()(msg("Unable to open link")),
-                  description:
-                    thrownErrorMessage(error, readMessages()) ??
-                    readMessages()(msg("An error occurred.")),
-                }),
-              );
-            },
-          );
+          void openLinkInPreview(
+            text,
+            event.metaKey || event.ctrlKey || event.altKey,
+            fallbackToBrowser,
+          ).catch((error: unknown) => {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: readMessages()(msg("Unable to open link")),
+                description:
+                  thrownErrorMessage(error, readMessages()) ??
+                  readMessages()(msg("An error occurred.")),
+              }),
+            );
+          });
           return;
         }
         const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
