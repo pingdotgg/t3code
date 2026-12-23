@@ -2029,6 +2029,15 @@ function codexThreadRuntimeParams(input: {
   };
 }
 
+// What Codex passes on to a command server; it keeps the rest of its environment to itself.
+// https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/utils.rs
+const CODEX_MCP_SERVER_VARIABLES =
+  /^(?:HOME|LOGNAME|PATH|SHELL|USER|__CF_USER_TEXT_ENCODING|LANG|LC_ALL|TERM|TMPDIR|TZ|PATHEXT|COMSPEC|SYSTEMROOT|SYSTEMDRIVE|USERNAME|USERDOMAIN|USERPROFILE|HOMEDRIVE|HOMEPATH|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|PROGRAMDATA|LOCALAPPDATA|APPDATA|TEMP|TMP|POWERSHELL|PWSH)$/i;
+const codexMcpServerEnvironment = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(environment).filter(([name]) => CODEX_MCP_SERVER_VARIABLES.test(name)),
+  );
+
 /** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
@@ -2046,13 +2055,13 @@ function codexUserMcpServers(
               ...(threadId === null
                 ? {}
                 : {
-                    ...(isBrowserMcpServer(server.transport)
+                    ...(isBrowserMcpServer(server.transport) && !server.eager
                       ? {}
                       : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
                     [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
                   }),
             },
-            ...(threadId !== null && isBrowserMcpServer(server.transport)
+            ...(threadId !== null && isBrowserMcpServer(server.transport) && !server.eager
               ? { startup_timeout_sec: ownStartLimit(threadId) }
               : {}),
           }
@@ -2292,6 +2301,85 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
   );
 }
 
+/** The native Codex behind `pid`: a launcher becomes it or, like npm's, runs it as a child. */
+const findCodexProgram = Effect.fn("CodexAdapter.findCodexProgram")(function* (
+  pid: number,
+  fileSystem: FileSystem.FileSystem,
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+) {
+  const platform = yield* HostProcess.Platform;
+  const programs: Array<string> = [];
+  if (platform === "linux") {
+    const children = yield* fileSystem
+      .readFileString(`/proc/${pid}/task/${pid}/children`)
+      .pipe(Effect.orElseSucceed(() => ""));
+    for (const candidate of [pid, ...children.split(" ").filter(Boolean)]) {
+      const link = yield* fileSystem
+        .readLink(`/proc/${candidate}/exe`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      programs.push(link);
+    }
+  } else if (platform === "darwin") {
+    // Codex leads its own process group. `ps` can show a bare "codex" where lsof has the path.
+    // The limit is for lsof, which closes every possible fd. The locale keeps non-ASCII paths readable.
+    const files = yield* spawner
+      .string(
+        ChildProcess.make("/bin/sh", [
+          "-c",
+          'ulimit -n 256 2>/dev/null; LC_ALL=en_US.UTF-8 exec /usr/sbin/lsof "$@"',
+          "lsof",
+          "-nP",
+          "-w",
+          "-a",
+          "-g",
+          String(pid),
+          "-d",
+          "txt",
+          "-Fn",
+        ]),
+      )
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => ""),
+      );
+    for (const line of files.split("\n")) if (line.startsWith("n")) programs.push(line.slice(1));
+  }
+  const program = programs.find((path) =>
+    /^\/(?:.*\/)?codex(?:-[^/]*)?(?: \(deleted\))?$/.test(path),
+  );
+  if (program === undefined) return undefined;
+  return yield* fileSystem.realPath(program).pipe(Effect.orElseSucceed(() => program));
+});
+
+const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* (
+  pid: number,
+  fileSystem: FileSystem.FileSystem,
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+) {
+  const program = yield* findCodexProgram(pid, fileSystem, spawner);
+  if (program === undefined) return Effect.succeed(false);
+  const identify = fileSystem.stat(program).pipe(
+    Effect.map(
+      ({ ino, size, mtime }) =>
+        `${Option.getOrUndefined(ino)}:${size}:${Option.getOrUndefined(mtime)?.getTime()}`,
+    ),
+    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? "gone" : undefined)),
+  );
+  const launched = yield* identify;
+  const onLinux = (yield* HostProcess.Platform) === "linux";
+  // Linux marks a deleted program. Asked last, or `launched` could already be the new program.
+  if (onLinux && (yield* findCodexProgram(pid, fileSystem, spawner))?.endsWith(" (deleted)")) {
+    return Effect.succeed(true);
+  }
+  // A path missing without that mark is inside a container.
+  if (launched === "gone") return Effect.succeed(!onLinux);
+  return identify.pipe(
+    Effect.map(
+      (current) => current !== undefined && launched !== undefined && current !== launched,
+    ),
+  );
+});
+
 export const openCodexAppServerClient: (
   input: CodexAppServerClientOpenInput,
 ) => Effect.Effect<
@@ -2299,10 +2387,12 @@ export const openCodexAppServerClient: (
   ProviderAdapter.ProviderAdapterOpenSessionError,
   | Scope.Scope
   | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
 > = Effect.fn("CodexAdapter.open")(function* (input: CodexAppServerClientOpenInput) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fileSystem = yield* FileSystem.FileSystem;
   const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
@@ -2356,9 +2446,10 @@ export const openCodexAppServerClient: (
           logger: protocolLogger,
         };
   const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-  const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
-    Effect.provide(context),
-  );
+  const client = {
+    ...(yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context))),
+    watchProgram: watchCodexProgram(handle.pid, fileSystem, spawner),
+  };
   const jobPids = agentScope.windowsJobPids;
   if (unit === undefined || jobPids === undefined) return client;
   return {
@@ -2500,8 +2591,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : session.gatewaySignInRequired(server),
         ),
       );
-  const readMcpSession = (threadId: ThreadId | null) =>
-    threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
@@ -2619,6 +2708,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >(undefined);
         // Codex rejects a second initialize on the shared app-server.
         const initializePermit = yield* Semaphore.make(1);
+        let programReplaced = Effect.succeed(false);
         const ensureInitialized = initializePermit.withPermit(
           Effect.gen(function* () {
             const alreadyInitialized = yield* Ref.get(initialized);
@@ -2686,6 +2776,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
+            // Nothing waits for this lookup. Until it ends, the program counts as not replaced.
+            if (client.watchProgram !== undefined) {
+              yield* client.watchProgram.pipe(
+                Effect.map((check) => {
+                  programReplaced = check;
+                }),
+                Effect.forkIn(scope),
+              );
+            }
             yield* Ref.set(initialized, true);
           }),
         );
@@ -2741,6 +2840,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        // An administrator can allow servers by command, which Codex sees only if it starts them.
+        const unmanaged = yield* Effect.cached(
+          ensureInitialized.pipe(
+            Effect.andThen(client.request("configRequirements/read", undefined)),
+            Effect.map(({ requirements }) => requirements == null),
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => false),
+          ),
+        );
+        /** The session as Codex gets it. Only what builds a thread's config needs this one. */
+        const readThreadMcpSession = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          cwd: string | null | undefined,
+        ) {
+          if (threadId === null) return undefined;
+          const session = yield* mcpSessions.read(threadId);
+          const hasCommands = session?.tools?.servers.some(
+            ({ transport, eager }) => transport.type === "stdio" && !eager,
+          );
+          if (!session?.relayCommands || !hasCommands || !(yield* unmanaged)) return session;
+          return yield* McpProviderSession.withCommandsOnFirstUse(session, {
+            agent: "codex",
+            cwd: cwd ?? process.cwd(),
+            environment: codexMcpServerEnvironment(adapterOptions.environment),
+          });
+        });
         const readSkillNames = Effect.fn("CodexAdapter.readSkillNames")(
           function* (cwd: string | null) {
             const response = yield* client
@@ -8998,6 +9123,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
+            // Codex reports a tool that lost its helper only to the model, and completes the turn.
+            if (context.subagent === null && status !== "interrupted" && (yield* programReplaced)) {
+              yield* emitSystemNotice(
+                context,
+                `codex-program-replaced:${payload.turn.id}`,
+                "Codex was updated outside T3 Code",
+                "Send another message if a tool failed. Codex was updated.",
+                "warning",
+              );
+            }
             if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
@@ -9338,7 +9473,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: turnInput.threadId,
-                  mcpSession,
+                  mcpSession: yield* readThreadMcpSession(
+                    turnInput.threadId,
+                    turnInput.runtimePolicy.cwd,
+                  ),
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
@@ -9405,6 +9543,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // same step as the last read.
             let input = codexInput;
             let restartObjective: string | undefined;
+            let offered = false;
             while (true) {
               if (continuation !== undefined) {
                 if (retryRemainingMs(continuation.retry, yield* DateTime.now) === 0)
@@ -9428,7 +9567,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
               const activeGoal = goal?.status === "active" ? goal : undefined;
-              if (activeGoal?.objective === restartObjective) break;
+              if (activeGoal?.objective === restartObjective) {
+                if (offered || turnInput.onPromptOffer === undefined) break;
+                offered = true;
+                yield* turnInput.onPromptOffer;
+                continue;
+              }
               restartObjective = activeGoal?.objective;
               input =
                 activeGoal === undefined
@@ -9785,17 +9929,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           request.pipe(
             Effect.catchIf(isCodexThreadNotFoundError, () =>
               Effect.all([
-                readMcpSession(providerThread.appThreadId),
                 // Codex resumes in the thread's saved cwd, whose project config can add servers.
                 readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
                   Effect.map(({ cwd }) => cwd),
                   Effect.orElseSucceed(() => undefined),
                   withAppServerDeadline("thread/read"),
-                  Effect.flatMap(readMcpServerNames),
+                  Effect.flatMap((cwd) =>
+                    Effect.all([
+                      readThreadMcpSession(providerThread.appThreadId, cwd),
+                      readMcpServerNames(cwd),
+                    ]),
+                  ),
                 ),
                 backgroundCompactionEnabled,
               ]).pipe(
-                Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction]) =>
+                Effect.flatMap(([[mcpSession, mcpServerNames], backgroundCompaction]) =>
                   resumeNativeThread(threadId, mcpServerNames, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
@@ -9989,7 +10137,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  mcpSessions.read(threadInput.threadId),
+                  readThreadMcpSession(threadInput.threadId, threadInput.runtimePolicy.cwd),
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
@@ -10065,7 +10213,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
+                  mcpSession: yield* readThreadMcpSession(
+                    appThreadId,
+                    threadInput.runtimePolicy?.cwd,
+                  ),
                   mcpServerNames,
                   ...(threadInput.modelSelection === undefined
                     ? {}
@@ -10443,6 +10594,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           isThreadArchived: (providerThread) =>
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           releaseOnNetworkChange: Effect.succeed(true),
+          programReplaced: Effect.suspend(() => programReplaced),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
@@ -11435,7 +11587,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     backgroundCompaction: asyncCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
                     threadId: threadInput.providerThread.appThreadId,
-                    mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
+                    mcpSession: yield* readThreadMcpSession(
+                      threadInput.providerThread.appThreadId,
+                      cwd,
+                    ),
                     mcpServerNames,
                   }),
                 });
@@ -11483,7 +11638,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
-              const mcpSession = yield* mcpSessions.read(threadInput.targetThreadId);
+              const mcpSession = yield* readThreadMcpSession(
+                threadInput.targetThreadId,
+                threadInput.runtimePolicy?.cwd,
+              );
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,

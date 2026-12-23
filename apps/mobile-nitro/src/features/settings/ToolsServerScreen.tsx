@@ -17,12 +17,13 @@ import {
   toolAddTargets,
   type ToolCell,
   toolCellActions,
-  toolCellLock,
+  toolCellEdit,
   toolCellNote,
   toolAgents,
   toolAgentsCopy,
   toolAgentWhere,
   toolCopySource,
+  toolDefinitionEdit,
   toolDefinitions,
   toolRemoval,
   toolRemovalCopy,
@@ -81,7 +82,7 @@ export function ToolsServerScreen() {
         <SettingsPage lazy>
           <Note>
             {tools.online.length === 0
-              ? m(msg("Use the filter above to select a connected environment."))
+              ? m(msg("Connect an environment to change its settings."))
               : m(msg("This MCP server no longer exists."))}
           </Note>
         </SettingsPage>
@@ -195,10 +196,10 @@ function ServerPage(props: {
         if (source !== null) openForm(source, [environmentId]);
         return;
       }
-      case "edit":
-        if (cell.config) {
-          openForm({ kind: "edit", name: row.name, config: cell.config }, [environmentId]);
-        }
+      case "edit": {
+        const mode = toolCellEdit(cell, row.name);
+        if (mode !== null) openForm(mode, [environmentId]);
+      }
     }
   };
 
@@ -260,14 +261,9 @@ function ServerPage(props: {
               ? { footer: m(msg("Only agents working in this project get it.")) }
               : {})}
         >
-          {definitions.map(({ summary, transport, cells }) => {
-            const editable = cells.filter(
-              (cell) =>
-                cell.config !== undefined &&
-                cell.project === undefined &&
-                toolCellLock(cell, row.name, projectSelected) === null,
-            );
-            const config = editable[0]?.config;
+          {definitions.map((definition) => {
+            const { summary, transport, cells } = definition;
+            const edit = toolDefinitionEdit(definition, row.name, projectSelected);
             return (
               <MatrixListRow
                 key={summary + cells[0]!.environment.environmentId}
@@ -280,16 +276,8 @@ function ServerPage(props: {
                       : m(msg({ context: "an MCP server's URL" })`Address`)
                 }
                 note={{ tone: "muted", text: summary }}
-                chevron={config !== undefined}
-                onPress={
-                  config === undefined
-                    ? undefined
-                    : () =>
-                        openForm(
-                          { kind: "edit", name: row.name, config },
-                          editable.map((cell) => cell.environment.environmentId),
-                        )
-                }
+                chevron={edit !== null}
+                onPress={edit === null ? undefined : () => openForm(edit.mode, edit.environmentIds)}
               />
             );
           })}

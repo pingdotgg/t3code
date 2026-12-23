@@ -84,6 +84,7 @@ import {
   formatQueryError,
   pullRequests,
 } from "../../state/forge.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -873,11 +874,12 @@ export function PullRequestScreen() {
   const stackState = usePullRequestStack(params, pr);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const visibility = useAtomValue(activityVisibility);
-  const [view, setView] = useState({
-    kind: DEFAULT_ACTIVITY_FILTER.kind,
-    newestFirst: DEFAULT_ACTIVITY_FILTER.newestFirst,
-  });
-  const filter: ActivityFilter = useMemo(() => ({ ...view, ...visibility }), [view, visibility]);
+  const newestFirst = useAtomValue(preferencesAtom).pullRequestNewestFirst;
+  const [kind, setKind] = useState(DEFAULT_ACTIVITY_FILTER.kind);
+  const filter: ActivityFilter = useMemo(
+    () => ({ kind, newestFirst, ...visibility }),
+    [kind, newestFirst, visibility],
+  );
   const [refreshing, setRefreshing] = useState(false);
   const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, pr);
@@ -1376,7 +1378,9 @@ export function PullRequestScreen() {
       setFilter: (next) => {
         if (next.bots !== filter.bots || next.resolved !== filter.resolved)
           appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
-        setView({ kind: next.kind, newestFirst: next.newestFirst });
+        if (next.newestFirst !== filter.newestFirst)
+          void savePreferences({ pullRequestNewestFirst: next.newestFirst });
+        setKind(next.kind);
       },
       openFile,
       loadMoreFiles: diff.loadMore,
@@ -1397,7 +1401,17 @@ export function PullRequestScreen() {
       },
       rewriteGuide: () => void guide.write(),
     }),
-    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
+    [
+      diff.loadMore,
+      filter.bots,
+      filter.newestFirst,
+      filter.resolved,
+      guide,
+      m,
+      navigation,
+      openFile,
+      params,
+    ],
   );
   const refreshRef = useRef(refresh);
   useLayoutEffect(() => {

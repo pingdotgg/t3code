@@ -51,6 +51,7 @@ import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
+import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -1381,6 +1382,7 @@ const make = Effect.gen(function* () {
             state: input.state ?? "open",
             involvement: input.involvement ?? "all",
             limit: input.limit ?? 30,
+            cutToLimit: true,
             ...(input.query === undefined ? {} : { query: input.query }),
             ...(input.cursor === undefined
               ? {}
@@ -1397,6 +1399,28 @@ const make = Effect.gen(function* () {
         const unsearchedHosts = listed.providers.flatMap((provider) =>
           provider.searchesOnHost ? [] : [provider.host],
         );
+        const nextCursor =
+          Object.keys(listed.nextCursors).length === 0
+            ? null
+            : listCursors.encode(listed.nextCursors);
+        const notes = [
+          ...(input.query === undefined || unsearchedHosts.length === 0
+            ? []
+            : [
+                `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one${nextCursor === null ? "" : ", and follow nextCursor for more"}.`,
+              ]),
+          ...(listed.ended ?? []).map(({ host, repository }) =>
+            endedNote({
+              name: repository,
+              rows: "PRs",
+              cursorField: nextCursor === null ? null : "nextCursor",
+              searches: !unsearchedHosts.includes(host),
+              query: input.query,
+              state: input.state,
+              limit: input.limit,
+            }),
+          ),
+        ];
         return {
           pullRequests: listed.entries.map((entry) => ({
             number: entry.number,
@@ -1412,15 +1436,8 @@ const make = Effect.gen(function* () {
             updatedAt: entry.updatedAt,
           })),
           truncated: listed.truncated,
-          nextCursor:
-            Object.keys(listed.nextCursors).length === 0
-              ? null
-              : listCursors.encode(listed.nextCursors),
-          ...(input.query === undefined || unsearchedHosts.length === 0
-            ? {}
-            : {
-                note: `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one, and follow nextCursor for more.`,
-              }),
+          nextCursor,
+          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
         };
       }),
     ),
