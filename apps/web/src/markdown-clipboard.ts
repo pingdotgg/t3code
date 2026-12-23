@@ -16,6 +16,7 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
+  "[data-footnote-backref]",
   MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
