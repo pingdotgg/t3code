@@ -108,7 +108,7 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     void Dialog.confirm({
-      ...sessionRevocationCopy(place, row.places.length - 1, formatDate, messages),
+      ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, messages),
       confirmText: gt`Revoke`,
       destructive: true,
       onConfirm: () =>

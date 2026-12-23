@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   accessColumns,
-  accessFailureMessage,
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
@@ -14,24 +13,16 @@ import {
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
-  deviceRevocationFailure,
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
-  revokeDevice,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type M, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   GlobeIcon,
@@ -49,18 +40,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
-import { environmentSession, readEnvironmentScope } from "../../state/session";
+import { environmentSession } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -72,8 +54,13 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Spinner } from "../ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+import {
+  AccessRevokeDialog,
+  deviceRevokeRun,
+  type RevokeStep,
+  sessionRevokeRun,
+} from "./AccessRevokeDialog";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -371,85 +358,6 @@ function AccessState(props: {
   );
 }
 
-/** One step of a revoke: a question, or what went wrong with a way to try the rest again. */
-interface RevokeStep {
-  readonly title: string;
-  readonly message: string;
-  readonly confirm: string;
-  readonly failed: boolean;
-  /** The next step, or null once nothing is left to do. */
-  readonly run: () => Promise<RevokeStep | null>;
-}
-
-const deviceRevokeRun =
-  (
-    revocation: DeviceRevocation,
-    environments: ReadonlyArray<AccessEnvironment>,
-    copy: { readonly m: M; readonly retry: string },
-  ): RevokeStep["run"] =>
-  async () => {
-    const outcome = await revokeDevice(revocation, environments, {
-      isConnected: (environmentId) =>
-        appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)
-          ?.connection.phase === "connected",
-      canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthAccessWriteScope),
-      revoke: (environmentId, proofKeyThumbprint) =>
-        runAtomCommand(
-          appAtomRegistry,
-          authEnvironment.revokeConnectDevice,
-          { environmentId, input: { proofKeyThumbprint } },
-          { reportFailure: false },
-        ),
-    });
-    const failure = deviceRevocationFailure(outcome, revocation.name, copy.m);
-    return failure === null
-      ? null
-      : {
-          ...failure,
-          confirm: copy.retry,
-          failed: true,
-          run: deviceRevokeRun(
-            revocation,
-            outcome.failed.map(({ environment }) => environment),
-            copy,
-          ),
-        };
-  };
-
-const sessionRevokeRun =
-  (
-    place: AccessPlace,
-    copy: {
-      readonly m: M;
-      readonly title: string;
-      readonly retry: string;
-      readonly denied: string;
-      readonly unknown: string;
-    },
-  ): RevokeStep["run"] =>
-  async () => {
-    const { environmentId, label } = place.environment;
-    const failed = (message: string): RevokeStep => ({
-      title: copy.title,
-      message,
-      confirm: copy.retry,
-      failed: true,
-      run: sessionRevokeRun(place, copy),
-    });
-    if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return failed(copy.denied);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      authEnvironment.revokeClient,
-      { environmentId, input: { sessionId: place.sessions[0]!.sessionId } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") return null;
-    const reason = isAtomCommandInterrupted(result)
-      ? null
-      : accessFailureMessage(squashAtomCommandFailure(result), label, copy.m);
-    return failed(reason ?? copy.unknown);
-  };
-
 function ClientDetails(props: {
   readonly clientKey: string;
   readonly access: ReturnType<typeof useAccessClients>;
@@ -469,6 +377,17 @@ function ClientDetails(props: {
   const [step, setStep] = useState<{ readonly step: RevokeStep; readonly last: boolean } | null>(
     null,
   );
+  const dialog = (
+    <AccessRevokeDialog
+      step={step?.step ?? null}
+      onStep={(next) => {
+        setStep(next === null || step === null ? null : { ...step, step: next });
+      }}
+      onDone={() => {
+        if (step?.last) props.onClose();
+      }}
+    />
+  );
   const formatDate = (iso: string) => formatAccessTimestamp(iso, timestampFormat);
 
   if (row === undefined) {
@@ -482,7 +401,7 @@ function ClientDetails(props: {
             {gt`This client isn't listed by any connected environment.`}
           </DialogDescription>
         </DialogHeader>
-        <RevokeDialog step={step} onStep={setStep} onDone={props.onClose} />
+        {dialog}
       </>
     );
   }
@@ -496,7 +415,7 @@ function ClientDetails(props: {
       step: {
         ...deviceRevocationCopy(confirmed, row, m),
         failed: false,
-        run: deviceRevokeRun(confirmed, targets, { m, retry: gt`Try again` }),
+        run: deviceRevokeRun(confirmed, targets, m),
       },
       last: targets.length === row.places.length,
     });
@@ -504,16 +423,10 @@ function ClientDetails(props: {
   const revokeSession = (place: AccessPlace) => {
     setStep({
       step: {
-        ...sessionRevocationCopy(place, row.places.length - 1, formatDate, m),
+        ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
         confirm: gt`Revoke`,
         failed: false,
-        run: sessionRevokeRun(place, {
-          m,
-          title: gt`Could not revoke client access`,
-          retry: gt`Try again`,
-          denied: gt`This connection does not have permission to manage access.`,
-          unknown: gt`The action could not be completed. Try again.`,
-        }),
+        run: sessionRevokeRun(place, m),
       },
       last: row.places.length === 1,
     });
@@ -571,7 +484,7 @@ function ClientDetails(props: {
           </Button>
         </DialogFooter>
       ) : null}
-      <RevokeDialog step={step} onStep={setStep} onDone={props.onClose} />
+      {dialog}
     </>
   );
 }
@@ -614,56 +527,5 @@ function PlaceRow(props: {
         </Button>
       )}
     </div>
-  );
-}
-
-function RevokeDialog(props: {
-  readonly step: { readonly step: RevokeStep; readonly last: boolean } | null;
-  readonly onStep: (next: { readonly step: RevokeStep; readonly last: boolean } | null) => void;
-  /** Runs once the client has nothing left to revoke. */
-  readonly onDone: () => void;
-}) {
-  const gt = useGT();
-  const [busy, setBusy] = useState(false);
-  const { step: current } = props;
-  const confirm = async () => {
-    if (current === null) return;
-    setBusy(true);
-    const next = await current.step.run();
-    setBusy(false);
-    props.onStep(next === null ? null : { step: next, last: current.last });
-    if (next === null && current.last) props.onDone();
-  };
-  return (
-    <AlertDialog
-      open={current !== null}
-      onOpenChange={(open) => {
-        if (!open && !busy) props.onStep(null);
-      }}
-    >
-      {current === null ? null : (
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle dir={textDirection(current.step.title)}>
-              {current.step.title}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <span className="block whitespace-pre-line" dir={textDirection(current.step.message)}>
-                {current.step.message}
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose disabled={busy} render={<Button variant="outline" disabled={busy} />}>
-              {current.step.failed ? gt`Close` : gt`Cancel`}
-            </AlertDialogClose>
-            <Button variant="destructive" disabled={busy} onClick={() => void confirm()}>
-              {busy ? <Spinner size="sm" /> : null}
-              {current.step.confirm}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      )}
-    </AlertDialog>
   );
 }

@@ -809,11 +809,3 @@ export function resolveAccessEnvironmentId(input: {
       ?.environmentId ?? null
   );
 }
-
-/** A short name for a T3 Connect device: its label, or what it runs on. */
-export function connectDeviceName(
-  { client }: { readonly client?: AuthClientMetadata | undefined },
-  resolve: M = mSource,
-): string {
-  return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
-}

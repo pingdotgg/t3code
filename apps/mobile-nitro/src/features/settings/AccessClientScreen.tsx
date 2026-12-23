@@ -96,7 +96,7 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     const confirmed = await confirmAlert({
-      ...sessionRevocationCopy(place, row.places.length - 1, formatDate, m),
+      ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
       confirmTitle: m(msg("Revoke")),
       destructive: true,
     });

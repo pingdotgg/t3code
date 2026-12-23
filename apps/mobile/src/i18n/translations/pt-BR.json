@@ -7793,7 +7793,6 @@
   "bcc6fe6a75afe4c6": "Dispositivos na sua rede privada",
   "ceeec3aac269c31b": "Acessível de qualquer lugar",
   "318e47cb88f2b022": "Clientes nesta máquina",
-  "4e8cd5d0917d4178": "este dispositivo",
   "a04b8b310b86dada": "Copiar só o código",
   "09a15ec6bf2b141a": "Estas permissões valem para a conexão atual deste cliente.",
   "26fa470bd81ee396": "Estas permissões valem para a conexão atual deste cliente.",
@@ -7877,5 +7876,8 @@
   "e48527440345225c": "Este ambiente não pede mais aprovação, então um dispositivo em espera terá acesso na próxima vez que se conectar.",
   "d13c145e3c4c55a2": "Só um dispositivo que pode gerenciar o acesso a este ambiente pode aprová-lo.",
   "8d4eca3355d9ff35": ["Não exibidos por estarem offline: ", ["environments"]],
-  "92a87c41f8368428": "O T3 Code não consegue saber se este é o dispositivo que você está usando. Para revogá-lo, abra um destes ambientes."
+  "92a87c41f8368428": "O T3 Code não consegue saber se este é o dispositivo que você está usando. Para revogá-lo, abra um destes ambientes.",
+  "24c2ed79ad9fe161": ["Revogar todos os outros clientes em ", ["environment"], "?"],
+  "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
+  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar."
 }

@@ -7849,7 +7849,6 @@
   "bcc6fe6a75afe4c6": "Appareils sur votre réseau privé",
   "ceeec3aac269c31b": "Joignable de partout",
   "318e47cb88f2b022": "Clients sur cette machine",
-  "4e8cd5d0917d4178": "cet appareil",
   "a04b8b310b86dada": "Copier uniquement le code",
   "09a15ec6bf2b141a": "Ces autorisations s’appliquent à la connexion actuelle de ce client.",
   "26fa470bd81ee396": "Ces autorisations s’appliquent à la connexion actuelle de ce client.",
@@ -7933,5 +7932,8 @@
   "e48527440345225c": "Cet environnement ne demande plus d’approbation : un appareil en attente aura accès à sa prochaine connexion.",
   "d13c145e3c4c55a2": "Seul un appareil autorisé à gérer les accès à cet environnement peut l’approuver.",
   "8d4eca3355d9ff35": ["Non affichés, car hors ligne : ", ["environments"]],
-  "92a87c41f8368428": "T3 Code ne peut pas déterminer si vous utilisez actuellement cet appareil. Pour le révoquer, ouvrez l’un de ces environnements."
+  "92a87c41f8368428": "T3 Code ne peut pas déterminer si vous utilisez actuellement cet appareil. Pour le révoquer, ouvrez l’un de ces environnements.",
+  "24c2ed79ad9fe161": ["Révoquer tous les autres clients sur ", ["environment"], " ?"],
+  "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
+  "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner."
 }

@@ -29,6 +29,7 @@ import {
   isClientSessionLive,
   isConnectClientSession,
   revokeClientConsequence,
+  revokeOtherClientsConsequence,
 } from "./environmentAccess.ts";
 import {
   type EnvironmentWriteOutcome,
@@ -212,11 +213,18 @@ function accessPlaceName(
   resolve: M,
 ): string {
   const session = sessions[0];
-  return session === undefined ? deviceName(approved?.client, resolve) : clientSessionName(session);
+  return session === undefined ? deviceName(approved, resolve) : clientSessionName(session);
 }
 
-const deviceName = (client: AuthClientMetadata | undefined, resolve: M) =>
-  client?.label ?? client?.os ?? client?.browser ?? resolve(msg("Unknown device"));
+/** What a T3 Connect device calls itself. */
+export const deviceName = (
+  device: { readonly client?: AuthClientMetadata | undefined } | null | undefined,
+  resolve: M,
+) =>
+  device?.client?.label ??
+  device?.client?.os ??
+  device?.client?.browser ??
+  resolve(msg("Unknown device"));
 
 const isLive = ({ sessions }: AccessPlace) => sessions.some(isClientSessionLive);
 
@@ -413,7 +421,7 @@ export function buildAccessClientRows(
       requests.push({
         key: `request:${environment.environmentId}:${link.id}`,
         kind: "request",
-        name: deviceName(client, resolve),
+        name: deviceName({ client }, resolve),
         detail: resolve(msg("Wants access")),
         detailTone: "warning",
         note: {
@@ -552,7 +560,7 @@ export const waitingConnectDevices = (
       : [
           {
             id,
-            name: deviceName(connectDeviceRequest.client, resolve),
+            name: deviceName(connectDeviceRequest, resolve),
             code: connectDeviceRequest.verificationCode,
           },
         ],
@@ -647,7 +655,7 @@ export function buildAccessEnvironmentRows(
               requests.length === 1
                 ? resolve(
                     msg`${{
-                      name: deviceName(requests[0]!.connectDeviceRequest?.client, resolve),
+                      name: deviceName(requests[0]!.connectDeviceRequest, resolve),
                     }} needs approval`,
                   )
                 : resolve(msg`${{ count: requests.length }} devices need approval`),
@@ -890,10 +898,50 @@ export function deviceRevocationFailure(
   };
 }
 
-/** Shown before one session without a key is revoked. `others` counts the sessions beside it. */
+/**
+ * Shown before every other client of an environment is revoked, which also cancels its unused
+ * pairing links. Null lists are ones this client may not read, so nobody can be named.
+ */
+export function otherClientsRevocationCopy(
+  environment: Pick<AccessEnvironment, "label" | "lists" | "approvalRequired">,
+  deviceKey: string | null,
+  resolve: M,
+): { readonly title: string; readonly message: string } {
+  const { lists } = environment;
+  const sessions = lists?.clientSessions ?? [];
+  const others = sessions.filter(({ current }) => !current);
+  // The host keeps the device whose key signed the asking session.
+  const signed = sessions.some(({ current, method }) => current && method === "dpop-access-token");
+  const listed = new Set(others.map(({ proofKeyThumbprint }) => proofKeyThumbprint));
+  const names = new Map<string, number>();
+  for (const name of [
+    ...others.map(clientSessionName),
+    ...(lists?.connectDevices ?? []).flatMap(({ proofKeyThumbprint: key, client }) =>
+      listed.has(key) || (signed && key === deviceKey) ? [] : [deviceName({ client }, resolve)],
+    ),
+  ]) {
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const clients = [...names].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`));
+  return {
+    title: resolve(msg`Revoke all other clients on ${{ environment: environment.label }}?`),
+    message: [
+      ...(clients.length === 0
+        ? []
+        : [resolve(msg`This signs out: ${{ clients: clients.join(", ") }}.`)]),
+      ...(lists !== null && lists.pairingLinks.length === 0
+        ? []
+        : [resolve(msg("Unused pairing links stop working too."))]),
+      revokeOtherClientsConsequence(lists, environment.approvalRequired, resolve),
+    ].join("\n\n"),
+  };
+}
+
+/** Shown before one session is revoked. `others` counts the sessions beside it. */
 export function sessionRevocationCopy(
   { environment, sessions }: AccessPlace,
   others: number,
+  deviceKey: string | null,
   formatDate: (iso: string) => string,
   resolve: M,
 ): { readonly title: string; readonly message: string } {
@@ -907,7 +955,7 @@ export function sessionRevocationCopy(
       address === undefined
         ? resolve(msg`${{ name }}, paired ${{ date: paired }}.`)
         : resolve(msg`${{ name }} at ${{ address }}, paired ${{ date: paired }}.`),
-      revokeClientConsequence(session, null, environment.approvalRequired, resolve),
+      revokeClientConsequence(session, deviceKey, environment.approvalRequired, resolve),
       // A key the server doesn't name can cover the other sessions too.
       ...(others === 0 || session.method === "dpop-access-token"
         ? []

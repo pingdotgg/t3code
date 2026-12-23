@@ -7589,7 +7589,6 @@
   "bcc6fe6a75afe4c6": "Enheter på ditt privata nätverk",
   "ceeec3aac269c31b": "Kan nås från var som helst",
   "318e47cb88f2b022": "Klienter på den här datorn",
-  "4e8cd5d0917d4178": "den här enheten",
   "a04b8b310b86dada": "Kopiera bara koden",
   "09a15ec6bf2b141a": "De här behörigheterna gäller den här klientens aktuella anslutning.",
   "26fa470bd81ee396": "De här behörigheterna gäller den här klientens aktuella anslutning.",
@@ -7673,5 +7672,8 @@
   "e48527440345225c": "Den här miljön kräver inte längre godkännande, så en väntande enhet får åtkomst nästa gång den ansluter.",
   "d13c145e3c4c55a2": "Bara en enhet som får hantera åtkomsten till den här miljön kan godkänna den.",
   "8d4eca3355d9ff35": ["Visas inte eftersom de är offline: ", ["environments"]],
-  "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den."
+  "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den.",
+  "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
+  "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
+  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera."
 }

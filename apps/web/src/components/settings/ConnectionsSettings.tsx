@@ -1,13 +1,18 @@
 import {
+  type AccessEnvironment,
+  deviceName,
+  deviceRevocationCopy,
+  otherClientsRevocationCopy,
+  sessionRevocationCopy,
+} from "@t3tools/client-runtime/access-matrix";
+import {
   type AccessClientSession,
   canRevokeOtherClients,
-  connectDeviceName,
   delegatableScopes,
   endpointDefaultPreferenceKey,
   environmentAccessLists,
   isConnectClientSession,
   isTailscaleHttpsEndpoint,
-  revokedOtherClientsMessage,
   revokesConnectDevices,
   selectPairingEndpoint,
   summarizeAuthorizedClients,
@@ -27,6 +32,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  type AuthConnectDevice,
   type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -46,6 +52,7 @@ import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
+  formatAccessTimestamp,
   isServerNetworkAccessible,
   isWslSettingsRowVisible,
   isTailscaleDetectionSkipped,
@@ -132,7 +139,7 @@ import {
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { useClientSettings, useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
@@ -158,9 +165,12 @@ import {
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import {
-  type ConnectDeviceRevokeRequest,
-  RevokeConnectDeviceDialog,
-} from "./RevokeConnectDeviceDialog";
+  AccessRevokeDialog,
+  deviceRevokeRun,
+  otherClientsRevokeRun,
+  type RevokeStep,
+  sessionRevokeRun,
+} from "./AccessRevokeDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -411,10 +421,6 @@ function ConnectionsSettingsContent({
   const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
     null,
   );
-  const [revokingDesktopClientSessionId, setRevokingDesktopClientSessionId] = useState<
-    string | null
-  >(null);
-  const [isRevokingOtherDesktopClients, setIsRevokingOtherDesktopClients] = useState(false);
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
@@ -503,11 +509,8 @@ function ConnectionsSettingsContent({
     m,
   );
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
-    reportFailure: false,
-  });
-  const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
-  const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
   const desktopNetworkAccess = useEnvironmentQuery(
@@ -705,66 +708,6 @@ function ConnectionsSettingsContent({
     setRevokingDesktopPairingLinkId(null);
   };
 
-  const handleRevokeDesktopClientSession = async (sessionId: AccessClientSession["sessionId"]) => {
-    if (
-      accessEnvironmentId === null ||
-      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
-    )
-      return;
-    setRevokingDesktopClientSessionId(sessionId);
-    setDesktopAccessManagementMutationError(null);
-    const result = await revokeClient({ environmentId: accessEnvironmentId, input: { sessionId } });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
-          : gt`Failed to revoke client access.`;
-      setDesktopAccessManagementMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not revoke client access`,
-          description: message,
-        }),
-      );
-    }
-    setRevokingDesktopClientSessionId(null);
-  };
-
-  const handleRevokeOtherDesktopClients = async () => {
-    if (
-      accessEnvironmentId === null ||
-      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
-    )
-      return;
-    setIsRevokingOtherDesktopClients(true);
-    setDesktopAccessManagementMutationError(null);
-    const result = await revokeOtherClients({ environmentId: accessEnvironmentId, input: null });
-    if (result._tag === "Success") {
-      toastManager.add({
-        type: "success",
-        title: revokedOtherClientsMessage(result.value, m),
-        description: gt`Other paired clients will need a new pairing link before reconnecting.`,
-      });
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
-          : gt`Failed to revoke other clients.`;
-      setDesktopAccessManagementMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not revoke other clients`,
-          description: message,
-        }),
-      );
-    }
-    setIsRevokingOtherDesktopClients(false);
-  };
-
   const handleSetSavedBackendEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
     setSavedBackendError(null);
     const result = await setEnvironmentEnabled({ environmentId, enabled });
@@ -828,16 +771,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
-  const [pendingConnectRevoke, setPendingConnectRevoke] =
-    useState<ConnectDeviceRevokeRequest | null>(null);
-  // With approval off a revoked T3 Connect device signs straight back in, so offer to turn it
-  // on. Older servers have no such setting, and revoking there goes ahead as before.
-  const connectApprovalOff =
-    accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
-  const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
-    if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });
-    else void revoke();
-  };
+  const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
   const requireConnectApproval = () =>
     new Promise<boolean>((resolve) =>
       updateAccessSettings(
@@ -845,22 +779,67 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         { onSaved: () => resolve(true), onFailed: () => resolve(false) },
       ),
     );
-  const requestRevokeClientSession = (sessionId: AccessClientSession["sessionId"]) => {
-    const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
-    if (session !== undefined && isConnectClientSession(session)) {
-      requestConnectRevoke(gt`Revoke ${{ name: connectDeviceName(session, m) }}?`, () =>
-        handleRevokeDesktopClientSession(sessionId),
-      );
-    } else {
-      void handleRevokeDesktopClientSession(sessionId);
-    }
+  const approvalRequired = accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval;
+  /** Undefined on older servers, which have no such setting. */
+  const offerApproval = (signsBackIn: boolean) =>
+    signsBackIn && approvalRequired === false && canWriteAccess
+      ? { requireApproval: requireConnectApproval }
+      : {};
+  const revokeEnvironment: AccessEnvironment | null =
+    accessEnvironment === null
+      ? null
+      : {
+          environmentId: accessEnvironment.environmentId,
+          label: settingsScopeEnvironmentLabel(accessEnvironment, environments),
+          machine: resolveEnvironmentMachineKind(accessEnvironment.serverConfig),
+          online: accessEnvironment.connection.phase === "connected",
+          read: "ready",
+          failure: null,
+          retrying: false,
+          canWrite: canWriteAccess,
+          canCreateLink: false,
+          lists: accessLists,
+          approvalRequired,
+        };
+  const requestRevokeClientSession = (session: AccessClientSession) => {
+    if (revokeEnvironment === null) return;
+    const place = { environment: revokeEnvironment, sessions: [session], approved: null };
+    const formatDate = (iso: string) => formatAccessTimestamp(iso, timestampFormat);
+    setRevokeStep({
+      ...sessionRevocationCopy(place, 0, deviceKey, formatDate, m),
+      ...offerApproval(isConnectClientSession(session)),
+      confirm: gt`Revoke`,
+      failed: false,
+      run: sessionRevokeRun(place, m),
+    });
   };
   const requestRevokeOtherClients = () => {
-    if (revokesConnectDevices(accessLists)) {
-      requestConnectRevoke(gt`Revoke all other clients?`, handleRevokeOtherDesktopClients);
-    } else {
-      void handleRevokeOtherDesktopClients();
-    }
+    if (revokeEnvironment === null) return;
+    setRevokeStep({
+      ...otherClientsRevocationCopy(revokeEnvironment, deviceKey, m),
+      ...offerApproval(revokesConnectDevices(accessLists)),
+      confirm: gt`Revoke others`,
+      failed: false,
+      run: otherClientsRevokeRun(revokeEnvironment, m),
+    });
+  };
+  const requestRevokeConnectDevice = (device: AuthConnectDevice) => {
+    if (revokeEnvironment === null) return;
+    const targets = [revokeEnvironment];
+    const revocation = {
+      proofKey: device.proofKeyThumbprint,
+      name: deviceName(device, m),
+      targets,
+      locked: [],
+      unknown: [],
+    };
+    const place = { environment: revokeEnvironment, sessions: [], approved: device };
+    setRevokeStep({
+      ...deviceRevocationCopy(revocation, { places: [place] }, m),
+      ...offerApproval(true),
+      failed: false,
+      run: deviceRevokeRun(revocation, targets, m),
+    });
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
@@ -1208,7 +1187,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       sharedPairingLinkId={newestPairingLinkId}
       clientSessions={clientSessions}
       revokingPairingLinkId={revokingDesktopPairingLinkId}
-      revokingClientSessionId={revokingDesktopClientSessionId}
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={requestRevokeClientSession}
       canRevoke={canWriteAccess}
@@ -1521,7 +1499,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       canReadAccess && authAccessChanges.error === null ? accessLists : null,
                       deviceKey,
                     )}
-                    isRevokingOtherClients={isRevokingOtherDesktopClients}
                     onRevokeOtherClients={requestRevokeOtherClients}
                   />
                 ) : undefined
@@ -1553,14 +1530,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               requests={connectDeviceRequests}
               devices={connectDevices}
               canWrite={canWriteAccess}
-              requestRevoke={requestConnectRevoke}
+              onRevoke={requestRevokeConnectDevice}
             />
           ) : null}
-          <RevokeConnectDeviceDialog
-            request={pendingConnectRevoke}
-            onClose={() => setPendingConnectRevoke(null)}
-            requireApproval={requireConnectApproval}
-          />
+          <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
           <AlertDialog
             open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
             onOpenChange={(open) => {

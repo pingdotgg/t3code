@@ -7829,7 +7829,6 @@
   "bcc6fe6a75afe4c6": "Dispositivos de tu red privada",
   "ceeec3aac269c31b": "Accesible desde cualquier lugar",
   "318e47cb88f2b022": "Clientes de esta máquina",
-  "4e8cd5d0917d4178": "este dispositivo",
   "a04b8b310b86dada": "Copiar solo el código",
   "09a15ec6bf2b141a": "Estos permisos se aplican a la conexión actual de este cliente.",
   "26fa470bd81ee396": "Estos permisos se aplican a la conexión actual de este cliente.",
@@ -7913,5 +7912,8 @@
   "e48527440345225c": "Este entorno ya no pide aprobación, así que un dispositivo en espera entrará la próxima vez que se conecte.",
   "d13c145e3c4c55a2": "Solo puede aprobarlo un dispositivo que pueda gestionar el acceso a este entorno.",
   "8d4eca3355d9ff35": ["No se muestran por estar sin conexión: ", ["environments"]],
-  "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos."
+  "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos.",
+  "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
+  "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
+  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar."
 }

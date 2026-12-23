@@ -7337,7 +7337,6 @@
   "bcc6fe6a75afe4c6": "Devices on your private network",
   "ceeec3aac269c31b": "Reachable from anywhere",
   "318e47cb88f2b022": "Clients on this machine",
-  "4e8cd5d0917d4178": "this device",
   "a04b8b310b86dada": "Copy code only",
   "09a15ec6bf2b141a": "These permissions apply to this client’s current connection.",
   "26fa470bd81ee396": "These permissions apply to this client’s current connection.",
@@ -7421,5 +7420,8 @@
   "e48527440345225c": "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
   "d13c145e3c4c55a2": "Only a device that can manage access to this environment can approve it.",
   "8d4eca3355d9ff35": ["Not shown while offline: ", ["environments"]],
-  "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments."
+  "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
+  "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
+  "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
+  "33a463528e3f883a": "Unused pairing links stop working too."
 }
