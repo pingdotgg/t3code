@@ -1,11 +1,8 @@
-import {
-  type EnvironmentId,
-  OrchestratorMcpFailure,
-  type PeerLinkError,
-  type ProviderInteractionMode,
-  type OrchestrationV2LinkedSender,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLinkError } from "@t3tools/contracts/peerLink";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -48,6 +45,7 @@ export class PeerMcpClient extends Context.Service<
       readonly tool: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
+      readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
@@ -288,6 +286,9 @@ const make = Effect.gen(function* () {
           {
             ...limitHeader,
             ...senderHeader,
+            ...(input.questionCursor === undefined
+              ? {}
+              : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
             ...labelHeader,
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,

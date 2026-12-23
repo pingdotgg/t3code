@@ -3,11 +3,11 @@ import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
-  type SpeechAudioEncoding,
   SpeechStreamEvent,
+  type SpeechAudioEncoding,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
@@ -37,7 +37,9 @@ export function openSpeechStream(input: {
   });
   // A capture failure can precede stop(), when nobody is awaiting the final result yet.
   void final.catch(() => undefined);
-  let queue: Uint8Array<ArrayBuffer>[] = [];
+  // Buffer raw sub-chunks and coalesce once at send time to avoid O(n^2) tail reallocations.
+  let pending: Uint8Array[] = [];
+  let pendingBytes = 0;
   const inFlight: number[] = [];
   let finishing = false;
   let finishSent = false;
@@ -48,7 +50,34 @@ export function openSpeechStream(input: {
   const cleanup = () => {
     clearTimeout(timer);
     input.signal.removeEventListener("abort", abort);
-    queue = [];
+    pending = [];
+    pendingBytes = 0;
+  };
+  const takeChunk = (): Uint8Array<ArrayBuffer> | undefined => {
+    if (pendingBytes === 0) return undefined;
+    const first = pending[0]!;
+    if (pending.length === 1 && first.byteLength <= SPEECH_STREAM_MAX_CHUNK_BYTES) {
+      pending.length = 0;
+      pendingBytes = 0;
+      return first.byteOffset === 0 &&
+        first.byteLength === first.buffer.byteLength &&
+        first.buffer instanceof ArrayBuffer
+        ? (first as Uint8Array<ArrayBuffer>)
+        : first.slice();
+    }
+    const size = Math.min(pendingBytes, SPEECH_STREAM_MAX_CHUNK_BYTES);
+    const out = new Uint8Array(size);
+    let written = 0;
+    while (written < size && pending.length > 0) {
+      const head = pending[0]!;
+      const take = Math.min(head.byteLength, size - written);
+      out.set(head.subarray(0, take), written);
+      written += take;
+      if (take === head.byteLength) pending.shift();
+      else pending[0] = head.subarray(take);
+    }
+    pendingBytes -= written;
+    return out;
   };
   const fail = (error: Error, notify = true) => {
     if (closed) return;
@@ -69,15 +98,15 @@ export function openSpeechStream(input: {
   const pump = () => {
     if (!isReady || closed || finishSent) return;
     if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
-    while (inFlight.length < 2 && queue.length) {
-      const chunk = queue.shift()!;
+    while (inFlight.length < 2 && pendingBytes > 0) {
+      const chunk = takeChunk()!;
       inFlight.push(chunk.byteLength);
       socket.send(chunk);
       armTimeout();
     }
     // The environment handles frames in order, so finish follows the last audio at once
     // instead of a round trip later.
-    if (finishing && !queue.length) {
+    if (finishing && pendingBytes === 0) {
       finishSent = true;
       socket.send(JSON.stringify({ type: "finish" }));
       armTimeout();
@@ -148,23 +177,10 @@ export function openSpeechStream(input: {
       const bytes =
         input.audioEncoding === "pcm16"
           ? encodeSpeechPcm16(pcm)
-          : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const tail = queue.at(-1);
-        const available = tail ? SPEECH_STREAM_MAX_CHUNK_BYTES - tail.byteLength : 0;
-        if (tail && available > 0) {
-          const appended = Math.min(available, bytes.length - offset);
-          const merged = new Uint8Array(tail.byteLength + appended);
-          merged.set(tail);
-          merged.set(bytes.subarray(offset, offset + appended), tail.byteLength);
-          queue[queue.length - 1] = merged;
-          offset += appended;
-          continue;
-        }
-        const chunk = bytes.slice(offset, offset + SPEECH_STREAM_MAX_CHUNK_BYTES);
-        queue.push(chunk);
-        offset += chunk.byteLength;
+          : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice();
+      if (bytes.byteLength > 0) {
+        pending.push(bytes);
+        pendingBytes += bytes.byteLength;
       }
       try {
         pump();

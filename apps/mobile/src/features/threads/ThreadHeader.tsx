@@ -8,9 +8,10 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -75,6 +76,14 @@ export function ThreadHeader(props: {
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
+    const pin = menu.pin;
+    titleMenu.push({
+      id: pin,
+      ...(pin === "pinThread"
+        ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
+        : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
+      onPress: () => void triage[pin](thread),
+    });
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);

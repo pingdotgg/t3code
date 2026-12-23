@@ -10,13 +10,14 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 
 import {
   recordCursorAgentSdkReplayTranscript,
   type CursorAgentSdkReplayTranscript,
-} from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   CURSOR_MODEL_SELECTION,
@@ -35,8 +36,8 @@ import {
   TOOL_CALL_READ_ONLY_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
   WORKSPACE_NEVER_POLICY,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { skillInvocationInput } from "../src/orchestration-v2/testkit/fixtures/skill_invocation/input.ts";
+} from "../testkit/fixtures/shared.ts";
+import { skillInvocationInput } from "../testkit/fixtures/skill_invocation/input.ts";
 import {
   cursorReplayPromptsForWorkspace,
   cursorReplayTranscriptCwd,
@@ -46,58 +47,56 @@ import {
 const RECORDINGS = {
   simple: {
     prompts: [SIMPLE_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/simple/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/simple/cursor_transcript.ndjson",
   },
   multi_turn: {
     prompts: [MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/multi_turn/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/multi_turn/cursor_transcript.ndjson",
   },
   message_steering: {
     prompts: [MESSAGE_STEERING_INITIAL_PROMPT, MESSAGE_STEERING_STEER_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/message_steering/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/message_steering/cursor_transcript.ndjson",
     steerAfterRunStartPromptIndex: 0,
   },
   provider_thread_resume: {
     prompts: [PROVIDER_THREAD_RESUME_FIRST_PROMPT, PROVIDER_THREAD_RESUME_SECOND_PROMPT],
-    output:
-      "../src/orchestration-v2/testkit/fixtures/provider_thread_resume/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/provider_thread_resume/cursor_transcript.ndjson",
     restartBeforePromptIndex: 1,
   },
   queued_turn: {
     prompts: [MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/queued_turn/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/queued_turn/cursor_transcript.ndjson",
   },
   proposed_plan: {
     prompts: [PROPOSED_PLAN_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/proposed_plan/cursor_transcript.ndjson",
     interactionMode: "plan",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   todo_list: {
     prompts: [TODO_LIST_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/todo_list/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/todo_list/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   subagent: {
     prompts: [SUBAGENT_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/subagent/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/subagent/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   tool_call_read_only: {
     prompts: [TOOL_CALL_READ_ONLY_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/tool_call_read_only/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/tool_call_read_only/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   turn_interrupt_mid_tool: {
     prompts: [TURN_INTERRUPT_MID_TOOL_PROMPT],
-    output:
-      "../src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/turn_interrupt_mid_tool/cursor_transcript.ndjson",
     interruptAfterToolStart: true,
     runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
   },
   skill_invocation: {
     prompts: [SKILL_INVOCATION_CURSOR_MESSAGE],
-    output: "../src/orchestration-v2/testkit/fixtures/skill_invocation/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/skill_invocation/cursor_transcript.ndjson",
     workspaceFiles: skillInvocationInput().workspaceFiles,
   },
 } as const;

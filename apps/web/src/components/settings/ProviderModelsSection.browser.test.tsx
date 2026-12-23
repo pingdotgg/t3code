@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -71,4 +71,16 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await act(() => saves[4]!(true));
   await expect.element(displayName).not.toBeInTheDocument();
+});
+
+it("names the custom model field and links its error for screen readers", async () => {
+  await using screen = await render(section({}));
+  await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
+  const input = screen.getByRole("textbox", { name: "Model ID" });
+  await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
+
+  await userEvent.type(input, "{Enter}");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
+  await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });

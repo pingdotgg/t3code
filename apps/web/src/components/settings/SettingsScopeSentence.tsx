@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
@@ -202,7 +202,9 @@ function ScopeOptionLabel({
         }
         description={
           option.secondary ? (
-            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
+            <span dir="ltr" className="truncate text-xs text-muted-foreground">
+              {option.secondary}
+            </span>
           ) : null
         }
       />

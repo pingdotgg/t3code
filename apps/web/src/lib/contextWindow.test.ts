@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
-import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
+import {
+  ContextTransferId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { formatContextWindowCompactionMessage } from "../components/chat/compaction.logic";
 import * as DateTime from "effect/DateTime";
-import { ContextTransferId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import { formatContextWindowTokens } from "./contextWindow";
 import {
@@ -189,9 +194,15 @@ describe("formatContextWindowTokens", () => {
     ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
   });
 
-  it("uses the formatting locale's decimal separator for fractional values", () => {
+  it("uses the formatting locale's decimal separator and digits", () => {
     expect(
       [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
     ).toEqual(["1,5k", "12k", "1,5m"]);
+    const fa = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1, useGrouping: false });
+    expect([null, 500, 200_000].map((value) => formatContextWindowTokens(value, "fa-IR"))).toEqual([
+      fa.format(0),
+      fa.format(500),
+      `${fa.format(200)}k`,
+    ]);
   });
 });

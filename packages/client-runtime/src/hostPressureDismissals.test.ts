@@ -1,10 +1,11 @@
+// oxlint-disable effecttsgo/global-date -- Tests exercise the local calendar's DST boundary.
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CALM_HOST_PRESSURE,
-  EnvironmentId,
-  type HostPressure,
   severeHostPressureKinds,
-} from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+  type HostPressure,
+} from "@t3tools/contracts/resourceTelemetry";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
 
@@ -30,6 +31,20 @@ describe("host pressure dismissals", () => {
     const hidden = hideHostPressure([], [overloaded], "hour", 5_000);
     expect(shownHostPressureKinds(hidden, overloaded, 5_000 + HOUR - 1)).toEqual([]);
     expect(shownHostPressureKinds(hidden, overloaded, 5_000 + HOUR)).toEqual(["cpu"]);
+  });
+
+  it("keeps Tomorrow on the next calendar day across Nuuk's spring DST gap", () => {
+    vi.stubEnv("TZ", "America/Nuuk");
+    try {
+      const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
+      const lateFriday = new Date(2026, 2, 27, 23, 30).getTime();
+      const saturdayMorning = new Date(2026, 2, 28, 9).getTime();
+      const hidden = hideHostPressure([], [overloaded], "tomorrow", lateFriday);
+      expect(shownHostPressureKinds(hidden, overloaded, saturdayMorning - 1)).toEqual([]);
+      expect(shownHostPressureKinds(hidden, overloaded, saturdayMorning)).toEqual(["cpu"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps showing a different problem on the same machine", () => {
