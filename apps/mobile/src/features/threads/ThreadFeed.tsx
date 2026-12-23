@@ -357,7 +357,6 @@ import {
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
-  searchProjectRoots,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -3805,7 +3804,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
     const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
     const queryOptions = { signal, reportFailure: false, reportDefect: false };
-    const searchFiles = (root: string) =>
+    const searchFiles = (root: string, indexedOnly?: true) =>
       executeAtomQuery(
         appAtomRegistry,
         projectEnvironment.searchEntries({
@@ -3815,6 +3814,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
             kind: "file",
             limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+            ...(indexedOnly ? { indexedOnly } : {}),
           },
         }),
         queryOptions,
@@ -3854,7 +3854,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : [],
           );
         if (otherRoots.length > 0) {
-          projectSearches = await searchProjectRoots(otherRoots, searchRoot);
+          // A project nobody has searched lately is skipped: scanning each one floods the disk.
+          projectSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
           match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
         }
       }

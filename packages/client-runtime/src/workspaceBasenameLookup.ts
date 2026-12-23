@@ -208,33 +208,6 @@ export function pickCaseInsensitiveLinkMatch(
   return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
 }
 
-const PROJECT_SEARCH_CONCURRENCY = 2;
-
-/**
- * One search per distinct root, in the roots' order, with at most two running at once. A link no
- * project has asks every registered project, and each search can walk a tree nobody has indexed.
- */
-export async function searchProjectRoots<Search>(
-  roots: ReadonlyArray<string>,
-  searchRoot: (root: string) => Promise<Search>,
-): Promise<ReadonlyArray<Search>> {
-  const seen = new Set<string>();
-  const pending = roots
-    .filter((root) => {
-      const key = directoryKey(root);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .entries();
-  const results: Array<Search> = [];
-  const searchPending = async () => {
-    for (const [index, root] of pending) results[index] = await searchRoot(root);
-  };
-  await Promise.all(Array.from({ length: PROJECT_SEARCH_CONCURRENCY }, searchPending));
-  return results;
-}
-
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 
 /**
