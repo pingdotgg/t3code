@@ -2,6 +2,7 @@ import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environme
 import {
   addProviderTo,
   type NewProviderForm,
+  type newProviderCloseQuestion,
   newProviderForm,
   type NewProviderView,
   sameSentProvider,
@@ -10,8 +11,12 @@ import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-mat
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import * as Atom from "effect/reactivity/Atom";
 
+import type { MessageResolver } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 
@@ -26,7 +31,12 @@ interface AddProviderEditor {
   readonly id: number;
   readonly form: NewProviderForm;
   readonly onAdded: OnAdded;
+  /** Presents the sheet again, on the pages it had. */
+  readonly reopen: (pages: ReadonlyArray<AddProviderPage>) => void;
 }
+
+/** A route of the sheet with its params, as `push` takes them. */
+export type AddProviderPage = Parameters<StackNavigationProp<SettingsRoutes>["push"]>;
 
 /** What is entered for a new provider, which each page of the Add provider sheet edits. */
 export const addProviderEditorAtom = Atom.make<AddProviderEditor | null>(null).pipe(
@@ -40,11 +50,13 @@ let editors = 0;
 export function startAddProvider(
   environments: ReadonlyArray<ProvidersEnvironment>,
   onAdded: OnAdded,
+  reopen: AddProviderEditor["reopen"],
 ): void {
   appAtomRegistry.set(addProviderEditorAtom, {
     id: ++editors,
     form: newProviderForm(environments),
     onAdded,
+    reopen,
   });
 }
 
@@ -66,6 +78,24 @@ export function updateAddProvider(
 /** Drops the form, and any secret typed into it, once its sheet has closed. */
 export function closeAddProvider(id: number): void {
   if (read(id) !== null) appAtomRegistry.set(addProviderEditorAtom, null);
+}
+
+/**
+ * Asks before a closed sheet's form is dropped. The system reports a swipe and Back only once the
+ * sheet is gone, so staying presents it again.
+ */
+export async function askToCloseAddProvider(
+  id: number,
+  pages: ReadonlyArray<AddProviderPage>,
+  question: NonNullable<ReturnType<typeof newProviderCloseQuestion>>,
+  m: MessageResolver,
+): Promise<void> {
+  const choice = await showAlert(m(question.title), m(question.message), [
+    { title: m(question.stay), style: "cancel" },
+    { title: m(question.leave), style: "destructive" },
+  ]);
+  if (choice === 1) closeAddProvider(id);
+  else read(id)?.reopen(pages);
 }
 
 /** Adds the provider where it is still missing. True once every chosen environment has it. */

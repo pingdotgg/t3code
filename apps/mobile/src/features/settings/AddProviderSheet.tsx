@@ -9,8 +9,12 @@ import {
   applyNewProviderInstance,
   chooseAcpAgent,
   chooseNewProvider,
-  newProviderSources,
   updateNewProviderArguments,
+  newProviderCloseQuestion,
+  newProviderVariable,
+  newProviderVariablePage,
+  type NewProviderVariable,
+  updateNewProviderVariable,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
@@ -27,25 +31,16 @@ import {
   newProviderSecret,
   type SentProvider,
   updateNewProvider,
+  updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  providerSecretDraft,
-  type ProviderVariableForm,
-  providerVariableForm,
-  settleProviderVariable,
-  withoutProviderVariable,
-  type ProviderSecretSetting,
-  settleProviderSecret,
-} from "@t3tools/client-runtime/provider-secret-forms";
+import { type ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
-import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
-import type { ProviderInstanceEnvironmentVariable } from "@t3tools/contracts/providerInstance";
 import { useAtomValue } from "@effect/atom-react";
 import { useDebouncedValue } from "../../state/queries";
 import { acpAgentSearchAtom } from "./providers";
@@ -56,9 +51,11 @@ import { Keyboard, type ScrollViewInstance, View } from "react-native";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import type { SheetPage } from "../../components/ui/Sheet.types";
@@ -69,7 +66,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { uuidv4 } from "../../lib/uuid";
 import { serverEnvironment } from "../../state/server";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
-import { ProviderConfigSections, ProviderEnvironmentSection } from "./ProviderFields";
+import { ProviderConfigSections } from "./ProviderFields";
 import { ProviderVariableSections, SecretValueSections } from "./ProviderSecretSheets";
 import { ProviderAccount } from "./ProviderAccount";
 import { AccentSwatches } from "./SettingsProviderRouteScreen";
@@ -110,15 +107,13 @@ export function AddProviderSheet(props: {
   const { environments } = props;
   const [form, setForm] = useState(() => newProviderForm(environments));
   const [steps, setSteps] = useState<ReadonlyArray<Step>>([]);
-  const [secret, setSecret] = useState<{
-    readonly id: string;
-    readonly draft: SecretSettingDraft;
-    readonly problem?: string | undefined;
-  } | null>(null);
+  const [secret, setSecret] = useState<{ readonly id: string; readonly checked: boolean } | null>(
+    null,
+  );
+  const [discarded, setDiscarded] = useState(false);
   const [variable, setVariable] = useState<{
-    readonly original: ProviderInstanceEnvironmentVariable | null;
-    readonly form: ProviderVariableForm;
-    readonly problem?: string | undefined;
+    readonly id: number;
+    readonly checked: boolean;
   } | null>(null);
   const [scroller] = useState(detailsScroller);
   const [finished, setFinished] = useState(false);
@@ -204,6 +199,7 @@ export function AddProviderSheet(props: {
           onBack: back("environments"),
           confirm: {
             label: gt`Next`,
+            forward: true,
             disabled: !view.targets.listed.some(({ picked }) => picked),
             onPress: () => setSteps(["environments", view.option.searches ? "agent" : "details"]),
           },
@@ -241,6 +237,8 @@ export function AddProviderSheet(props: {
             label: view.targets.complete
               ? gt`Next`
               : gt({ context: "verb, adds a provider" })`Add provider`,
+            forward: view.targets.complete,
+            disabled: view.targets.stuck,
             loading: saving,
             onPress: () => void save(view),
           },
@@ -251,13 +249,10 @@ export function AddProviderSheet(props: {
               saving={saving}
               onChange={setForm}
               scroller={scroller}
-              onOpenSecret={(setting) =>
-                setSecret({ id: setting.id, draft: providerSecretDraft(setting) })
-              }
-              onOpenVariable={(name) => {
-                const original =
-                  view.description?.environment.find((entry) => entry.name === name) ?? null;
-                setVariable({ original, form: providerVariableForm(original) });
+              onOpenSecret={({ id }) => setSecret({ id, checked: false })}
+              onOpenVariable={({ id, form: typed }) => {
+                setForm((current) => updateNewProviderVariable(current, id, typed));
+                setVariable({ id, checked: false });
               }}
             />
           ),
@@ -281,113 +276,96 @@ export function AddProviderSheet(props: {
           onBack: () => setSecret(null),
           confirm: {
             label: gt`Done`,
-            onPress: () => {
-              const settled = settleProviderSecret(opened.setting, secret.draft, opened.sources, m);
-              if ("problem" in settled) {
-                setSecret({ ...secret, problem: settled.problem });
-                return;
-              }
-              const { next } = settled;
-              if (next !== null) setForm((current) => applyNewProviderInstance(current, next));
-              setSecret(null);
-            },
+            onPress: () =>
+              setSecret(opened.problem === undefined ? null : { id: secret.id, checked: true }),
           },
           children: (
             <SheetFormScrollView>
               <SecretValueSections
                 setting={opened.setting}
-                draft={secret.draft}
+                draft={opened.draft}
                 sources={opened.sources}
-                problem={secret.problem}
+                problem={secret.checked || form.attempted ? opened.problem : undefined}
                 saving={false}
-                onChange={(draft) => setSecret({ id: secret.id, draft })}
+                onChange={(draft) => {
+                  setSecret({ id: secret.id, checked: false });
+                  setForm((current) => updateNewProviderSecret(current, secret.id, draft));
+                }}
               />
-              {opened.setting.stored || opened.setting.saved ? (
-                <ListSection>
-                  <ListActionRow
-                    icon="trash"
-                    tone="danger"
-                    label={gt`Clear ${{ field: opened.setting.label }}`}
-                    onPress={() => {
-                      const cleared = opened.setting.save("");
-                      setForm((current) => applyNewProviderInstance(current, cleared));
-                      setSecret(null);
-                    }}
-                  />
-                </ListSection>
-              ) : null}
             </SheetFormScrollView>
           ),
         };
-  const description = view?.description;
-  const variableSources =
-    view === null || variable === null || !variable.form.sensitive
-      ? []
-      : newProviderSources(view.picked, variable.original?.value, m);
+  const openedVariable =
+    variable === null || view === null || steps.at(-1) !== "details"
+      ? null
+      : newProviderVariablePage(view, variable.id, m);
   const variablePage: SheetPage | null =
-    variable === null || description === undefined || steps.at(-1) !== "details"
+    variable === null || openedVariable === null
       ? null
       : {
           key: "variable",
-          title: variable.original === null ? gt`Add variable` : gt`Environment variable`,
+          title: gt`Environment variable`,
           onBack: () => setVariable(null),
           confirm: {
             label: gt`Done`,
-            onPress: () => {
-              const settled = settleProviderVariable(
-                description,
-                variable.original,
-                variable.form,
-                variableSources,
-                m,
-              );
-              if ("problem" in settled) {
-                setVariable({ ...variable, problem: settled.problem });
-                return;
-              }
-              setForm((current) => applyNewProviderInstance(current, settled.next));
-              setVariable(null);
-            },
+            onPress: () =>
+              setVariable(
+                openedVariable.problem === undefined ? null : { id: variable.id, checked: true },
+              ),
           },
           children: (
             <SheetFormScrollView>
               <ProviderVariableSections
-                original={variable.original}
-                form={variable.form}
-                sources={variableSources}
-                problem={variable.problem}
+                original={null}
+                form={openedVariable.form}
+                sources={openedVariable.sources}
+                problem={variable.checked || form.attempted ? openedVariable.problem : undefined}
                 saving={false}
-                onChange={(patch) =>
-                  setVariable({
-                    original: variable.original,
-                    form: { ...variable.form, ...patch },
-                  })
-                }
+                onChange={(patch) => {
+                  setVariable({ id: variable.id, checked: false });
+                  setForm((current) =>
+                    updateNewProviderVariable(current, variable.id, {
+                      ...openedVariable.form,
+                      ...patch,
+                    }),
+                  );
+                }}
               />
-              {variable.original === null ? null : (
-                <ListSection>
-                  <ListActionRow
-                    icon="trash"
-                    tone="danger"
-                    label={gt`Remove variable`}
-                    onPress={() => {
-                      const next = withoutProviderVariable(description, variable.original!.name);
-                      setForm((current) => applyNewProviderInstance(current, next));
-                      setVariable(null);
-                    }}
-                  />
-                </ListSection>
-              )}
+              <ListSection>
+                <ListActionRow
+                  icon="trash"
+                  tone="danger"
+                  label={gt`Remove variable`}
+                  onPress={() => {
+                    setForm((current) => updateNewProviderVariable(current, variable.id, null));
+                    setVariable(null);
+                  }}
+                />
+              </ListSection>
             </SheetFormScrollView>
           ),
         };
+  const question = newProviderCloseQuestion(form, view, environments);
+  const askToClose =
+    question === null
+      ? undefined
+      : () =>
+          Dialog.alert(m(question.title), m(question.message), [
+            { text: m(question.stay), style: "cancel" },
+            {
+              text: m(question.leave),
+              style: "destructive",
+              onPress: () => setDiscarded(true),
+            },
+          ]);
   const { featured, more, agents } = newProviderOptions(environments);
 
   return (
     <Sheet
       title={gt({ context: "verb, adds a provider" })`Add provider`}
       fullHeight
-      open={!finished}
+      open={!finished && !discarded}
+      onCloseRequest={askToClose}
       // An agent can take minutes to download, and is still added after the sheet has closed.
       dismissDisabled={saving && view?.downloads !== true}
       pages={[
@@ -557,8 +535,7 @@ function ProviderDetails(props: {
   readonly onChange: UpdateForm;
   readonly scroller: DetailsScroller;
   readonly onOpenSecret: (setting: ProviderSecretSetting) => void;
-  /** Null adds one. */
-  readonly onOpenVariable: (name: string | null) => void;
+  readonly onOpenVariable: (variable: NewProviderVariable) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -602,7 +579,7 @@ function ProviderDetails(props: {
           separated
           problem={
             problems.has("name")
-              ? gt`Enter a name for this account.`
+              ? (view.nameProblem ?? undefined)
               : problems.has("accentColor")
                 ? gt`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`
                 : several
@@ -656,12 +633,11 @@ function ProviderDetails(props: {
         </ListSection>
       )}
       {hasSignedInAccount(view.picked, draft.driver) ? (
-        <ListSection
-          footer={gt`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`}
-        >
+        <ListSection>
           <ListActionRow
             icon="globe"
             label={gt`More info`}
+            description={gt`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`}
             onPress={() => void tryOpenExternalUrl(MULTIPLE_ACCOUNTS_FAQ_URL, "external-link")}
           />
         </ListSection>
@@ -690,7 +666,11 @@ function ProviderDetails(props: {
               locked={fixed}
               disabled={fixed}
               draft={texts}
-              problems={new Set([...problems].filter((id) => id !== "id" && id !== "name"))}
+              problems={
+                new Set(
+                  [...problems].filter((id) => id !== "id" && id !== "name" && id !== "variables"),
+                )
+              }
               onPlaceSection={scroller.place}
               onOpenSecret={props.onOpenSecret}
               onChangeText={(id, text) =>
@@ -707,15 +687,55 @@ function ProviderDetails(props: {
             />
           ) : null}
           {view.takesVariables ? (
-            <ProviderEnvironmentSection
-              description={description}
-              disabled={fixed}
-              onOpenVariable={props.onOpenVariable}
+            <VariableRows
+              view={view}
+              attempted={form.attempted}
+              onOpen={props.onOpenVariable}
+              onPlace={scroller.place}
             />
           ) : null}
         </>
       )}
     </SheetFormScrollView>
+  );
+}
+
+/** A command's environment variables, each edited on its own page. */
+function VariableRows(props: {
+  readonly view: NewProviderView;
+  readonly attempted: boolean;
+  readonly onOpen: (variable: NewProviderVariable) => void;
+  readonly onPlace: (id: NewProviderProblem, top: number) => void;
+}) {
+  const gt = useGT();
+  const { listedVariables, variableProblems, targets } = props.view;
+  const [problem] = props.attempted ? variableProblems.values() : [];
+  return (
+    <View onLayout={({ nativeEvent }) => props.onPlace("variables", nativeEvent.layout.y)}>
+      <ListSection
+        separated
+        title={gt`Environment variables`}
+        problem={problem}
+        footer={gt`Sensitive values are stored separately and never returned to the app.`}
+      >
+        {listedVariables.map((variable) => (
+          <ListRow
+            key={variable.id}
+            label={variable.form.name.trim() || gt`Unnamed`}
+            detail={variable.form.sensitive ? gt`Secret` : variable.form.value.text}
+            tone={props.attempted && variableProblems.has(variable.id) ? "danger" : "default"}
+            disabled={targets.fixed}
+            onPress={() => props.onOpen(variable)}
+          />
+        ))}
+        <ListActionRow
+          icon="plus"
+          label={gt`Add variable`}
+          disabled={targets.fixed}
+          onPress={() => props.onOpen(newProviderVariable())}
+        />
+      </ListSection>
+    </View>
   );
 }
 

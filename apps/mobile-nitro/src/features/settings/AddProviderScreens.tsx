@@ -7,8 +7,11 @@ import {
   applyNewProviderInstance,
   chooseAcpAgent,
   chooseNewProvider,
-  newProviderSources,
   updateNewProviderArguments,
+  newProviderCloseQuestion,
+  newProviderVariable,
+  newProviderVariablePage,
+  updateNewProviderVariable,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
@@ -22,16 +25,9 @@ import {
   type NewProviderView,
   toggleNewProviderEnvironment,
   updateNewProvider,
+  updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
-import {
-  providerSecretDraft,
-  providerVariableForm,
-  settleProviderVariable,
-  withoutProviderVariable,
-  settleProviderSecret,
-} from "@t3tools/client-runtime/provider-secret-forms";
-import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import { msg } from "gt-i18n";
@@ -42,19 +38,22 @@ import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useStat
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   addProviderEditorAtom,
+  type AddProviderPage,
+  askToCloseAddProvider,
   closeAddProvider,
   saveAddProvider,
   updateAddProvider,
 } from "./addProviderEditor.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { footerOf, providerConfigSections, ProviderEnvironmentSection } from "./ProviderFields.tsx";
+import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
 import { providerVariableSections, secretValueSections } from "./ProviderSecretScreens.tsx";
@@ -114,10 +113,22 @@ export function AddProviderScreen() {
   return editor === null ? <Closing /> : <ProviderChoices {...editor} />;
 }
 
-function ProviderChoices({ id, environments, change }: Editor) {
+function ProviderChoices({ id, form, view, environments, change }: Editor) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  useEffect(() => () => closeAddProvider(id), [id]);
+  const leave = useEffectEvent(() => {
+    const question = newProviderCloseQuestion(form, view, environments);
+    if (question === null) {
+      closeAddProvider(id);
+      return;
+    }
+    const { routes } = navigation.getState();
+    const pages = routes
+      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .map(({ name, params }) => [name, params] as AddProviderPage);
+    void askToCloseAddProvider(id, pages, question, m);
+  });
+  useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
   const { featured, more, agents } = newProviderOptions(environments);
   const row = (option: NewProviderOption) => (
     <MatrixListRow
@@ -169,6 +180,7 @@ export function AddProviderEnvironmentsScreen() {
       title={m(msg("Where to add it"))}
       confirm={{
         label: m(msg("Next")),
+        forward: true,
         disabled: !view.targets.listed.some(({ picked }) => picked),
         onPress: () =>
           navigation.push(view.option.searches ? "AddProviderAgent" : "AddProviderDetails"),
@@ -300,6 +312,7 @@ export function AddProviderDetailsScreen() {
 function ProviderDetails(
   props: StepProps & { readonly description: NonNullable<NewProviderView["description"]> },
 ) {
+  const theme = useTheme();
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { id, view, form, saving, change, description } = props;
@@ -312,6 +325,8 @@ function ProviderDetails(
   if (draft.instanceIdOverride === null && followed !== view.instanceId) {
     setFollowed(view.instanceId);
   }
+  // Once the details are fixed, the field shows what was sent.
+  const sentName = fixed ? draft.label : "";
   const problems = new Set<NewProviderProblem>(form.attempted ? view.problems : []);
   const environmentProblem = environmentFormProblem(targets, form.attempted && !saving, m);
 
@@ -359,7 +374,7 @@ function ProviderDetails(
       separated
       problem={
         problems.has("name")
-          ? m(msg("Enter a name for this account."))
+          ? (view.nameProblem ?? undefined)
           : problems.has("accentColor")
             ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
             : several
@@ -386,6 +401,7 @@ function ProviderDetails(
       )}
     >
       <FieldRow
+        key={`name:${view.suggestedName}:${sentName}`}
         label={m(msg("Name"))}
         placeholder={m(msg("Name, e.g. Work"))}
         defaultValue={draft.label}
@@ -428,10 +444,12 @@ function ProviderDetails(
       </GroupedSection>
     ),
     hasSignedInAccount(view.picked, draft.driver) ? (
-      <GroupedSection
-        key="accounts"
-        footer={m(msg`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`)}
-      >
+      <GroupedSection key="accounts">
+        <TextBlock
+          lines={[
+            m(msg`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`),
+          ]}
+        />
         <ActionRow
           icon="globe"
           title={m(msg("More info"))}
@@ -466,7 +484,9 @@ function ProviderDetails(
                 disabled: fixed,
                 draft: texts,
                 problems: new Set(
-                  [...problems].filter((problem) => problem !== "id" && problem !== "name"),
+                  [...problems].filter(
+                    (problem) => problem !== "id" && problem !== "name" && problem !== "variables",
+                  ),
                 ),
                 onOpenSecret: (setting) =>
                   navigation.push("AddProviderSecret", { settingId: setting.id }),
@@ -481,12 +501,39 @@ function ProviderDetails(
                 onApply: (next) => change((current) => applyNewProviderInstance(current, next)),
               })),
           view.takesVariables ? (
-            <ProviderEnvironmentSection
+            <GroupedSection
               key="variables"
-              description={description}
-              disabled={fixed}
-              onOpenVariable={(name) => navigation.push("AddProviderVariable", { name })}
-            />
+              separated
+              title={m(msg("Environment variables"))}
+              problem={form.attempted ? [...view.variableProblems.values()][0] : undefined}
+              footer={m(
+                msg("Sensitive values are stored separately and never returned to the app."),
+              )}
+            >
+              {view.listedVariables.map(({ id: variableId, form: typed }) => (
+                <GroupedRow
+                  key={variableId}
+                  title={typed.name.trim() || m(msg("Unnamed"))}
+                  detail={typed.sensitive ? m(msg("Secret")) : typed.value.text}
+                  chevron
+                  disabled={fixed}
+                  {...(form.attempted && view.variableProblems.has(variableId)
+                    ? { tint: theme.danger }
+                    : {})}
+                  onPress={() => navigation.push("AddProviderVariable", { variableId })}
+                />
+              ))}
+              <ActionRow
+                icon="plus"
+                title={m(msg("Add variable"))}
+                disabled={fixed}
+                onPress={() => {
+                  const added = newProviderVariable();
+                  change((current) => updateNewProviderVariable(current, added.id, added.form));
+                  navigation.push("AddProviderVariable", { variableId: added.id });
+                }}
+              />
+            </GroupedSection>
           ) : null,
         ]),
   ];
@@ -498,6 +545,8 @@ function ProviderDetails(
         label: targets.complete
           ? m(msg("Next"))
           : m(msg({ context: "verb, adds a provider" })`Add provider`),
+        forward: targets.complete,
+        disabled: targets.stuck,
         busyLabel: saving ? m(msg("Saving…")) : undefined,
         onPress: () => void save(),
       }}
@@ -516,133 +565,111 @@ export function AddProviderSecretScreen() {
   return editor === null || secret === null ? (
     <Closing />
   ) : (
-    <SecretForm secret={secret} change={editor.change} />
+    <SecretForm {...editor} secret={secret} />
   );
 }
 
-function SecretForm(props: {
-  readonly secret: NonNullable<ReturnType<typeof newProviderSecret>>;
-  readonly change: Editor["change"];
-}) {
+function SecretForm({
+  secret,
+  form,
+  change,
+}: Editor & { readonly secret: NonNullable<ReturnType<typeof newProviderSecret>> }) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  const { setting, sources } = props.secret;
-  const [draft, setDraft] = useState(() => providerSecretDraft(setting));
-  const [problem, setProblem] = useState<string | undefined>(undefined);
-  const settle = (next: Parameters<typeof applyNewProviderInstance>[1] | null) => {
-    dismissKeyboard();
-    if (next !== null) props.change((form) => applyNewProviderInstance(form, next));
-    navigation.goBack();
-  };
+  const { setting, draft, sources, problem } = secret;
+  const [checked, setChecked] = useState(false);
   return (
     <SheetPage
       title={setting.label}
       confirm={{
         label: m(msg("Done")),
         onPress: () => {
-          const settled = settleProviderSecret(setting, draft, sources, m);
-          if ("problem" in settled) setProblem(settled.problem);
-          else settle(settled.next);
+          dismissKeyboard();
+          if (problem === undefined) navigation.goBack();
+          else setChecked(true);
         },
       }}
     >
-      {[
-        ...secretValueSections(m, {
-          setting,
-          draft,
-          sources,
-          problem,
-          saving: false,
-          onChange: (next: SecretSettingDraft) => {
-            setDraft(next);
-            setProblem(undefined);
-          },
-        }),
-        setting.stored || setting.saved ? (
-          <GroupedSection key="clear">
-            <ActionRow
-              icon="trash"
-              destructive
-              title={m(msg`Clear ${{ field: setting.label }}`)}
-              onPress={() => settle(setting.save(""))}
-            />
-          </GroupedSection>
-        ) : null,
-      ]}
+      {secretValueSections(m, {
+        setting,
+        draft,
+        sources,
+        problem: checked || form.attempted ? problem : undefined,
+        saving: false,
+        onChange: (next) => {
+          setChecked(false);
+          change((current) => updateNewProviderSecret(current, setting.id, next));
+        },
+      })}
     </SheetPage>
   );
 }
 
 export function AddProviderVariableScreen() {
-  const { name } = useRoute().params as SettingsRoutes["AddProviderVariable"];
+  const m = useMessages();
+  const { variableId } = useRoute().params as SettingsRoutes["AddProviderVariable"];
   const editor = useAddProvider();
-  const view = editor?.view;
-  return !editor || !view?.description ? (
+  const variable =
+    editor === null || editor.view === null
+      ? null
+      : newProviderVariablePage(editor.view, variableId, m);
+  return editor === null || variable === null ? (
     <Closing />
   ) : (
-    <VariableForm
-      description={view.description}
-      picked={view.picked}
-      name={name}
-      change={editor.change}
-    />
+    <VariableForm {...editor} id={variableId} variable={variable} />
   );
 }
 
-function VariableForm(props: {
-  readonly description: NonNullable<NewProviderView["description"]>;
-  readonly picked: NewProviderView["picked"];
-  readonly name: string | null;
-  readonly change: Editor["change"];
+function VariableForm({
+  id,
+  variable,
+  form,
+  change,
+}: Pick<Editor, "form" | "change"> & {
+  readonly id: number;
+  readonly variable: NonNullable<ReturnType<typeof newProviderVariablePage>>;
 }) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  const { description } = props;
-  const [original] = useState(
-    () => description.environment.find((entry) => entry.name === props.name) ?? null,
-  );
-  const [form, setForm] = useState(() => providerVariableForm(original));
-  const [problem, setProblem] = useState<string | undefined>(undefined);
-  const sources = form.sensitive ? newProviderSources(props.picked, original?.value, m) : [];
-  const settle = (next: Parameters<typeof applyNewProviderInstance>[1]) => {
-    dismissKeyboard();
-    props.change((current) => applyNewProviderInstance(current, next));
-    navigation.goBack();
-  };
+  const [checked, setChecked] = useState(false);
+  const { problem, sources } = variable;
   return (
     <SheetPage
-      title={original === null ? m(msg("Add variable")) : m(msg("Environment variable"))}
+      title={m(msg("Environment variable"))}
       confirm={{
         label: m(msg("Done")),
         onPress: () => {
-          const settled = settleProviderVariable(description, original, form, sources, m);
-          if ("problem" in settled) setProblem(settled.problem);
-          else settle(settled.next);
+          dismissKeyboard();
+          if (problem === undefined) navigation.goBack();
+          else setChecked(true);
         },
       }}
     >
       {[
         ...providerVariableSections(m, {
-          original,
-          form,
+          original: null,
+          form: variable.form,
           sources,
-          problem,
+          problem: checked || form.attempted ? problem : undefined,
           saving: false,
           onChange: (patch) => {
-            setForm((current) => ({ ...current, ...patch }));
-            setProblem(undefined);
+            setChecked(false);
+            change((current) =>
+              updateNewProviderVariable(current, id, { ...variable.form, ...patch }),
+            );
           },
         }),
-        original === null ? null : (
-          <GroupedSection key="remove">
-            <ActionRow
-              icon="trash"
-              destructive
-              title={m(msg("Remove variable"))}
-              onPress={() => settle(withoutProviderVariable(description, original.name))}
-            />
-          </GroupedSection>
-        ),
+        <GroupedSection key="remove">
+          <ActionRow
+            icon="trash"
+            destructive
+            title={m(msg("Remove variable"))}
+            onPress={() => {
+              navigation.goBack();
+              change((current) => updateNewProviderVariable(current, id, null));
+            }}
+          />
+        </GroupedSection>,
       ]}
     </SheetPage>
   );

@@ -366,8 +366,7 @@ export type SettingsRoutes = {
   AddProviderAgent: undefined;
   AddProviderDetails: undefined;
   AddProviderSecret: { readonly settingId: string };
-  /** Null adds one. */
-  AddProviderVariable: { readonly name: string | null };
+  AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {

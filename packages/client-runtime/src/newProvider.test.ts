@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,6 +17,11 @@ import {
   chooseAcpAgent,
   chooseNewProvider,
   newProviderOptions,
+  hasNewProviderInput,
+  newProviderSecret,
+  newProviderVariable,
+  updateNewProviderVariable,
+  updateNewProviderSecret,
   type NewProviderForm,
   newProviderForm,
   newProviderView,
@@ -114,11 +120,63 @@ describe("new provider", () => {
     });
   });
 
+  it("keeps a secret as typed, and drops a reference once the environments change", () => {
+    const mac = environment("mac");
+    const openCode = {
+      key: "opencode",
+      driverKind: ProviderDriverKind.make("opencode"),
+      label: "OpenCode",
+    };
+    const id = "config.serverPassword";
+    let form = chooseNewProvider(newProviderForm([mac]), openCode, uuid);
+    expect(hasNewProviderInput(form, [mac])).toBe(false);
+    form = updateNewProviderSecret(form, id, { sourceId: null, text: "typed" });
+    expect(hasNewProviderInput(form, [mac])).toBe(true);
+    expect(newProviderSecret(view(form, mac), id)).toMatchObject({ draft: { text: "typed" } });
+    expect(view(form, mac).sent).toMatchObject({
+      instanceId: "opencode",
+      instance: { displayName: "OpenCode", config: { serverPassword: "typed" } },
+    });
+    form = updateNewProviderSecret(form, id, {
+      sourceId: SecretProviderId.make("vault"),
+      text: "not a reference",
+    });
+    expect(view(form, mac)).toMatchObject({ sent: null, problems: [id] });
+    form = toggleNewProviderEnvironment(form, mac.environmentId);
+    expect(view(form, mac).problems).toEqual([]);
+  });
+
+  it("keeps a command's variables as typed and sends them once they are right", () => {
+    const mac = environment("mac");
+    const [, manual] = newProviderOptions([mac]).agents;
+    let form = chooseNewProvider(newProviderForm([mac]), manual!, uuid);
+    form = updateNewProvider(form, { label: "Dash", config: { source: "local" } });
+    expect(view(form, mac).problems).toEqual(["config.commandPath"]);
+    form = updateNewProvider(form, { config: { source: "local", commandPath: "dsh" } });
+    const { id, form: blank } = newProviderVariable();
+    form = updateNewProviderVariable(form, id, blank);
+    expect(view(form, mac)).toMatchObject({ problems: [], listedVariables: [] });
+    const value = { sourceId: null, text: "typed" };
+    form = updateNewProviderVariable(form, id, { ...blank, name: "NOT A NAME", value });
+    expect(view(form, mac)).toMatchObject({ sent: null, problems: ["variables"] });
+    form = updateNewProviderVariable(form, id, { ...blank, name: "API_KEY", value });
+    expect(view(form, mac).sent?.instance).toMatchObject({
+      displayName: "Dash",
+      environment: [{ name: "API_KEY", value: "typed", sensitive: true }],
+    });
+  });
+
   it("retries only what is missing with the same ID, and counts a write whose reply was lost", () => {
     const mac = environment("mac");
     const mini = environment("mini");
     let form = chooseNewProvider(newProviderForm([mac]), claude, uuid);
     form = toggleNewProviderEnvironment(form, mini.environmentId);
+    // Its own name would not tell this account from the one that is already there.
+    expect(view(form, mac, mini)).toMatchObject({ draft: { label: "" }, problems: ["name"] });
+    expect(view(updateNewProvider(form, { label: "Claude" }), mac, mini).problems).toEqual([
+      "name",
+    ]);
+    form = updateNewProvider(form, { label: "Side" });
     const sent = view(form, mac, mini).sent!;
     const choice = settleFormSave(
       startFormSave(form.choice, [mac, mini]),

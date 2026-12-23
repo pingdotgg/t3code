@@ -36,7 +36,9 @@ export function Sheet(props: SheetProps) {
   const [kept, setKept] = useState(true);
   const isOpen = kept && props.open !== false;
   const close = () => {
-    if (!props.dismissDisabled) setKept(false);
+    if (props.dismissDisabled) return;
+    if (props.onCloseRequest) props.onCloseRequest();
+    else setKept(false);
   };
 
   const { confirm, pages = [] } = props;
@@ -46,7 +48,10 @@ export function Sheet(props: SheetProps) {
       : [
           {
             type: "button" as const,
-            icon: { name: "checkmark" as const, type: "sfSymbol" as const },
+            icon: {
+              name: action.forward ? ("arrow.right" as const) : ("checkmark" as const),
+              type: "sfSymbol" as const,
+            },
             variant: "prominent" as const,
             tintColor: colors["--color-prominent-action"],
             accessibilityLabel: action.label,
@@ -69,7 +74,8 @@ export function Sheet(props: SheetProps) {
       isOpen={isOpen}
       detents={props.fullHeight ? [1] : formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
-      preventNativeDismiss={props.dismissDisabled}
+      preventNativeDismiss={props.dismissDisabled || props.onCloseRequest !== undefined}
+      onNativeDismissPrevented={props.dismissDisabled ? undefined : props.onCloseRequest}
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}
