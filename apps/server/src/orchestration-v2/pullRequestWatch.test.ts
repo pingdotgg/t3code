@@ -825,11 +825,35 @@ describe("evaluatePullRequestWatch", () => {
       held.changes,
     );
 
-    // One that is not required leaves the required checks' own wake as it was.
-    const advisory = at("success", "pending", { ...gate, required: false });
-    assert.deepEqual(evaluatePullRequestWatch(watch(), advisory, noRemarks).changes, [
-      { kind: "checks-passed", count: 1, required: true },
+    // An optional hold leaves the required checks' own wake as it was, and is told after the rest.
+    const optionalGate = { ...gate, required: false };
+    const advisory = evaluatePullRequestWatch(
+      watch(),
+      at("success", "pending", optionalGate),
+      noRemarks,
+    );
+    assert.deepEqual(advisory.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.isTrue(advisory.next.checksPending);
+    const optionalHeld = at("success", "success", optionalGate);
+    const optionalRuns = at("success", "success", { ...optionalGate, description: "Applying..." });
+    const optionalDone = at("success", "success", { ...optionalGate, status: "success" });
+    const rounds = [optionalHeld, optionalHeld, optionalRuns, optionalDone, optionalDone];
+    assert.deepEqual(kinds(advisory.next, ...rounds), [
+      ["checks-passed", "checks-awaiting-approval"],
+      [],
+      [],
+      ["checks-passed"],
+      [],
     ]);
+    // Required CI can be green before the watch starts, with only the optional hold pending.
+    const started = watch({ awaitingBaseline: "all", checksPending: true });
+    const first = evaluatePullRequestWatch(started, optionalHeld, noRemarks);
+    assert.deepEqual(first.changes, [
+      { kind: "checks-passed", count: 1, required: true },
+      { kind: "checks-awaiting-approval", checks: [optionalGate] },
+    ]);
+    assert.isFalse(first.next.checksPending);
+    assert.deepEqual(kinds(first.next, optionalHeld, optionalDone), [[], ["checks-passed"]]);
   });
 
   it.each([

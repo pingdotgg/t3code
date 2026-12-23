@@ -58,6 +58,10 @@ const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? che
 const HELD_STATUS = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
 const isHeldStatus = (check: PullRequestCheck) =>
   check.status === "pending" && HELD_STATUS.test(check.description?.split("\n", 1)[0] ?? "");
+// A told hold is kept in `passedChecks` under a name that replaces the check's own, so its passing
+// later is still news. The tab keeps it apart from real check names.
+const HELD_MARK = "\t(held)";
+const heldName = (check: PullRequestCheck) => check.name + HELD_MARK;
 
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
@@ -135,15 +139,21 @@ export function evaluatePullRequestWatch(
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
-  const unread = detail.checks.some((check) => check.placeholder === true);
-  // A held status is not running CI. Optional ones are left alone while no required check is held:
-  // the required ones passing wakes the agent, and an optional one finishing later wakes it again.
-  const mustPass = detail.checks.filter((check) => check.required === true);
-  const held =
-    mustPass.length > 0 && !mustPass.some(isHeldStatus) ? [] : detail.checks.filter(isHeldStatus);
-  const checks = detail.checks.filter(
-    (check) => check.placeholder !== true && !held.includes(check),
-  );
+  let unread = false;
+  // A held status is not running CI, required or not.
+  const held: PullRequestCheck[] = [];
+  let requiredHeld = false;
+  const checks: PullRequestCheck[] = [];
+  for (const check of detail.checks) {
+    if (check.placeholder === true) {
+      unread = true;
+    } else if (isHeldStatus(check)) {
+      held.push(check);
+      if (check.required === true) requiredHeld = true;
+    } else {
+      checks.push(check);
+    }
+  }
   const failed = checks.filter(isFailedCheck);
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
@@ -206,12 +216,16 @@ export function evaluatePullRequestWatch(
       ),
     ];
   }
-  // A held status is news only when nothing else runs, so beside one every check counts.
-  const required = held.length > 0 ? [] : checks.filter((check) => check.required === true);
+  // The required checks cannot all pass while one is held, so beside it every check counts.
+  const required = requiredHeld ? [] : checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
   const passedNow =
     awaitingApproval.length === 0 &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+  const settled =
+    failed.length === 0 &&
+    awaitingApproval.length === 0 &&
+    checks.every((check) => check.status !== "pending");
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -227,10 +241,14 @@ export function evaluatePullRequestWatch(
             .filter((check) => check.required !== true && owedChecks.includes(check.name))
             .map((check) => check.name)
         : [];
-    const settled =
-      failed.length === 0 &&
-      awaitingApproval.length === 0 &&
-      checks.every((check) => check.status !== "pending");
+    // Told names cover the gate here, so only a longer list can hold marks.
+    const toldHolds =
+      told.length > gateNames.length ? told.filter((name) => name.endsWith(HELD_MARK)) : [];
+    const holdResolved = toldHolds.some(
+      (mark) =>
+        checks.some((check) => heldName(check) === mark) &&
+        !held.some((check) => heldName(check) === mark),
+    );
     owedChecks = owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
@@ -244,7 +262,7 @@ export function evaluatePullRequestWatch(
               .filter((check) => check.required !== true && check.status === "pending")
               .map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+    } else if (settled && (owed.length > 0 || holdResolved)) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -274,17 +292,13 @@ export function evaluatePullRequestWatch(
       : !passedNow
         ? told
         : required.length > 0
-          ? gateNames
+          ? [...gateNames, ...toldHolds]
           : [...new Set([...told, ...gateNames])];
   }
 
-  // Told under a name that replaces the check's own, so a held status passing later is still news.
-  // The tab keeps it apart from real check names.
-  const heldMark = "\t(held)";
-  const heldName = (check: PullRequestCheck) => check.name + heldMark;
   // "Checks passed" alone reads as nothing left to do, so it names every held status again.
   if (changes.some((change) => change.kind === "checks-passed")) {
-    passedChecks = passedChecks.filter((name) => !name.endsWith(heldMark));
+    passedChecks = passedChecks.filter((name) => !name.endsWith(HELD_MARK));
   }
   const newlyHeld = held.filter((check) => !passedChecks.includes(heldName(check)));
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
@@ -299,7 +313,7 @@ export function evaluatePullRequestWatch(
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   const timedOut = !unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS;
-  if (newlyHeld.length > 0 && (checks.length > 0 ? passedNow && !unread : timedOut)) {
+  if (newlyHeld.length > 0 && (checks.length > 0 ? settled && !unread : timedOut)) {
     changes.push({ kind: "checks-awaiting-approval", checks: newlyHeld });
     // A finished check with the same name keeps it. Otherwise every read would tell its pass again.
     const replaced = newlyHeld.filter((check) => !checks.some(({ name }) => name === check.name));
