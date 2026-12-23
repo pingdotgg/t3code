@@ -323,3 +323,39 @@ it.effect(
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
 );
+
+it.effect("looks up a bare project path on the only host glab is signed in to", () =>
+  Effect.gen(function* () {
+    const host = "git.example.test";
+    const lookupHosts: Array<string | undefined> = [];
+    const layer = TestSourceControlHost.layer({
+      process: {
+        run: ({ command, args, env }) => {
+          if (command === "git") return Effect.succeed(processOutput(""));
+          if (args[0] === "config") return Effect.succeed(processOutput("gitlab.com\n"));
+          if (args[0] === "auth")
+            return Effect.succeed(processOutput(`${host}\n  ✓ Logged in to ${host} as sample\n`));
+          const named = args.indexOf("--hostname");
+          lookupHosts.push(named === -1 ? env?.GITLAB_HOST : args[named + 1]);
+          return Effect.succeed(
+            processOutput(
+              JSON.stringify({
+                path_with_namespace: "group/project",
+                web_url: `https://${host}/group/project`,
+                http_url_to_repo: `https://${host}/group/project.git`,
+                ssh_url_to_repo: `git@${host}:group/project.git`,
+              }),
+            ),
+          );
+        },
+      },
+    });
+    const provider = yield* GitLabSourceControlProvider.make.pipe(
+      Effect.provide(
+        GitLabCli.layer.pipe(Layer.provideMerge(layer), Layer.provide(NodeServices.layer)),
+      ),
+    );
+    yield* provider.getRepositoryCloneUrls({ cwd: "/home/sample", repository: "group/project" });
+    assert.deepStrictEqual(lookupHosts, [host]);
+  }),
+);
