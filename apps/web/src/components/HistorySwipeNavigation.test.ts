@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { adjacentProjectScope, projectPickerOrder } from "./sidebar/projectSwipe";
+import { projectFilterOrder } from "@t3tools/client-runtime/state/project-grouping";
+import { adjacentProjectScope } from "./sidebar/projectSwipe";
 import { isMomentumTail } from "./HistorySwipeNavigation";
 
 describe("isMomentumTail", () => {
@@ -14,8 +15,12 @@ describe("isMomentumTail", () => {
 
 it("swipes through a temporary group once at its first member and stops at both ends", () => {
   const scratch = { projectKey: "scratch", isScratch: true as const, pinned: false };
-  const regular = ["a", "b", "c"].map((projectKey) => ({ projectKey, pinned: false }));
-  const projects = projectPickerOrder([scratch, ...regular]);
+  const regular = ["a", "b", "c"].map((projectKey) => ({
+    projectKey,
+    pinned: false,
+    isScratch: false,
+  }));
+  const projects = projectFilterOrder([scratch, ...regular], (p) => p.isScratch);
   const group = ["c", "a"];
   const stops = [[], ["a", "c"], ["b"], ["scratch"]];
   for (const [i, current] of stops.entries()) {
@@ -24,6 +29,6 @@ it("swipes through a temporary group once at its first member and stops at both 
   }
   expect(adjacentProjectScope(projects, ["a"], group, "back")).toEqual([]);
   expect(adjacentProjectScope(projects, ["a"], group, "forward")).toEqual(["b"]);
-  const pinned = projectPickerOrder([{ ...scratch, pinned: true }, ...regular]);
+  const pinned = projectFilterOrder([{ ...scratch, pinned: true }, ...regular], (p) => p.isScratch);
   expect(adjacentProjectScope(pinned, [], [], "forward")).toEqual(["scratch"]);
 });

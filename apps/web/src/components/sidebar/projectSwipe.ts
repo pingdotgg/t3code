@@ -4,19 +4,12 @@ import type { HistoryDirection } from "../../navigationHistory";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 
 type Keys = readonly string[];
-type Project = Pick<SidebarProjectSnapshot, "projectKey" | "isScratch" | "pinned">;
+type Project = Pick<SidebarProjectSnapshot, "projectKey">;
 export type ProjectPreview = { keys: Keys; rows: number };
 export type ProjectSwipe = NonNullable<ReturnType<ProjectSwipeSession["start"]>>;
 
 export function sameProjectScope(a: Keys, b: Keys) {
   return a.length === b.length && a.every((key) => b.includes(key));
-}
-
-export function projectPickerOrder<T extends Project>(projects: readonly T[]) {
-  const last = (project: Project) => project.isScratch === true && !project.pinned;
-  return projects.some(last)
-    ? projects.toSorted((a, b) => Number(last(a)) - Number(last(b)))
-    : projects;
 }
 
 export function adjacentProjectScope(

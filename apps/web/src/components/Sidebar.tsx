@@ -126,6 +126,7 @@ import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   isSubfolderOfRepositoryGroup,
   pickableProjectGroups,
+  projectFilterOrder,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -281,7 +282,6 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import {
-  projectPickerOrder,
   sameProjectScope,
   type ProjectPreview,
   type ProjectSwipeSession,
@@ -1252,7 +1252,7 @@ export default function Sidebar({
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const pickerGroups = sidebarSwipe ? projectPickerOrder(scopeGroups) : scopeGroups;
+  const pickerGroups = projectFilterOrder(scopeGroups, (group) => group.isScratch);
   const chosen = resolveSidebarProjectScope({
     groups: projectGroups,
     keys: persistedProjectScopeKeys,

@@ -5,7 +5,7 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes } from "./homeThreadList";
+import { buildHomeProjectScopes, homeProjectFilterOptions } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListItems } from "@t3tools/client-runtime/state/thread-list";
 
@@ -84,6 +84,15 @@ describe("home project scopes", () => {
     });
     expect(scopes).toHaveLength(2);
     const scratchScope = scopes.find((scope) => scope.representative.isScratch)!;
+    const recent = [{ ...threads[0]!, updatedAt: "2026-06-02T00:00:00.000Z" }];
+    expect(homeProjectFilterOptions(scopes, recent).at(-1)).toBe(scratchScope);
+    const pinned = { ...scratchScope, pinned: true };
+    expect(
+      homeProjectFilterOptions(
+        scopes.map((scope) => (scope === scratchScope ? pinned : scope)),
+        threads,
+      )[0],
+    ).toBe(pinned);
     const filtered = buildThreadListItems({
       threads,
       environmentId: null,

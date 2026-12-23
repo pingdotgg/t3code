@@ -404,6 +404,17 @@ export function pickableProjectGroups<
   return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
 }
 
+/** Thread filters keep No Project last unless pinned. Other pickers retain their own order. */
+export function projectFilterOrder<T extends { readonly pinned: boolean }>(
+  groups: readonly T[],
+  isScratch: (group: T) => boolean | undefined,
+) {
+  const last = (group: T) => !group.pinned && isScratch(group) === true;
+  const scratch = groups.findIndex(last);
+  if (scratch < 0 || scratch === groups.length - 1) return groups;
+  return [...groups.slice(0, scratch), ...groups.slice(scratch + 1), groups[scratch]!];
+}
+
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
   return member.archivedAt == null;
 }

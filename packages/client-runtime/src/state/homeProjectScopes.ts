@@ -14,6 +14,7 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
+  projectFilterOrder,
   resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
@@ -190,6 +191,22 @@ export function sortHomeProjectScopes(input: {
         key: scope.key,
       }),
     ),
+  );
+}
+
+export function homeProjectFilterOptions(
+  scopes: readonly HomeProjectScope[],
+  threads: readonly EnvironmentThreadShell[],
+) {
+  const sorted = sortHomeProjectScopes({
+    scopes,
+    threads,
+    pendingTasks: [],
+    projectSortOrder: "updated_at",
+  });
+  return projectFilterOrder(
+    pickableProjectGroups(sorted),
+    (scope) => scope.representative.isScratch,
   );
 }
 
