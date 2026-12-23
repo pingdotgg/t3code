@@ -47,6 +47,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -138,6 +139,9 @@ function ActivityRow(props: {
             {output}
           </Text>
         </View>
+      ) : null}
+      {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
       ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">

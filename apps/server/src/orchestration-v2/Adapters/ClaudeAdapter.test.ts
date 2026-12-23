@@ -5218,6 +5218,43 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps Claude's inline command preview and the path to the saved output", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Check the build log");
+      const id = "bash-saved";
+      const stdout = "build log line\n".repeat(2000);
+      const path = "/home/user/.claude/projects/example/tool-results/build.txt";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "cat build.log" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "Output too large" },
+          {
+            toolUseResult: {
+              stdout,
+              stderr: "",
+              interrupted: false,
+              persistedOutputPath: path,
+              persistedOutputSize: 200000,
+            },
+          },
+        ),
+      );
+      yield* h.finishTurn("Checked");
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        output: stdout,
+        savedOutputPath: path,
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61662 a failed Claude command records its exit code
   it.effect("records the exit code of a failed Claude Bash command", () =>
     Effect.gen(function* () {

@@ -2564,6 +2564,8 @@
   "98766e54ad2d4470": "Sem saída.",
   "e49f3905197ce71b": "Não foi possível carregar a saída.",
   "cebc83d08a9ca1ac": "A saída não está mais disponível.",
+  "40adb5cd08074f76": "Saída truncada",
+  "08f051faff6541de": "Copiar caminho do log",
   "2a114c4f5385d50d": "Carregando a saída…",
   "6c7a46304d5a10a9": ["Limite de uso atingido. Tente novamente após ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite de uso atingido.",

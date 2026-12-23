@@ -3920,6 +3920,8 @@
   "a78c8455ab1af621": "Failed to submit approval decision.",
   "3c3c80c2618f768d": ["Approval needed from ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "40adb5cd08074f76": "Output truncated",
+  "08f051faff6541de": "Copy log path",
   "410ca2b79a82f31f": ["Couldn't load output: ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Loading output…",
   "890b662798f00182": "No output.",

@@ -4950,6 +4950,19 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
         );
 }
 
+function claudeSavedOutput(output: ClaudeNativeToolOutput) {
+  if (output.type !== "structured_tool_use_result") return {};
+  const value = output.value;
+  if (typeof value !== "object" || value === null) return {};
+  const stdout = Reflect.get(value, "stdout");
+  if (typeof stdout !== "string") return {};
+  const size = Reflect.get(value, "persistedOutputSize");
+  if (typeof size === "number" && size <= Buffer.byteLength(stdout)) return {};
+  const path = Reflect.get(value, "persistedOutputPath");
+  if (typeof path === "string" && path.trim()) return { savedOutputPath: path };
+  return typeof size === "number" ? { savedOutputPath: null } : {};
+}
+
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   const value = claudeNativeToolOutputValue(output);
   if (typeof value === "object" && value !== null) {
@@ -8998,6 +9011,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   type: "command_execution",
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput, input.status),
                   ...commandDescription(nativeToolInput),
+                  ...claudeSavedOutput(input.output),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
                   ...(exitCode === undefined ? {} : { exitCode }),
                 }

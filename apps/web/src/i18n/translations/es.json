@@ -4414,6 +4414,8 @@
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "3c3c80c2618f768d": ["Se necesita la aprobación de ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
+  "40adb5cd08074f76": "Salida truncada",
+  "08f051faff6541de": "Copiar ruta del registro",
   "410ca2b79a82f31f": ["No se pudo cargar la salida: ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Cargando la salida…",
   "890b662798f00182": "Sin salida.",
