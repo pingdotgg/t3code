@@ -2692,6 +2692,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
+      // `git config` starts no hooks, so listing them to turn them off would only add a process.
     }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }));
     const unreadable = new GitCommandError({
       ...gitCommandContext({ operation, cwd, args }),
