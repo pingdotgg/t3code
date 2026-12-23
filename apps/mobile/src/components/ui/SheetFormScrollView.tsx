@@ -1,6 +1,5 @@
-import { type ReactNode, type Ref, useEffect, useImperativeHandle, useState } from "react";
+import { type ReactNode, type Ref, useImperativeHandle, useState } from "react";
 import {
-  Keyboard,
   type NativeScrollEvent,
   Platform,
   ScrollView,
@@ -43,7 +42,9 @@ function sheetScroll() {
     scrollToSection: (top: number) => view?.scrollTo({ y: top - barHeight }),
     scrolled: ({ contentOffset, contentInset }: NativeScrollEvent) => {
       offset = contentOffset.y;
+      const keyboardLeft = contentInset.bottom < bottomInset;
       bottomInset = contentInset.bottom;
+      if (keyboardLeft) returnFromBeyondEnd();
     },
     contentResized: (height: number) => {
       contentHeight = height;
@@ -55,7 +56,6 @@ function sheetScroll() {
     barMeasured: (height: number) => {
       barHeight = height;
     },
-    keyboardMoved: returnFromBeyondEnd,
   };
 }
 
@@ -70,15 +70,6 @@ export function SheetFormScrollView({
   const paddingBottom = useSheetContentBottomInset();
   const [scroll] = useState(sheetScroll);
   useImperativeHandle(ref, () => ({ scrollToSection: scroll.scrollToSection }), [scroll]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the native offset once the keyboard has moved it
-  useEffect(() => {
-    const moved = Keyboard.addListener("keyboardDidChangeFrame", scroll.keyboardMoved);
-    const hidden = Keyboard.addListener("keyboardDidHide", scroll.keyboardMoved);
-    return () => {
-      moved.remove();
-      hidden.remove();
-    };
-  }, [scroll]);
   return (
     <View className="flex-1">
       <ScrollView
