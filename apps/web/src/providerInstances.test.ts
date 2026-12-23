@@ -376,4 +376,25 @@ describe("resolveProviderInstanceInitials", () => {
       "BA",
     ]);
   });
+
+  it("keeps a disabled account from changing or repeating an enabled account's badge", () => {
+    const claude = (instanceId: string, displayName: string, enabled: boolean) =>
+      provider({
+        provider: ProviderDriverKind.make("claudeAgent"),
+        instanceId,
+        displayName,
+        enabled,
+      });
+    const entries = deriveProviderInstanceEntries([
+      claude("claude_old", "Lab", false),
+      claude("claudeAgent", "Claude", true),
+      claude("claude_lab", "Claude/Lab", true),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "L2",
+      "CL",
+      "LA",
+    ]);
+  });
 });

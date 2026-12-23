@@ -5,9 +5,8 @@ import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
+  providerInstanceBadges,
   resolveProviderInstanceDisplayName,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 
@@ -34,24 +33,30 @@ export function resolveThreadProviderInstance(
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
-  const badgeEntry = {
-    ...entry,
-    instanceId: snapshot.instanceId,
-    enabled: snapshot.enabled,
-    acpRegistryAgentId: snapshot.acpRegistryAgentId,
-  };
-  const badgeEntries = providers.map((provider) => ({
-    instanceId: provider.instanceId,
-    displayName: resolveProviderInstanceDisplayName(provider),
-    driverKind: provider.driver,
-    enabled: provider.enabled,
-    acpRegistryAgentId: provider.acpRegistryAgentId,
-  }));
-  return {
-    ...entry,
-    showBadge: shouldShowInstanceBadge(badgeEntry, badgeEntries),
-    badgeText: resolveProviderInstanceInitials(badgeEntry, badgeEntries),
-  };
+  const badgeText = threadListBadges(providers).get(instanceId);
+  return { ...entry, showBadge: badgeText !== undefined, badgeText };
+}
+
+const badgesByProviders = new WeakMap<
+  ReadonlyArray<ThreadListProvider>,
+  ReadonlyMap<string, string>
+>();
+
+function threadListBadges(providers: ReadonlyArray<ThreadListProvider>) {
+  const cached = badgesByProviders.get(providers);
+  if (cached) return cached;
+  const badges = providerInstanceBadges(
+    providers.map((provider) => ({
+      instanceId: provider.instanceId,
+      displayName: resolveProviderInstanceDisplayName(provider),
+      driverKind: provider.driver,
+      accentColor: provider.accentColor,
+      enabled: provider.enabled,
+      acpRegistryAgentId: provider.acpRegistryAgentId,
+    })),
+  );
+  badgesByProviders.set(providers, badges);
+  return badges;
 }
 
 /** Cache per provider-list generation so fresh resolver objects cannot invalidate every memoized row. */

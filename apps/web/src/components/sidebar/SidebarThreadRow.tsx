@@ -148,7 +148,7 @@ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import {
-  resolveProviderInstanceInitials,
+  providerInstanceBadges,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
@@ -279,10 +279,7 @@ export function SidebarProviderStack(props: {
   const currentInstanceId = stack[stack.length - 1]!;
   const currentEntry = props.providerEntryByInstanceId.get(currentInstanceId) ?? null;
   if (currentEntry === null) return null;
-  const showInstanceBadge = shouldShowInstanceBadge(
-    currentEntry,
-    props.providerEntryByInstanceId.values(),
-  );
+  const badgeText = providerInstanceBadges(props.providerEntryByInstanceId).get(currentInstanceId);
   const current = (
     <ProviderInstanceIcon
       driverKind={currentEntry.driverKind}
@@ -290,12 +287,8 @@ export function SidebarProviderStack(props: {
       accentColor={currentEntry.accentColor}
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
-      showBadge={showInstanceBadge}
-      badgeText={
-        showInstanceBadge
-          ? resolveProviderInstanceInitials(currentEntry, props.providerEntryByInstanceId.values())
-          : undefined
-      }
+      showBadge={badgeText !== undefined}
+      badgeText={badgeText}
       size="compact"
       iconClassName="opacity-60"
     />

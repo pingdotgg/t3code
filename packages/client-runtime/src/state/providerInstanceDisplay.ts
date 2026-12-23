@@ -94,31 +94,42 @@ function distinguishingInitials(
 }
 
 /**
- * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
- * are both JH), so their badges drop the words they all start with and read OW and AN. Every
- * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ * Same-logo siblings with the same initials drop the words they all start with, so "Job Harness ·
+ * Owen" and "Job Harness · Angel" read OW and AN. Enabled siblings pick first, as if alone, so a
+ * disabled account in an old thread never changes or repeats the badge of one in use.
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceInitialsEntry,
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
-  const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
-  const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
-  const taken = new Set(siblingInitials);
-  for (const [index, sibling] of siblings.entries()) {
-    const own = siblingInitials[index]!;
-    const group = siblings.filter((_, other) => siblingInitials[other] === own);
-    const resolved =
-      group.length > 1
-        ? (distinguishingInitials(sibling, group).find(
-            (candidate) => candidate && !taken.has(candidate),
-          ) ?? own)
-        : own;
-    taken.add(resolved);
-    if (sibling.instanceId === entry.instanceId) return resolved;
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .map((sibling) => ({ sibling, own: providerInstanceInitials(sibling.displayName) }));
+  const inUse = new Set<string>();
+  for (const enabled of [true, false]) {
+    const picking = siblings.filter(({ sibling }) => sibling.enabled === enabled);
+    const pool = enabled ? picking : siblings;
+    const taken = new Set([...inUse, ...picking.map(({ own }) => own)]);
+    for (const { sibling, own } of picking) {
+      const group = pool.filter((other) => other.own === own).map((other) => other.sibling);
+      let resolved =
+        (group.length > 1
+          ? distinguishingInitials(sibling, group).find(
+              (candidate) => candidate && !taken.has(candidate),
+            )
+          : undefined) ?? own;
+      if (!enabled && inUse.has(resolved)) {
+        const firstGlyph = providerInstanceGlyphs(own)[0] ?? "";
+        let number = 2;
+        while (taken.has(`${firstGlyph}${number}`)) number++;
+        resolved = `${firstGlyph}${number}`;
+      }
+      taken.add(resolved);
+      if (enabled) inUse.add(resolved);
+      if (sibling.instanceId === entry.instanceId) return resolved;
+    }
   }
-  return initials;
+  return providerInstanceInitials(entry.displayName);
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
@@ -187,6 +198,29 @@ export function shouldShowInstanceBadge(
     if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
   }
   return false;
+}
+
+type BadgeEntries = {
+  values(): Iterable<ProviderInstanceInitialsEntry & { readonly accentColor?: string | undefined }>;
+};
+
+const badgesByEntries = new WeakMap<BadgeEntries, ReadonlyMap<string, string>>();
+
+/**
+ * The initials of every instance that shows a badge, by instance id. Lists show one instance on
+ * many rows, so the result is kept for as long as the caller keeps the same `entries`.
+ */
+export function providerInstanceBadges(entries: BadgeEntries): ReadonlyMap<string, string> {
+  const cached = badgesByEntries.get(entries);
+  if (cached) return cached;
+  const all = Array.from(entries.values());
+  const badges = new Map(
+    all
+      .filter((entry) => shouldShowInstanceBadge(entry, all))
+      .map((entry) => [entry.instanceId, resolveProviderInstanceInitials(entry, all)] as const),
+  );
+  badgesByEntries.set(entries, badges);
+  return badges;
 }
 
 type ProviderReadinessSnapshot = Pick<

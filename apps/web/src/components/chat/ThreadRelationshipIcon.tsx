@@ -6,8 +6,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import {
   hasInstanceBadge,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
+  providerInstanceBadges,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -74,7 +73,7 @@ export function ThreadRelationshipIcon({
   const entry = driver
     ? providerEntries.find((candidate) => candidate.instanceId === provider?.instanceId)
     : undefined;
-  const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, providerEntries);
+  const badgeText = entry && providerInstanceBadges(providerEntries).get(entry.instanceId);
   return (
     <span className="relative inline-flex h-4 min-w-4 shrink-0 items-center justify-center">
       {driver ? (
@@ -84,10 +83,8 @@ export function ThreadRelationshipIcon({
           accentColor={entry?.accentColor}
           acpRegistryAgentId={entry?.acpRegistryAgentId}
           acpRegistryIconUrl={entry?.acpRegistryIconUrl ?? provider?.iconUrl}
-          showBadge={showInstanceBadge}
-          badgeText={
-            showInstanceBadge ? resolveProviderInstanceInitials(entry, providerEntries) : undefined
-          }
+          showBadge={badgeText !== undefined}
+          badgeText={badgeText}
           size="compact"
           iconClassName={iconClassName}
           className="z-auto"

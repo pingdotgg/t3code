@@ -69,9 +69,7 @@ import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
-  hasInstanceBadge,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
+  providerInstanceBadges,
   sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
@@ -329,6 +327,21 @@ function SubagentAvatar({
   );
 }
 
+/** Badges by instance id, resolved once per provider list for every avatar of an environment. */
+const subagentBadgesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const derived = deriveProviderInstanceEntries(
+      get(providersIgnoringCheckedAtAtom(environmentId)),
+    );
+    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    return providerInstanceBadges(
+      sortProviderInstanceEntries(
+        settings ? brandProviderInstanceEntries(derived, settings) : derived,
+      ),
+    );
+  }).pipe(Atom.withLabel(`subagent-badges:${environmentId}`)),
+);
+
 // Select strings; status pushes replace providers even when avatar fields are unchanged.
 export function EnvironmentSubagentAvatar({
   environmentId,
@@ -347,11 +360,6 @@ export function EnvironmentSubagentAvatar({
 }) {
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = providersIgnoringCheckedAtAtom(providerEnvironmentId);
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
-  const entries = (providers: ReadonlyArray<ServerProvider>) => {
-    const derived = deriveProviderInstanceEntries(providers);
-    return settings ? brandProviderInstanceEntries(derived, settings) : derived;
-  };
   const providerDriver = useAtomValue(
     providersAtom,
     (providers) => providers.find((provider) => provider.instanceId === providerInstanceId)?.driver,
@@ -359,27 +367,20 @@ export function EnvironmentSubagentAvatar({
   const displayName = useAtomValue(
     providersAtom,
     (providers) =>
-      entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.displayName,
+      deriveProviderInstanceEntries(providers).find(
+        (entry) => entry.instanceId === providerInstanceId,
+      )?.displayName,
   );
   const accentColor = useAtomValue(
     providersAtom,
     (providers) =>
-      entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
+      deriveProviderInstanceEntries(providers).find(
+        (entry) => entry.instanceId === providerInstanceId,
+      )?.accentColor,
   );
-  const showBadge = useAtomValue(providersAtom, (providers) => {
-    const all = entries(providers);
-    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
-    return entry !== undefined && shouldShowInstanceBadge(entry, all);
-  });
-  const badgeText = useAtomValue(providersAtom, (providers) => {
-    if (!showBadge) return undefined;
-    const all = sortProviderInstanceEntries(entries(providers));
-    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
-    return entry && resolveProviderInstanceInitials(entry, all);
-  });
-  const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
-    hasInstanceBadge(entries(providers)),
-  );
+  const badgesAtom = subagentBadgesAtom(providerEnvironmentId);
+  const badgeText = useAtomValue(badgesAtom, (badges) => badges.get(providerInstanceId));
+  const anyInstanceBadge = useAtomValue(badgesAtom, (badges) => badges.size > 0);
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
@@ -392,7 +393,7 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
-      showBadge={showBadge}
+      showBadge={badgeText !== undefined}
       badgeText={badgeText}
       anyInstanceBadge={anyInstanceBadge}
     />
@@ -912,7 +913,7 @@ function HandoffEndpoint(props: {
   readonly model?: string | undefined;
 }) {
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
-  const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
+  const badgeText = entry && providerInstanceBadges(props.entries).get(entry.instanceId);
   const model = props.model?.trim();
   const providerModel =
     model === undefined || model.length === 0
@@ -940,10 +941,8 @@ function HandoffEndpoint(props: {
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
-            showBadge={showBadge}
-            badgeText={
-              showBadge ? resolveProviderInstanceInitials(entry, props.entries) : undefined
-            }
+            showBadge={badgeText !== undefined}
+            badgeText={badgeText}
             size="compact"
             indicatorBackground="var(--background)"
           />
