@@ -507,7 +507,8 @@ export const OpenCodeDriver: ProviderDriver<
           const directory = event.location?.directory;
           if (directory === undefined) return Effect.void;
           const listing = active.get(directory);
-          if (listing) listing.updates += 1;
+          // The update that ends a cold scan is covered by the read that waits for that scan.
+          if (listing && (scanned.has(directory) || listing.shutdowns > 0)) listing.updates += 1;
           const cwd = listed.get(directory);
           return cwd === undefined ? Effect.void : Queue.offer(skillRescans, cwd);
         }),
@@ -544,17 +545,17 @@ export const OpenCodeDriver: ProviderDriver<
         Effect.gen(function* () {
           const { client, events, url } = connection;
           const { scanned: seen, track } = scansFor(url);
+          // OpenCode names a location by its resolved path (no trailing slash or `..`).
+          const directory = pathService.resolve(cwd);
+          const location = { directory };
+          const listing = yield* track(directory);
+          const { shutdowns } = listing;
           const [, stream] = yield* Effect.all(
             [followScans(connection), events.pipe(Effect.option)],
             {
               concurrency: "unbounded",
             },
           );
-          // OpenCode names a location by its resolved path (no trailing slash or `..`).
-          const directory = pathService.resolve(cwd);
-          const location = { directory };
-          const listing = yield* track(directory);
-          const { shutdowns } = listing;
           const scanned = yield* Deferred.make<void>();
           let closedDuringRead = false;
           if (stream._tag === "Some") {
@@ -562,6 +563,9 @@ export const OpenCodeDriver: ProviderDriver<
               if (eventDirectory !== directory) return Effect.void;
               if (state === "shutdown") {
                 closedDuringRead = true;
+                // Ahead of the shared listener, drop the old scan for it. Behind it, the listener
+                // may already have recorded the reopened directory's scan.
+                if (listing.shutdowns === shutdowns) seen.delete(directory);
                 return Effect.void;
               }
               return Deferred.succeed(scanned, undefined).pipe(Effect.asVoid);
@@ -571,7 +575,6 @@ export const OpenCodeDriver: ProviderDriver<
           let skillUpdatesBeforeRead = 0;
           const workspace = yield* loadOpenCode2Workspace(
             Effect.sync(() => {
-              // A cold scan's update is covered by the second read.
               skillUpdatesBeforeRead = listing.updates;
             }).pipe(
               Effect.andThen(
