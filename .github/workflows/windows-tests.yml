@@ -38,13 +38,13 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      # evals imports most of the workspace without declaring it, so it gets the
-      # full install.
+      # The tests of the packages listed here use workspaces they do not declare, so
+      # they get the full install.
       - name: Setup Vite+ and install
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: >-
-            ${{ !contains(fromJSON('["", ".", "evals"]'), inputs.package)
+            ${{ !contains(fromJSON('["", ".", "evals", "scripts", "packages/provider-pi"]'), inputs.package)
             && format('--filter={{./{0}}}... --filter=@t3tools/shared... --filter=@t3tools/monorepo', inputs.package)
             || '' }}
 
