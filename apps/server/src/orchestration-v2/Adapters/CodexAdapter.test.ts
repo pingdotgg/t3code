@@ -6534,6 +6534,68 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not leave a finished child running when a fresh session only messages it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-message-finished-child-after-restart",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const phase of ["started", "completed"] as const) {
+                yield* controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "subAgentActivity",
+                    id: "message-after-restart",
+                    kind: "interacted",
+                    agentThreadId: childThreadId,
+                    agentPath: "/root/worker",
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      assert.notEqual(harness.subagents().at(-1)?.status, "running");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("interrupts a messaged child that wakes after Stop without recording it", () =>
+    Effect.gen(function* () {
+      const interruptedTurn = yield* Deferred.make<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-messaged-child-wakes-after-stop",
+        client: {
+          onTurnInterrupt: ({ turnId }) => Deferred.succeed(interruptedTurn, turnId),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "message-before-stop",
+                  kind: "interacted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      yield* controller.emitTurnStarted({ threadId: childThreadId, turnId: "late-child-turn" });
+      assert.equal(yield* Deferred.await(interruptedTurn), "late-child-turn");
+      assert.lengthOf(harness.subagents(), 0);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { mode: "shutdown" as const, expectedStatus: "cancelled" as const },
     { mode: "stale-running" as const, expectedStatus: "completed" as const },
