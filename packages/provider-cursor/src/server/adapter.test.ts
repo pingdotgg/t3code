@@ -510,26 +510,13 @@ describe("CursorAdapter", () => {
   it.effect("marks failed turns as promptDropped only when Cursor did not checkpoint the run", () =>
     Effect.gen(function* () {
       const checkpointedRuns = new Set<string>();
-      const messages: string[] = [];
-      const cancelled = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCursorHarness({
         model: "gemini-4-neon",
         agentId: "native-cursor-dropped",
         runCheckpointed: (runId) =>
           Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-        onSend: ({ input, agentId, runId }) => {
-          messages.push(typeof input.message === "string" ? input.message : input.message.text);
-          if (messages.length === 1) {
-            return Effect.succeed({
-              agentId,
-              runId,
-              cancel: Deferred.succeed(cancelled, undefined),
-              wait: Deferred.await(cancelled).pipe(
-                Effect.as(cursorRunResult("cancelled", { id: runId })),
-              ),
-            });
-          }
-          return Effect.succeed({
+        onSend: ({ agentId, runId }) =>
+          Effect.succeed({
             agentId,
             runId,
             cancel: Effect.void,
@@ -542,35 +529,24 @@ describe("CursorAdapter", () => {
                 },
               }),
             ),
-          });
-        },
+          }),
       });
-      yield* seedMcpSession(thread.threadId, { capabilities: ["device", "preview"] });
       const runFailed = Effect.fn("CursorDropped.runFailed")(function* () {
         const { turn, terminal } = yield* thread.turn("Resume");
         const providerTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         return { terminal, providerTurn };
       });
 
-      const interrupted = yield* thread.startTurn("Original request");
-      yield* interrupted.interrupt();
       const uncheckpointed = yield* runFailed();
-      assert.include(messages[1]!, "Original request");
-      assert.include(messages[1]!, "tool_call({ name, arguments })");
       assert.equal(uncheckpointed.terminal.status, "failed");
       assert.equal(uncheckpointed.terminal.promptDropped, true);
       assert.equal(uncheckpointed.providerTurn?.promptDropped, true);
 
-      checkpointedRuns.add("native-cursor-run-3");
+      checkpointedRuns.add("native-cursor-run-2");
       const checkpointed = yield* runFailed();
-      assert.equal(messages[2], messages[0]!.replace("Original request", "Resume"));
       assert.equal(checkpointed.terminal.status, "failed");
       assert.isUndefined(checkpointed.terminal.promptDropped);
       assert.isUndefined(checkpointed.providerTurn?.promptDropped);
-      yield* runFailed();
-      yield* runFailed();
-      assert.equal(messages[4], messages[3]);
-      assert.notInclude(messages[4]!, "tool_call(");
 
       // After a restart no turn ends to report it, so the next turn start asks instead.
       const kept = (nativeTurnId: string) =>
@@ -578,8 +554,8 @@ describe("CursorAdapter", () => {
           providerThread: thread.currentProviderThread(),
           nativeTurnId,
         });
-      assert.isFalse(yield* kept("native-cursor-run-2"));
-      assert.isTrue(yield* kept("native-cursor-run-3"));
+      assert.isFalse(yield* kept("native-cursor-run-1"));
+      assert.isTrue(yield* kept("native-cursor-run-2"));
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -743,10 +719,15 @@ describe("CursorAdapter", () => {
         [orch, dev, dev, runtime] as const;
 
       yield* setDeviceAccess(true);
+      yield* send(false, undefined, { status: "error" });
+      assert.include(sentMessages.at(-1)!, "tool_call(");
       assert.deepEqual(yield* send(), told(false, true, true));
+      assert.include(sentMessages.at(-1)!, "tool_call(");
       assert.deepEqual(yield* send(), told(false, false, false));
+      assert.notInclude(sentMessages.at(-1)!, "tool_call(");
       yield* send(true);
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      assert.include(sentMessages.at(-1)!, "tool_call(");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);

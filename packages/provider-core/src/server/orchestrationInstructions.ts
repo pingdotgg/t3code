@@ -209,15 +209,10 @@ export function stripT3PromptInstructions(text: string): string {
   return end === -1 ? text : text.slice(0, end);
 }
 
-const orchestrationInstructions = (
-  hasDeviceTools: boolean,
-  hasBrowserTools: boolean,
-  toolExposure?: McpToolExposureMode,
-) =>
+const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
   T3_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-  (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "") +
-  (toolExposure === "deferred-proxy" ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : "");
+  (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<t3_code_orchestration_instructions>${instructions.trim()}</t3_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -235,8 +230,6 @@ export function t3OrchestrationPrompt(input: {
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
-  readonly toolExposure?: McpToolExposureMode | undefined;
-  readonly toolExposureDelivered?: boolean | undefined;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
   const instructions = [
@@ -248,17 +241,8 @@ export function t3OrchestrationPrompt(input: {
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
-          input.toolExposure === "deferred-proxy" && input.toolExposureDelivered !== true
-            ? T3_CODE_DEFERRED_PROXY_INSTRUCTIONS
-            : undefined,
         ]
-      : [
-          orchestrationInstructions(
-            input.hasDeviceTools,
-            input.hasBrowserTools,
-            input.toolExposure,
-          ),
-        ]),
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -270,9 +254,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
-  toolExposure?: McpToolExposureMode,
 ): string | undefined {
   return hasT3Mcp
-    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, toolExposure)
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) +
+        `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n`
     : undefined;
 }

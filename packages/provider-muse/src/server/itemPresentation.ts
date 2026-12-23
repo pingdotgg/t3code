@@ -3,7 +3,7 @@ import type {
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { commandDescription } from "@t3tools/shared/toolActivity";
-import { unwrapT3ToolCallProxy } from "@t3tools/shared/t3McpToolPresentation";
+import { t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -74,11 +74,8 @@ export function museToolPresentation(
     }
     return undefined;
   };
-  const rawToolName = item.tool ?? item.kind;
-  const unwrappedProxy =
-    item.kind === "toolCall" ? unwrapT3ToolCallProxy({ toolName: rawToolName, args }) : undefined;
-  const toolName =
-    unwrappedProxy === undefined ? rawToolName : `t3-code.${unwrappedProxy.toolName}`;
+  const proxy = item.kind === "toolCall" && t3ToolCallTarget(item.tool, args);
+  const toolName = proxy ? `t3-code.${proxy.tool}` : (item.tool ?? item.kind);
   const title =
     item.kind === "subagent"
       ? item.objective || item.role || "Muse agent"
@@ -99,15 +96,7 @@ export function museToolPresentation(
     "";
   const output = detail ? [detail, text].filter(Boolean).join("\n") : text;
 
-  if (unwrappedProxy !== undefined) {
-    return {
-      ...shared,
-      type: "dynamic_tool",
-      toolName,
-      input: unwrappedProxy.args,
-      output,
-    };
-  }
+  if (proxy) return { ...shared, type: "dynamic_tool", toolName, input: proxy.input, output };
   if (isMuseCommand(item)) {
     return {
       ...shared,

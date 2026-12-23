@@ -554,10 +554,18 @@ export function isT3McpServerName(server: string): boolean {
   return T3_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
-export const T3_MCP_TOOL_CALL_PROXY = "tool_call";
+const T3_QUALIFIED_TOOL = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:-[a-f0-9]+)?(?:__|[-_.:/ ])(.+)$/i;
 
-const T3_MCP_QUALIFIED_TOOL = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:-[a-f0-9]+)?(?:__|[-_.:/ ])(.+)$/i;
-const T3_MCP_HASHED_SERVER_NAME = /^t3[-_ ]?code(?:-[a-f0-9]+)?$/i;
+export function isT3ToolCallProxy(name = "", server?: string) {
+  if (server === undefined) {
+    const tool = T3_QUALIFIED_TOOL.exec(normalizeT3McpToolLabel(name))?.[1];
+    return tool?.toLowerCase() === "tool_call";
+  }
+  return (
+    name.trim().toLowerCase() === "tool_call" &&
+    (isT3McpServerName(server) || /^t3[-_ ]?code(?:-[a-f0-9]+)?$/i.test(server))
+  );
+}
 
 function proxyArgs(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === "string") {
@@ -572,37 +580,17 @@ function proxyArgs(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** Unwraps T3's `deferred-proxy` `tool_call({ name, arguments })` into its inner tool and args. */
-export function unwrapT3ToolCallProxy(input: {
-  readonly toolName: string | undefined;
-  readonly serverName?: string | undefined;
-  readonly args: unknown;
-}): { readonly toolName: string; readonly args: Record<string, unknown> } | undefined {
-  const toolName = input.toolName?.trim();
-  if (!toolName) return undefined;
-  const isProxy =
-    input.serverName !== undefined
-      ? (isT3McpServerName(input.serverName) || T3_MCP_HASHED_SERVER_NAME.test(input.serverName)) &&
-        toolName.toLowerCase() === T3_MCP_TOOL_CALL_PROXY
-      : T3_MCP_QUALIFIED_TOOL.exec(normalizeT3McpToolLabel(toolName))?.[1]?.toLowerCase() ===
-        T3_MCP_TOOL_CALL_PROXY;
-  if (!isProxy) return undefined;
-  const raw = proxyArgs(input.args);
-  const innerRaw =
+export function t3ToolCallTarget(name: string | undefined, args: unknown, server?: string) {
+  if (!isT3ToolCallProxy(name, server)) return undefined;
+  const raw = proxyArgs(args);
+  // ACP wrappers may nest the call under arguments or tool_input.
+  const call =
     typeof raw?.name === "string" ? raw : (proxyArgs(raw?.arguments) ?? proxyArgs(raw?.tool_input));
-  const name = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
-  const delegated = T3_MCP_QUALIFIED_TOOL.exec(name)?.[1] ?? name;
-  if (
-    delegated.length === 0 ||
-    delegated === T3_MCP_TOOL_CALL_PROXY ||
-    delegated === "tool_search"
-  ) {
-    return undefined;
-  }
-  return {
-    toolName: delegated,
-    args: proxyArgs(innerRaw?.arguments) ?? {},
-  };
+  if (typeof call?.name !== "string") return undefined;
+  const inner = call.name.trim();
+  const tool = T3_QUALIFIED_TOOL.exec(inner)?.[1] ?? inner;
+  if (!tool || tool === "tool_call" || tool === "tool_search") return undefined;
+  return { server: "t3-code", tool, input: proxyArgs(call.arguments) ?? {} };
 }
 
 export function resolveT3McpToolId(toolName: string | null | undefined): string | null {

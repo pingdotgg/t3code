@@ -36,7 +36,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { unwrapT3ToolCallProxy } from "@t3tools/shared/t3McpToolPresentation";
+import { isT3ToolCallProxy, t3ToolCallTarget } from "@t3tools/shared/t3McpToolPresentation";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -67,7 +67,8 @@ import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import { deferredProxyHeaders } from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
@@ -97,7 +98,7 @@ import {
   makeSubagentChildThread,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
-import { openCodeCommandFailed, openCodeToolTurnItem } from "./toolItems.ts";
+import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
 export const OPENCODE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(OPENCODE_PROVIDER);
@@ -619,7 +620,7 @@ interface PendingOpenCodeRequest {
   readonly turnItemId: OrchestrationV2TurnItem["id"];
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
-  readonly permission?: { readonly title: string; readonly prompt: string };
+  readonly permission?: ReturnType<typeof openCodePermission>;
   readonly question?: QuestionRequest;
 }
 
@@ -781,22 +782,20 @@ export function openCodePermissionRequestKind(
   return "command";
 }
 
-function permissionPresentation(request: PermissionRequest, toolName?: string) {
+export function openCodePermission(
+  request: Pick<PermissionRequest, "permission" | "patterns" | "metadata">,
+  toolName?: string,
+) {
   const { permission, patterns, metadata } = request;
-  const proxy = unwrapT3ToolCallProxy({
-    toolName: permission,
-    args: metadata.args ?? metadata.input ?? metadata,
-  });
-  const proxyName = proxy
-    ? `t3-code.${proxy.toolName}`
-    : toolName?.startsWith("t3-code.")
-      ? toolName
-      : undefined;
-  if (proxyName) {
-    const details = patterns.filter((pattern) => pattern !== "*" && pattern !== permission);
-    return { title: proxyName, prompt: [proxyName, ...details].join("\n") };
+  const input = metadata.args ?? metadata.input ?? metadata;
+  const proxy = t3ToolCallTarget(permission, input) ?? t3ToolCallTarget(toolName, input);
+  const title = proxy ? `t3-code.${proxy.tool}` : toolName?.startsWith("t3-code.") && toolName;
+  if (!title) {
+    const once = isT3ToolCallProxy(permission) || isT3ToolCallProxy(toolName);
+    return { permission, patterns, once };
   }
-  return { title: permission, prompt: patterns.length ? patterns.join("\n") : permission };
+  const details = patterns.filter((p) => p !== "*" && p !== permission);
+  return { permission: title, patterns: [title, ...details], once: true };
 }
 
 const OPENCODE_ALWAYS_ALLOWED_PERMISSIONS = [
@@ -1356,7 +1355,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
-          "deferred-proxy",
         );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1365,10 +1363,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
-                headers: {
-                  Authorization: mcpSession.authorizationHeader,
-                  [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
-                },
+                headers: deferredProxyHeaders(mcpSession.authorizationHeader),
                 oauth: false,
               },
             }),
@@ -2316,20 +2311,43 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             (name) =>
               !isNativeTool && part.tool.startsWith(`${name.replace(/[^a-zA-Z0-9_-]/g, "_")}_`),
           );
-          const turnItem = openCodeToolTurnItem(base, {
-            name: part.tool,
-            input,
-            output,
-            matchingMcpServers: matchingServers,
-            files:
-              part.state.status === "completed"
-                ? part.state.attachments?.map((file) => ({ uri: file.url, mime: file.mime }))
-                : undefined,
-            completedMetadata: part.state.status === "completed" ? part.state.metadata : undefined,
-          });
-          if (turnItem.type === "dynamic_tool" && turnItem.toolName?.startsWith("t3-code.")) {
-            turn.toolNamesByCallId.set(part.callID, turnItem.toolName);
-          }
+          const serverName = matchingServers?.length === 1 ? matchingServers[0] : undefined;
+          const mcpTool = serverName ? part.tool.slice(serverName.length + 1) : part.tool;
+          const proxy = t3ToolCallTarget(mcpTool, input, serverName);
+          const toolName = proxy ? `t3-code.${proxy.tool}` : part.tool;
+          if (proxy) turn.toolNamesByCallId.set(part.callID, toolName);
+          const presentation =
+            serverName === undefined
+              ? {}
+              : mcpToolPresentation({
+                  serverName: proxy?.server ?? serverName,
+                  toolName: proxy?.tool ?? mcpTool,
+                  title: toolTitle(part) === part.tool ? undefined : toolTitle(part),
+                });
+          const files =
+            part.state.status === "completed"
+              ? part.state.attachments?.map((file) => ({ uri: file.url, mime: file.mime }))
+              : undefined;
+          const turnItem: OrchestrationV2TurnItem =
+            proxy || matchingServers?.length
+              ? {
+                  ...base,
+                  type: "dynamic_tool",
+                  ...presentation,
+                  toolName,
+                  input: proxy?.input ?? input,
+                  ...(output === undefined && !files?.length
+                    ? {}
+                    : { output: openCodeToolOutput(output, files) }),
+                }
+              : openCodeToolTurnItem(base, {
+                  name: part.tool,
+                  input,
+                  output,
+                  files,
+                  completedMetadata:
+                    part.state.status === "completed" ? part.state.metadata : undefined,
+                });
           yield* emitProviderEvent({
             type: "node.updated",
             driver: OPENCODE_PROVIDER,
@@ -2508,10 +2526,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           return {
             ...base,
-            ...permission,
+            title: permission.permission,
             type: "approval_request",
             requestId: pending.requestId,
             requestKind: pending.requestKind === "user_input" ? "command" : pending.requestKind,
+            prompt:
+              permission.patterns.length === 0
+                ? permission.permission
+                : permission.patterns.join("\n"),
           };
         };
 
@@ -2556,7 +2578,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             requestKind,
             createdAt: now,
             ...(request.type === "permission"
-              ? { permission: permissionPresentation(request.value, permissionToolName) }
+              ? { permission: openCodePermission(request.value, permissionToolName) }
               : { question: request.value }),
           };
           pendingRequests.set(String(requestId), pending);
@@ -5487,7 +5509,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
-              const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
+              const reply =
+                pending.permission?.once && requestInput.decision === "acceptAlways"
+                  ? "once"
+                  : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },

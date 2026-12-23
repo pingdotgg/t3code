@@ -2944,7 +2944,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 tc(`${server}.html_preview`, { html: pages[0]!.html, width: 728 }),
                 tc(`${server}.html_render`, pages[0]!),
                 tc("t3-code-thread_other.html_render", pages[1]!),
-                tc(`${server}.html_render`, pages[1]!),
+                tc(`${server}.tool_call`, { name: "html_render", arguments: pages[1]! }),
               ],
               truncated: false,
             },

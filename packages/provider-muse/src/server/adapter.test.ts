@@ -653,47 +653,23 @@ describe("MuseAdapter", () => {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
       const { turn, nativeId } = yield* startTurn(thread, fake);
-      const initial = approval(nativeId);
-      const update = {
-        approvalId: initial.approvalId,
-        subject: { kind: "tool" },
-        availableChoices: [
-          ...initial.availableChoices,
-          {
-            choiceId: "session",
-            label: "Allow for session",
-            decision: "approvedForSession",
-            scope: "session",
-          },
-          {
-            choiceId: "always",
-            label: "Always allow",
-            decision: "approvedPolicyAmendment",
-            scope: "localPersistent",
-          },
-        ],
-      };
+      const update = { ...approval(nativeId), subject: { kind: "tool" } };
+      update.availableChoices.push(
+        { choiceId: "run", label: "Session", decision: "approvedForSession", scope: "session" },
+        {
+          choiceId: "always",
+          label: "Always",
+          decision: "approvedPolicyAmendment",
+          scope: "localPersistent",
+        },
+      );
       yield* fake.emit("approval/requested", {
-        ...initial,
         ...update,
         toolName: "t3-code.tool_call",
         rawArgs: '{"name":"html_render","arguments":{}}',
       });
       const first = yield* turn.awaitRequest();
-      const shown = yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (event) => event.turnItem.type === "approval_request",
-      );
-      const expected = {
-        prompt: "t3-code.html_render",
-        options: [
-          { decision: "accept", label: "Allow once" },
-          { decision: "decline", label: "Deny" },
-        ],
-      };
-      assert.deepInclude(shown.turnItem, expected);
       const seenPending = new Set(harness.eventsOf("runtime_request.updated"));
-      const seenItems = new Set(harness.eventsOf("turn_item.updated"));
       yield* fake.emit("approval/updated", {
         ...update,
         currentRequirementId: { approvalId: "approval-1", sourceIndex: 1 },
@@ -705,16 +681,18 @@ describe("MuseAdapter", () => {
         (event) => event.runtimeRequest.status === "pending",
       );
       assert.strictEqual(refreshed.runtimeRequest.id, first.id);
-      const updated = yield* awaitNext(
-        harness,
-        "turn_item.updated",
-        seenItems,
-        (event) => event.turnItem.type === "approval_request",
-      );
-      assert.deepInclude(updated.turnItem, expected);
       yield* assertFails(turn.respond({ requestId: first.id, decision: "acceptAlways" }));
       yield* turn.respond({ requestId: first.id, decision: "accept" });
       const decision = yield* fake.takeCall("approval/decide");
+      const approvals = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "approval_request" ? [turnItem] : []));
+      assert.lengthOf(approvals, 2);
+      for (const item of approvals) {
+        assert.equal(item.prompt, "t3-code.html_render");
+        const choices = item.options?.map((option) => option.decision);
+        assert.deepEqual(choices, ["accept", "decline"]);
+      }
       assert.deepStrictEqual(decision.params.requirementId, {
         approvalId: "approval-1",
         sourceIndex: 1,

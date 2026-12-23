@@ -1,4 +1,5 @@
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { isT3ToolCallProxy } from "@t3tools/shared/t3McpToolPresentation";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
@@ -231,12 +232,15 @@ export function museApprovalDecision(
 }
 
 /** Shell approvals offer abort instead of denied; decline falls back to abort. */
-export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoices">) {
+export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoices" | "toolName">) {
   const choices = new Map<ProviderApprovalDecision, MuseApproval["availableChoices"][number]>();
   const rank = (choice: MuseApproval["availableChoices"][number]) =>
     (choice.scope === "once" ? 0 : choice.scope === "session" ? 2 : 4) +
     (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);
+  // Muse remembers the outer tool_call, which would authorize every proxied tool.
+  const onceOnly = isT3ToolCallProxy(approval.toolName);
   for (const choice of approval.availableChoices) {
+    if (onceOnly && choice.scope !== "once") continue;
     const decision = museApprovalDecision(choice);
     if (!decision) continue;
     const previous = choices.get(decision);
@@ -247,7 +251,7 @@ export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoic
   return choices;
 }
 
-export function museApprovalOptions(approval: Pick<MuseApproval, "availableChoices">) {
+export function museApprovalOptions(approval: Pick<MuseApproval, "availableChoices" | "toolName">) {
   const choices = museApprovalChoices(approval);
   const declineChoiceId = choices.get("decline")?.choiceId;
   return [...choices]
