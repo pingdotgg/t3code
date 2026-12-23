@@ -836,8 +836,8 @@ function antigravityEditFileInput(
 function wholeFilePatchBeforeCut(
   update: { readonly status?: string | null; readonly rawInput?: unknown },
   entry: EffectAcpSchema.ToolCallContent,
-  patchBudget: { remaining: number },
-): string | undefined {
+  patchBudget: { remaining: number; gitHeaders: boolean },
+): string | null | undefined {
   if (
     update.status !== "completed" ||
     isAntigravityLegacySnippetEdit(update.rawInput) ||
@@ -848,14 +848,22 @@ function wholeFilePatchBeforeCut(
     return undefined;
   const oldText = typeof entry.oldText === "string" ? entry.oldText : undefined;
   if (
+    !patchBudget.gitHeaders &&
     (oldText === undefined || oldText.length <= TOOL_TEXT_LIMIT) &&
     entry.newText.length <= TOOL_TEXT_LIMIT
   )
     return undefined;
-  const patch = antigravityWholeFilePatch(entry.path, oldText, entry.newText);
+  const patch = antigravityWholeFilePatch(
+    entry.path,
+    oldText,
+    entry.newText,
+    patchBudget.gitHeaders,
+  );
   if (patch === undefined) return undefined;
-  const bytes = Buffer.byteLength(patch, "utf8");
-  if (bytes > patchBudget.remaining) return undefined;
+  // The ACP formatter joins sections with a newline. Never fall back to a partial diff.
+  const bytes =
+    Buffer.byteLength(patch, "utf8") + (patchBudget.remaining < TOOL_PATCH_LIMIT_BYTES ? 1 : 0);
+  if (bytes > patchBudget.remaining) return null;
   patchBudget.remaining -= bytes;
   return patch;
 }
@@ -868,9 +876,22 @@ export function normalizeAntigravitySessionUpdate(
     return notification;
   }
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
-  const patchBudget = { remaining: TOOL_PATCH_LIMIT_BYTES };
+  // A creation switches the renderer to Git splitting. When restoring large diffs,
+  // format every section together so even small companions count toward the limit.
+  const gitHeaders =
+    update.status === "completed" &&
+    update.content?.some(
+      (entry) => entry.type === "diff" && "path" in entry && entry.oldText == null,
+    ) === true &&
+    update.content.some(
+      (entry) =>
+        entry.type === "diff" &&
+        "path" in entry &&
+        ((entry.oldText?.length ?? 0) > TOOL_TEXT_LIMIT || entry.newText.length > TOOL_TEXT_LIMIT),
+    );
+  const patchBudget = { remaining: TOOL_PATCH_LIMIT_BYTES, gitHeaders };
   // A single update can contain several diffs for the same path. Number only retained diffs.
-  const wholeFilePatches: Record<number, string> = {};
+  const wholeFilePatches: Record<number, string | null> = {};
   let diffIndex = 0;
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
@@ -1063,6 +1084,7 @@ function withAntigravityEditPatches(
       : undefined;
     diffIndex++;
     if (typeof received.path !== "string") return received;
+    if (savedPatch === null) return { ...received, patch: { format: "omitted" } };
     const wholeFilePatch =
       received.patch === undefined && typeof savedPatch === "string" ? savedPatch : undefined;
     const entry: Record<string, unknown> =
@@ -1101,13 +1123,11 @@ function withAntigravityEditPatches(
   });
 }
 
-/**
- * agy 1.5+ announces `edit_file` without `content`. Locate against disk only while pending
- * approval; while running the file may already be written, so show an unplaced snippet instead.
- */
+/** agy 1.5+ announces edit_file before sending the whole-file content. */
 function announcedEditDiff(
   data: Record<string, unknown>,
-  readPreEditFile: ((path: string) => string | undefined) | undefined,
+  status: AcpToolCallState["status"],
+  readFile: (path: string) => string | undefined,
 ) {
   const omitted = { type: "diff", patch: { format: "omitted" } };
   const location: unknown = Array.isArray(data.locations) ? data.locations[0] : undefined;
@@ -1117,10 +1137,19 @@ function announcedEditDiff(
       : undefined) ?? firstNonBlankString(data.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
   const edit = antigravityEditFileInput(data.rawInput);
   if (typeof path !== "string" || edit === undefined || hasTruncatedText(edit)) return omitted;
+  // During execution a write can leave the target at a different line. Only use a
+  // unique whole-line match when the replacement cannot already be on disk.
+  const running = status === "inProgress";
+  const readPreEditFile = (filePath: string) => {
+    if (status === "pending") return readFile(filePath);
+    if (!running || !edit.Replacement || !edit.Target) return undefined;
+    const file = readFile(filePath)?.replaceAll("\r\n", "\n");
+    return file?.includes(edit.Replacement.replaceAll("\r\n", "\n")) ? undefined : file;
+  };
   const text = antigravityEditPatch({
     path,
     rawInput: { TargetContent: edit.Target, ReplacementContent: edit.Replacement },
-    locations: data.locations,
+    locations: running ? undefined : data.locations,
     readPreEditFile,
   });
   if (typeof text !== "string" || text.length > TOOL_TEXT_LIMIT) return omitted;
@@ -1305,10 +1334,7 @@ export function normalizeAntigravityToolCall(
         )
       : failed
         ? content
-        : [
-            ...content,
-            announcedEditDiff(data, toolCall.status === "pending" ? readPreEditFile : undefined),
-          ];
+        : [...content, announcedEditDiff(data, toolCall.status, readPreEditFile)];
   }
   if (kind === "execute") {
     data.item = {

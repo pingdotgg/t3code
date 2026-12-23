@@ -780,22 +780,29 @@ describe("Antigravity tool results", () => {
         `--- ${path}\n+++ ${path}\n@@ -398,1 +398,1 @@\n-const target = 10;\n+const target = 100;\n`,
       );
 
-      // Running: file may already be written, so keep an unplaced snippet without reading disk.
-      let running = normalizeAntigravityToolCall(
-        parseToolUpdate({
-          sessionId: "session-1",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "edit-large-run",
-            kind: "edit",
-            status: "in_progress",
-            title: "File big.ts",
-            locations: [{ path }],
-            rawInput,
-          },
-        }).toolCall,
-        () => after,
-      );
+      const announcement = parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-large-run",
+          kind: "edit",
+          status: "in_progress",
+          title: "File big.ts",
+          locations: [{ path }],
+          rawInput,
+        },
+      }).toolCall;
+      const onDisk = fileOf(203, target) + "tail\n".repeat(100);
+      expect(onDisk.length).toBeGreaterThan(8_000);
+      const located = normalizeAntigravityToolCall(announcement, () => onDisk);
+      expect(acpToolCallDiffPatch(located.data.content)).toContain("@@ -201,1 +201,1 @@");
+
+      // A target left elsewhere after the write must not become the preview location.
+      for (const ambiguous of [onDisk + target, after + target, undefined]) {
+        const preview = normalizeAntigravityToolCall(announcement, () => ambiguous);
+        expect(preview.data.content).toMatchObject([{ patch: { format: "snippet" } }]);
+      }
+      const running = normalizeAntigravityToolCall(announcement, () => after);
       expect(running.data.content).toMatchObject([
         {
           type: "diff",
@@ -878,6 +885,33 @@ describe("Antigravity tool results", () => {
       { type: "diff", path, oldText: prefix + "two\n", newText: prefix + "three\n" },
     ]);
     expect(patch).toMatch(/-one\n\+two\n[\s\S]*-two\n\+three\n/);
+  });
+
+  it("keeps Git section boundaries and counts headers when a large edit accompanies a creation", () => {
+    const prefix = "a\n".repeat(4500);
+    const edit = {
+      type: "diff" as const,
+      path: "/old.ts",
+      oldText: prefix + "one\n",
+      newText: prefix + "two\n",
+    };
+    const create = { type: "diff" as const, path: "/new.ts", newText: "new\n" };
+    expect(completedEditPatch([edit])).toMatch(/^--- /);
+    for (const entries of [
+      [edit, create],
+      [create, edit],
+    ]) {
+      const patch = completedEditPatch(entries);
+      expect(patch?.match(/^diff --git .+$/gm)).toEqual(
+        entries.map(({ path }) => `diff --git "a/${path}" "b/${path}"`),
+      );
+      expect(patch).toContain("-one\n+two\n");
+    }
+    const combined = (n: number) =>
+      completedEditPatch([edit, { ...create, newText: "x".repeat(n) + "\n" }]);
+    const exact = 9000 + 32 * 1024 - Buffer.byteLength(combined(9000) ?? "");
+    expect(combined(exact)?.length).toBe(32 * 1024);
+    expect(combined(exact + 1)).toBeUndefined();
   });
 
   it("counts UTF-8 bytes including headers at the patch limit", () => {

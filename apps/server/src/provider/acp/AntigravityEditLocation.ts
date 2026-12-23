@@ -129,6 +129,7 @@ export function antigravityWholeFilePatch(
   path: string,
   oldText: string | null | undefined,
   newText: string,
+  gitHeaders = false,
 ): string | undefined {
   if (
     (oldText != null && oldText.length > PRE_EDIT_FILE_LIMIT) ||
@@ -150,9 +151,9 @@ export function antigravityWholeFilePatch(
   );
   if (patch === undefined || patch.hunks.length === 0) return undefined;
   const text = formatPatch(patch, FILE_HEADERS_ONLY);
-  return isNewFile
-    ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\nnew file mode 100644\n${text}`
-    : text;
+  if (!isNewFile && !gitHeaders) return text;
+  const header = `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n`;
+  return header + (isNewFile ? "new file mode 100644\n" : "") + text;
 }
 
 const changedLines = (hunks: ReadonlyArray<StructuredPatchHunk>) =>
@@ -171,7 +172,7 @@ export function antigravityEditPatch(input: {
   readonly path: string;
   readonly rawInput: unknown;
   readonly locations?: unknown;
-  /** Pass only while the edit is pending, when the file still holds the old text. */
+  /** Return undefined unless the file can be treated as pre-edit text. */
   readonly readPreEditFile?: ((path: string) => string | undefined) | undefined;
 }): string | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined {
   const edit = Option.getOrUndefined(decodeEditInput(pascalKeys(input.rawInput)));
