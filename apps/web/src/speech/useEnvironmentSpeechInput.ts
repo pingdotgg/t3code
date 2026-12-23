@@ -43,7 +43,12 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -187,15 +192,6 @@ export function useVoiceTranscriptionDestination() {
   );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const localDefaultEnvironmentId =
-    hydrated && choice === null && primaryIsClientHost && primaryTranscribes
-      ? primaryEnvironmentId
-      : null;
-  const localConnection = Option.getOrNull(usePreparedConnection(localDefaultEnvironmentId));
-  const canDictateLocally = useEnvironmentScope(
-    localDefaultEnvironmentId,
-    AuthOrchestrationOperateScope,
-  );
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -208,9 +204,8 @@ export function useVoiceTranscriptionDestination() {
   );
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
-    ...(localDefaultEnvironmentId ? { localDefaultEnvironmentId } : {}),
-    ...(localDefaultEnvironmentId && localConnection && canDictateLocally
-      ? { localDefaultPrepared: localConnection }
+    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
+      ? { localDefaultEnvironmentId: primaryEnvironmentId }
       : {}),
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
@@ -454,10 +449,22 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         : null,
       // An editor showing another draft cannot say which model this one has now.
       acceptsRecording: () => !live() || latestRef.current.input.acceptsAudio === true,
-      grantLocalDestination: () => {
-        const { localDefaultEnvironmentId: environmentId, localDefaultPrepared: prepared } =
-          latestRef.current.destination;
-        if (!environmentId || !prepared) return null;
+      transcriptionDestination: () => {
+        const chosen = latestRef.current.destination;
+        if (chosen.grantId)
+          return chosen.prepared
+            ? {
+                prepared: chosen.prepared,
+                grantId: chosen.grantId,
+                cloudProvider: chosen.cloudProvider,
+                cloudModel: chosen.cloudModel,
+              }
+            : null;
+        const environmentId = chosen.localDefaultEnvironmentId;
+        if (!environmentId) return null;
+        const prepared = readPreparedConnection(environmentId);
+        if (!prepared || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+          return null;
         // Stopping a recording the model cannot take is the consent: the audio stays on this machine.
         const grantId = chooseAudioDestination({ kind: "environment", environmentId });
         return grantId ? { prepared, grantId } : null;
@@ -622,7 +629,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
-    if (session !== destinationSession && session?.state.phase === "error") session.cancel();
+    if (session !== destinationSession && session?.state.phase === "error") {
+      // A raw clip kept under another destination is retried where it was recorded, not discarded.
+      if (session.holdsRawRecording && session.ownerKey === latestRef.current.input.ownerKey) {
+        await session.start(createTarget());
+        return;
+      }
+      session.cancel();
+    }
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
       return;

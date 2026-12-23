@@ -425,6 +425,11 @@ export class VoiceInputController {
     return this.state;
   }
 
+  /** A recording made for the recording handler is running, finishing, or kept for the next start. */
+  get holdsRawRecording(): boolean {
+    return this.rawRecording || this.retryRecording?.raw === true;
+  }
+
   async start(): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
     const initiatingDraft = this.dependencies.readDraft();
@@ -780,7 +785,8 @@ export class VoiceInputController {
             this.retryRecording = {
               uri: recordingUri,
               ownerKey: capturedDraft.ownerKey,
-              transcription: unprepared ? null : prepared,
+              // A raw clip is retried where the draft can transcribe by then, so it prepares again.
+              transcription: unprepared || transcribesRawRecording ? null : prepared,
               raw: transcribesRawRecording,
             };
           }

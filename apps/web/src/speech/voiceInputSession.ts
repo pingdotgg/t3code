@@ -68,12 +68,15 @@ export type VoiceInputTarget = {
   /** Read when the recording ends: false once the draft's model no longer takes audio. */
   readonly acceptsRecording?: () => boolean;
   /**
-   * With no destination chosen yet, grants this machine's environment so a recording its model
-   * no longer takes is dictated without leaving the device. Null when there is none to grant.
+   * Where a raw recording its model no longer takes is dictated when this session's own
+   * destination cannot: the one chosen by now, or this machine's environment, granted here, when
+   * none was chosen yet. Null when there is neither.
    */
-  readonly grantLocalDestination?: () => {
+  readonly transcriptionDestination?: () => {
     readonly prepared: PreparedConnection;
     readonly grantId: string;
+    readonly cloudProvider?: CloudSpeechProvider | undefined;
+    readonly cloudModel?: CloudSpeechModelId | undefined;
   } | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -161,7 +164,8 @@ export class VoiceInputSession {
 
   constructor(key: SessionKey) {
     this.key = key;
-    let boundConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
+    const keyConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
+    let boundConsent = keyConsent;
     const hasAudioConsent = () => boundConsent();
     let recordingPreferences:
       | {
@@ -233,14 +237,13 @@ export class VoiceInputSession {
           onText,
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
-    // Only a raw recording runs without a grant, and it asks for a transcriber only once its
-    // model stopped taking audio.
-    const localTranscriber = () => {
-      const local = this.target?.grantLocalDestination?.();
-      if (!local) return null;
-      boundConsent = bindAudioGrant(local.grantId);
-      return createBrowserVoiceInputPlatform({ ...platformInput, prepared: local.prepared, onText })
-        .transcriber;
+    // Dictation starts only on a session whose grant holds, so this is reached by a raw
+    // recording whose model stopped taking audio: recorded with no grant, or under one since replaced.
+    const currentTranscriber = () => {
+      const current = this.target?.transcriptionDestination?.();
+      if (!current) return null;
+      boundConsent = bindAudioGrant(current.grantId);
+      return createBrowserVoiceInputPlatform({ ...platformInput, ...current, onText }).transcriber;
     };
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
@@ -288,7 +291,11 @@ export class VoiceInputSession {
         };
       },
       canAttachRecording: () => this.target?.acceptsRecording?.() !== false,
-      getTranscriber: () => (key.grantId ? platform.transcriber : localTranscriber()),
+      getTranscriber: () => {
+        if (!key.grantId || !keyConsent()) return currentTranscriber();
+        boundConsent = keyConsent;
+        return platform.transcriber;
+      },
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
@@ -334,7 +341,7 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
-        if (this.target?.attachRecording) {
+        if (this.target?.attachRecording || this.controller.holdsRawRecording) {
           for (const listener of registryListeners) listener();
         }
         if (state.phase !== "recording" && state.phase !== "transcribing")
@@ -358,6 +365,11 @@ export class VoiceInputSession {
 
   get ownerKey(): string | null {
     return this.target?.ownerKey ?? null;
+  }
+
+  /** A raw recording is running here or kept for the next press, whatever destination is chosen now. */
+  get holdsRawRecording(): boolean {
+    return this.controller.holdsRawRecording;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -539,7 +551,10 @@ function subscribeRegistry(listener: () => void): () => void {
 // A raw recording and its error belong to the draft until it finishes or is dismissed.
 function activeRecording() {
   for (const session of sessions.keys()) {
-    if (session.getSnapshot().target?.attachRecording && session.state.phase !== "idle")
+    if (
+      (session.getSnapshot().target?.attachRecording || session.holdsRawRecording) &&
+      session.state.phase !== "idle"
+    )
       return session;
   }
   return null;

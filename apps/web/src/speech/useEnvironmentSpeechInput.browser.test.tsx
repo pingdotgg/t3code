@@ -70,6 +70,12 @@ vi.mock("../components/sidebar/mainAppLocation", () => ({
 }));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+  readEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+  readPreparedConnection: (id: string) => {
+    if (!mocks.connected.has(id)) return null;
+    if (!mocks.prepared.has(id)) mocks.prepared.set(id, { environmentId: id, label: id });
+    return mocks.prepared.get(id);
+  },
   usePreparedConnection: (environmentId: string | null) => {
     if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
     let prepared = mocks.prepared.get(environmentId);
@@ -886,6 +892,59 @@ it("dictates a raw recording on this machine when no destination was chosen yet"
     expect(mocks.transcribeCalls).toEqual(["primary-env"]);
     expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
     expect(mocks.voice.transcriptionEnvironmentId).toBe("primary-env");
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps a raw recording through a failed dictation on this machine and attaches it later", async () => {
+  setup();
+  mocks.clientHosts.add("primary-env");
+  mocks.transcripts = [new Error("Offline"), "recovered"];
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    // The fallback granted this machine, so the mic now belongs to another session.
+    expect(mocks.voice.transcriptionEnvironmentId).toBe("primary-env");
+    expect(mocks.committed).not.toHaveBeenCalled();
+
+    await screen.rerender(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.committed.mock.calls[0]?.[0]).toBeInstanceOf(Uint8Array);
+    expect(mocks.microphoneRequests).toHaveLength(1);
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("dictates a kept raw recording at the destination chosen since it was recorded", async () => {
+  setup();
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.errorCode).toBe("unavailable"));
+
+    await act(() => setDestination("env-a"));
+    await vi.waitFor(() => expect(mocks.voice.transcriptionEnvironmentId).toBe("env-a"));
+    await act(() => mocks.voice.start());
+    await vi.waitFor(() =>
+      expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything()),
+    );
+    expect(mocks.transcribeCalls).toEqual(["env-a"]);
+    expect(mocks.microphoneRequests).toHaveLength(1);
   } finally {
     localStorage.removeItem(key);
   }
