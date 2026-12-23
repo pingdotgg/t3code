@@ -6599,6 +6599,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           checkedAt: DateTime.formatIso(now),
           windows: [
             { id: "primary", kind: "session" as const, label: "Session", usedPercent, resetsAt },
+            {
+              id: "other-model",
+              kind: "weekly" as const,
+              label: "Other model",
+              usedPercent: 90,
+              resetsAt: resetAt,
+              modelIds: ["other-model"],
+            },
           ],
         }));
       const reads = (usedPercent: number, resetsAt: string) =>
@@ -6637,15 +6645,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       );
       assert.isUndefined(yield* continuationOf(snoozed), "resumed through a manual snooze");
 
-      yield* failOnUsageLimit(
-        early!,
-        row.refusedResetInHours === null ? null : at(row.refusedResetInHours),
-      );
+      const retryAt = at(row.refusedResetInHours ?? 5);
+      yield* failOnUsageLimit(early!, row.refusedResetInHours === null ? null : retryAt);
       yield* reads(4, at(6));
       yield* TestClock.adjust("20 minutes");
       yield* reads(5, at(6));
       assert.isUndefined(yield* continuationOf(early!), "resumed early twice");
-      yield* TestClock.adjust(`${row.refusedResetInHours ?? 5} hours`);
+      yield* TestClock.setTime(Date.parse(retryAt) - 1);
+      assert.isUndefined(yield* continuationOf(early!), "resumed before the reset");
+      yield* TestClock.adjust("6 seconds");
       assert.isDefined(yield* continuationOf(early!), "not resumed at the reset");
     }),
   );

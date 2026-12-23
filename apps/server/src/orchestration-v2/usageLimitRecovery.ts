@@ -49,12 +49,17 @@ export function limitClearedEarly(
   )
     return false;
   // Usage lags the refusal, so just under 100% in the window that stopped the run is no refill.
-  const stillBlocked = limits.windows.some(
-    (window) =>
-      window.usedPercent >= NEARLY_EXHAUSTED_PERCENT &&
-      Math.abs(Date.parse(window.resetsAt ?? "") - resetMs) <= 60_000,
+  const windows = limits.windows.map((window) =>
+    window.usedPercent >= NEARLY_EXHAUSTED_PERCENT &&
+    Math.abs(Date.parse(window.resetsAt ?? "") - resetMs) <= 60_000
+      ? { ...window, usedPercent: 100 }
+      : window,
   );
-  return !stillBlocked && !exhaustedUsageWindow(provider, nowMs, thread.latestRunModel);
+  return !exhaustedUsageWindow(
+    { ...provider, usageLimits: { ...limits, windows } },
+    nowMs,
+    thread.latestRunModel,
+  );
 }
 
 export function limitRecoveryCommand(
