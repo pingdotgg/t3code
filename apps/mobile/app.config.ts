@@ -489,6 +489,7 @@ const config: ExpoConfig = {
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
     "./plugins/withAndroidFreshLaunchIntent.cjs",
+    "./plugins/withAndroidEarlyReactStart.cjs",
     ...(APP_VARIANT === "development"
       ? []
       : ["./plugins/withAndroidHermesFromSource.cjs", "./plugins/withIosHermesFromSource.cjs"]),
