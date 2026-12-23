@@ -522,6 +522,7 @@ const openResumed = Effect.fn("openResumed")(function* (
         sessionInfo({ permissions: opts?.external ? externalT3Rules : t3Rules }),
       ),
       ...openRequests(),
+      ...(opts?.external ? [] : activeSeq()),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
         ? req("rpc.call", "<any>", { output: null })
         : []),
@@ -1747,6 +1748,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...dirModels(target),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
+          ...activeSeq(),
           ...req("session.move", { sessionID: SESSION, directory: target }),
           ...launchedAndRunning,
           ev("form.created", { form: { ...colorForm, sessionID: CHILD } }),
@@ -2100,6 +2102,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...opening,
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
+          ...activeSeq(),
           ...inventory,
           ...unavailable,
           ...unavailable,
@@ -2391,11 +2394,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           beforeResponse: (p) =>
             p === "/api/session/active"
               ? Queue.offer(attempts, undefined).pipe(
-                  Effect.andThen(++attempt === 7 ? Deferred.await(allow) : Effect.void),
+                  Effect.andThen(++attempt === 8 ? Deferred.await(allow) : Effect.void),
                 )
               : Effect.void,
         },
       );
+      yield* Queue.take(attempts);
       const turn = yield* thread.startTurn("hi");
       for (let i = 0; i < 6; i += 1) {
         yield* Queue.take(attempts);
@@ -2430,6 +2434,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : Effect.void,
         },
       );
+      if (!external) yield* Queue.take(q);
       const turn = yield* thread.startTurn("hi");
       for (let i = 1; i < tries; i += 1) {
         yield* Queue.take(q);
@@ -2620,6 +2625,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("lets a child left from an expired session carry on without its requests", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: CHILD };
+      const lookup = reqData(
+        "session.get",
+        { sessionID: CHILD },
+        sessionInfo({ id: CHILD, parentID: SESSION, time: { created: -1, updated: -1 } }),
+      );
+      const decline = (id: string) => [
+        ...lookup,
+        ...req("session.synthetic", {
+          sessionID: CHILD,
+          text: "<string>",
+          delivery: "steer",
+          resume: false,
+        }),
+        ...req("permission.reply", {
+          sessionID: CHILD,
+          requestID: id,
+          decision: "reject",
+          message: "<string>",
+        }),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq({ [CHILD]: { type: "running" } }),
+        ...openRequests([{ ...shellAsk, sessionID: CHILD }], [form], CHILD),
+        ...decline(shellAsk.id),
+        ...lookup,
+        ...req("session.form.cancel", { sessionID: CHILD, formID: form.id, message: "<string>" }),
+        ...withInstructions([
+          ...promptSeq(),
+          ev("permission.asked", { ...shellAsk, id: "per_later", sessionID: CHILD }),
+          ...decline("per_later"),
+          execOk(),
+        ]),
+      ]);
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
   );
 
   it.effect.each(["completed-gap", "streaming-delta"] as const)(
@@ -3686,6 +3737,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             : []),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
+          ...activeSeq(),
           ...withInstructions([
             ...promptSeq(),
             ...(trigger === "model.updated"
@@ -3921,6 +3973,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...activeSeq(),
         ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
         ...openRequests(),
+        ...activeSeq(),
         ...messageGet(tSecond),
         ...revertSeq(tSecond, tFirst),
       ]);
@@ -3991,6 +4044,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { harness, thread } = yield* openResumed([
         ...reqData("session.get", { sessionID: OTHER }, sessionInfo({ id: OTHER })),
         ...openRequests([], [], OTHER),
+        ...activeSeq(),
         ...promptSeq("<any>", "msg_recorded_turn_a", SESSION),
         ...req("session.instructions.entry.put", {
           sessionID: OTHER,
@@ -4158,6 +4212,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         [
           ...reqData("session.get", { sessionID: OTHER }, sessionInfo({ id: OTHER })),
           ...openRequests([], [], OTHER),
+          ...activeSeq(),
           ...bgLaunch(CHILD),
           execOk(),
           ...bgWake("msg_report", "CHILD_OK"),
@@ -4249,6 +4304,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...opening,
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
+          ...activeSeq(),
           ...req(
             "rpc.call",
             {
