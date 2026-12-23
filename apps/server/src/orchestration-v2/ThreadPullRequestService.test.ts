@@ -13,6 +13,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2CheckpointScope,
+  OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
@@ -100,7 +101,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     };
   };
 
-  const checkpointCapturedEvent = (threadId: ThreadId): OrchestrationV2DomainEvent => ({
+  const checkpointCapturedEvent = (
+    threadId: ThreadId,
+    status: "ready" | "stale" = "ready",
+  ): OrchestrationV2DomainEvent => ({
     type: "checkpoint.captured",
     id: EventId.make(`event:${threadId}:checkpoint`),
     threadId,
@@ -115,7 +119,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       ordinalWithinScope: 1,
       appRunOrdinal: 1,
       ref: CheckpointRef.make("refs/t3/checkpoints/1"),
-      status: "ready",
+      status,
       files: [],
       capturedAt: NOW,
     },
@@ -124,6 +128,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   const runCompletedEvent = (
     thread: OrchestrationV2AppThread,
     checkpointId: CheckpointId | null = null,
+    overrides: Partial<OrchestrationV2Run> = {},
   ): OrchestrationV2DomainEvent => ({
     type: "run.updated",
     id: EventId.make(`event:${thread.id}:run:${checkpointId}`),
@@ -145,6 +150,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       completedAt: NOW,
       checkpointId,
       contextHandoffId: null,
+      ...overrides,
     },
   });
 
@@ -364,11 +370,17 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     {
       name: "looks up a finished turn's branch once when its checkpoint lands later",
       settlesFirst: true,
+      requestedAt: NOW,
     },
     // A run left waiting by an older server settles in the commit that captures its checkpoint.
-    { name: "looks up the branch of a run first settled by its checkpoint", settlesFirst: false },
-  ])("$name", ({ settlesFirst }) =>
+    {
+      name: "looks up the branch of a run first settled by its checkpoint",
+      settlesFirst: false,
+      requestedAt: DateTime.subtract(NOW, { hours: 1 }),
+    },
+  ])("$name", ({ settlesFirst, requestedAt }) =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
       const thread = makeThread("finished-turn-thread", { branch: "feature/finished" });
       const project = defaultProject({ id: thread.projectId });
       const completionHandled = yield* Deferred.make<void>();
@@ -404,7 +416,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 createdAt: NOW,
               }),
               checkpointCapturedEvent(thread.id),
-              runCompletedEvent(thread, CheckpointId.make(`checkpoint:${thread.id}:1`)),
+              runCompletedEvent(thread, CheckpointId.make(`checkpoint:${thread.id}:1`), {
+                requestedAt,
+              }),
             ),
           ),
           Stream.concat(Stream.fromEffectDrain(Deferred.succeed(captureHandled, undefined))),
@@ -430,6 +444,44 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }).pipe(Effect.provide(dependencies));
 
       expect(refreshedBranches).toEqual(["feature/finished"]);
+    }),
+  );
+
+  it.effect("asks the host again after a rollback", () =>
+    Effect.gen(function* () {
+      const thread = makeThread("rolled-back-thread", { branch: "feature/rolled-back" });
+      const project = defaultProject({ id: thread.projectId });
+      const handled = yield* Deferred.make<void>();
+      const refreshedBranches: Array<string> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        domainEvents: Stream.make(
+          checkpointCapturedEvent(thread.id, "stale"),
+          runCompletedEvent(thread, CheckpointId.make(`checkpoint:${thread.id}:1`), {
+            status: "rolled_back",
+          }),
+        ).pipe(
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(handled, undefined))),
+          Stream.concat(Stream.never),
+        ),
+        gitManager: {
+          branchPullRequest: (input, options) =>
+            Effect.sync(() => {
+              if (options?.refresh) refreshedBranches.push(input.branch);
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.await(handled);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(refreshedBranches).toEqual(["feature/rolled-back"]);
     }),
   );
 

@@ -1,4 +1,4 @@
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -577,13 +577,10 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const processEvent = (event: OrchestrationV2DomainEvent) =>
-    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
+  const processEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) =>
+    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event, listeningSince));
 
-  // The settled run each thread was refreshed for, until its checkpoint repeats the update.
-  const refreshedRuns = new Map<ThreadId, RunId>();
-
-  const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
+  const refreshForEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) => {
     switch (event.type) {
       case "thread.created":
       case "thread.unarchived":
@@ -591,8 +588,9 @@ export const make = Effect.gen(function* () {
         return enqueueThread(event.threadId, false);
       case "thread.unsettled":
         return enqueueThread(event.threadId, true);
-      case "thread.deleted":
-        refreshedRuns.delete(event.threadId);
+      case "checkpoint.captured":
+        // A rollback marks checkpoints stale; a turn's own capture follows its run's lookup.
+        if (event.payload.status === "stale") return enqueueThread(event.threadId, true);
         break;
       case "checkpoint-scope.created":
         // Capture records a tracked repository after the run's own lookup could have read it.
@@ -607,16 +605,15 @@ export const make = Effect.gen(function* () {
           event.payload.status === "cancelled" ||
           event.payload.status === "interrupted"
         ) {
-          // A capture replayed after a restart can be the first settlement seen here, so only a
-          // run already refreshed is skipped.
-          if (event.payload.checkpointId !== null) {
-            if (refreshedRuns.get(event.threadId) === event.payload.id) {
-              refreshedRuns.delete(event.threadId);
-              return Effect.void;
-            }
-          } else if (event.payload.status !== "cancelled") {
-            // Cancelled queued messages have no checkpoint and must not displace the stopped run.
-            refreshedRuns.set(event.threadId, event.payload.id);
+          // Capture repeats a settled run's update to add its checkpoint. A run from before this
+          // server listened may settle, or be seen settled, only there. Delegated task updates
+          // carry `delegatedCompletion`; capture omits it.
+          if (
+            event.payload.checkpointId !== null &&
+            event.payload.delegatedCompletion === undefined &&
+            DateTime.isGreaterThanOrEqualTo(event.payload.requestedAt, listeningSince)
+          ) {
+            return Effect.void;
           }
           return enqueueThread(event.threadId, true);
         }
@@ -628,7 +625,14 @@ export const make = Effect.gen(function* () {
   const start: ThreadPullRequestServiceV2["Service"]["start"] = Effect.fn(
     "ThreadPullRequestServiceV2.start",
   )(function* () {
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, processEvent));
+    yield* forkParked(
+      Effect.gen(function* () {
+        const listeningSince = yield* DateTime.now;
+        yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+          processEvent(event, listeningSince),
+        );
+      }),
+    );
     yield* forkParked(
       Queue.take(linkedThreadReorders).pipe(
         Effect.andThen(pullRequests.notifyLinkedThreadsChanged),
