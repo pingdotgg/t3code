@@ -445,7 +445,7 @@ export const OpenCodeDriver: ProviderDriver<
         connection.events,
         loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
       );
-    // Locations whose scan T3 saw end on the current server; a scan is announced only once.
+    // A location announces one scan per lifetime, even if the server outlives it.
     let scans = { url: "", scanned: new Set<string>() };
     // Skills that appear after a location's scan, such as a new SKILL.md or an MCP server's skills,
     // are announced by another skill.updated.
@@ -499,8 +499,11 @@ export const OpenCodeDriver: ProviderDriver<
       if (events._tag === "None") return yield* release;
       yield* Deferred.succeed(current.subscribed, undefined);
       yield* Effect.forkIn(
-        followOpenCode2Scans(events.value.pipe(Stream.tap(noteSkillUpdate)), (directory) =>
-          Effect.sync(() => scanned.add(directory)),
+        followOpenCode2Scans(events.value.pipe(Stream.tap(noteSkillUpdate)), (directory, state) =>
+          Effect.sync(() => {
+            if (state === "shutdown") scanned.delete(directory);
+            else scanned.add(directory);
+          }),
         ).pipe(Effect.ensuring(release)),
         driverScope,
       );
@@ -533,12 +536,16 @@ export const OpenCodeDriver: ProviderDriver<
           if (scans.url !== url) scans = { url, scanned: new Set() };
           const { scanned: seen } = scans;
           const scanned = yield* Deferred.make<void>();
+          let closedDuringRead = false;
           if (stream._tag === "Some") {
-            yield* followOpenCode2Scans(stream.value, (scannedDirectory) =>
-              scannedDirectory === directory
-                ? Deferred.succeed(scanned, undefined).pipe(Effect.asVoid)
-                : Effect.void,
-            ).pipe(Effect.forkScoped);
+            yield* followOpenCode2Scans(stream.value, (eventDirectory, state) => {
+              if (eventDirectory !== directory) return Effect.void;
+              if (state === "shutdown") {
+                closedDuringRead = true;
+                return Effect.void;
+              }
+              return Deferred.succeed(scanned, undefined).pipe(Effect.asVoid);
+            }).pipe(Effect.forkScoped);
           }
           const wasListed = listed.has(directory);
           let skillUpdatesBeforeRead = 0;
@@ -564,7 +571,8 @@ export const OpenCodeDriver: ProviderDriver<
             processEnv,
           );
           // A location loaded before T3 watched never announces its scan; wait for it only once.
-          seen.add(directory);
+          // A late response from a closed location must not mark its replacement as scanned.
+          if (!closedDuringRead) seen.add(directory);
           listed.set(directory, cwd);
           // The listener rescans a listed location itself; a first read may miss what it announced.
           if (!wasListed && (skillUpdates.get(directory) ?? 0) !== skillUpdatesBeforeRead) {
