@@ -132,22 +132,54 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return try String(contentsOf: url, encoding: .utf8)
+      let data = try Data(contentsOf: url)
+      // LZFSE data starts with "bvx". A damaged compressed copy counts as missing; damaged plain
+      // text is an error, because it can hold drafts.
+      let packed = data.starts(with: "bvx".utf8)
+      let unpacked = packed ? try? (data as NSData).decompressed(using: .lzfse) as Data : nil
+      let text = String(bytes: unpacked ?? data, encoding: .utf8)
+      if text == nil, !packed { throw RuntimeError("Invalid text in \(path)") }
+      return text
     }
   }
 
+  func readCacheFileSync(path: String) throws -> String? {
+    try? String(contentsOf: try Self.cacheURL(path), encoding: .utf8)
+  }
+
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
+  }
+
+  func writeCompressedCacheFile(path: String, contents: String) throws -> any Promise<Void> {
     return .async {
-      let url = try Self.cacheURL(path)
-      try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try Data(contents.utf8).write(to: url, options: .atomic)
+      try Self.writeCacheData(path, (Data(contents.utf8) as NSData).compressed(using: .lzfse) as Data)
     }
+  }
+
+  func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
+    let data = contents.toData(copyIfNeeded: true)
+    return .async { try Self.writeCacheData(path, data) }
+  }
+
+  private static func writeCacheData(_ path: String, _ data: Data) throws {
+    let url = try Self.cacheURL(path)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
   }
 
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
+    }
+  }
+
+  func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
+    return .async {
+      let copy = try Self.cacheURL(destination)
+      try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
+      return copy.absoluteString
     }
   }
 
@@ -411,6 +443,28 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func setAppShortcutListener(listener: (any Callback<(String), Void>)?) throws {
     T3AppEvents.shared.setAppShortcutListener(listener)
   }
+
+  func setIntentCatalog(json: String) throws {
+    T3AppEvents.shared.setIntentCatalog(json)
+  }
+
+  func setIntentListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setIntentListener(listener)
+  }
+
+  func resolveIntent(id: String, replyJson: String) throws {
+    T3AppEvents.shared.resolveIntent(id, replyJson)
+  }
+
+  func readHomeWidgetEdits() throws -> String {
+    T3AppGroupStore.readHomeWidgetEdits()
+  }
+
+  func removeHomeWidgetEdits(keys: [String], revs: [Double]) throws {
+    T3AppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
+  }
+
+  func requestPinHomeWidget(key: String) throws -> Bool { false }
 
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {

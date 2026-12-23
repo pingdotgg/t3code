@@ -11,9 +11,9 @@ import {
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -23,10 +23,15 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
-import { isProjectScopedSettingKey } from "./scopedSettings";
+import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
+import {
+  isProjectScopedSettingKey,
+  overrideChangesField,
+  pickSettingField,
+} from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { textDirection } from "../../textDirection";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -42,7 +47,6 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
-// Matches the agent feedback picker in LabsSettingsPanel.
 const AGENT_FEEDBACK_MODE_LABELS: Record<string, string> = {
   off: msg("Off"),
   "on-request": msg("When I ask"),
@@ -59,7 +63,7 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
 function formatValue(
   key: keyof ServerSettings,
   value: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
@@ -156,17 +160,10 @@ function settingValueForLayer(settings: ServerSettings, key: keyof ServerSetting
     : settings[key];
 }
 
-/** A row that edits one field of an object setting shows that field, not the whole object. */
-function pickSettingField(value: unknown, field: string | undefined): unknown {
-  return field !== undefined && typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)[field]
-    : value;
-}
-
 export function isEnvironmentSettingCustomized(
   settings: ServerSettings,
   key: keyof ServerSettings,
-  field?: string,
+  field?: SettingField,
 ): boolean {
   return !Equal.equals(
     pickSettingField(settingValueForLayer(settings, key), field),
@@ -179,13 +176,22 @@ export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
-  resolve: MessageResolver = m,
-  field?: string,
+  resolve: MessageResolver = mSource,
+  field?: SettingField,
 ): readonly InheritanceLayer[] {
   const pick = (value: unknown): unknown => pickSettingField(value, field);
   const environmentValue = pick(settingValueForLayer(environmentSettings, key));
   const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
-  const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const keySource = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const source =
+    keySource === "project" &&
+    !overrideChangesField(
+      target.settings[key],
+      settingValueForLayer(environmentSettings, key),
+      field,
+    )
+      ? "environment"
+      : keySource;
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
@@ -268,7 +274,7 @@ export function SettingInheritance({
     "environmentId" | "label" | "displayUrl" | "serverConfig"
   >[];
   keys: readonly (keyof ServerSettings)[];
-  field?: string | undefined;
+  field?: SettingField | undefined;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
@@ -402,7 +408,9 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span className="max-w-32 truncate">{layer.value}</span>
+                      <span dir="ltr" className="max-w-32 truncate">
+                        {layer.value}
+                      </span>
                       {layer.effective ? (
                         <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                       ) : (
@@ -422,7 +430,9 @@ export function SettingInheritance({
                       kind={machine}
                       className="size-3.5 shrink-0"
                     />
-                    <span className="min-w-0 truncate">{target.label}</span>
+                    <span dir="auto" className="min-w-0 truncate">
+                      {target.label}
+                    </span>
                   </h4>
                 ) : null}
                 {hasMultipleEnvironments && groups.length > 1 ? (
@@ -438,7 +448,10 @@ export function SettingInheritance({
                     >
                       <span className="flex w-full min-w-0 flex-col">
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground tabular-nums">
+                          <span
+                            dir="ltr"
+                            className="min-w-0 flex-1 truncate text-sm text-foreground tabular-nums"
+                          >
                             {winningLayer?.value}
                           </span>
                           <span className="text-xs text-muted-foreground">
@@ -462,7 +475,9 @@ export function SettingInheritance({
                                 kind={member.machine}
                                 className="size-3 shrink-0"
                               />
-                              <span className="truncate">{member.label}</span>
+                              <span dir="auto" className="truncate">
+                                {member.label}
+                              </span>
                             </span>
                           ))}
                         </span>
@@ -525,15 +540,23 @@ export function SettingInheritance({
                               className="min-w-0 max-w-full justify-start"
                               onClick={project.open}
                             >
-                              <span className="truncate">{project.label}</span>
+                              <span className="truncate" dir={textDirection(project.label)}>
+                                {project.label}
+                              </span>
                             </InlineButton>
                             {hasMultipleEnvironments ? (
-                              <span className="max-w-full truncate text-xs text-muted-foreground">
+                              <span
+                                dir="auto"
+                                className="max-w-full truncate text-xs text-muted-foreground"
+                              >
                                 {machineLabelFor(project.environmentId)}
                               </span>
                             ) : null}
                           </span>
-                          <span className="max-w-32 truncate text-muted-foreground tabular-nums">
+                          <span
+                            dir="ltr"
+                            className="max-w-32 truncate text-muted-foreground tabular-nums"
+                          >
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,

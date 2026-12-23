@@ -166,6 +166,8 @@ export function usePullRequestDetail(
     reference,
     pendingEdits,
   );
+  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
+  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
   const coreDetail =
     resolvedCoreDetail === null || sharedSummary === null || sharedSummary === resolvedCoreDetail
       ? resolvedCoreDetail
@@ -217,6 +219,7 @@ export function usePullRequestDetail(
               },
           author: activity?.author ?? coreDetail.author,
           reviewers: activity?.reviewers ?? coreDetail.reviewers,
+          currentApprovers: activity?.currentApprovers,
           comments: activity?.comments ?? [],
           commentCount: Math.max(
             activity?.commentCount ?? 0,

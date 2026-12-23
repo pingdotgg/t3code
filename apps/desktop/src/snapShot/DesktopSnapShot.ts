@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
 import { pipe } from "effect/Function";
 import {
@@ -501,11 +501,10 @@ async function captureSource({
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
-      ({ source, png } = await captureMacWindowSnapshot(
-        active,
-        imageTempPath,
-        snapShotThumbnailSize(active),
-      ));
+      ({ active, source, png } = await captureMacWindowSnapshot(active, imageTempPath, {
+        width: MAX_CAPTURE_WIDTH,
+        height: MAX_CAPTURE_HEIGHT,
+      }));
       imageTempReady = true;
     } else if (mode === "direct") {
       if (!active) {
@@ -1431,11 +1430,10 @@ export const make = Effect.gen(function* () {
             });
           yield* Effect.tryPromise({
             try: () =>
-              captureMacWindowSnapshot(
-                active,
-                path.join(directory, "test.png"),
-                snapShotThumbnailSize(active),
-              ),
+              captureMacWindowSnapshot(active, path.join(directory, "test.png"), {
+                width: MAX_CAPTURE_WIDTH,
+                height: MAX_CAPTURE_HEIGHT,
+              }),
             catch: (cause) =>
               new DesktopSnapShotSetupError({
                 action,

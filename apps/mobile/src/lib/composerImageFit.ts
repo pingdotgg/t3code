@@ -2,13 +2,18 @@ import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
+  IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
 } from "@t3tools/shared/imageDimensions";
+import type { ImageManipulatorContext } from "expo-image-manipulator";
 import { estimateBase64ByteSize } from "./base64";
+import { SerializedAsyncQueue } from "./serialized-async-queue";
 
+const photoRenders = new SerializedAsyncQueue();
+const decodeBounds = { maxWidth: IMAGE_ATTACHMENT_MAX_EDGE, maxHeight: IMAGE_ATTACHMENT_MAX_EDGE };
 const PHOTO_JPEG_QUALITY = 0.85;
 const MAX_BYTE_LIMIT_SHRINKS = 3;
 // Round up to a multiple of three so binary prefix reads match the previous base64 header boundary.
@@ -58,18 +63,30 @@ function shrinkToByteLimit(
   return next.width < size.width || next.height < size.height ? next : null;
 }
 
+// The context retains the bitmap separately from the ImageRef returned by renderAsync.
+async function renderAndRelease(context: ImageManipulatorContext) {
+  try {
+    return await context.renderAsync();
+  } finally {
+    context.release();
+  }
+}
+
 async function renderPhotoLoop(
   uri: string,
   format: "jpeg" | "png",
   includeBase64: boolean,
+  options?: { readonly resize?: boolean },
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
-  let image = await ImageManipulator.manipulate(uri).renderAsync();
+  const bounds = options?.resize === false ? undefined : decodeBounds;
+  let image = await renderAndRelease(ImageManipulator.manipulate(uri, bounds));
   try {
-    let size = fitImageAttachmentSize(image);
+    // Some native loaders fall back to a full decode when downsampling fails.
+    let size = bounds ? fitImageAttachmentSize(image) : null;
     for (let shrinks = 0; ; shrinks += 1) {
       if (size !== null) {
-        const resized = await ImageManipulator.manipulate(image).resize(size).renderAsync();
+        const resized = await renderAndRelease(ImageManipulator.manipulate(image).resize(size));
         image.release();
         image = resized;
       }
@@ -107,16 +124,18 @@ async function renderPhotoLoop(
 export async function renderPhoto(
   uri: string,
   format: "jpeg" | "png" = "jpeg",
+  options?: { readonly resize?: boolean },
 ): Promise<{ base64: string; uri: string }> {
-  const rendered = await renderPhotoLoop(uri, format, true);
+  const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, true, options));
   return { base64: rendered.base64!, uri: rendered.uri };
 }
 
 export async function renderPhotoFile(
   uri: string,
   format: "jpeg" | "png" = "jpeg",
+  options?: { readonly resize?: boolean },
 ): Promise<{ sizeBytes: number; uri: string }> {
-  const rendered = await renderPhotoLoop(uri, format, false);
+  const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, false, options));
   return { sizeBytes: rendered.sizeBytes, uri: rendered.uri };
 }
 
@@ -125,34 +144,62 @@ export async function fitComposerImage(image: {
   readonly uri: string;
   readonly mimeType: string;
   readonly base64: string;
+  readonly resize?: boolean;
 }): Promise<{ base64: string; uri: string } | null> {
+  const exceedsByteLimit =
+    estimateBase64ByteSize(image.base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  if (image.resize === false && !exceedsByteLimit) return null;
   const mimeType = downscalableImageMimeType(image.mimeType);
   if (mimeType === null) return null;
   try {
-    const dimensions = readImageDimensions(decodeBase64HeaderBytes(image.base64));
-    if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
-    return await renderPhoto(image.uri, mimeType === "image/png" ? "png" : "jpeg");
+    if (image.resize !== false && !exceedsByteLimit) {
+      const dimensions = readImageDimensions(decodeBase64HeaderBytes(image.base64));
+      if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
+    }
+    return await renderPhoto(image.uri, mimeType === "image/png" ? "png" : "jpeg", {
+      resize: image.resize,
+    });
   } catch (error) {
     console.warn("[composer-images] could not scale an oversized image", error);
     return null;
   }
 }
 
-/** Checks dimensions from a bounded file header and renders without base64 when resizing is needed. */
+async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+  try {
+    const bytes = await readLocalImageHeaderBytes(uri);
+    if (bytes !== null) return bytes;
+    const { File } = await import("expo-file-system");
+    return decodeBase64HeaderBytes(await new File(uri).base64());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks dimensions from a bounded file header and renders without base64 when resizing is needed.
+ * Throws when the header is unrecognized and the file does not decode as an image.
+ */
 export async function fitComposerImageFile(image: {
   readonly uri: string;
   readonly mimeType: string;
+  readonly resize?: boolean;
 }): Promise<{ sizeBytes: number; uri: string } | null> {
+  const bytes = await readImageFileHeaderBytes(image.uri);
+  if (bytes === null) return null;
+  const dimensions = readImageDimensions(bytes);
+  if (dimensions === null) {
+    // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
+    const { ImageManipulator } = await import("expo-image-manipulator");
+    await photoRenders.run(async () => {
+      (await renderAndRelease(ImageManipulator.manipulate(image.uri, decodeBounds))).release();
+    });
+    return null;
+  }
+  if (image.resize === false) return null;
   const mimeType = downscalableImageMimeType(image.mimeType);
-  if (mimeType === null) return null;
+  if (mimeType === null || fitImageAttachmentSize(dimensions) === null) return null;
   try {
-    let bytes = await readLocalImageHeaderBytes(image.uri);
-    if (bytes === null) {
-      const { File } = await import("expo-file-system");
-      bytes = decodeBase64HeaderBytes(await new File(image.uri).base64());
-    }
-    const dimensions = readImageDimensions(bytes);
-    if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
     return await renderPhotoFile(image.uri, mimeType === "image/png" ? "png" : "jpeg");
   } catch (error) {
     console.warn("[composer-images] could not scale an oversized image", error);

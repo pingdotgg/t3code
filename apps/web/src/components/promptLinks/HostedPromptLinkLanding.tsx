@@ -6,7 +6,6 @@ import {
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
-import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -20,12 +19,14 @@ import { isHostedStaticApp } from "~/hostedPairing";
 import { useEnvironments } from "~/state/environments";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { useRawLocationHref } from "./useRawLocationSearch";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 
 const OPENER_STORAGE_KEY = "t3code:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
+type Opener = typeof Opener.Type;
 
 interface LinkSummary {
   readonly title: string;
@@ -102,7 +103,7 @@ function summarize(
 }
 
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
-  const href = useLocation({ select: (location) => location.href });
+  const href = useRawLocationHref();
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
   const [continued, setContinued] = useState(false);
@@ -122,11 +123,9 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
     <HostedPromptLinkLanding
       appPath={appPath}
       canContinue={canContinue}
-      openInAppRemembered={opener === "app"}
-      onChoose={(choice, remember) => {
-        if (remember) setOpener(choice);
-        if (choice === "browser") setContinued(true);
-      }}
+      opener={opener}
+      onOpenerChange={setOpener}
+      onContinue={() => setContinued(true)}
     />
   );
 }
@@ -134,29 +133,40 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
 function HostedPromptLinkLanding({
   appPath,
   canContinue,
-  openInAppRemembered,
-  onChoose,
+  opener,
+  onOpenerChange,
+  onContinue,
 }: {
   readonly appPath: string;
   readonly canContinue: boolean;
-  readonly openInAppRemembered: boolean;
-  readonly onChoose: (choice: "app" | "browser", remember: boolean) => void;
+  readonly opener: Opener;
+  readonly onOpenerChange: (opener: Opener) => void;
+  readonly onContinue: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
-  const [remember, setRemember] = useState(false);
+  // Only a choice remembered before this page opened launches the app; remembering it here must not.
+  const [openOnLoad] = useState(opener === "app");
+  const [lastChoice, setLastChoice] = useState(opener);
+  const [rememberNextChoice, setRememberNextChoice] = useState(false);
+  const remember = opener !== null || rememberNextChoice;
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
   useEffect(() => {
-    if (!openInAppRemembered || !summary.ok || autoOpenedRef.current) return;
+    if (!openOnLoad || !summary.ok || autoOpenedRef.current) return;
     autoOpenedRef.current = true;
     window.location.href = deepLink;
-  }, [deepLink, openInAppRemembered, summary.ok]);
+  }, [deepLink, openOnLoad, summary.ok]);
+
+  const choose = (choice: "app" | "browser") => {
+    setLastChoice(choice);
+    if (remember) onOpenerChange(choice);
+  };
 
   if (!summary.ok) {
     return (
@@ -195,11 +205,17 @@ function HostedPromptLinkLanding({
         <p className="mt-3 text-xs text-muted-foreground">{details.join(" · ")}</p>
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
+        <Button render={<a href={deepLink} />} onClick={() => choose("app")}>
           {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
-          <Button variant="outline" onClick={() => onChoose("browser", remember)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              choose("browser");
+              onContinue();
+            }}
+          >
             <T>Continue here</T>
           </Button>
         ) : null}
@@ -208,7 +224,13 @@ function HostedPromptLinkLanding({
         </Button>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-        <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
+        <Checkbox
+          checked={remember}
+          onCheckedChange={(checked) => {
+            setRememberNextChoice(checked);
+            onOpenerChange(checked ? lastChoice : null);
+          }}
+        />
         <T>Remember my choice</T>
       </label>
     </StandalonePage>

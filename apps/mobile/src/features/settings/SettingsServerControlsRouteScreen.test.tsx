@@ -1,4 +1,9 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -71,6 +76,8 @@ vi.mock("../threads/thread-settings-options", () => ({
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -133,9 +140,11 @@ vi.mock("./settings-environment-filter", () => ({
       {
         key: "project",
         label: "Project",
-        members: mocks.targets.map((target) => ({
-          project: { environmentId: target.environmentId, id: "project" },
-        })),
+        members: mocks.targets.flatMap(({ environmentId }) =>
+          ["project", "second-checkout"].map((id) => ({
+            project: { environmentId, id, workspaceRoot: `/work/${id}` },
+          })),
+        ),
       },
     ],
     selectedProjectKey: mocks.projectSelected ? "project" : null,
@@ -217,5 +226,70 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {
+    const remote = environment("remote", "Remote");
+    const approval = {
+      projectId: ProjectId.make("project"),
+      instanceId: ProviderInstanceId.make("codex"),
+      server: "t3-code-direct",
+      tool: "delegate_task",
+    } as const;
+    const second = { ...approval, projectId: ProjectId.make("second-checkout") };
+    remote.serverConfig.settings.codexMcpToolApprovals = [approval, second];
+    mocks.targets = [environment("local", "Local"), remote];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const header = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="T3 Code tools, 2 always allowed"]',
+    )!;
+    expect(container.textContent).not.toContain("delegate_task");
+    act(() => header.click());
+    const revoke = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Revoke approval for delegate_task · /work/second-checkout · Codex · Remote"]',
+    )!;
+    await act(async () => revoke.click());
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "remote",
+      input: { patch: { revokeCodexMcpToolApprovals: [second] } },
+    });
+  });
+
+  it("resets only visible approvals in one write per environment", async () => {
+    const local = environment("local", "Local");
+    const remote = environment("remote", "Remote");
+    const delegate = {
+      projectId: ProjectId.make("project"),
+      instanceId: ProviderInstanceId.make("codex"),
+      server: "t3-code-direct",
+      tool: "delegate_task",
+    } as const;
+    const schedule = { ...delegate, server: "t3-code", tool: "schedule_task" } as const;
+    local.serverConfig.settings.codexMcpToolApprovals = [
+      delegate,
+      schedule,
+      { ...delegate, projectId: ProjectId.make("another-project") },
+    ];
+    remote.serverConfig.settings.codexMcpToolApprovals = [schedule];
+    mocks.targets = [local, remote];
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    const header = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="T3 Code tools, 3 always allowed"]',
+    )!;
+    act(() => header.click());
+    const reset = container.querySelector<HTMLButtonElement>('button[aria-label="Reset all"]')!;
+    await act(async () => reset.click());
+    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: { patch: { revokeCodexMcpToolApprovals: [delegate, schedule] } },
+    });
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
+    });
   });
 });
