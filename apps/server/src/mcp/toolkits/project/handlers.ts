@@ -1079,7 +1079,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
         const work = yield* DelegatedWork.DelegatedWork;
-        const { action, projectId, workId, bundle, threadId, runId } = input;
+        const { action, projectId, workId, bundle, files, threadId, runId } = input;
         if (action === "collect") {
           if (threadId === undefined || runId === undefined)
             return yield* invalid("Pass threadId and runId.");
@@ -1096,6 +1096,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           projectId,
           workId,
           bundle,
+          files,
           uploadOwner,
           fenced: linkOrigin === undefined || linkOriginIsFenced(linkOrigin),
         });

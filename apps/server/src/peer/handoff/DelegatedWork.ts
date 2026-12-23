@@ -33,6 +33,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import { filesNamedIn, type NamedFile, withPath } from "./TaskPaths.ts";
 
 const REMOTE_REFRESH_TIMEOUT = Duration.seconds(30);
 
@@ -55,14 +56,15 @@ export interface OfferedWork {
   readonly snapshot: string;
 }
 
-/**
- * `task` with every path to the checkout `from` leading to `to`. A sibling folder whose name only
- * starts like the checkout's keeps its path.
- */
-export const withCheckoutPath = (task: string, from: string, to: string) =>
-  task
-    .split(from)
-    .reduce((text, rest) => `${text}${/^(?:[\w-]|\.\w)/.test(rest) ? from : to}${rest}`);
+/** Files outside git that go with a subagent, as uploaded. */
+export interface SentFiles {
+  readonly attachmentId: string;
+  readonly commit: string;
+}
+
+/** Where a file sent along lies, below the folder its machine put them all in. */
+export const sentFilePath = ({ path }: NamedFile, index: number) =>
+  `${index}/${path.slice(path.lastIndexOf("/") + 1)}`;
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -87,6 +89,19 @@ export class DelegatedWork extends Context.Service<
       environmentId: EnvironmentId,
       input: { readonly cwd: string; readonly workId: string; readonly uncommitted: boolean },
     ) => Effect.Effect<typeof OrchestrationV2ThreadHandoffBundle.Type, OrchestratorMcpFailure>;
+    /** Uploads `files`, for `t3_delegated_work` there to place at their `sentFilePath`. */
+    readonly sendFiles: (
+      scope: McpInvocationContext.McpThreadInvocationScope,
+      environmentId: EnvironmentId,
+      input: { readonly files: ReadonlyArray<NamedFile>; readonly workId: string },
+    ) => Effect.Effect<SentFiles, OrchestratorMcpFailure>;
+    /** `TaskPaths.filesNamedIn` this machine. */
+    readonly filesNamedIn: (
+      task: string,
+      checkout: string | undefined,
+    ) => Effect.Effect<
+      { readonly files: ReadonlyArray<NamedFile>; readonly said: string } | undefined
+    >;
     /**
      * Downloads what a thread there offers and puts it on the work's branch in `cwd`'s
      * repository; `branch` is null when the thread added nothing to what `cwd` has.
@@ -120,9 +135,13 @@ export class DelegatedWork extends Context.Service<
       readonly projectId: ProjectId;
       readonly workId: string;
       readonly bundle: typeof OrchestrationV2ThreadHandoffBundle.Type;
+      readonly files?: SentFiles | undefined;
       readonly uploadOwner: string;
       readonly fenced: boolean;
-    }) => Effect.Effect<{ readonly worktreePath: string }, OrchestratorMcpFailure>;
+    }) => Effect.Effect<
+      { readonly worktreePath: string; readonly filesPath?: string },
+      OrchestratorMcpFailure
+    >;
     /** Removes the checkout prepared for work that no thread took, and its branch. */
     readonly discard: (input: {
       readonly projectId: ProjectId;
@@ -169,14 +188,12 @@ const make = Effect.gen(function* () {
       Effect.mapError((error) => failed(error.message)),
     );
 
-  const send: DelegatedWork["Service"]["send"] = Effect.fn("DelegatedWork.send")(function* (
-    scope,
-    environmentId,
-    { cwd, workId, uncommitted },
+  const upload = Effect.fn("DelegatedWork.upload")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    name: string,
+    packed: { readonly bundlePath: string; readonly bundleBytes: number },
   ) {
-    const packed = yield* git
-      .pack({ cwd, handoffId: workId, outDir: yield* tempDirectory, committedOnly: !uncommitted })
-      .pipe(Effect.mapError((error) => refused(error.message)));
     const prepared = yield* forwarding.call(
       scope,
       AttachmentToolkit.tools.t3_attachment_prepare_upload,
@@ -184,7 +201,7 @@ const make = Effect.gen(function* () {
       {
         upload: {
           type: "file",
-          name: `${workId}.bundle`,
+          name,
           mimeType: "application/x-git-bundle",
           sizeBytes: packed.bundleBytes,
         },
@@ -209,13 +226,51 @@ const make = Effect.gen(function* () {
         `The linked environment refused the Git bundle (HTTP ${response.status}).`,
       );
     }
+    return prepared.attachmentId;
+  });
+
+  const send: DelegatedWork["Service"]["send"] = Effect.fn("DelegatedWork.send")(function* (
+    scope,
+    environmentId,
+    { cwd, workId, uncommitted },
+  ) {
+    const packed = yield* git
+      .pack({ cwd, handoffId: workId, outDir: yield* tempDirectory, committedOnly: !uncommitted })
+      .pipe(Effect.mapError((error) => refused(error.message)));
     return {
-      attachmentId: prepared.attachmentId,
+      attachmentId: yield* upload(scope, environmentId, `${workId}.bundle`, packed),
       branch: delegatedBranch(workId),
       tip: packed.tip,
       snapshot: packed.snapshot,
     };
   }, Effect.scoped);
+
+  const sendFiles: DelegatedWork["Service"]["sendFiles"] = Effect.fn("DelegatedWork.sendFiles")(
+    function* (scope, environmentId, { files, workId }) {
+      const outDir = yield* tempDirectory;
+      const folder = path.join(outDir, "files");
+      const copies = files.flatMap((file, index) =>
+        file.holds.map(({ from, to }) => ({
+          from,
+          target: path.join(folder, sentFilePath(file, index), to),
+        })),
+      );
+      yield* Effect.forEach(copies, ({ from, target }) =>
+        fileSystem
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.andThen(fileSystem.copyFile(from, target))),
+      ).pipe(Effect.mapError(() => failed("A file the task names could not be read.")));
+      const packed = yield* git
+        .packFolder({ folder, handoffId: workId, outDir, withIgnored: true })
+        .pipe(Effect.mapError((error) => refused(error.message)));
+      if (packed.files === null) return yield* refused("The files the task names hold nothing.");
+      return {
+        attachmentId: yield* upload(scope, environmentId, `${workId}-files.bundle`, packed.files),
+        commit: packed.files.commit,
+      };
+    },
+    Effect.scoped,
+  );
 
   const copySuffices: DelegatedWork["Service"]["copySuffices"] = Effect.fn(
     "DelegatedWork.copySuffices",
@@ -300,7 +355,7 @@ const make = Effect.gen(function* () {
     let rest = task;
     const named = checkouts.filter(({ cwd }) => {
       const before = rest;
-      rest = withCheckoutPath(rest, cwd, "");
+      rest = withPath(rest, cwd, "");
       return rest !== before && cwd !== checkout.cwd;
     });
     return named.length === 1 ? named[0]! : checkout;
@@ -426,10 +481,14 @@ const make = Effect.gen(function* () {
   );
 
   const prepare: DelegatedWork["Service"]["prepare"] = Effect.fn("DelegatedWork.prepare")(
-    function* ({ projectId, workId, bundle, uploadOwner, fenced }) {
+    function* ({ projectId, workId, bundle, files, uploadOwner, fenced }) {
       const repoRoot = yield* projectRoot(projectId);
+      const placed =
+        files === undefined
+          ? {}
+          : { filesPath: yield* handoffs.placeFiles({ handoffId: workId, uploadOwner, files }) };
       const existing = yield* checkoutOf(repoRoot, workId);
-      if (existing !== undefined) return { worktreePath: existing };
+      if (existing !== undefined) return { worktreePath: existing, ...placed };
       const prepared = yield* handoffs.applyBundle({
         projectId,
         repoRoot,
@@ -455,7 +514,7 @@ const make = Effect.gen(function* () {
         Effect.timeout(REMOTE_REFRESH_TIMEOUT),
         Effect.ignoreCause({ log: true }),
       );
-      return { worktreePath: prepared.worktreePath };
+      return { worktreePath: prepared.worktreePath, ...placed };
     },
     (effect, { workId }) => checkouts.withLock(workId, effect),
   );
@@ -482,6 +541,12 @@ const make = Effect.gen(function* () {
 
   return DelegatedWork.of({
     send,
+    sendFiles,
+    filesNamedIn: Effect.fn("DelegatedWork.filesNamedIn")(
+      filesNamedIn,
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    ),
     copySuffices,
     checkoutNamedIn,
     receive,

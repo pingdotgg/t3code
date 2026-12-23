@@ -2554,6 +2554,9 @@ const make = Effect.gen(function* () {
         ? {}
         : {
             remoteChild: task.remoteChild,
+            ...(task.remoteChild.placement === undefined
+              ? {}
+              : { placement: task.remoteChild.placement }),
             link: formatThreadLink(task.remoteChild, task.remoteChild.title),
           }),
       childRunId: null,
