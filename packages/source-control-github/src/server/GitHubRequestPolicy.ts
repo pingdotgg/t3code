@@ -418,18 +418,18 @@ export const make = Effect.gen(function* () {
       repository !== null && !personal
         ? yield* Effect.option(credentials.get(host, repository))
         : Option.none();
-    if (Option.isSome(own) && own.value.ruled === true) return ownCredential(own.value);
-    if (personal) return yield* personalCredential(host, repository);
+    const chosenPersonal = Option.isSome(own)
+      ? Effect.succeed(ownCredential(own.value))
+      : personalCredential(host, repository);
+    if (personal || Option.exists(own, (held) => held.ruled === true)) {
+      return yield* chosenPersonal;
+    }
     const app = yield* Effect.result(appCredential(host));
     // An app session that cannot refresh right now steps aside for the user's own credential.
     if (Result.isFailure(app)) {
-      return yield* personalCredential(host, repository).pipe(Effect.mapError(() => app.failure));
+      return yield* chosenPersonal.pipe(Effect.mapError(() => app.failure));
     }
-    if (Option.isNone(app.success)) {
-      return Option.isSome(own)
-        ? ownCredential(own.value)
-        : yield* personalCredential(host, repository);
-    }
+    if (Option.isNone(app.success)) return yield* chosenPersonal;
     return { ...app.success.value, fromApp: true } satisfies ChosenCredential;
   });
 
