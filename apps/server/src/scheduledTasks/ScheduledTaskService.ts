@@ -76,6 +76,7 @@ import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   isSameSchedule,
+  nearestFixedTimeSlot,
   nextScheduledRunAt,
 } from "./Schedule.ts";
 import {
@@ -374,6 +375,12 @@ const UNSUCCESSFUL_RUN_ERRORS = {
   cancelled: "The run was cancelled.",
   rolled_back: "The run was rolled back.",
 } as const;
+const ZONE_CHECK_INTERVAL_MS = 60_000;
+/** Node caches the system zone; deleting TZ, even when unset, makes it look again. */
+function readSystemZone(): DateTime.TimeZone.Named {
+  if (process.env.TZ === undefined) delete process.env.TZ;
+  return DateTime.zoneMakeLocal();
+}
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 function nextRunAt(
@@ -1854,9 +1861,67 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    const moveFixedTimeRunsToZone = Effect.fn("ScheduledTaskService.moveFixedTimeRunsToZone")(
+      function* (now: DateTime.Zoned) {
+        const rows = yield* sql<ScheduledTaskRow>`
+          SELECT * FROM scheduled_tasks
+          WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+        `.pipe(NodeSqliteClient.readOnly);
+        let moved = false;
+        for (const row of rows) {
+          const schedule = yield* decodeScheduleJson(row.schedule_json).pipe(Effect.option);
+          const storedAt = DateTime.make(row.next_run_at ?? "");
+          if (Option.isNone(schedule) || Option.isNone(storedAt)) continue;
+          const slot = nearestFixedTimeSlot(
+            schedule.value,
+            DateTime.setZone(storedAt.value, now.zone),
+          );
+          // A move east can jump the clock past the slot; the stored time then still runs it, late.
+          if (slot === null || isMissedFixedTimeRun(schedule.value, slot, now)) continue;
+          if (DateTime.Equivalence(slot, storedAt.value)) continue;
+          const updated = yield* sql`
+            UPDATE scheduled_tasks
+            SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}
+            WHERE task_id = ${row.task_id} AND next_run_at IS ${row.next_run_at}
+              AND updated_at = ${row.updated_at} AND last_run_status <> 'running'
+            RETURNING task_id
+          `;
+          moved ||= updated.length > 0;
+        }
+        if (moved) yield* notifyChanged;
+      },
+      Effect.mapError((cause) =>
+        taskError("Could not move schedule tasks to the current time zone.", { cause }),
+      ),
+    );
+
+    // Null until the first poll: the zone may have changed while the server was stopped.
+    const zoneCheck = yield* Ref.make<{ readonly zone: string; readonly atMs: number } | null>(
+      null,
+    );
+    // Untraced: part of every poll, which runDueTasks already spans.
+    const followSystemZone = Effect.fnUntraced(function* (nowMs: number) {
+      const last = yield* Ref.get(zoneCheck);
+      // Always look before a run that may be due; otherwise once a minute is enough.
+      if (
+        last !== null &&
+        Math.abs(nowMs - last.atMs) < ZONE_CHECK_INTERVAL_MS &&
+        (yield* dueTasks.isIdle(nowMs))
+      ) {
+        return;
+      }
+      const zone = readSystemZone();
+      const zoneId = DateTime.zoneToString(zone);
+      if (last?.zone !== zoneId) {
+        yield* moveFixedTimeRunsToZone(DateTime.setZone(DateTime.makeUnsafe(nowMs), zone));
+      }
+      yield* Ref.set(zoneCheck, { zone: zoneId, atMs: nowMs });
+    });
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         const nowMs = yield* Clock.currentTimeMillis;
+        yield* followSystemZone(nowMs);
         if (yield* dueTasks.isIdle(nowMs)) return;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const readVersion = yield* dueTasks.version;

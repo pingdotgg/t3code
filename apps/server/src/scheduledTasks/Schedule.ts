@@ -58,6 +58,32 @@ export function nextScheduledRunAt(
   return null;
 }
 
+// Zones span UTC-12 to UTC+14; a search from here is exclusive, hence the extra minute.
+const MAX_ZONE_SHIFT_MS = (26 * 60 + 1) * MINUTE_MS;
+
+/**
+ * The slot in `storedAt`'s zone closest to `storedAt`, which may have been computed in
+ * another zone. A time that is already a slot in this zone is returned as is.
+ */
+export function nearestFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  storedAt: DateTime.DateTime,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time") return null;
+  const storedMs = DateTime.toEpochMillis(storedAt);
+  const distance = (slot: DateTime.DateTime) => Math.abs(DateTime.toEpochMillis(slot) - storedMs);
+  let nearest = nextScheduledRunAt(
+    schedule,
+    DateTime.subtract(storedAt, { milliseconds: MAX_ZONE_SHIFT_MS }),
+  );
+  while (nearest !== null) {
+    const later = nextScheduledRunAt(schedule, nearest);
+    if (later === null || !(distance(later) < distance(nearest))) break;
+    nearest = later;
+  }
+  return nearest;
+}
+
 function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
   const unique = [...new Set(weekdays ?? [])].toSorted((x, y) => x - y);
   if (unique.length === 0 || unique.length === 7) return "daily";
