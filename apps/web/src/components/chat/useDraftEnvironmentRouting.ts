@@ -12,6 +12,7 @@ import {
   type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
+  repositoryGroupingKeyOf,
   resolveReportedProviderEnabled,
   type ScopedProjectRef,
   type ThreadContextRecord,
@@ -108,6 +109,29 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
   );
 }
 
+// A machine can hold several checkouts of a project; a draft that stays there keeps its own.
+function projectOn(
+  environments: DraftEnvironmentRoutingInput["logicalProjectEnvironments"],
+  environmentId: EnvironmentId | null,
+  draft: DraftSessionState,
+) {
+  const found = environments.find((candidate) => candidate.environmentId === environmentId);
+  if (!found?.projectId) return null;
+  return scopeProjectRef(
+    found.environmentId,
+    found.environmentId === draft.environmentId ? draft.projectId : found.projectId,
+  );
+}
+
+function sameMachines(
+  left: readonly EnvironmentId[],
+  right: readonly EnvironmentId[],
+  except: EnvironmentId | null,
+) {
+  const listed = (ids: readonly EnvironmentId[]) => ids.filter((id) => id !== except).toSorted();
+  return shallow(listed(left), listed(right));
+}
+
 /**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
@@ -154,11 +178,30 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     automaticEnvironment &&
     (!balancedId ||
       (!composerHasAttachments && !draftThread?.promotedTo && balancedMachineOffline));
+  const repository = allProjects.find(
+    (project) =>
+      project.environmentId === draftThread?.environmentId && project.id === draftThread.projectId,
+  )?.repositoryIdentity;
+  // With project grouping off, a machine's own checkout is not listed; a clone would collide with it.
+  const machinesWithCheckout = new Set(
+    repository
+      ? allProjects
+          .filter(
+            (project) =>
+              project.repositoryIdentity &&
+              repositoryGroupingKeyOf(project.repositoryIdentity) ===
+                repositoryGroupingKeyOf(repository),
+          )
+          .map((project) => project.environmentId)
+      : [],
+  );
   // Machines without the project compete too; a send that picks one clones it there first.
   const eligibleEnvironmentIds = automaticEnvironment
     ? [
         ...logicalProjectEnvironments,
-        ...cloneTargets.map((target) => ({ ...target, projectId: null, isPrimary: false })),
+        ...cloneTargets
+          .filter((target) => !machinesWithCheckout.has(target.environmentId))
+          .map((target) => ({ ...target, projectId: null, isPrimary: false })),
       ]
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
@@ -277,6 +320,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     )
       return null;
     const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
+    // A clone makes its machine one of the project's own, which changes how it is listed.
+    let cloningTo: EnvironmentId | null = null;
     const readCurrentRouting = () => {
       const current = readRouting();
       const latestDraft = getDraftSession(draftId);
@@ -306,7 +351,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             !current.input.composerHasAttachments &&
             current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
-            current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
+            sameMachines(current.loadBalancingCandidates, loadBalancingCandidates, cloningTo) &&
             useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
         ? current
         : null;
@@ -350,6 +395,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const source = readProject(
         scopeProjectRef(originalDraft.environmentId, originalDraft.projectId),
       );
+      cloningTo = cloneTarget?.environmentId ?? null;
       const cloned =
         cloneTarget && source
           ? await cloneProjectOverSsh(source, cloneTarget, { waitUntilReady: true }).catch(
@@ -367,13 +413,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             )
           : undefined;
       if (cloned === null) return readCurrentRouting() !== null;
-      const target =
+      const projectRef =
         cloned === undefined
-          ? current.input.logicalProjectEnvironments.find(
-              (candidate) => candidate.environmentId === environmentId,
-            )
-          : { environmentId: cloneTarget!.environmentId, projectId: cloned };
-      if (!target?.projectId) {
+          ? projectOn(current.input.logicalProjectEnvironments, environmentId, originalDraft)
+          : scopeProjectRef(cloneTarget!.environmentId, cloned);
+      if (!projectRef) {
         toastManager.add({
           type: "warning",
           ...loadBalancingSendWarning(
@@ -389,7 +433,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         });
         return false;
       }
-      const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
@@ -404,20 +447,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (
         !latest ||
         (cloned === undefined &&
-          !latest.input.logicalProjectEnvironments.some(
-            (candidate) =>
-              candidate.environmentId === environmentId && candidate.projectId === target.projectId,
-          ))
+          projectOn(latest.input.logicalProjectEnvironments, environmentId, originalDraft)
+            ?.projectId !== projectRef.projectId)
       )
         return false;
 
-      carryFanoutSelections(originalDraft, target.environmentId);
+      carryFanoutSelections(originalDraft, projectRef.environmentId);
       // The send must read the target project's composer and provider context after retargeting.
       flushSync(() =>
         setDraftThreadContext(draftId, {
           projectRef,
           environmentSelection: "auto",
-          loadBalancedEnvironmentId: target.environmentId,
+          loadBalancedEnvironmentId: projectRef.environmentId,
           ...workspace,
           branch,
         }),
@@ -456,17 +497,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       });
       return;
     }
-    const target = logicalProjectEnvironments.find(
-      (environment) => environment.environmentId === chosenId,
-    );
-    if (!target?.projectId) return;
-    const projectRef = scopeProjectRef(target.environmentId, target.projectId);
+    const projectRef = projectOn(logicalProjectEnvironments, chosenId, draft);
+    if (!projectRef) return;
     const base = worktreeBase(draft);
-    carryFanoutSelections(draft, target.environmentId);
+    carryFanoutSelections(draft, projectRef.environmentId);
     setDraftThreadContext(draftId, {
       projectRef,
       environmentSelection: "auto",
-      loadBalancedEnvironmentId: target.environmentId,
+      loadBalancedEnvironmentId: projectRef.environmentId,
       ...(base === null ? {} : { branch: base }),
     });
     if (changesProject(draft, projectRef)) {

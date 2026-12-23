@@ -95,12 +95,13 @@ export function LoadBalancingSettings({
     >
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         <T>
-          New threads in shared projects are spread across machines by size, free CPU and memory,
-          and the threads each one already runs, weighted by each machine's preference. When a
-          machine stays overloaded, Auto moves a working thread it placed there to a machine with
-          room. Subagents with their own worktree start on the least busy linked machine. Turning a
-          machine's switch off makes it manual only and moves the threads Auto started there to
-          another machine; threads you started there yourself stay.
+          New threads are spread across machines by size, free CPU and memory, and the threads each
+          one already runs, weighted by each machine's preference. A machine that lacks the project
+          gets a clone with its .env files first. When a machine stays overloaded, Auto moves a
+          working thread it placed there to a machine with room. Subagents with their own worktree
+          start on the least busy linked machine. Turning a machine's switch off makes it manual
+          only and moves the threads Auto started there to another machine; threads you started
+          there yourself stay.
         </T>
       </p>
       {environments.map((environment) => (
