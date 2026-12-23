@@ -8,11 +8,11 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { flushSync } from "react-dom";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -103,7 +103,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => boolean;
   onAdvance: () => void;
-  /** Does what the composer's Submit button does. */
   onSubmit: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
@@ -114,6 +113,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const ignoreEnterUntilRef = useRef(0);
   const optionsRef = useRef<HTMLDivElement>(null);
+  const focusedQuestionRef = useRef<{ id: string; multiSelect: boolean } | null>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
@@ -158,23 +158,25 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // The panel's own window: a thread pop-out has its own keys and focus.
   const ownerDocument = useOwnerWindow().document;
 
-  /** Returns whether focus moved to another question's options. */
-  const moveToNextQuestion = (move: () => void) => {
-    const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
-    flushSync(move);
-    // The next question's options replace the focused one, so focus would fall to <body>.
+  const activeQuestionId = activeQuestion?.id;
+  const activeQuestionMultiSelect = activeQuestion?.multiSelect === true;
+  // Submit can wait for an image, so focus follows the question change, not the key press.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the next question's options replace the focused one, so focus would fall to <body>
+  useLayoutEffect(() => {
+    const previous = focusedQuestionRef.current;
+    if (!previous || previous.id === activeQuestionId) return;
+    focusedQuestionRef.current = null;
     const options = optionsRef.current;
-    if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return false;
+    if (!options || ownerDocument.activeElement !== ownerDocument.body) return;
     (
       options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
       options.querySelector<HTMLElement>("button")
     )?.focus();
-    return true;
-  };
-  // A quick second Enter was meant for the previous question, not for one nobody has read.
-  const ignoreEnterBriefly = () => {
-    ignoreEnterUntilRef.current = performance.now() + ENTER_IGNORED_AFTER_MOVE_MS;
-  };
+    // A quick second Enter was meant for the previous question, not for one nobody has read.
+    if (previous.multiSelect || activeQuestionMultiSelect) {
+      ignoreEnterUntilRef.current = performance.now() + ENTER_IGNORED_AFTER_MOVE_MS;
+    }
+  }, [activeQuestionId, activeQuestionMultiSelect, ownerDocument]);
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
@@ -189,13 +191,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
-      const nextIsMultiSelect = prompt.questions[questionIndex + 1]?.multiSelect === true;
-      if (moveToNextQuestion(advance) && nextIsMultiSelect) ignoreEnterBriefly();
+      advance();
     }, 200);
-  };
-
-  const submitFromOption = () => {
-    if (moveToNextQuestion(onSubmit)) ignoreEnterBriefly();
   };
 
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
@@ -353,6 +350,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               ref={optionsRef}
               role="group"
               aria-labelledby={questionTextId}
+              onFocus={() => {
+                focusedQuestionRef.current = {
+                  id: activeQuestion.id,
+                  multiSelect: activeQuestionMultiSelect,
+                };
+              }}
+              onBlur={() => {
+                focusedQuestionRef.current = null;
+              }}
               className="-ms-2 mt-1.5 sm:-ms-1.5"
             >
               {activeQuestion.options.map((option, index) => {
@@ -415,9 +421,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                           event.preventDefault();
                           return;
                         }
-                        if (!activeQuestion.multiSelect) return;
+                        if (!activeQuestionMultiSelect) return;
                         event.preventDefault();
-                        submitFromOption();
+                        onSubmit();
                       }}
                       onClick={() => {
                         handleOptionSelection(activeQuestion.id, optionValue);

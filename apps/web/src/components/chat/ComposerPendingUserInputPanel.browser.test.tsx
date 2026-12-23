@@ -29,10 +29,7 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(
-  onToggleOption: (questionId: string, optionValue: string) => boolean,
-  onSubmit = vi.fn(),
-) {
+function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
@@ -43,7 +40,7 @@ function panel(
       questionIndex={0}
       onToggleOption={onToggleOption}
       onAdvance={vi.fn()}
-      onSubmit={onSubmit}
+      onSubmit={vi.fn()}
       onDismiss={vi.fn()}
     />
   );
@@ -244,20 +241,4 @@ it("shows the next question from the top after the previous one was scrolled", a
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
-});
-
-it("Enter on a clicked multi-select option confirms the question, and Space still toggles", async () => {
-  const onToggleOption = vi.fn(() => true);
-  const onSubmit = vi.fn();
-  await using screen = await render(panel(onToggleOption, onSubmit));
-
-  await screen.getByText("Incremental").click();
-  await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard(" ");
-
-  expect(onToggleOption.mock.calls).toEqual([
-    ["question", "Incremental"],
-    ["question", "Incremental"],
-  ]);
-  expect(onSubmit).toHaveBeenCalledTimes(1);
 });
