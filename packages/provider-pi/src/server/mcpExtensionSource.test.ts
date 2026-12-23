@@ -331,12 +331,15 @@ describe("Pi MCP tool exposure", () => {
   it("reaches optional tools through codemode on completion gateways without declaring them", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
+      toolSearchAvailable: true,
       codemode: "builtin",
       activatesOnRegistration: true,
     });
     const event = { systemPrompt: "" };
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
     const optional = "mcp__t3-code__preview_snapshot";
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    assert.notInclude(bridge.getActiveTools(), "codemode");
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     assert.include(bridge.getActiveTools(), "codemode");
     assert.notInclude(bridge.declaredTools(), optional);
@@ -353,26 +356,21 @@ describe("Pi MCP tool exposure", () => {
     assert.notInclude(bridge.declaredTools(), optional);
   });
 
-  it("asks before codemode scripts that can call models or run in a replaced tool", async () => {
-    const asks = async (codemode: "builtin" | "replaced", code: string) => {
-      const bridge = await loadMcpBridge({ codemode, runtimeMode: "approval-required" });
-      const hook = bridge.handlers.get("tool_call") as unknown as (
-        event: { toolName: string; input: unknown },
-        ctx: { ui: { confirm: () => Promise<boolean> } },
-      ) => Promise<{ block: true } | undefined>;
-      const result = await hook(
-        { toolName: "codemode", input: { code } },
-        { ui: { confirm: async () => false } },
-      );
-      return result?.block === true;
-    };
-    const toolScript = "return await tools.bash({ command: 'ls' })";
-    assert.isFalse(await asks("builtin", toolScript));
-    assert.isTrue(await asks("replaced", toolScript));
-    assert.isTrue(await asks("builtin", "await models.generateImages(model, context)"));
-    assert.isTrue(
-      await asks("builtin", 'await globalThis["mod" + "els"].classify(model, context)'),
+  it("lets the user decline a builtin codemode script, whose model calls no hook sees", async () => {
+    const bridge = await loadMcpBridge({
+      codemode: "builtin",
+      runtimeMode: "approval-required",
+    });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    const code = 'return await this["mod" + "els"].generateImages(model, context)';
+    const result = await hook(
+      { toolName: "codemode", input: { code } },
+      { ui: { confirm: async () => false } },
     );
+    assert.isTrue(result?.block);
   });
 
   it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
