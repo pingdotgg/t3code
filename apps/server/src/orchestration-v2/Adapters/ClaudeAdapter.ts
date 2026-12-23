@@ -49,7 +49,6 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -2002,9 +2001,6 @@ export const makeClaudeQueryRunner = (
               options: { ...queryOptions, mcpServers: originalServers },
               cliMarker: platform !== "win32" ? cliId : undefined,
               routes,
-              eager: (session.tools?.servers ?? []).flatMap(({ name }) =>
-                mcpServerStartsEagerly(current, session.mcpProject?.id, name) ? [name] : [],
-              ),
               directory: catalogDirectory,
               unit,
               spawn: launchChild,
