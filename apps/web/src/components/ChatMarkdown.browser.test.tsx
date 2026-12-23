@@ -1145,6 +1145,51 @@ describe("ChatMarkdown inline code selection", () => {
   });
 });
 
+describe("ChatMarkdown tables", () => {
+  it.each([
+    {
+      language: "Chinese",
+      labels: ["应用", "邮箱", "日历"],
+      source: `| 应用 | 工具数变化 | 保留接口 | 移除接口 |
+| --- | --- | --- | --- |
+| 邮箱 | 331 → 142 | 允许用户读取邮件、查看附件、搜索历史消息和下载原始文件。 | 禁止用户发送邮件、删除草稿、修改标签和更新自动转发规则。 |
+| 日历 | 84 → 31 | 允许用户查看日程、查询忙闲状态、读取会议详情和参会人列表。 | 禁止用户创建日程、取消会议、修改提醒和发送外部会议邀请。 |`,
+    },
+    {
+      language: "Japanese",
+      labels: ["アプリ", "メール", "予定表"],
+      source: `| アプリ | ツール数の変化 | 維持する操作 | 削除する操作 |
+| --- | --- | --- | --- |
+| メール | 331 → 142 | メールの閲覧、添付ファイルの確認、過去のメッセージの検索とダウンロード。 | メールの送信、下書きの削除、ラベルの変更、自動転送ルールの更新。 |
+| 予定表 | 84 → 31 | 予定の確認、空き時間の照会、会議の詳細や参加者一覧の取得。 | 予定の作成、会議のキャンセル、通知の変更、外部招待の送信。 |`,
+    },
+    {
+      language: "Korean",
+      labels: ["앱", "메일", "달력"],
+      source: `| 앱 | 도구 수 변화 | 유지한 기능 | 삭제한 기능 |
+| --- | --- | --- | --- |
+| 메일 | 331 → 142 | 메일을 읽고 첨부 파일을 확인하고 지난 메시지를 검색하고 원본을 다운로드합니다. | 메일 보내기, 임시 보관함 비우기, 라벨 변경, 자동 전달 규칙 수정을 차단합니다. |
+| 달력 | 84 → 31 | 일정을 조회하고 빈 시간을 확인하며 회의 세부 정보와 참석자 목록을 읽습니다. | 일정 생성, 회의 취소, 알림 변경, 외부 초대장 발송을 차단합니다. |`,
+    },
+  ])(
+    "keeps short $language labels on one line beside prose columns",
+    async ({ labels, source }) => {
+      setup();
+      await using screen = await renderText(source);
+      screen.container.style.width = "728px";
+      const cells = [...screen.container.querySelectorAll<HTMLElement>("tr > :first-child")];
+      const lines = cells.map((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+        return [cell.textContent, tops.size];
+      });
+      expect(lines).toEqual(labels.map((label) => [label, 1]));
+      expect(screen.container.querySelector("table")!.offsetWidth).toBeLessThanOrEqual(728);
+    },
+  );
+});
+
 describe("ChatMarkdown copy", () => {
   it("round-trips footnote references and rich definitions", async () => {
     setup();
