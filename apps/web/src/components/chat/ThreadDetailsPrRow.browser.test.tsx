@@ -283,7 +283,10 @@ it.each(["merged", "closed"] as const)(
   "shows a %s pull request from what is stored, without reading the host",
   async (ended) => {
     await using screen = await setup();
-    const row = (prState: "open" | typeof ended) => (
+    const row = (
+      prState: "open" | typeof ended,
+      checksState: "passing" | "pending" = "passing",
+    ) => (
       <ThreadDetailsPrRow
         environmentId={EnvironmentId.make("environment")}
         pr={{
@@ -294,7 +297,7 @@ it.each(["merged", "closed"] as const)(
           headRef: "feature",
           state: prState,
         }}
-        checksState="passing"
+        checksState={checksState}
         number={1}
         status={null}
         project={repositoryProject}
@@ -307,7 +310,14 @@ it.each(["merged", "closed"] as const)(
     });
     expect(state.hostReads).toBe(0);
     expect(screen.container.textContent).toContain("Stored title");
-    expect(screen.container.querySelector('[aria-label^="Open checks"]')).not.toBeNull();
+    const checks = () => screen.container.querySelector('[aria-label^="Open checks"]');
+    expect(checks()).not.toBeNull();
+    // Nothing re-reads an ended pull request, so a stored "pending" is not shown as its result.
+    await act(async () => {
+      await screen.rerender(row(ended, "pending"));
+    });
+    expect(state.hostReads).toBe(0);
+    expect(checks()).toBeNull();
     // Reopened on the host: the row reads it again and takes the host's title.
     await act(async () => {
       await screen.rerender(row("open"));

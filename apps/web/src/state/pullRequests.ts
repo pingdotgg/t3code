@@ -1,4 +1,7 @@
-import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import {
+  findProjectForChangeRequest,
+  findProjectOnChangeRequestHost,
+} from "@t3tools/client-runtime/change-request-links";
 import {
   mergePullRequestLists,
   type MergedPullRequestList,
@@ -745,12 +748,20 @@ export function observedPullRequestTitle(
   );
 }
 
+// A saved detail lists its checks; a summary states their result, as a live answer's does.
 function restoreSharedPullRequestDetail(
+  ...args: Parameters<typeof readSharedPullRequestDetail>
+): PullRequestSummary | null {
+  const detail = readSharedPullRequestDetail(...args);
+  return detail === null ? null : { ...detail, checksState: pullRequestChecksState(detail.checks) };
+}
+
+function readSharedPullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   observationReference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
-): PullRequestSummary | null {
+): PullRequestDetail | null {
   const storage = snapshotStorage();
   let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
   if (!identity?.provider || observationReference.host === undefined) return detail;
@@ -851,11 +862,15 @@ export function linkedThreadPullRequestProject(
   threadProjectId: ProjectId | null,
   { host, repository, number }: LinkedPullRequestIdentity,
 ): EnvironmentProject | undefined {
+  const link = { host, repository, number };
   const candidates = projects.filter((project) => project.environmentId === environmentId);
-  const own = candidates.find((candidate) => candidate.id === threadProjectId);
-  const ordered =
-    own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
-  return findProjectOnChangeRequestHost(ordered, { host, repository, number });
+  const own = candidates.filter((candidate) => candidate.id === threadProjectId);
+  return (
+    findProjectForChangeRequest(own, link) ??
+    findProjectForChangeRequest(candidates, link) ??
+    findProjectOnChangeRequestHost(own, link) ??
+    findProjectOnChangeRequestHost(candidates, link)
+  );
 }
 
 export function linkedThreadPullRequestReference(

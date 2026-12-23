@@ -170,7 +170,10 @@ export function useLinkedThreadPullRequest(
   );
 }
 
-function summaryStatus(detail: PullRequestSummary): LinkedThreadPullRequestStatus {
+function summaryStatus(
+  detail: PullRequestSummary,
+  link: ThreadPullRequestLink | null = null,
+): LinkedThreadPullRequestStatus {
   return {
     pr: pullRequestDetailToVcsStatus(detail),
     sourceControlProvider: {
@@ -178,7 +181,9 @@ function summaryStatus(detail: PullRequestSummary): LinkedThreadPullRequestStatu
       name: sourceControlClients.get(detail.provider).label,
       baseUrl: "",
     },
-    checksState: detail.checksState ?? null,
+    // A summary that omits the result says nothing about it; null says there are no checks.
+    checksState:
+      (detail.checksState === undefined ? link?.snapshot?.checksState : detail.checksState) ?? null,
   };
 }
 
@@ -192,7 +197,7 @@ export function useLinkedPullRequestStatus(
     ? link === null
       ? null
       : linkedPullRequestSnapshotStatus(link)
-    : summaryStatus(summary);
+    : summaryStatus(summary, link);
 }
 
 /** The pull request a thread shows: its current link, else the one found for its branch. */

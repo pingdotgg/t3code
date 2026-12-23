@@ -280,7 +280,8 @@ export function ThreadDetailsPrRow({
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup =
     detail === null
-      ? ended === null
+      ? // Nothing re-reads an ended pull request, so a stored "pending" may have finished since.
+        ended === null || storedChecksState === "pending"
         ? null
         : storedChecksState
       : pullRequestChecksState(detail.checks);

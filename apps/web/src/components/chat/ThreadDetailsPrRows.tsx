@@ -16,6 +16,7 @@ import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { linkedThreadPullRequestProject } from "~/state/pullRequests";
@@ -32,9 +33,23 @@ import {
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 
+// The project a linked pull request is read through, as its stored summary picks it: the thread's
+// own when it holds the repository, which needs no look at the other projects.
+function linkedRowProject(
+  projects: ReadonlyArray<EnvironmentProject>,
+  environmentId: EnvironmentId,
+  ownProject: EnvironmentProject | null,
+  projectId: ProjectId | null,
+  link: ThreadPullRequestLink,
+): EnvironmentProject | null {
+  if (ownProject !== null && findProjectForChangeRequest([ownProject], link)) return ownProject;
+  return linkedThreadPullRequestProject(projects, environmentId, projectId, link) ?? null;
+}
+
 function ThreadDetailsPrLinkRow({
   environmentId,
   projectId,
+  ownProject,
   link,
   onOpen,
   onActed,
@@ -43,6 +58,7 @@ function ThreadDetailsPrLinkRow({
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
+  ownProject: EnvironmentProject | null;
   link: ThreadPullRequestLink;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: (() => void) | undefined;
@@ -51,11 +67,10 @@ function ThreadDetailsPrLinkRow({
 }) {
   const m = useMessages();
   const projects = useProjects();
-  // The project the stored summary is read through, so one host answer reaches this row.
   const project =
     sourceControlClients.parseChangeRequestUrl(link.url)?.link === undefined
       ? null
-      : (linkedThreadPullRequestProject(projects, environmentId, projectId, link) ?? null);
+      : linkedRowProject(projects, environmentId, ownProject, projectId, link);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (
@@ -79,6 +94,7 @@ function ThreadDetailsPrLinkRow({
 function ThreadDetailsPrRows({
   threadRef,
   projectId,
+  ownProject,
   links,
   currentLink,
   onOpenLink,
@@ -86,6 +102,7 @@ function ThreadDetailsPrRows({
 }: ComponentProps<typeof ThreadDetailsPrRow> & {
   threadRef: ScopedThreadRef;
   projectId: ProjectId | null;
+  ownProject: EnvironmentProject | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
@@ -132,6 +149,7 @@ function ThreadDetailsPrRows({
               key={threadPullRequestKeyOf(link)}
               environmentId={row.environmentId}
               projectId={projectId}
+              ownProject={ownProject}
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onActed={row.onActed}
@@ -171,14 +189,14 @@ export function ThreadDetailsThreadPrRows({
   const openPrLink = useOpenPrLink(threadRef);
   const { currentLink, pr, number, url } = displayed;
   const projects = useProjects();
-  // The project the stored summary is read through: the one holding the linked repository, the
-  // thread's own first. Merge settings come from it too.
+  // Merge settings come from the project the pull request is read through.
   const rowProject =
     currentLink === null
       ? project
-      : (linkedThreadPullRequestProject(
+      : (linkedRowProject(
           projects,
           threadRef.environmentId,
+          project,
           project?.id ?? thread?.projectId ?? null,
           currentLink,
         ) ?? project);
@@ -187,6 +205,7 @@ export function ThreadDetailsThreadPrRows({
     <ThreadDetailsPrRows
       threadRef={threadRef}
       projectId={thread?.projectId ?? null}
+      ownProject={project}
       links={thread?.pullRequests ?? []}
       currentLink={currentLink}
       onOpenLink={openPrLink}

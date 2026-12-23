@@ -54,6 +54,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
     },
   };
 });
+import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
 import { environmentProjects } from "./projects";
 import {
   deriveSavedPullRequestSummaries,
@@ -362,6 +363,28 @@ describe("pull request list answers across a reload", () => {
       }
     }),
   );
+
+  it("states the checks result of a detail restored from storage, as a live answer does", () => {
+    const held = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => void held.set(key, value),
+      removeItem: (key: string) => void held.delete(key),
+    };
+    vi.stubGlobal("window", { localStorage });
+    try {
+      const environmentId = EnvironmentId.make("restored-detail");
+      writePullRequestDetailSnapshot(localStorage, environmentId, hosted, {
+        ...mergedMergeRequest,
+        checks: [{ name: "CI", status: "failure", description: null, url: null }],
+      });
+      expect(
+        useSharedPullRequestSummary(environmentId, hosted, { restoreDetail: true })?.checksState,
+      ).toBe("failing");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
