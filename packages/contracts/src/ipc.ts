@@ -1109,6 +1109,26 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const DesktopCopyFileInputSchema = Schema.Struct({
+  /** Where `path` is; both are null for media that is not a file of an environment. */
+  environmentId: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  /** Serves the same file, for one that is not on this computer. */
+  url: Schema.String,
+  name: Schema.String,
+});
+export type DesktopCopyFileInput = typeof DesktopCopyFileInputSchema.Type;
+
+/** `superseded`: a newer copy took over the clipboard before this one finished. */
+export const DesktopCopyFileResultSchema = Schema.Literals([
+  "copied",
+  "superseded",
+  "fetch-failed",
+  "web-page",
+  "write-failed",
+]);
+export type DesktopCopyFileResult = typeof DesktopCopyFileResultSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1247,6 +1267,8 @@ export interface DesktopBridge {
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** Puts a file itself on the OS clipboard; absent in desktop versions without it. */
+  copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
