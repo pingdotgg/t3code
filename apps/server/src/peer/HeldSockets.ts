@@ -100,17 +100,21 @@ const make = Effect.gen(function* () {
 
   /** Only addresses of linked environments, so a client cannot reach the rest of this network. */
   const linkedUrl = Effect.fn("HeldSockets.linkedUrl")(function* (payload: Uint8Array) {
-    if (peerLinks.disabled !== undefined) return Option.none<string>();
-    const target = yield* decodeTarget(decoder.decode(payload));
-    const link = yield* peerLinks.get(target.environmentId);
-    const url = URL.parse(target.url);
+    const notLinked = { refused: { code: 1008, reason: "not linked" } };
+    if (peerLinks.disabled !== undefined) return notLinked;
+    const target = yield* decodeTarget(decoder.decode(payload)).pipe(Effect.option);
+    if (Option.isNone(target)) return { refused: { code: 1008, reason: "invalid target" } };
+    const found = yield* peerLinks.get(target.value.environmentId).pipe(Effect.option);
+    if (Option.isNone(found)) return { refused: { code: 1011, reason: "links unreadable" } };
+    const link = found.value;
+    const url = URL.parse(target.value.url);
     const allowed =
       Option.isSome(link) &&
       DateTime.isGreaterThan(link.value.expiresAt, yield* DateTime.now) &&
       url !== null &&
       url.pathname === "/ws" &&
       link.value.urls.includes(url.origin.replace(/^ws/, "http"));
-    return allowed ? Option.some(url.href) : Option.none<string>();
+    return allowed ? { url: url.href } : notLinked;
   });
 
   const forward = Effect.fn("HeldSockets.forward")(function* (
@@ -119,11 +123,11 @@ const make = Effect.gen(function* () {
     upstream: Upstream,
     payload: Uint8Array,
   ) {
-    const url = yield* linkedUrl(payload);
-    if (Option.isNone(url)) {
-      return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1008, reason: "not linked" }));
+    const target = yield* linkedUrl(payload);
+    if ("refused" in target) {
+      return send(held, HeldFrameKind.Close, id, encodeJson(target.refused));
     }
-    const socket = yield* Socket.makeWebSocket(url.value).pipe(
+    const socket = yield* Socket.makeWebSocket(target.url).pipe(
       Effect.provide(upstreamWebSocketConstructor),
     );
     const reader = yield* socket.reader;

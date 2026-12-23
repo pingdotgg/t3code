@@ -150,16 +150,22 @@ it.live(
 it.live.each([
   { target: "an address that is not a linked environment's", linked: "http://127.0.0.1:1" },
   { target: "a linked environment whose link expired", expiresAt: "2026-01-02T00:00:00.000Z" },
-])("refuses $target", ({ linked, expiresAt }) =>
+  { target: "an unreadable target", open: "{}", reason: "invalid target" },
+])("refuses $target", ({ linked, expiresAt, open, reason = "not linked" }) =>
   Effect.gen(function* () {
     const peer = yield* servePeer;
     const { connect } = yield* serve(linked ?? peer.origin, expiresAt);
     const client = yield* connect(0);
     yield* client.next;
-    client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const target = JSON.stringify({
+      environmentId,
+      url: `${peer.origin.replace("http", "ws")}/ws`,
+    });
+    const frame = { kind: HeldFrameKind.Open, socket: 1, ack: 0 };
+    client.socket.send(new HeldOutbox().add(frame, open ?? target));
     const answer = yield* client.nextFrame;
     expect(answer?.kind).toBe(HeldFrameKind.Close);
-    expect(text(answer)).toBe('{"code":1008,"reason":"not linked"}');
+    expect(text(answer)).toBe(JSON.stringify({ code: 1008, reason }));
     expect(peer.accepted).toHaveLength(0);
   }).pipe(Effect.scoped),
 );
