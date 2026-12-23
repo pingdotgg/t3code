@@ -33,7 +33,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -1644,6 +1644,31 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       yield* sourceControlMediaResponse({ ...asset, repository: "enterprise/private" }, {});
       expect(fetched.at(-1)?.repository).toBe("enterprise/private");
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerIdentities)));
+  });
+
+  it.effect("sends the client to media its host's driver will not fetch", () => {
+    const url = `https://gitlab.example.test/team/app/uploads/${"0".repeat(32)}/demo.mp4`;
+    const media = sourceControlDefinitions.mediaUrl(url)!;
+    const layerDrivers = Layer.succeed(
+      BuiltInDrivers.SourceControlDrivers,
+      BuiltInDrivers.fromInstances([
+        fakeSourceControlDriverInstance(media.definition.kind, {
+          pullRequests: null,
+          fetchMedia: () => Effect.succeed(null),
+        }),
+      ]),
+    );
+    return Effect.gen(function* () {
+      const response = yield* sourceControlMediaResponse(
+        { url: media.fetchUrl, cwd: "/repo", repository: "team/app", expiresAt: 0 },
+        {},
+      );
+      expect(response.status).toBe(302);
+      expect(response.headers.location).toBe(url);
+    }).pipe(
+      Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerNoRepositoryIdentities)),
+      Effect.scoped,
+    );
   });
 
   it.effect("refuses media no host keeps behind a credential, without echoing the URL", () =>

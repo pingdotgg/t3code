@@ -880,4 +880,39 @@ describe("IssueService with a standalone tracker", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  it.effect("does not send a key its git host cannot hold to that host", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "notes" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+      });
+
+      // ENG-7 names a Linear team, not a GitHub issue number, so acme/web's GitHub is the wrong tracker.
+      const scope = yield* service
+        .projectScope("web" as ProjectId, { key: "ENG-7" })
+        .pipe(Effect.result);
+      expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads another team's key from a project bound to a named account", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: {
+          ["web" as ProjectId]: {
+            tracker: LINEAR,
+            accountId: IssueTrackerAccountId.make("second"),
+            scope: "ENG",
+          },
+        },
+      });
+
+      const scope = yield* service.projectScope("web" as ProjectId, { key: "OPS-12" });
+      expect(scope).toMatchObject({ tracker: LINEAR, scope: "ENG" });
+    }).pipe(Effect.scoped),
+  );
 });
