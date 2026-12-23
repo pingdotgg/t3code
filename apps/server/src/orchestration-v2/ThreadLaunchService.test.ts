@@ -548,7 +548,7 @@ it.effect(
   },
 );
 
-it.effect("leaves delegated tasks and workflow agent steps out of the top-level list", () => {
+it.effect("lists delegated tasks only with subagents, and workflow agent steps never", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -567,7 +567,7 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
         title: "Remote parent",
       },
     });
-    const workflowStep = yield* launches.launch({
+    yield* launches.launch({
       ...launchInput({ command: "command:workflow-step", thread: "thread:workflow-step" }),
       createdBy: "system",
       creationSource: "server",
@@ -584,9 +584,9 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
       [ThreadId.make("thread:top-level")],
     );
     const all = yield* threads.listProjectThreads({ projectId, includeSubagents: true });
-    assert.includeMembers(
+    assert.sameMembers(
       all.map((thread) => thread.id),
-      [delegated.threadId, workflowStep.threadId],
+      [ThreadId.make("thread:top-level"), delegated.threadId],
     );
   }).pipe(Effect.provide(harness.layer));
 });
