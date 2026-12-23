@@ -3,6 +3,7 @@ import type {
   UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
+import { withPastedSecretNames } from "./pastedSecretReferences.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -19,8 +20,10 @@ export function getQuestionAnswerText(
   if (typeof value === "string") {
     // Options with an explicit value were submitted as that value, not their label.
     const option = question?.options.find((candidate) => candidate.value === value);
-    // Answers holding context chips are stored in provider form.
-    return option ? option.label : composerContextProviderTextForDisplay(value);
+    // Answers holding context chips or saved keys are stored in provider form.
+    return option
+      ? option.label
+      : withPastedSecretNames(composerContextProviderTextForDisplay(value));
   }
   if (Array.isArray(value)) {
     return value
