@@ -104,23 +104,12 @@ function summarize(
 const AUTO_CLOSE_DELAY_MS = 10_000;
 
 /** Mount once the remembered app has been asked to open the link. */
-function AutoCloseNotice() {
+function AutoCloseNotice({ retries }: { readonly retries: number }) {
   // The page cannot tell whether the app opened, so it closes only when someone could see this
   // notice and stop it. Browsers may block launches from a tab opened in the background.
   const [phase, setPhase] = useState<"open" | "closing" | "refused">(() =>
     document.visibilityState === "visible" ? "closing" : "open",
   );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the browser tab on a timer that leaving the phase cancels
-  useEffect(() => {
-    if (phase !== "closing") return;
-    const timer = window.setTimeout(() => {
-      // Browsers ignore this for a tab with earlier history, so the notice must still read right.
-      window.close();
-      setPhase("refused");
-    }, AUTO_CLOSE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [phase]);
 
   if (phase === "open") return null;
   return (
@@ -132,7 +121,7 @@ function AutoCloseNotice() {
         <T>You can close this tab.</T>
       ) : (
         <>
-          <T>This tab closes in a few seconds.</T>
+          <AutoCloseCountdown key={retries} onRefused={() => setPhase("refused")} />
           <Button size="sm" variant="outline" onClick={() => setPhase("open")}>
             <T>Keep open</T>
           </Button>
@@ -142,9 +131,18 @@ function AutoCloseNotice() {
   );
 }
 
-function RememberedAppAutoClose() {
-  const [opener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
-  return opener === "app" ? <AutoCloseNotice /> : null;
+function AutoCloseCountdown({ onRefused }: { readonly onRefused: () => void }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the browser tab on a timer that unmounting cancels
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      // Browsers may ignore this for a tab with earlier history, so the notice must still read right.
+      window.close();
+      onRefused();
+    }, AUTO_CLOSE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [onRefused]);
+
+  return <T>This tab closes in a few seconds.</T>;
 }
 
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
@@ -193,6 +191,7 @@ function HostedPromptLinkLanding({
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
+  const [appClicks, setAppClicks] = useState(0);
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
@@ -241,7 +240,13 @@ function HostedPromptLinkLanding({
         <p className="mt-3 text-xs text-muted-foreground">{details.join(" · ")}</p>
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
+        <Button
+          render={<a href={deepLink} />}
+          onClick={() => {
+            setAppClicks((clicks) => clicks + 1);
+            onChoose("app", remember);
+          }}
+        >
           {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
@@ -257,7 +262,7 @@ function HostedPromptLinkLanding({
         <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
         <T>Remember my choice</T>
       </label>
-      {onPhone ? null : <RememberedAppAutoClose />}
+      {openInAppRemembered && !onPhone ? <AutoCloseNotice retries={appClicks} /> : null}
     </StandalonePage>
   );
 }
