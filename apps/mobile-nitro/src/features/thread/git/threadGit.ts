@@ -14,17 +14,18 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type GitRunStackedActionResult,
-  type ScopedThreadRef,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
-import {
-  dedupeRemoteBranchesWithLocalMatches,
-  resolveAutoFeatureBranchName,
-  sanitizeFeatureBranchName,
-} from "@t3tools/shared/git";
-import { Atom, AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  GitRunStackedActionResult,
+  VcsListRefsInput,
+  VcsRef,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
+import { resolveAutoFeatureBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -397,23 +398,35 @@ export function runThreadGitAction(
 }
 
 /** The local branches, read fresh for decisions such as naming a feature branch. */
-async function readLocalBranches(target: ThreadGitTarget) {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    vcsEnvironment.readRefs,
-    {
-      environmentId: target.environmentId,
-      input: { cwd: target.workspaceRoot, limit: 100, refresh: true },
-    },
-    { reportFailure: false },
-  );
-  if (AsyncResult.isFailure(result)) {
-    showFailure(failureMessage(result, m(msg("Failed to refresh branches."))));
-    return null;
+async function readLocalBranches(target: ThreadGitTarget): Promise<ReadonlyArray<VcsRef> | null> {
+  // Auto feature branch names must avoid every local ref, not just the first page.
+  const refs: VcsRef[] = [];
+  let cursor: number | null = 0;
+  while (cursor !== null) {
+    const input: VcsListRefsInput = {
+      cwd: target.workspaceRoot,
+      refKind: "local",
+      limit: 100,
+      cursor,
+      refresh: cursor === 0,
+    };
+    const page = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.readRefs,
+      { environmentId: target.environmentId, input },
+      { reportFailure: false },
+    );
+    if (AsyncResult.isFailure(page)) {
+      showFailure(failureMessage(page, m(msg("Failed to refresh branches."))));
+      return null;
+    }
+    for (const branch of page.value.refs) {
+      if (!branch.isRemote) refs.push(branch);
+    }
+    const nextCursor: number | null = page.value.nextCursor;
+    cursor = nextCursor !== null && nextCursor > cursor ? nextCursor : null;
   }
-  return dedupeRemoteBranchesWithLocalMatches(result.value.refs).filter(
-    (branch) => !branch.isRemote,
-  );
+  return refs;
 }
 
 /** Pops back to the thread, so it shows the action's progress. */

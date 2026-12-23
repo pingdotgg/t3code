@@ -1,7 +1,7 @@
 /**
  * Gitignore-syntax matching for `.ignore` files, which git cannot evaluate for us. Patterns come
  * from the repository, so each runs as an NFA over the path (O(pattern × path)): a backtracking
- * regex stalls for seconds on `a*a*a*…b`. POSIX `[:class:]` names are not supported.
+ * regex stalls for seconds on `a*a*a*…b`. Named classes use Git's ASCII byte classes.
  */
 
 type Token =
@@ -25,17 +25,50 @@ interface Pattern {
 export type IgnoreDecision = "ignored" | "included";
 
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) => Buffer.from(value).toString("latin1");
+function globBytes(value: string) {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return Buffer.from(value).toString("latin1");
+  }
+  return value;
+}
+
+const namedClasses = new Map<string, string>([
+  ["alnum", "09AZaz"],
+  ["alpha", "AZaz"],
+  ["blank", "\t\t  "],
+  ["cntrl", "\x00\x1f\x7f\x7f"],
+  ["digit", "09"],
+  ["graph", "!~"],
+  ["lower", "az"],
+  ["print", " ~"],
+  ["punct", "!/:@[`{~"],
+  ["space", "\t\n\r\r  "],
+  ["upper", "AZ"],
+  ["xdigit", "09AFaf"],
+]);
 
 function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
   const ranges: string[] = [];
+  // Each `[:` reads up to the next `]`, as in Git. Reusing that position keeps parsing linear.
+  let close = -1;
   for (let first = true; index < chars.length; first = false) {
     let char = chars[index]!;
     if (char === "]" && !first)
       return { token: { type: "class", negated, ranges } as const, end: index };
+    if (char === "[" && chars[index + 1] === ":") {
+      if (close < index + 2) close = chars.indexOf("]", index + 2);
+      if (close === -1) return undefined;
+      if (close > index + 2 && chars[close - 1] === ":") {
+        const named = namedClasses.get(chars.slice(index + 2, close - 1));
+        if (!named) return undefined;
+        ranges.push(...named);
+        index = close + 1;
+        continue;
+      }
+    }
     if (char === "\\" && index + 1 < chars.length) char = chars[++index]!;
     if (chars[index + 1] === "-" && index + 2 < chars.length && chars[index + 2] !== "]") {
       let last = chars[index + 2]!;
@@ -119,73 +152,117 @@ function parseLine(rawLine: string): Pattern | undefined {
     } else tokens.push({ type: "char", char });
   }
   const fast = compileFastMatcher(tokens);
-  let prefix = "";
-  if (!fast) {
-    // Only leading ASCII literals compare identically before UTF-8 encoding.
-    for (const token of tokens) {
-      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
-      prefix += token.char;
-    }
-  }
   // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
   // match the last segment.
   const basenameOnly =
     !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
-  return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
+  const matchTokens = !fast && basenameOnly ? tokens.slice(1) : tokens;
+  let prefix = "";
+  if (!fast) {
+    // Only leading ASCII literals compare identically before UTF-8 encoding.
+    for (const token of matchTokens) {
+      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
+      prefix += token.char;
+    }
+  }
+  return { tokens: matchTokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
+// `matches` is synchronous and per-call allocations regress against Sets; the 4,096-state cap
+// (64 KiB) keeps oversized rules from pinning module memory.
+const SPARSE_POOL_CAP = 4096;
+const createSparsePool = (cap: number) =>
+  [new Int32Array(cap), new Int32Array(cap), new Int32Array(cap), new Int32Array(cap)] as const;
+let sparsePool: ReturnType<typeof createSparsePool> | undefined;
+
 /**
- * States are token positions. A `folders` token that has consumed part of a segment is `~position`
- * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
+ * States are token positions `0..tokens.length`. A `folders` token that has consumed part of a
+ * segment uses `position + tokens.length + 1` instead: it may only finish after the next `/`, so
+ * an inner globstar never matches `xbar` as `bar`.
  */
 function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
-  let states = new Set<number>();
-  const add = (set: Set<number>, position: number) => {
+  const tokenCount = tokens.length;
+  const folderOffset = tokenCount + 1;
+  const needed = folderOffset * 2;
+  let [currDense, currPos, nextDense, nextPos] =
+    needed <= SPARSE_POOL_CAP
+      ? (sparsePool ??= createSparsePool(SPARSE_POOL_CAP))
+      : createSparsePool(needed);
+
+  let currLen = 0;
+  let nextLen = 0;
+  const addNext = (position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
-    for (; position <= tokens.length && !set.has(position); position += 1) {
-      set.add(position);
+    for (; position <= tokenCount; position += 1) {
+      const existing = nextPos[position]!;
+      if (existing < nextLen && nextDense[existing] === position) return;
+      nextPos[position] = nextLen;
+      nextDense[nextLen] = position;
+      nextLen += 1;
       const type = tokens[position]?.type;
       if (type !== "star" && type !== "any" && type !== "folders") return;
     }
   };
-  add(states, 0);
-  for (const char of path) {
-    const next = new Set<number>();
-    for (const state of states) {
-      const position = state < 0 ? ~state : state;
+  const swap = () => {
+    const tmpDense = currDense;
+    currDense = nextDense;
+    nextDense = tmpDense;
+    const tmpPos = currPos;
+    currPos = nextPos;
+    nextPos = tmpPos;
+    currLen = nextLen;
+  };
+
+  addNext(0);
+  swap();
+  for (let pathIndex = 0; pathIndex < path.length; pathIndex += 1) {
+    const char = path[pathIndex]!;
+    nextLen = 0;
+    for (let stateIndex = 0; stateIndex < currLen; stateIndex += 1) {
+      const state = currDense[stateIndex]!;
+      const position = state >= folderOffset ? state - folderOffset : state;
       const token = tokens[position];
       if (!token) continue;
       switch (token.type) {
         case "char":
-          if (token.char === char) add(next, position + 1);
+          if (token.char === char) addNext(position + 1);
           break;
         case "one":
-          if (char !== "/") add(next, position + 1);
+          if (char !== "/") addNext(position + 1);
           break;
         case "class": {
           let inRange = false;
           for (let index = 0; index < token.ranges.length && !inRange; index += 2) {
             inRange = token.ranges[index]! <= char && char <= token.ranges[index + 1]!;
           }
-          if (char !== "/" && inRange !== token.negated) add(next, position + 1);
+          if (char !== "/" && inRange !== token.negated) addNext(position + 1);
           break;
         }
         case "star":
-          if (char !== "/") add(next, position);
+          if (char !== "/") addNext(position);
           break;
         case "any":
-          add(next, position);
+          addNext(position);
           break;
         case "folders":
-          if (char === "/") add(next, position);
-          else next.add(~position);
+          if (char === "/") addNext(position);
+          else {
+            const folderState = position + folderOffset;
+            const existing = nextPos[folderState]!;
+            if (!(existing < nextLen && nextDense[existing] === folderState)) {
+              nextPos[folderState] = nextLen;
+              nextDense[nextLen] = folderState;
+              nextLen += 1;
+            }
+          }
           break;
       }
     }
-    if (next.size === 0) return false;
-    states = next;
+    if (nextLen === 0) return false;
+    swap();
   }
-  return states.has(tokens.length);
+  const acceptPos = currPos[tokenCount]!;
+  return acceptPos < currLen && currDense[acceptPos] === tokenCount;
 }
 
 export interface IgnoreFile {
@@ -199,16 +276,24 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
     decide: (relativePath, isFolder) => {
       let path: string | undefined;
       let basename: string | undefined;
+      let basenameStart: number | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
-        if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
+        if (pattern.prefix) {
+          const start = pattern.basenameOnly
+            ? (basenameStart ??= relativePath.lastIndexOf("/") + 1)
+            : 0;
+          if (!relativePath.startsWith(pattern.prefix, start)) continue;
+        }
         const matched = pattern.fast
           ? pattern.fast(relativePath)
           : matches(
               pattern.tokens,
               pattern.basenameOnly
-                ? (basename ??= globBytes(relativePath.slice(relativePath.lastIndexOf("/") + 1)))
+                ? (basename ??= globBytes(
+                    relativePath.slice((basenameStart ??= relativePath.lastIndexOf("/") + 1)),
+                  ))
                 : (path ??= globBytes(relativePath)),
             );
         if (matched) return pattern.negated ? "included" : "ignored";

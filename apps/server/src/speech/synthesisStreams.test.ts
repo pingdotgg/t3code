@@ -5,7 +5,7 @@ import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   SpeechSynthesisError,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -341,6 +341,24 @@ it.effect.each([
     const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
     expect(yield* Effect.flip(streams.start("xai", request))).toMatchObject({ reason });
   }).pipe(Effect.provide(withSource(source))),
+);
+
+it.effect("fails to start when mid-sentence synthesis fails before the word is timed", () =>
+  Effect.gen(function* () {
+    const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+    expect(yield* Effect.flip(streams.start("elevenlabs", { ...request, from: 5 }))).toMatchObject({
+      reason: "rate-limit",
+    });
+  }).pipe(
+    Effect.provide(
+      withSource(
+        Stream.concat(
+          Stream.make(Uint8Array.of(1)),
+          Stream.fail(new SpeechSynthesisError({ provider: "elevenlabs", reason: "rate-limit" })),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("fails readers when synthesis breaks off after the first audio", () =>

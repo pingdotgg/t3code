@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Layout
+import android.text.Selection
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -207,15 +208,20 @@ internal class TableGrid(
   }
 }
 
+internal class ListMarkerSpan
+
 // Inline code has padding for its background. Images occupy one replacement character.
-private fun CharSequence.cellLabel(): String? {
-  if (this !is Spanned) return toString().trim().ifEmpty { null }
+private fun CharSequence.plainText(includeImageAlt: Boolean, selection: TextView? = null): CharSequence {
+  if (this !is Spanned) return this
   val images = getSpans(0, length, MarkdownImageSpan::class.java)
   val codes = getSpans(0, length, BackgroundColorSpan::class.java)
-  if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
+  val markers = getSpans(0, length, ListMarkerSpan::class.java)
+  if (images.isEmpty() && codes.isEmpty() && markers.isEmpty()) return this
   val label = SpannableStringBuilder(this)
+  if (selection != null) Selection.setSelection(label, selection.selectionStart, selection.selectionEnd)
+  for (marker in markers) label.delete(label.getSpanStart(marker), label.getSpanEnd(marker))
   for (image in images) {
-    val alt = image.alt.trim().ifEmpty { "image" }
+    val alt = if (includeImageAlt) image.alt.trim().ifEmpty { "image" } else ""
     label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
   }
   for (code in codes) {
@@ -225,7 +231,11 @@ private fun CharSequence.cellLabel(): String? {
       label.delete(end - 1, end).delete(start, start + 1)
     }
   }
-  return label.toString().trim().ifEmpty { null }
+  return label
+}
+
+private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
+  return plainText(includeImageAlt).toString().trim().ifEmpty { null }
 }
 
 internal class TableSegment(
@@ -236,6 +246,11 @@ internal class TableSegment(
   private val tableStyle: MarkdownStyle,
   private val density: Float,
 ) : MarkdownSegment() {
+  fun citationText(): String = rows.asSequence()
+    .flatMap { it.asSequence().take(alignments.size) }
+    .mapNotNull { it.cellLabel(includeImageAlt = false) }
+    .joinToString("\n")
+
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     paint.textSize = tableStyle.bodyFontSize * density
@@ -300,6 +315,8 @@ internal class RenderedDocument(val segments: List<MarkdownSegment>, val missing
 
 /** What a document's views tell the hybrid view; one instance per document view. */
 internal class MarkdownCallbacks {
+  var citeLabel = ""
+  var onCite: ((String, Int, Int) -> Unit)? = null
   var onLinkClick: ((String) -> Unit)? = null
   var onLinkLongClick: ((url: String, anchor: View, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
@@ -782,6 +799,25 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
   }
 
+  fun citationText(selected: View? = null, selection: TextView? = null, onRange: (Int, Int) -> Unit = { _, _ -> }): String = buildString {
+    segments.forEachIndexed { index, segment ->
+      val active = if (selected != null && getChildAt(index) === selected) selection else null
+      val part = when (segment) {
+        is TextSegment -> segment.text.plainText(includeImageAlt = false, selection = active)
+        is CodeSegment -> segment.code
+        is TableSegment -> segment.citationText()
+      }
+      if (part.isEmpty()) return@forEachIndexed
+      if (isNotEmpty()) append('\n')
+      if (active != null) {
+        val start = Selection.getSelectionStart(part).takeIf { it >= 0 } ?: active.selectionStart
+        val end = Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: active.selectionEnd
+        onRange(length + start, length + end)
+      }
+      append(part)
+    }
+  }
+
   /**
    * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
    * selectable `TextView` of the same text over that run, for as long as the selection lasts.
@@ -804,7 +840,25 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     }
     view.setText(segment.text, TextView.BufferType.SPANNABLE)
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
-      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        if (callbacks.onCite != null) {
+          val copyOrder = menu.findItem(android.R.id.copy)?.order ?: Menu.NONE
+          menu.add(Menu.NONE, Menu.NONE, copyOrder + 1, callbacks.citeLabel).setOnMenuItemClickListener {
+            if (view.hasSelection()) {
+              var start = -1
+              var end = -1
+              val text = citationText(host, view) { from, to ->
+                start = from
+                end = to
+              }
+              if (start != end) callbacks.onCite?.invoke(text, start, end)
+            }
+            mode.finish()
+            true
+          }
+        }
+        return true
+      }
 
       override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
 

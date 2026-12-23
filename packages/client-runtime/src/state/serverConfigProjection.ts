@@ -1,14 +1,14 @@
+import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
-  applyServerSettingsWirePatch,
   applyUsageLimitSourceCheckStamps,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
-  worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { applyServerSettingsWirePatch } from "@t3tools/contracts/settings";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -190,16 +190,21 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
-    case "settingsPatched":
-      return currentConfig === undefined
-        ? event
-        : {
-            version: 1,
-            type: "settingsUpdated",
-            payload: {
-              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
-            },
-          };
+    case "settingsPatched": {
+      if (currentConfig === undefined) return event;
+      const { set, reset, ...telemetryStatus } = event.payload;
+      return {
+        version: 1,
+        type: "settingsUpdated",
+        payload: {
+          settings: applyServerSettingsWirePatch(currentConfig.settings, {
+            set,
+            ...(reset === undefined ? {} : { reset }),
+          }),
+          ...telemetryStatus,
+        },
+      };
+    }
     default:
       return event;
   }
@@ -272,12 +277,20 @@ export function applyServerConfigProjection(
       });
     case "settingsUpdated":
       return Option.map(current, (projection) => {
+        const { telemetry, relayTracingAllowed } = event.payload;
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        // A host sends its telemetry status with the push when the status changed.
+        const observability = reuseUnchanged(projection.config.observability, {
+          ...projection.config.observability,
+          ...(telemetry === undefined ? {} : { telemetry }),
+          ...(relayTracingAllowed === undefined ? {} : { relayTracingAllowed }),
+        });
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings &&
+            observability === projection.config.observability
               ? projection.config
-              : { ...projection.config, settings },
+              : { ...projection.config, settings, observability },
           latestEvent: event,
           source: "live",
         };
@@ -311,16 +324,25 @@ export function applyServerConfigProjection(
         });
       });
     case "usageLimitSourcesUpdated":
-      return Option.map(current, (projection) => ({
-        config: {
-          ...projection.config,
-          usageLimitSources: event.payload.sources.length > 0 ? event.payload.sources : undefined,
-        },
-        latestEvent: event,
-        source: "live",
-      }));
-    // Callers expand compact wire events first.
+      return Option.flatMap(current, (projection) => {
+        const previous = projection.config.usageLimitSources;
+        if (event.payload.sources.length === 0) {
+          // Omit rather than set undefined, so a reconnect snapshot still reuses this config.
+          if (!Object.hasOwn(projection.config, "usageLimitSources")) return current;
+          const { usageLimitSources: _previous, ...config } = projection.config;
+          return Option.some({ config, latestEvent: event, source: "live" });
+        }
+        const usageLimitSources = reuseUnchanged(previous, event.payload.sources);
+        if (usageLimitSources === previous) return current;
+        return Option.some({
+          config: { ...projection.config, usageLimitSources },
+          latestEvent: event,
+          source: "live",
+        });
+      });
+    // Callers expand compact and unchanged wire events first.
     case "compactSnapshot":
+    case "snapshotUnchanged":
     case "settingsPatched":
       return current;
     case "discoveryUpdated":

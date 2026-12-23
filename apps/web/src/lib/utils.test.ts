@@ -7,5 +7,12 @@ describe("normalizeSearchText", () => {
     expect(normalizeSearchText("  Open\tIn  Editor \n")).toBe("open in editor");
     expect(normalizeSearchText("  Café Ｒésumé ")).toBe("cafe resume");
     expect(normalizeSearchText("ΛΌΓΟΣ λόγος")).toBe("λογοσ λογοσ");
+    expect(normalizeSearchText("קָטָן")).toBe("קטן");
+    expect(normalizeSearchText("⚠️")).toBe("⚠");
+    expect(normalizeSearchText("أحمد")).toBe(normalizeSearchText("احمد"));
+    expect(normalizeSearchText("عبد الرحمٰن")).toBe(normalizeSearchText("عبد الرحمن"));
+    // Vowel signs spell different words, so they are not folded away like accents.
+    expect(normalizeSearchText("किताब")).not.toBe(normalizeSearchText("कताब"));
+    expect(normalizeSearchText("นิด")).not.toBe(normalizeSearchText("นัด"));
   });
 });

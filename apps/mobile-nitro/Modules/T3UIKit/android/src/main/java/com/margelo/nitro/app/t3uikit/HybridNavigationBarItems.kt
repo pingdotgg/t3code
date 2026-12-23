@@ -134,6 +134,7 @@ private constructor(
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
   private var onSearchActiveChanged: Callback<(active: Boolean) -> Unit>? = null
+  private var onSearchSubmitted: Callback<(text: String) -> Unit>? = null
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
@@ -215,6 +216,10 @@ private constructor(
 
   override fun setOnSearchActiveChanged(listener: Callback<(active: Boolean) -> Unit>?) {
     onSearchActiveChanged = listener
+  }
+
+  override fun setOnSearchSubmitted(listener: Callback<(text: String) -> Unit>?) {
+    onSearchSubmitted = listener
   }
 
   override fun setSearchText(text: String) {
@@ -318,6 +323,7 @@ private constructor(
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       letterSpacing = -0.024f
+      includeFontPadding = false
       maxLines = 1
     }
     row.addView(
@@ -491,6 +497,7 @@ private constructor(
       palette,
       searchPlaceholder ?: "",
       onText = { onSearchTextChanged?.callAndForget(it) },
+      onSubmit = { onSearchSubmitted?.callAndForget(it) },
       onClosed = { onSearchClosed(toolbar, opened) },
     )
     searchByToolbar[toolbar] = opened
