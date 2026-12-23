@@ -1063,14 +1063,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   // regression: #47332 Always allow on one subagent's MCP tool card left its siblings asking
   it.effect.each([
-    { name: "a sibling's open card", decision: "acceptAlways" as const, siblingStartsLater: false },
+    {
+      name: "a sibling's open card",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: false,
+      siblingCwd: undefined,
+    },
     {
       name: "a sibling started after a session grant",
       decision: "acceptForSession" as const,
       siblingStartsLater: true,
+      siblingCwd: undefined,
     },
-  ])("an MCP tool approval on one subagent covers $name", ({ decision, siblingStartsLater }) =>
+    // Codex reads MCP servers per working directory, so the same name can be another server.
+    {
+      name: "no open card in another checkout",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: false,
+      siblingCwd: "/tmp/t3-other-checkout",
+    },
+    {
+      name: "no sibling started in another checkout",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+      siblingCwd: "/tmp/t3-other-checkout",
+    },
+  ])("an MCP tool approval on one subagent covers $name", (row) =>
     Effect.gen(function* () {
+      const { decision, siblingStartsLater, siblingCwd } = row;
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
         scenario: `shared-mcp-approval-${decision}`,
@@ -1097,10 +1117,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         },
       });
       const parentThreadId = ThreadId.make("thread-parent");
-      const subagent = (name: string) =>
+      const subagent = (name: string, cwd?: string) =>
         harness.ensureThread({
           threadId: ThreadId.make(`thread-subagent-${name}`),
-          runtimePolicy: { runtimeMode: "approval-required" },
+          runtimePolicy: {
+            runtimeMode: "approval-required",
+            ...(cwd === undefined ? {} : { cwd }),
+          },
           lineage: {
             parentThreadId,
             relationshipToParent: "subagent",
@@ -1108,7 +1131,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         });
       const first = yield* subagent("first");
-      const sibling = yield* subagent("sibling");
+      const sibling = yield* subagent("sibling", siblingCwd);
 
       const firstTurn = yield* first.startTurn("Read the wiki page.");
       const firstRequest = yield* firstTurn.awaitRequest();
@@ -1130,9 +1153,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }
       yield* laterTurn.awaitTerminal();
 
-      assert.isTrue(Option.isNone(stillAsking), "the sibling subagent still shows its own card");
+      const covered = siblingCwd === undefined;
+      assert.strictEqual(
+        Option.isNone(stillAsking),
+        covered,
+        covered
+          ? "the sibling subagent still shows its own card"
+          : "a subagent in another checkout was answered for",
+      );
       assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
-        action: "accept",
+        action: covered ? "accept" : "decline",
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

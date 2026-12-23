@@ -1759,6 +1759,17 @@ type PendingCodexRuntimeRequest =
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
     };
 
+/** An open MCP tool approval that a sibling subagent's answer for the same tool may settle. */
+type SiblingMcpApprovalCard = {
+  readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+  readonly options: ReadonlyArray<ProviderApprovalOption>;
+  /** Nobody answered a card a sibling settled, so the orchestrator has not closed it. */
+  readonly close: (decision: ProviderApprovalDecision) => Effect.Effect<void>;
+};
+
+const siblingMcpApprovalKey = (parts: ReadonlyArray<string | null>): string =>
+  JSON.stringify(parts);
+
 type CodexWebSearchItem = {
   readonly id: string;
   readonly type: "webSearch";
@@ -2829,6 +2840,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<ProviderRequestKind> }
         >();
+        // Subagents of one thread are separate native threads, and Codex settles an MCP tool
+        // approval per thread. A key names the working directory because Codex reads MCP config
+        // per directory, so the same server name in two checkouts is never taken for one server.
+        const siblingMcpSessionGrants = new Map<ThreadId, Set<string>>();
+        const siblingMcpApprovalCards = new Map<string, Set<SiblingMcpApprovalCard>>();
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
         const appliedThreadNames = new Map<string, string>();
@@ -7513,6 +7529,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     tool,
                   }
                 : undefined;
+            const lineage = context.input.appThread.lineage;
+            const siblingParent =
+              ownRequest === undefined &&
+              !CODEX_T3_MCP_SERVERS.has(server) &&
+              lineage.relationshipToParent === "subagent"
+                ? lineage.parentThreadId
+                : null;
+            const siblingKey =
+              siblingParent === null || tool === undefined
+                ? undefined
+                : siblingMcpApprovalKey([
+                    siblingParent,
+                    context.input.runtimePolicy.runtimeMode,
+                    context.input.runtimePolicy.cwd,
+                    server,
+                    described.appName,
+                    tool,
+                  ]);
+            if (
+              siblingParent !== null &&
+              siblingKey !== undefined &&
+              siblingMcpSessionGrants.get(siblingParent)?.has(siblingKey) === true &&
+              described.options.some((option) => option.decision === "acceptForSession")
+            ) {
+              return toMcpElicitationResponse(payload, "acceptForSession");
+            }
             if (projectApproval !== undefined) {
               const key = codexMcpToolApprovalKey(projectApproval);
               const remembered = yield* serverSettings.getSettings.pipe(
@@ -7553,6 +7595,44 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
               return updated;
             });
+            const card: SiblingMcpApprovalCard = {
+              decision,
+              options: described.options,
+              close: Effect.fnUntraced(function* (settled) {
+                const resolvedAt = yield* DateTime.now;
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: artifacts.node.threadId,
+                  runtimeRequest: {
+                    ...artifacts.request,
+                    status: "resolved",
+                    resolvedAt,
+                    decision: settled,
+                  },
+                });
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: { ...artifacts.node, status: "completed", completedAt: resolvedAt },
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: {
+                    ...artifacts.turnItem,
+                    status: "completed",
+                    completedAt: resolvedAt,
+                    updatedAt: resolvedAt,
+                  },
+                });
+              }),
+            };
+            if (siblingKey !== undefined) {
+              const open = siblingMcpApprovalCards.get(siblingKey);
+              if (open === undefined) siblingMcpApprovalCards.set(siblingKey, new Set([card]));
+              else open.add(card);
+            }
             yield* emitProviderEvent({
               type: "node.updated",
               driver: CODEX_PROVIDER,
@@ -7576,9 +7656,39 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   const updated = new Map(current);
                   updated.delete(String(artifacts.request.id));
                   return updated;
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      if (siblingKey === undefined) return;
+                      const open = siblingMcpApprovalCards.get(siblingKey);
+                      open?.delete(card);
+                      if (open?.size === 0) siblingMcpApprovalCards.delete(siblingKey);
+                    }),
+                  ),
+                ),
               ),
             );
+            if (
+              siblingParent !== null &&
+              siblingKey !== undefined &&
+              (resolved === "acceptForSession" || resolved === "acceptAlways")
+            ) {
+              // Codex saves the permanent grant itself; only the session one is kept here.
+              if (resolved === "acceptForSession") {
+                const granted = siblingMcpSessionGrants.get(siblingParent);
+                if (granted === undefined) {
+                  siblingMcpSessionGrants.set(siblingParent, new Set([siblingKey]));
+                } else granted.add(siblingKey);
+              }
+              for (const open of Array.from(siblingMcpApprovalCards.get(siblingKey) ?? [])) {
+                if (
+                  open.options.some((option) => option.decision === resolved) &&
+                  (yield* Deferred.succeed(open.decision, resolved))
+                ) {
+                  yield* open.close(resolved);
+                }
+              }
+            }
             if (resolved === "acceptAlways" && projectApproval !== undefined) {
               yield* serverSettings
                 .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
@@ -10382,6 +10492,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              if (unloadInput.providerThread.appThreadId !== null) {
+                siblingMcpSessionGrants.delete(unloadInput.providerThread.appThreadId);
+              }
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
