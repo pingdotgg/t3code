@@ -179,6 +179,8 @@ export function BrowserDocumentFrame(props: {
   readonly reconnects?: number;
   /** An `htmlRender` page has loaded in full; other frames cannot tell. */
   readonly onComplete?: () => void;
+  /** The frame of another HTML file ended its load, which an error page or a cut page does too. */
+  readonly onFrameLoad?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
 }) {
@@ -209,6 +211,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      onFrameLoad={props.onFrameLoad}
     />
   );
 }
@@ -266,6 +269,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly onFrameLoad: (() => void) | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -337,6 +341,7 @@ function FileDocument(props: {
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
+              if (revision === (next ?? frames.shown)) props.onFrameLoad?.();
               const restore = revision === next ? scroll.current : restoreOnLoad.current;
               restoreOnLoad.current = null;
               if (restore === null) {

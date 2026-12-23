@@ -1,3 +1,4 @@
+import { usePreparedConnection } from "~/state/session";
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
@@ -126,6 +127,10 @@ function cancelDetachedVideo(video: HTMLVideoElement | null) {
     });
 }
 
+// A frame also fires `load` for the error page of a cut download. The connection then goes at about
+// the same moment, so a load counts once the connection has outlived it by this long.
+const FRAME_LOAD_SETTLE_MS = 5_000;
+
 export function AttachmentFilePreview(props: {
   name: string;
   mimeType: string;
@@ -246,6 +251,9 @@ export function AttachmentFilePreview(props: {
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
+  /** Pending while a frame has loaded but its connection may yet turn out to be lost. */
+  const frameLoadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const isConnected = usePreparedConnection(props.asset?.environmentId ?? null)._tag === "Some";
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
   const reauthorize = useEffectEvent(() => refresh());
@@ -344,8 +352,7 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
-    // reconnecting loads again only what has not finished. That includes every HTML file, as only
-    // an HTML render tells when it is complete.
+    // reconnecting loads again only what has not finished.
     const isOpen = openRequest.current === request;
     if (isOpen && isLoaded()) return;
     let cancelled = false;
@@ -379,6 +386,7 @@ export function AttachmentFilePreview(props: {
       });
     return () => {
       cancelled = true;
+      clearTimeout(frameLoadTimer.current);
     };
   }, [props.file, refresh, request]);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -433,6 +441,10 @@ export function AttachmentFilePreview(props: {
 
   const handleViewerLoad = () => {
     loadedViewerUrl.current = url;
+  };
+  const handleFrameLoad = () => {
+    clearTimeout(frameLoadTimer.current);
+    if (isConnected) frameLoadTimer.current = setTimeout(handleViewerLoad, FRAME_LOAD_SETTLE_MS);
   };
 
   const body = failure ? (
@@ -533,6 +545,7 @@ export function AttachmentFilePreview(props: {
       documentId={kind === "html" ? props.name : undefined}
       reconnects={reconnects}
       onComplete={handleViewerLoad}
+      onFrameLoad={handleFrameLoad}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

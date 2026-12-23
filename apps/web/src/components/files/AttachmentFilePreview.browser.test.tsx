@@ -33,6 +33,18 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
   useAssetUrlState: assetUrlState,
 }));
+let isConnected = false;
+vi.mock(import("~/state/session"), async (original) => {
+  const actual = await original();
+  const { Option } = await import("effect");
+  return {
+    ...actual,
+    usePreparedConnection: (environmentId) =>
+      isConnected
+        ? Option.some({ httpBaseUrl: "http://localhost" } as never)
+        : actual.usePreparedConnection(environmentId),
+  };
+});
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
   const actual = await original();
@@ -915,6 +927,33 @@ it("keeps an open HTML page while disconnected and loads it again after reconnec
     URL.revokeObjectURL(first!);
     URL.revokeObjectURL(second!);
   }
+});
+
+it("keeps a finished HTML page through a reconnect", async () => {
+  using reset = new DisposableStack();
+  reset.defer(() => (isConnected = false));
+  isConnected = true;
+  const url = URL.createObjectURL(new Blob(["done"], { type: "text/html" }));
+  reset.defer(() => URL.revokeObjectURL(url));
+  refresh.mockReset().mockResolvedValue(url);
+  using _timers = fakeTimers();
+  const preview = () => (
+    <AttachmentFilePreview
+      name="report.html"
+      mimeType="text/html"
+      sizeBytes={4}
+      asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "page" }}
+    />
+  );
+  await using screen = await render(preview());
+  const frame = await vi.waitUntil(() => screen.container.querySelector("iframe"));
+  await vi.waitUntil(() => vi.getTimerCount() > 0);
+  await act(async () => vi.advanceTimersByTime(5_000));
+  refreshers = new WeakMap();
+  await screen.rerender(preview());
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.container.querySelector("iframe")).toBe(frame);
+  expect(frame.src).toBe(url);
 });
 
 it("stays in HTML source mode when the file cannot be decoded", async () => {
