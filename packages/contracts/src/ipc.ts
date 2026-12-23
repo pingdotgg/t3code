@@ -1181,6 +1181,15 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  /** The public half of the DPoP key the app keeps for this window; the private half never leaves the main process. */
+  getDpopPublicKey?: (create: boolean) => Promise<{
+    readonly kty: "EC";
+    readonly crv: "P-256";
+    readonly x: string;
+    readonly y: string;
+  } | null>;
+  /** The raw ES256 signature of `input` with that key. */
+  signWithDpopKey?: (input: Uint8Array) => Promise<Uint8Array>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

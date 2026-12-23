@@ -82,24 +82,35 @@ function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, Browse
   );
 }
 
-function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, BrowserDpopError> {
+/** Saves `key` unless another tab already saved one, and returns the key that is stored. */
+function storeBrowserDpopKeyIfMissing(
+  key: BrowserDpopKey,
+): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
   if (typeof indexedDB === "undefined") {
-    return Effect.void;
+    return Effect.succeed(key);
   }
   return Effect.acquireUseRelease(
     openDpopDatabase(),
     (database) =>
-      Effect.callback<void, BrowserDpopError>((resume) => {
+      Effect.callback<BrowserDpopKey, BrowserDpopError>((resume) => {
+        // One transaction, so no other tab can write between the read and the write.
         const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-        transaction.addEventListener("error", () =>
+        const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+        let stored = key;
+        const fail = () =>
           resume(
             Effect.fail(
               dpopError(msg("Could not write DPoP key."), transaction.error ?? undefined),
             ),
-          ),
-        );
-        transaction.addEventListener("complete", () => resume(Effect.void));
-        transaction.objectStore(DPOP_KEY_STORE_NAME).put(key, DPOP_KEY_ID);
+          );
+        transaction.addEventListener("error", fail);
+        transaction.addEventListener("abort", fail);
+        transaction.addEventListener("complete", () => resume(Effect.succeed(stored)));
+        const existing = store.get(DPOP_KEY_ID);
+        existing.addEventListener("success", () => {
+          if (existing.result === undefined) store.put(key, DPOP_KEY_ID);
+          else stored = existing.result as BrowserDpopKey;
+        });
       }),
     (database) => Effect.sync(() => database.close()),
   );
@@ -143,16 +154,44 @@ const generateBrowserDpopKey = Effect.gen(function* () {
   };
 });
 
-/** The stored key, or a new one persisted on first use, as a DPoP proof key. */
-export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
+/** The key the desktop app keeps outside this origin's storage, or null where there is none. */
+const loadDesktopProofKey = Effect.fn("dpop.loadDesktopProofKey")(function* (create: boolean) {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const { getDpopPublicKey, signWithDpopKey } = bridge ?? {};
+  // An older desktop app can serve a newer web client.
+  if (getDpopPublicKey === undefined || signWithDpopKey === undefined) return null;
+  const publicJwk = yield* Effect.tryPromise({
+    try: () => getDpopPublicKey(create),
+    catch: (cause) => dpopError(msg("Could not load DPoP proof key."), cause),
+  });
+  if (publicJwk === null) return null;
+  return {
+    publicJwk,
+    sign: (signingInput) =>
+      Effect.tryPromise({
+        try: () => signWithDpopKey(signingInput),
+        catch: (cause) =>
+          new DpopProof.DpopProofError({
+            ...translatableMessage(msg("Could not sign DPoP proof.")),
+            cause,
+          }),
+      }),
+  } satisfies DpopProof.DpopProofKey;
+});
+
+const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
+  browserKey: BrowserDpopKey,
+) {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
   ).pipe(Effect.mapError((cause) => dpopError(msg("Could not load DPoP proof key."), cause)));
+  // The browser can delete this storage while the app runs. Saved sign-ins still need this key
+  // after a restart, so put it back while it is still in memory.
+  const restoreStoredKey = storeBrowserDpopKeyIfMissing(browserKey).pipe(
+    Effect.ignore({ log: true }),
+  );
   return {
     publicJwk: browserKey.publicJwk,
     sign: (signingInput) =>
@@ -164,6 +203,23 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
               cause,
             }),
         ),
+        Effect.tap(() => Effect.forkDetach(restoreStoredKey)),
       ),
   } satisfies DpopProof.DpopProofKey;
+});
+
+/**
+ * The device's DPoP proof key, created and persisted on first use. The desktop app keeps its own
+ * key; a key this origin already stored stays in use there, because saved sign-ins are bound to it
+ * and it cannot be exported.
+ */
+export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
+  const savedDesktopKey = yield* loadDesktopProofKey(false);
+  if (savedDesktopKey !== null) return savedDesktopKey;
+  const stored = yield* readStoredBrowserDpopKey();
+  if (stored !== null) return yield* loadBrowserProofKey(stored);
+  const desktopKey = yield* loadDesktopProofKey(true);
+  if (desktopKey !== null) return desktopKey;
+  const generated = yield* generateBrowserDpopKey;
+  return yield* loadBrowserProofKey(yield* storeBrowserDpopKeyIfMissing(generated));
 });

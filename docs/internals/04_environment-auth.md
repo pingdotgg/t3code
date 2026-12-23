@@ -25,6 +25,12 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
+- **A client's proof key must live as long as its saved sign-ins.** A sign-in whose key is gone can
+  only be paired again. Chromium deletes an origin's whole IndexedDB when it finds it corrupt, for
+  example after a write on a full disk, so the desktop main process keeps the key in its state
+  directory beside the connection catalog, encrypted by the same OS key, and signs over IPC. A key
+  an older desktop version left in IndexedDB cannot be exported and stays in use until it is lost.
+  Browsers have only IndexedDB, so a running client writes its key back when it finds it missing.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
