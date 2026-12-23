@@ -133,7 +133,7 @@ describe("thread relationships", () => {
     );
   });
 
-  it("resolves merge-back only for forks, to the thread forked and not the owner of its inherited history", () => {
+  it("resolves merge-back only for forks and prefers the recorded fork source", () => {
     const source = ThreadId.make("thread-source");
     const fallbackParent = ThreadId.make("thread-parent");
     const fork = ThreadId.make("thread-fork");
@@ -150,7 +150,7 @@ describe("thread relationships", () => {
           },
         },
       } as never),
-    ).toBe(fallbackParent);
+    ).toBe(source);
     expect(
       resolveMergeBackTargetThreadId({
         thread: {

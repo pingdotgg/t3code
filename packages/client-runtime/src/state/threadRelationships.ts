@@ -39,8 +39,9 @@ export function resolveMergeBackTargetThreadId(
   projection: Pick<ThreadStructure, "thread"> | null,
 ): ThreadId | null {
   if (projection?.thread.lineage.relationshipToParent !== "fork") return null;
-  // `forkedFrom` names where the inherited history lives, which can be a deleted ancestor.
-  return projection.thread.lineage.parentThreadId;
+  return projection.thread.forkedFrom?.type === "run"
+    ? projection.thread.forkedFrom.threadId
+    : projection.thread.lineage.parentThreadId;
 }
 
 function edgeKey(edge: ThreadRelationshipEdge): string {
@@ -118,7 +119,10 @@ export function deriveThreadRelationshipGraph(input: {
       ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
       : threads;
   for (const thread of lineageThreads) {
-    const parentThreadId = thread.lineage.parentThreadId;
+    const parentThreadId =
+      thread.forkedFrom?.type === "run"
+        ? thread.forkedFrom.threadId
+        : thread.lineage.parentThreadId;
     if (parentThreadId === null) continue;
     addEdge({
       sourceThreadId: parentThreadId,

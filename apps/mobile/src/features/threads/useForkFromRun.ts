@@ -12,11 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { waitForThreadShell, watchShownPage } from "./threadForkNavigation";
 
-export function useForkFromRun(
-  environmentId: EnvironmentId,
-  shownThreadId: ThreadId,
-  sourceTitle: string,
-) {
+export function useForkFromRun(environmentId: EnvironmentId, sourceTitle: string) {
   const gt = useGT();
   const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, "fork from response");
   const selectDetail = useSelectWorkspaceDetail();
@@ -30,7 +26,6 @@ export function useForkFromRun(
     void forkFromRun({
       environmentId,
       input: {
-        shownThreadId,
         sourceThreadId,
         targetThreadId,
         runId,

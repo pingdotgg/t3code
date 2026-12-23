@@ -101,7 +101,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..1cb27e23e72fced648035a3b6c324a3d
  
    @available(iOS 18, *)
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40aec9179f44 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..4eb3acfb3baf67ba314eb9a0cea211beff63eefe 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -236,7 +236,17 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
        }
      }
    }
-@@ -221,6 +267,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -207,6 +253,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   }
+ 
+   func removeChild(child: any HybridViewSpec) throws {
++    if let screen = child as? HybridNavigationScreen {
++      coverWhileLeaving(screen.viewController.viewController)
++    }
+     screens.removeAll { $0 === child }
+     child.parentReference = nil
+     updateControllersSoon()
+@@ -221,6 +270,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      return ListenerSubscription(remove: remove)
    }
  
@@ -252,7 +262,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    func restoreScreens() throws {
      updateControllersSoon()
    }
-@@ -245,11 +300,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -245,11 +303,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
@@ -271,7 +281,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
      splitController.hide(.primary)
    }
  
-@@ -313,8 +375,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +378,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -285,7 +295,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +441,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +444,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -293,7 +303,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -384,6 +452,35 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +455,35 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      column.navigation.setViewControllers(controllers, animated: animated)
    }
  
@@ -329,7 +339,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    private func didShow(in column: SplitColumn) {
      let count = column.navigation.viewControllers.count
      let removedCount = column.expectedCount - count
-@@ -413,15 +510,62 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -413,15 +513,62 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -395,7 +405,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
        }
        return
      }
-@@ -437,12 +581,122 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +584,134 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -434,6 +444,18 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
 +    else { return }
 +    coversClosingInspector = false
 +    cover(secondary.navigation.view)
++  }
++
++  // React empties a leaving screen's list cells (portals) in the commit that removes it, and the column
++  // only replaces it on a later turn. It shows as it was until then; the cover leaves with its view.
++  private func coverWhileLeaving(_ controller: UIViewController) {
++    guard let view = controller.viewIfLoaded, view.window != nil, !view.bounds.isEmpty,
++      controller.navigationController?.topViewController === controller,
++      let cover = view.snapshotView(afterScreenUpdates: false)
++    else { return }
++    cover.frame = view.bounds
++    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++    view.addSubview(cover)
 +  }
 +
 +  private func cover(_ view: UIView?) {
@@ -521,7 +543,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +711,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +726,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -725,7 +747,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +920,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +935,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
@@ -821,10 +843,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..63bea3ad28f7659eb0e543fce2d5a43b799816fb
+index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d112698b02fd35
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,389 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1105,9 +1127,10 @@ index 0000000000000000000000000000000000000000..63bea3ad28f7659eb0e543fce2d5a43b
 +  /**
 +   * How far above the window's bottom edge the sidebar's tab bar sits: the tappable navigation
 +   * inset, or half the gesture inset. A split's detail lines its own bottom controls up with it.
++   * -1 while the bar is not beside the detail.
 +   */
 +  @Volatile
-+  var bottomChromeLinePx: Int = 0
++  var bottomChromeLinePx: Int = -1
 +    internal set
 +
 +  /** The tab bar and compose FAB, so a snackbar can sit on the bar and push the FAB up, like Gmail's. */
@@ -3014,7 +3037,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f4ee4d551 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2d41f3aaf 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3121,7 +3144,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override var selectedIndex: Double
-@@ -45,35 +102,190 @@ private constructor(
+@@ -45,35 +102,195 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3134,6 +3157,11 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
      listenToBar()
 +    AndroidNavigationChrome.bottomBar = java.lang.ref.WeakReference(bar)
 +    AndroidNavigationChrome.composeFab = java.lang.ref.WeakReference(composeFab)
++    // Lists and floating controls on the tab under the button clear it through their safe area.
++    com.margelo.nitro.renderer.FloatingChrome.register(composeFab, dp(FAB_EDGE_DP)) { it.tag != FAB_HIDING }
++    composeFab.addOnLayoutChangeListener { _, _, top, _, _, _, oldTop, _, _ ->
++      if (top != oldTop) com.margelo.nitro.renderer.FloatingChrome.changed()
++    }
 +
 +    composeFab.setOnClickListener {
 +      if (AndroidNavigationChrome.hasConnections) {
@@ -3323,7 +3351,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,17 +305,15 @@ private constructor(
+@@ -93,17 +310,15 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3344,7 +3372,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +391,224 @@ private constructor(
+@@ -181,29 +396,226 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3407,7 +3435,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
 +    val gutter = dp(CARD_GUTTER_DP)
 +    bar.compact = inSidebar && showDockedBar
 +    val barHeight = dp(bar.barHeightDp) + sidebarBarBottom
-+    AndroidNavigationChrome.bottomChromeLinePx = sidebarBarBottom
++    AndroidNavigationChrome.bottomChromeLinePx = if (inSidebar && showDockedBar) sidebarBarBottom else -1
 +    val cardLeft = insetLeft + gutter
 +    val cardWidth = (sidebarPx - insetLeft - 2 * gutter).coerceAtLeast(0)
 +
@@ -3517,8 +3545,10 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
 +        .setInterpolator(PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
 +        .withEndAction(null)
 +        .start()
++      composeFab.post { com.margelo.nitro.renderer.FloatingChrome.changed() }
 +    } else {
 +      composeFab.tag = FAB_HIDING
++      com.margelo.nitro.renderer.FloatingChrome.changed()
 +      composeFab.animate()
 +        .alpha(0f)
 +        .scaleX(0.4f)
@@ -3587,7 +3617,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    private fun updateScreens() {
-@@ -216,6 +621,12 @@ private constructor(
+@@ -216,6 +628,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3600,7 +3630,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +642,352 @@ private constructor(
+@@ -231,45 +649,352 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()

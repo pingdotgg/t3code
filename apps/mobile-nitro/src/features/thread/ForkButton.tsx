@@ -137,7 +137,6 @@ export function useForkFromRun(threadRef: ScopedThreadRef) {
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
       environmentId,
       input: {
-        shownThreadId: threadRef.threadId,
         sourceThreadId,
         targetThreadId,
         runId,
