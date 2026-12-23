@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth } = Story;
+const { Auth, Connection } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {
@@ -297,13 +297,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
       Story.Relay.refreshDiscovery(),
       Story.Client.awaitConnected(oldIdentity, { minGeneration: 1 }),
+      Connection.setPinned(oldIdentity, true),
+      Story.Client.setEnabled(oldIdentity, false),
 
       Story.do("the account deregisters the host", (state) =>
         state.relay.unlinkHost(oldIdentity.environmentId),
       ),
       Story.Relay.refreshDiscovery(),
       Story.settle(12),
-      Auth.expectRegistryState({ absent: [oldIdentity] }),
+      Auth.expectRegistryState({ absent: [oldIdentity], removedTombstonesEmpty: true }),
+      Story.do("drafts are kept for a relink", (state) => {
+        expect(state.storage.ownedDataCleared).toEqual([]);
+      }),
+
+      Story.Relay.linkHost(oldIdentity),
+      Story.Relay.refreshDiscovery(),
+      Story.settle(12),
+      Connection.expectEntry(oldIdentity, { enabled: false, pinned: true }),
     );
   });
 

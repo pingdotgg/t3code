@@ -80,7 +80,8 @@ export class ConnectionRegistrationStore extends Context.Service<
       sshTunnelClaim?: string,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
-     * `routes` must not be empty.
+     * Empty `routes` drop a host its T3 Connect account no longer lists; unlike `remove`, its pin
+     * and Off stay, and no removal is recorded.
      */
     readonly setRoutes: (
       environmentId: EnvironmentId,

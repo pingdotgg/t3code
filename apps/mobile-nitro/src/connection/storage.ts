@@ -163,7 +163,11 @@ export const layer = Layer.effectContext(
             .update((document) => {
               const { environmentId } = registration.target;
               const next = registerConnectionInCatalog(document, registration, routes);
-              if (document.targets.some((target) => target.environmentId === environmentId))
+              // A host T3 Connect stopped listing has no target but keeps its id, and so its chats.
+              if (
+                document.targets.some((target) => target.environmentId === environmentId) ||
+                document.outboxPairings?.some((pair) => pair.environmentId === environmentId)
+              )
                 return next;
               return {
                 ...next,

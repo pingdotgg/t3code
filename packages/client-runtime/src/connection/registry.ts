@@ -145,11 +145,14 @@ export class EnvironmentRegistry extends Context.Service<
     >;
     /**
      * Removing an environment's last route removes the environment, the same as
-     * `remove`.
+     * `remove`. `unlisted` is the `relayGeneration` of a T3 Connect listing that lacks the
+     * environment: the host may be linked again, so drafts, the pin and Off stay for then, and no
+     * removal is recorded. It does nothing once a later sign-out ended that listing.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
       routeId: string,
+      options?: { readonly unlisted?: number },
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -722,7 +725,14 @@ export const make = Effect.gen(function* () {
           }
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
-        let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
+        // An environment the account stopped listing kept its Off choice.
+        const disabled =
+          previous === undefined && (yield* storage.listDisabled).includes(environmentId);
+        let entry: ConnectionCatalogEntry = {
+          ...registered,
+          ...(pinned ? { pinned: true } : {}),
+          ...(disabled ? { enabled: false } : {}),
+        };
         if (previous !== undefined) {
           const routes = existing.filter(
             (existing) =>
@@ -1020,7 +1030,9 @@ export const make = Effect.gen(function* () {
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
+    options?: { readonly mayReturn?: boolean },
   ) {
+    const mayReturn = options?.mayReturn === true;
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new PlatformEnvironmentRemovalError({
         environmentId,
@@ -1029,14 +1041,16 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* mayReturn
+      ? registrations.setRoutes(environmentId, [])
+      : registrations.remove(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
       return next;
     });
     yield* Ref.update(pinnedEnvironmentIds, (current) => {
-      if (!current.has(environmentId)) return current;
+      if (mayReturn || !current.has(environmentId)) return current;
       const next = new Set(current);
       next.delete(environmentId);
       return next;
@@ -1058,7 +1072,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
-        ownedDataCleanup.clear(environmentId),
+        mayReturn ? Effect.void : ownedDataCleanup.clear(environmentId),
       ],
       { concurrency: "unbounded", discard: true },
     );
@@ -1159,18 +1173,23 @@ export const make = Effect.gen(function* () {
   const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
     environmentId: EnvironmentId,
     routeId: string,
+    options?: { readonly unlisted?: number },
   ) {
+    const unlisted = options?.unlisted;
     // One lock for the whole decision: a route registered between "this was
     // the last route" and the removal must not be deleted with it.
-    yield* withLeaseLock(
+    const removal = withLeaseLock(
       environmentId,
       Effect.gen(function* () {
+        if (unlisted !== undefined && unlisted !== (yield* Ref.get(relayGeneration))) return;
         const entry = yield* userEntry(environmentId);
         const routes = connectionRoutes(entry);
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0) {
+          return yield* removeLocked(environmentId, { mayReturn: unlisted !== undefined });
+        }
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&
@@ -1185,6 +1204,7 @@ export const make = Effect.gen(function* () {
         }
       }),
     );
+    yield* unlisted === undefined ? removal : relayAdoptionLock.withPermits(1)(removal);
   });
 
   const reorderRoutes = Effect.fn("EnvironmentRegistry.reorderRoutes")(function* (
