@@ -133,12 +133,11 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
 
 /** Whether a stored file, or the text taken from it, was attached to this thread. */
 export function isThreadAttachmentFile(threadId: string, fileName: string): boolean {
-  const segment = toSafeThreadAttachmentSegment(threadId);
   return (
-    segment !== null &&
-    // A cut segment can belong to several threads.
-    segment.length < ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS &&
-    parseThreadSegmentFromAttachmentId(fileName.split(".", 1)[0] ?? "") === segment
+    // Stored names hold a cleaned or cut id, which can stand for several threads once it differs.
+    toSafeThreadAttachmentSegment(threadId) === threadId &&
+    threadId.length < ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS &&
+    parseThreadSegmentFromAttachmentId(fileName.split(".", 1)[0] ?? "") === threadId
   );
 }
 

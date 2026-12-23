@@ -144,6 +144,7 @@ const supervisedRules = [
   rule("external_directory", "*", "ask"),
   ...buildPaths,
   ...mcpRules,
+  rule("external_directory", "/t3/attachments/*", "ask"),
 ];
 const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -535,7 +536,17 @@ const openResumed = Effect.fn("openResumed")(function* (
         ...(opts?.supervised
           ? [
               ...req("agent.list", "<any>", agentList),
-              ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+              ...req("session.update", {
+                sessionID: SESSION,
+                permissions: [
+                  ...supervisedRules.slice(0, -1),
+                  rule(
+                    "external_directory",
+                    `${opts.attachmentsDir ?? "/t3/attachments"}/*`,
+                    "ask",
+                  ),
+                ],
+              }),
             ]
           : []),
         ...entries,
@@ -1513,7 +1524,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
         ...req("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          permissions: [...supervisedRules.slice(0, 3), ...supervisedRules.slice(4)],
         }),
         ...promptSeq(),
         execOk(),
@@ -1881,9 +1892,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("reads own attachments without asking and keeps asking for another thread's", () =>
     Effect.gen(function* () {
-      const attachmentsDir = "/t3/attachments";
-      const attached = (thread: string) =>
-        `${attachmentsDir}/${thread}-45678901-1234-1234-1234-123456789abc.csv`;
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-own-" });
+      const root = yield* fs.realPath(home);
+      const attachmentsDir = `${root}/state/attachments`;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.symlink(`${root}/state`, `${root}/link`);
+      const attached = (thread: string, dir = attachmentsDir) =>
+        `${dir}/${thread}-45678901-1234-1234-1234-123456789abc.csv`;
       const readAsk = (id: string, path: string, folder: string) => {
         const t = toolOf(SESSION, `call_${id}`);
         return [
@@ -1904,16 +1920,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq(),
           ...readAsk("per_own", attached("thread-opencode2-adapter"), `${attachmentsDir}/*`),
           ...permReply("per_own"),
-          ...readAsk("per_other", attached("thread-b"), `${attachmentsDir}/*`),
+          // OpenCode repeats the path the model wrote, here through a link.
+          ...readAsk(
+            "per_other",
+            attached("thread-b", `${root}/link/attachments`),
+            `${root}/link/attachments/*`,
+          ),
           ...permReply("per_other"),
-          ...readAsk("per_parent", "/t3/notes.txt", "/t3/*"),
+          ...readAsk("per_parent", `${root}/link/notes.txt`, `${root}/link/*`),
           ...req("session.update", {
             sessionID: SESSION,
             permissions: [
               ...supervisedRules.slice(0, 3),
-              rule("external_directory", "/t3/*", "allow"),
+              rule("external_directory", `${root}/link/*`, "allow"),
+              ...supervisedRules.slice(3, -1),
               rule("external_directory", `${attachmentsDir}/*`, "ask"),
-              ...supervisedRules.slice(3),
+              rule("external_directory", `${root}/link/attachments/*`, "ask"),
             ],
           }),
           ...permReply("per_parent"),

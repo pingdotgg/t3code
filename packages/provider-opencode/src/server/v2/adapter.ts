@@ -838,9 +838,50 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const attachmentsDir = host.paths.attachmentsDir.replaceAll("\\", "/");
-  const isAttachmentsPattern = (resource: string) =>
-    resource.replaceAll("\\", "/").startsWith(`${attachmentsDir}/`);
+  const slash = (value: string) => value.replaceAll("\\", "/");
+  // OpenCode names and matches folders as the model wrote them, and one folder has many spellings:
+  // links, /private/var, /System/Volumes/Data, letter case. Only the disk can tell they are the same.
+  const folderIdentity = (folder: string) => {
+    const spelled = slash(paths.resolve(folder));
+    return fileSystem.stat(folder).pipe(
+      Effect.map(({ dev, ino }) =>
+        Option.match(ino, { onNone: () => spelled, onSome: (id) => `${dev}:${id}` }),
+      ),
+      Effect.orElseSucceed(() => spelled),
+    );
+  };
+  const realFolder = (folder: string) =>
+    fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => paths.resolve(folder)));
+  const withParents = (folder: string): ReadonlyArray<string> => {
+    const parent = paths.dirname(folder);
+    return parent === folder ? [folder] : [folder, ...withParents(parent)];
+  };
+  const patternFolder = (pattern: string) => pattern.replace(/\*+$/, "");
+  const isAttachmentsPattern = Effect.fnUntraced(function* (pattern: string) {
+    const attachments = yield* folderIdentity(host.paths.attachmentsDir);
+    const folders = withParents(yield* realFolder(patternFolder(pattern)));
+    return (yield* Effect.forEach(folders, folderIdentity)).includes(attachments);
+  });
+  /** Keeps the attachments of every thread asking, also inside a folder these rules allow. */
+  const attachmentAsks = Effect.fnUntraced(function* (rules: ReadonlyArray<Rule>) {
+    const real = yield* realFolder(host.paths.attachmentsDir);
+    const restByFolder = new Map<string, string>();
+    for (const folder of withParents(real)) {
+      restByFolder.set(yield* folderIdentity(folder), paths.relative(folder, real));
+    }
+    const spellings = new Set([slash(host.paths.attachmentsDir), slash(real)]);
+    for (const { action, effect, resource } of rules) {
+      if (action !== "external_directory" || effect !== "allow") continue;
+      const folder = patternFolder(resource);
+      const rest = restByFolder.get(yield* folderIdentity(folder));
+      if (rest !== undefined) spellings.add(slash(paths.resolve(folder, rest)));
+    }
+    return [...spellings].map((folder): Rule => ({
+      action: "external_directory",
+      resource: `${folder}/*`,
+      effect: "ask",
+    }));
+  });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
@@ -3016,17 +3057,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const toolName = tool?.name;
       // OpenCode names the folder, not the file, and that folder holds every thread's attachments.
       const asksForAttachments =
-        data.action === "external_directory" && data.resources.some(isAttachmentsPattern);
-      if (asksForAttachments && asker !== undefined && toolName === "read") {
-        const file = stringField(tool?.input, "path");
+        data.action === "external_directory" &&
+        (yield* Effect.filter(data.resources, isAttachmentsPattern)).length > 0;
+      const written = toolName === "read" ? stringField(tool?.input, "path") : undefined;
+      // An external server may open a file on another machine.
+      if (asksForAttachments && asker !== undefined && written && !connection.external) {
+        const file = paths.resolve(asker.directory, written);
+        const folder = slash(paths.join(paths.dirname(file), "*"));
         const owner = rootOf(asker).providerThread.appThreadId;
         if (
-          file !== undefined &&
           owner !== null &&
-          (yield* (
-            host.canReadThreadAttachment?.(owner, paths.resolve(asker.directory, file)) ??
-            Effect.succeed(false)
-          )) &&
+          data.resources.every((resource) => slash(resource) === folder) &&
+          (yield* host.canReadThreadAttachment?.(owner, file) ?? Effect.succeed(false)) &&
           (yield* deliver(
             client.permission
               .reply({
@@ -4567,30 +4609,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
         prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
-      return sessionRules(
-        policy,
-        paths,
-        policy.runtimeMode === "full-access"
-          ? []
-          : [
-              ...thread.grants,
-              // A folder allowed for the session can contain the attachments of every thread.
-              ...(thread.grants.some((grant) => grant.action === "external_directory")
-                ? [{ ...rule("external_directory", "ask"), resource: `${attachmentsDir}/*` }]
-                : []),
-            ],
-        appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
-        {
-          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
-          // server must not silently send a follow-up outside the thread.
-          denyNativeScheduler: appThreadId !== null && !connection.external,
-          mcpServers,
-          staleMcpServers: registered
-            .map((mcp) => mcp.name)
-            .filter((name) => !mcpServers.includes(name)),
-          disabledSkills: tools?.disabledSkills ?? [],
-        },
-      );
+      const mcpServerName = appThreadId === null ? null : yield* mcpServerNameFor(appThreadId);
+      const build = () =>
+        sessionRules(
+          policy,
+          paths,
+          policy.runtimeMode === "full-access" ? [] : thread.grants,
+          mcpServerName,
+          {
+            // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+            // server must not silently send a follow-up outside the thread.
+            denyNativeScheduler: appThreadId !== null && !connection.external,
+            mcpServers,
+            staleMcpServers: registered
+              .map((mcp) => mcp.name)
+              .filter((name) => !mcpServers.includes(name)),
+            disabledSkills: tools?.disabledSkills ?? [],
+          },
+        );
+      let rules = build();
+      if (policy.runtimeMode === "full-access") return rules;
+      let asks = yield* attachmentAsks(rules);
+      // An approval meanwhile added a folder. Rules without it would undo that approval.
+      while (rules.length !== build().length) {
+        rules = build();
+        asks = yield* attachmentAsks(rules);
+      }
+      return [...rules, ...asks];
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
