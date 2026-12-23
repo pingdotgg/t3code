@@ -2749,6 +2749,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const provider = yield* GitHubPullRequestProvider.make;
       const run = {
         id: 202,
+        workflow_id: 10,
+        run_number: 1,
+        display_title: "Scripts Tests",
         name: "Scripts Tests",
         html_url: "https://github.com/acme/web/actions/runs/202",
         head_branch: "feat/page",
@@ -2757,15 +2760,30 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const other = {
         ...run,
         id: 203,
+        run_number: 2,
         html_url: "https://github.com/acme/web/actions/runs/203",
         head_branch: "elsewhere",
         status: "completed",
         conclusion: "failure",
       };
-      for (const conclusion of [null, "failure", "cancelled", "success"]) {
-        const etag = `"${conclusion}"`;
+      const failed = { ...run, status: "completed", conclusion: "failure" };
+      const replacement = {
+        ...failed,
+        id: 205,
+        run_number: 3,
+        html_url: "https://github.com/acme/web/actions/runs/205",
+        conclusion: "success",
+      };
+      for (const current of [
+        { ...run, status: "in_progress", conclusion: null },
+        { ...failed, conclusion: "cancelled" },
+        failed,
+        replacement,
+      ]) {
+        const etag = `"${current.conclusion}"`;
         const workflow_runs = [
-          { ...run, status: conclusion ? "completed" : "in_progress", conclusion },
+          current,
+          ...(current === replacement ? [failed] : []),
           other,
           { ...run, id: 204, event: "push", status: "completed", conclusion: "success" },
         ];
@@ -2790,7 +2808,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         });
         const detail = yield* provider.getChangeRequest(pullRequestInput);
         expect(detail.checks).toMatchObject([
-          { name: run.name, status: conclusion ?? "pending", url: run.html_url },
+          { name: run.name, status: current.conclusion ?? "pending", url: current.html_url },
         ]);
       }
       // A 304 reuses the same commit's runs for a different PR branch.
