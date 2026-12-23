@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Schema from "effect/Schema";
 
 import {
@@ -46,18 +47,9 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
 const TEXT_MAX = 200;
 const LABELS_MAX = 10;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export function boundPullRequestFilterText(value: string): string {
-  if (value.length <= TEXT_MAX) return value;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let end = 0;
-  for (const { index, segment } of filterTextGraphemes.segment(value)) {
-    if (index + segment.length > TEXT_MAX) break;
-    end = index + segment.length;
-  }
-  return value.slice(0, end);
-}
+export const boundPullRequestFilterText = (value: string) => graphemePrefix(value, TEXT_MAX);
+
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,
@@ -86,7 +78,7 @@ function resolvePreferenceStorage(
 }
 
 export function pullRequestListPreferences(
-  search: PullRequestListPreferences | Schema.Schema.Type<typeof PullRequestListPreferencesSchema>,
+  search: PullRequestListPreferences | typeof PullRequestListPreferencesSchema.Type,
 ): PullRequestListPreferences {
   return {
     involvement: search.involvement,

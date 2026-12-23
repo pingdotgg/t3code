@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Local developer verification reads private credential files.
+// oxlint-disable effecttsgo/node-builtin-import -- Local developer verification reads private credential files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -132,6 +132,7 @@ const main = Effect.gen(function* () {
           clerkPublishableKey: "",
           clerkJwtAudience: "",
           apnsDeliveryJobSigningSecret: Redacted.make(""),
+          managedEndpointConnectorTokenKey: Redacted.make(""),
           cloudMintPrivateKey: Redacted.make(""),
           cloudMintPublicKey: "",
           managedEndpointBaseDomain: undefined,

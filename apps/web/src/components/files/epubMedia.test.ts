@@ -18,3 +18,28 @@ it("TTML captions show only caption text, not metadata or foreign elements", () 
   `);
   expect(ttmlCaptions(captions)).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nDoor closes\n");
 });
+
+it("DFXP captions in the October 2006 namespace convert with their frame rate", () => {
+  const captions = parseXml(`
+    <tt xmlns="http://www.w3.org/2006/10/ttaf1" xmlns:ttp="http://www.w3.org/2006/10/ttaf1#parameter"
+      ttp:frameRate="25">
+      <body><div><p begin="00:00:01:15" end="00:00:03:00">Stage lights fade in</p></div></body>
+    </tt>
+  `);
+  expect(ttmlCaptions(captions)).toBe(
+    "WEBVTT\n\n00:00:01.600 --> 00:00:03.000\nStage lights fade in\n",
+  );
+});
+
+it.each([
+  ["a begin frame past the frame rate", 'ttp:frameRate="25"', 'begin="00:00:01:25" end="2s"'],
+  ["the clock time base", 'ttp:timeBase="clock"', 'begin="1s" end="2s"'],
+  ["discontinuous SMPTE ticks", 'ttp:timeBase="smpte"', 'begin="10t" end="20t"'],
+])("TTML captions skip cues with %s", (_, parameters, timing) => {
+  const captions = parseXml(`
+    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ${parameters}>
+      <body><div><p ${timing}>Door closes</p></div></body>
+    </tt>
+  `);
+  expect(ttmlCaptions(captions)).toBe("");
+});

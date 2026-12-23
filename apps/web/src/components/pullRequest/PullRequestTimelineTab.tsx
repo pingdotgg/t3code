@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import {
   useEffect,
   useEffectEvent,
@@ -36,7 +35,9 @@ import {
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -49,8 +50,6 @@ import {
   groupPullRequestTimelineConversations,
   pullRequestTimelineEventMatches,
   type PullRequestTimelineRow,
-  isPullRequestVerdictStale,
-  newestPullRequestCommitAt,
   pullRequestReviewOutcome,
   type PullRequestChatSubject,
   type PullRequestReviewOutcome,
@@ -62,6 +61,10 @@ import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
@@ -266,6 +269,7 @@ function ConversationCard({
   reply?: boolean;
   resolveButton?: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
@@ -335,7 +339,9 @@ function ConversationCard({
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>
@@ -432,6 +438,7 @@ function ConversationGroup({
     disclosure.onChange(next);
   };
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -457,8 +464,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: events.length },
                   {
-                    one: part`${{ formatted: events.length.toLocaleString() }} comment`,
-                    other: part`${{ formatted: events.length.toLocaleString() }} comments`,
+                    one: part`${{ formatted: formatCount(events.length) }} comment`,
+                    other: part`${{ formatted: formatCount(events.length) }} comments`,
                   },
                 )}`}
               </span>
@@ -466,8 +473,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: actors.length },
                   {
-                    one: part`${{ formatted: actors.length.toLocaleString() }} author`,
-                    other: part`${{ formatted: actors.length.toLocaleString() }} authors`,
+                    one: part`${{ formatted: formatCount(actors.length) }} author`,
+                    other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
@@ -526,6 +533,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -593,8 +601,8 @@ function ReviewThreadEvent({
                 {gt`${plural(
                   { count: replyCount },
                   {
-                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
-                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
                   },
                 )}`}
               </>
@@ -673,7 +681,10 @@ function CommitEvent({
       />
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+          <div
+            className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary"
+            dir={event.body ? textDirection(event.body) : undefined}
+          >
             {event.body ?? gt`Untitled commit`}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
@@ -773,19 +784,20 @@ function staleReviewOutcomeLabel(
 function ReviewVerdictEvent({
   event,
   outcome,
-  stale,
+  freshness,
   cwd,
   onOpen,
   reactions,
 }: {
   event: PullRequestTimelineEvent;
   outcome: PullRequestReviewOutcome;
-  stale: boolean;
+  freshness: ReturnType<typeof pullRequestReviewFreshness>;
   cwd: string;
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const stale = freshness === "outdated";
   const resolve = useMessages();
   const canReact = reactions.canReact(event);
   const isTarget =
@@ -806,7 +818,13 @@ function ReviewVerdictEvent({
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
         className={cn("top-6", isTarget && "-left-12")}
-        fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
+        fallback={
+          freshness === "historical" ? (
+            <CircleCheckIcon aria-hidden className="size-3.5" />
+          ) : (
+            <PullRequestReviewOutcomeIcon outcome={outcome} />
+          )
+        }
       />
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
         <div className="min-w-0 flex-1">
@@ -818,7 +836,7 @@ function ReviewVerdictEvent({
                 <span
                   className={cn(
                     "font-medium lowercase",
-                    stale
+                    freshness !== "current"
                       ? "text-muted-foreground opacity-70"
                       : pullRequestReviewOutcomeToneClassName(outcome),
                   )}
@@ -826,7 +844,9 @@ function ReviewVerdictEvent({
               }
               label={pullRequestReviewOutcomeStaleLabel(outcome, resolve)}
             >
-              {stale ? (
+              {freshness === "historical" ? (
+                gt`Previously approved`
+              ) : stale ? (
                 <>
                   <span aria-hidden>{pullRequestReviewOutcomeLabel(outcome, resolve)}</span>
                   <span className="sr-only">{staleReviewOutcomeLabel(outcome, gt)}</span>
@@ -844,7 +864,9 @@ function ReviewVerdictEvent({
               {event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>
@@ -932,7 +954,7 @@ export function PullRequestTimelineTab({
     anchor !== null && pullRequestTimelineEventMatches(event, anchor);
 
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  const newestCommitAt = newestPullRequestCommitAt(detail.commits);
+  const newestCommitTime = newestPullRequestCommitTime(detail.commits);
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: (event) =>
@@ -1050,12 +1072,12 @@ export function PullRequestTimelineTab({
     }
     if (event.kind === "commit") return <CommitEvent event={event} onOpen={onOpenCommit} />;
     const outcome = pullRequestReviewOutcome(event.reviewState);
-    if (outcome !== null) {
+    if (outcome !== null && event.comment) {
       return (
         <ReviewVerdictEvent
           event={event}
           outcome={outcome}
-          stale={isPullRequestVerdictStale(event.at, newestCommitAt)}
+          freshness={pullRequestReviewFreshness(event.comment, newestCommitTime)}
           cwd={detail.workspaceRoot}
           onOpen={openOnHost}
           reactions={reactions}
@@ -1092,7 +1114,7 @@ export function PullRequestTimelineTab({
         scrollerRef(list?.getScrollableNode() ?? null);
       }}
       data={rows}
-      extraData={{ editable, reactions, newestCommitAt }}
+      extraData={{ editable, reactions, newestCommitTime }}
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}

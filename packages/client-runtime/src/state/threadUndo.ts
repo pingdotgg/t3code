@@ -1,3 +1,6 @@
+import * as Cause from "effect/Cause";
+import type { AsyncResult } from "effect/reactivity";
+
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
@@ -66,7 +69,7 @@ export function planThreadUndo(
   thread?: ThreadUndoSource | null,
   options?: { readonly now?: string },
 ): ThreadUndoPlan {
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- synchronous planner; callers can inject `now` and the wall clock is only the default
   const now = options?.now ?? new Date().toISOString();
   const snoozedUntil =
     thread?.snoozedUntil != null &&
@@ -109,7 +112,7 @@ export function planThreadUndo(
 
 /** True when a snooze restore failed because its prior wake time already elapsed. */
 export function isExpiredSnoozeRestoreFailure(error: unknown, snoozedUntil: string): boolean {
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- synchronous predicate comparing a wake time with the wall clock
   if (Date.parse(snoozedUntil) <= Date.now()) return true;
   const message =
     error instanceof Error
@@ -140,6 +143,26 @@ export function restoresAfterDeviceCancel(
   return step.action === "snooze" && current?.snoozedUntil !== step.snoozedUntil;
 }
 
+/**
+ * Sends a plan's snooze step. The server refuses a wake time that has passed, and the thread is
+ * then due: `"wake"` when the plan undoes a snooze, which left it asleep until a later time, and
+ * `"skip"` for any other plan, whose action already cleared the snooze.
+ */
+export async function restoreSnooze<Result extends AsyncResult.AsyncResult<unknown, unknown>>(
+  plan: ThreadUndoPlan,
+  step: Extract<ThreadUndoStep, { readonly action: "snooze" }>,
+  send: () => Promise<Result>,
+): Promise<Result | "wake" | "skip"> {
+  const expired = step === plan[0] ? "wake" : "skip";
+  // oxlint-disable-next-line effecttsgo/global-date -- compares a wake time with the wall clock
+  if (Date.parse(step.snoozedUntil) <= Date.now()) return expired;
+  const result = await send();
+  return result._tag === "Failure" &&
+    isExpiredSnoozeRestoreFailure(Cause.squash(result.cause), step.snoozedUntil)
+    ? expired
+    : result;
+}
+
 export async function executeThreadUndo<Result>(
   plan: ThreadUndoPlan,
   execute: (step: ThreadUndoStep) => Promise<Result>,
@@ -148,9 +171,6 @@ export async function executeThreadUndo<Result>(
   let result = await execute(plan[0]);
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) return result;
-    // A snooze can expire before Undo runs, and the server rejects an expired restore.
-    // @effect-diagnostics-next-line globalDate:off
-    if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
     result = await execute(step);
   }
   return result;

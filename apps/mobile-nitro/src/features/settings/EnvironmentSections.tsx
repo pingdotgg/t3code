@@ -13,6 +13,7 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -80,6 +81,10 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
+  const armedRoute = routes.find((route) => connectionRouteId(route.target) === armed);
+  if (armed !== null && (armedRoute === undefined || !canRemoveRoute(routes, armedRoute))) {
+    setArmed(null);
+  }
   const connected = presentation?.connection.phase === "connected";
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
@@ -120,7 +125,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
 
   const arrow = (name: string, enabled: boolean, onPress: () => void) => (
     <Pressable onPress={enabled ? onPress : () => undefined} layout={{ padding: 6 }}>
-      <Icon name={name} size={15} color={enabled ? theme.primary : theme.tertiary} />
+      <Icon name={name} size={15} color={enabled ? theme.muted : theme.tertiary} />
     </Pressable>
   );
 
@@ -164,7 +169,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
                     onPress={pairing === null ? () => pairDirectly(route) : () => undefined}
                     layout={{ padding: 6 }}
                   >
-                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primary}>
+                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primaryText}>
                       {pairing === id ? m(msg("Pairing…")) : m(msg("Pair directly"))}
                     </Text>
                   </Pressable>
@@ -449,7 +454,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
           const name = provider.displayName ?? provider.driver;
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+            : provider.driver !== "acpRegistry" && isProviderCheckPending(provider)
+              ? m(msg("Checking…"))
+              : m(msg("Not installed"));
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);

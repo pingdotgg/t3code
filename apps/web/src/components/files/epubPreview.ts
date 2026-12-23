@@ -1,12 +1,17 @@
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 import type JSZip from "jszip";
+import { base64Bytes } from "../../lib/base64";
 import {
   archivePath,
   escape,
   find,
   previewImageSize,
   parseXml,
+  rubyText,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -68,16 +73,20 @@ const commonAttrs = [
   "epub:type",
   "hidden",
 ];
+const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
   "align",
   "alt",
   "border",
   "cellpadding",
   "cellspacing",
+  "frame",
+  "rules",
   "valign",
   "name",
   "colspan",
   "rowspan",
+  "span",
   "scope",
   "type",
   "headers",
@@ -128,6 +137,17 @@ const mathAttrs = (
   "notation scriptlevel largeop form open close separators frame longdivstyle position shift length crossout"
 ).split(" ");
 
+const attrOrder = (list: readonly string[]) => {
+  const order = new Map<string, number>();
+  for (const key of list) if (!order.has(key)) order.set(key, order.size);
+  return order;
+};
+const htmlAttrOrder = attrOrder(htmlAttrs);
+const formAttrOrder = attrOrder(formAttrs);
+const svgAttrOrder = attrOrder(svgAttrs);
+const mathAttrOrder = attrOrder(mathAttrs);
+const emptyAttrOrder: ReadonlyMap<string, number> = new Map();
+
 const images: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -154,11 +174,27 @@ const fontMimeBySignature = new Map([
   ["wOFF", fonts.woff],
   ["wOF2", fonts.woff2],
 ]);
+// Webfont generators still label data URL fonts with these older names.
 const legacyFonts: Record<string, string> = {
   "application/vnd.ms-opentype": "font/otf",
+  "application/x-font-opentype": "font/otf",
+  "font/opentype": "font/otf",
   "application/font-sfnt": "font/ttf",
+  "application/x-font-ttf": "font/ttf",
+  "application/x-font-truetype": "font/ttf",
+  "font/truetype": "font/ttf",
   "application/font-woff": "font/woff",
+  "application/x-font-woff": "font/woff",
+  "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs, manifest items, and objects image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
+function normalizeImageMime(mime: string | undefined) {
+  const normalized = mime?.trim().toLowerCase();
+  return normalized && Object.hasOwn(legacyImages, normalized)
+    ? legacyImages[normalized]!
+    : normalized;
+}
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -169,23 +205,261 @@ const audiovisual: Record<string, string> = {
   ogv: "video/ogg",
   wav: "audio/wav",
 };
+const legacyMedia: Record<string, string> = {
+  "audio/mp3": "audio/mpeg",
+  "audio/wave": "audio/wav",
+  "audio/x-wav": "audio/wav",
+  "audio/x-m4a": "audio/mp4",
+};
+const embeddedLegacy = {
+  font: legacyFonts,
+  raster: legacyImages,
+  media: legacyMedia,
+} as const;
+const embeddedTypes = {
+  font: Object.values(fonts),
+  raster: Object.values(images),
+  media: [...Object.values(audiovisual), "audio/webm"],
+} as const;
+function sniffMediaMime(
+  bytes: Uint8Array,
+  decoded: string,
+  expectedMime: string | undefined,
+): string | undefined {
+  if (bytes.length >= 12 && decoded.startsWith("RIFF") && decoded.slice(8, 12) === "WAVE")
+    return "audio/wav";
+  if (bytes.length >= 4 && decoded.startsWith("OggS")) {
+    if (expectedMime === "audio/ogg" || expectedMime === "video/ogg") return expectedMime;
+    return decoded.slice(0, 64).includes("\x80theora") ? "video/ogg" : "audio/ogg";
+  }
+  if (bytes.length >= 8 && decoded.slice(4, 8) === "ftyp") {
+    const boxSize = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
+    if (boxSize >= 8 && boxSize <= bytes.length && boxSize % 4 === 0) {
+      if (expectedMime === "audio/mp4" || expectedMime === "video/mp4") return expectedMime;
+      return decoded.slice(8, 12) === "M4A " ? "audio/mp4" : "video/mp4";
+    }
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  )
+    return expectedMime === "audio/webm" ? "audio/webm" : "video/webm";
+  if (
+    (bytes.length >= 10 &&
+      decoded.startsWith("ID3") &&
+      bytes[3]! < 0xff &&
+      bytes[4]! < 0xff &&
+      ((bytes[6]! | bytes[7]! | bytes[8]! | bytes[9]!) & 0x80) === 0) ||
+    (bytes.length >= 4 &&
+      bytes[0] === 0xff &&
+      (bytes[1]! & 0xe0) === 0xe0 &&
+      (bytes[1]! & 0x18) !== 0x08 &&
+      (bytes[1]! & 0x06) !== 0 &&
+      (bytes[2]! & 0xf0) !== 0xf0 &&
+      (bytes[2]! & 0x0c) !== 0x0c)
+  )
+    return "audio/mpeg";
+  return undefined;
+}
 const xhtmlTypes = new Set(["application/xhtml+xml", "text/html"]);
-const tagName = (node: XmlNode) => node.name.replace(/^\{[^}]*\}|^(?:svg|math):/, "");
+const tagName = (node: XmlNode) => {
+  const { name } = node;
+  if (name.charCodeAt(0) === 123) {
+    const close = name.indexOf("}");
+    return close < 0 ? name : name.slice(close + 1);
+  }
+  if (name.startsWith("svg:")) return name.slice(4);
+  if (name.startsWith("math:")) return name.slice(5);
+  return name;
+};
 const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
-const shortTitle = (value: string) =>
-  value
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
-    .replace(/[\uD800-\uDBFF]$/, "") || undefined;
+const normalizeTitleSpace = (value: string) => value.replace(/\s+/g, " ").trim();
+const shortTitle = (value: string) => {
+  const characters = Array.from(normalizeTitleSpace(value).slice(0, 122));
+  let end = 0;
+  for (let length = 0; end < characters.length; end++) {
+    length += characters[end]!.length;
+    if (length > 120) break;
+  }
+  return characters.slice(0, graphemeCutIndex(characters, end)).join("") || undefined;
+};
+
+// An epub:switch shows its first supported case, or else its default.
+const switchBranch = (node: XmlNode) =>
+  node.children.find((child) => {
+    if (child.name !== "epub:case" || child.attrs["required-modules"]?.trim()) return false;
+    const required = child.attrs["required-namespace"]?.trim();
+    return (
+      required === "http://www.w3.org/1998/Math/MathML" || required === "http://www.w3.org/2000/svg"
+    );
+  }) ?? node.children.find((child) => child.name === "epub:default");
+
+const mathGroup = (part: XmlNode[]) => {
+  const value = part.map(navLabelText).join("").trim();
+  return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
+};
+
+// Only a plain number or sign, not a fraction or another script, whose digits would run together.
+const plainMath = (node: XmlNode): boolean =>
+  node.name === "#text" ||
+  (/^(?:mn|mo|mi|mrow)$/.test(tagName(node)) && node.children.every(plainMath));
+
+const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
+
+// MathML drops XML whitespace around each token; an authored no-break space still parts digits.
+const plainMathText = (node: XmlNode): string => {
+  if (node.name === "#text")
+    return node.text
+      .split(/[ \t\r\n]+/)
+      .filter(Boolean)
+      .join(" ");
+  return isAriaHidden(node) ? "" : node.children.map(plainMathText).join("");
+};
 
 function navLabelText(node: XmlNode): string {
+  return isAriaHidden(node) ? "" : labelText(node);
+}
+
+// An element that aria-labelledby references directly names the link even when it is aria-hidden.
+function labelText(node: XmlNode): string {
+  if (node.name === "br") return " ";
+  if (node.name === "epub:switch")
+    return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
+  if (node.name === "ruby") return rubyText(node, navLabelText);
+  // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
+  // script, or an SVG's metadata and description.
+  const tag = tagName(node);
+  if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
+  // Pandoc's $5\,\mathrm{kg}$ and $x=1 \quad y=2$ space their parts with <mspace>. Keep a space
+  // where it has a positive width, as the page shows, so the title does not read 5kg or x=1y=2.
+  if (tag === "mspace") {
+    const width = node.attrs.width?.trim() ?? "";
+    if (/^(?:(?:very){0,2}(?:thin|thick)|medium)mathspace$/.test(width)) return " ";
+    const length = /^\+?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z]+)$/i.exec(width);
+    const unit =
+      /^(?:px|in|cm|mm|pt|pc|q|r?(?:em|ex|ch|cap|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/i;
+    return length && Number(length[1]) > 0 && unit.test(length[2]!) ? " " : "";
+  }
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
-  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+  // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
+  const only = node.children.length === 1 ? node.children[0] : undefined;
+  if (only?.name === "#text") {
+    const number = scriptNumber(tag, only.text);
+    if (number) return number;
+  }
+  // A MathML script such as Pandoc's $x^2$ or $\mathrm{SO}_4^{2-}$ reads the same way.
+  if (tag === "msup" || tag === "msub" || tag === "msubsup") {
+    const [base, ...scripts] = node.children.filter((child) => child.name !== "#text");
+    const kinds: ("sup" | "sub")[] =
+      tag === "msubsup" ? ["sub", "sup"] : [tag === "msup" ? "sup" : "sub"];
+    const numbers = scripts.map((script, index) => {
+      const kind = kinds[index];
+      return kind && plainMath(script)
+        ? scriptNumber(kind, plainMathText(script).trim())
+        : undefined;
+    });
+    if (base && scripts.length === kinds.length && numbers.every(Boolean))
+      return navLabelText(base) + numbers.join("");
+  }
+  // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
+  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
+  if (tag === "mroot") {
+    const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
+    const value = index && !extra && plainMath(index) ? plainMathText(index).trim() : "";
+    const number = value ? scriptNumber("sup", value) : undefined;
+    if (base && number) return `${number}√${mathGroup([base])}`;
+  }
+  if (tag === "mfrac") {
+    const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
+    if (top && bottom && !extra) {
+      // Without a bar it is no division: Pandoc's $\binom{6}{3}$ reads (6 3).
+      if (parseFloat(node.attrs.linethickness ?? "1") === 0)
+        return `${navLabelText(top)} ${navLabelText(bottom)}`.trim();
+      return `${mathGroup([top])}/${mathGroup([bottom])}`;
+    }
+  }
+  // Pandoc's $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ reads (1 23; 4 5), not (12345).
+  if (tag === "mtable" || tag === "mtr") {
+    let text = "";
+    for (const child of node.children) {
+      const part = navLabelText(child).trim();
+      if (!part) continue;
+      // Aligned equations split a=b into two cells that the page draws without a gap.
+      const flush = /padding-left:\s*0(?![.\d])/.test(child.attrs.style ?? "");
+      if (text) text += tag === "mtable" ? "; " : flush ? "" : " ";
+      text += part;
+    }
+    return text;
+  }
+  if (node.name === "#text") return node.text;
+  const parts = node.children.map(navLabelText);
+  // As in the document text, a MathML space only parts a word or number from the next one; beside
+  // an operator it is left out, so $a \, + b$ reads a+b.
+  const after: string[] = [];
+  for (let index = parts.length - 1, next = ""; index >= 0; index--) {
+    after[index] = next;
+    next = parts[index]!.trimStart().slice(0, 1) || next;
+  }
+  let before = "";
+  parts.forEach((part, index) => {
+    if (part === " " && tagName(node.children[index]!) === "mspace") {
+      const next = after[index]!;
+      if (
+        (before && !/[\p{L}\p{M}\p{Nd})]/u.test(before)) ||
+        (next && !/[\p{L}\p{Nd}(]/u.test(next))
+      )
+        parts[index] = "";
+    }
+    before = part.trimEnd().slice(-1) || before;
+  });
+  return parts.join("");
+}
+
+// A hidden element that names a link is read whole, so the hidden parts inside it count too.
+const withoutAriaHidden = (node: XmlNode): XmlNode => ({
+  ...node,
+  attrs: { ...node.attrs, "aria-hidden": "false" },
+  children: node.children.map(withoutAriaHidden),
+});
+
+// Resolve references once per navigation document, including labels after the table of contents.
+function navLinkTitles(root: XmlNode, links: XmlNode[]) {
+  const requested = new Set(
+    links.flatMap((link) => link.attrs["aria-labelledby"]?.split(/\s+/) ?? []),
+  );
+  requested.delete("");
+  const titles = new Map<string, string>();
+  function visit(node: XmlNode, insideHidden: boolean) {
+    if (omitted.has(tagName(node))) return;
+    const hidden = insideHidden || isAriaHidden(node) || node.attrs.hidden !== undefined;
+    const id = node.attrs.id;
+    if (id && requested.delete(id)) {
+      // A referenced element names itself by its own aria-label before its contents.
+      const title =
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
+        normalizeTitleSpace(labelText(hidden ? withoutAriaHidden(node) : node));
+      if (title) titles.set(id, title.slice(0, 122));
+    }
+    if (requested.size) for (const child of node.children) visit(child, hidden);
+  }
+  if (requested.size) visit(root, false);
+  return (link: XmlNode) => {
+    const refs = link.attrs["aria-labelledby"]?.split(/\s+/) ?? [];
+    return shortTitle(
+      [...new Set(refs)]
+        .map((id) => titles.get(id))
+        .filter(Boolean)
+        .join(" "),
+    );
+  };
 }
 
 async function readXmlText(archive: JSZip, path: string) {
@@ -278,11 +552,15 @@ function supportsCondition(condition: string): { supports?: string; media: strin
   return { media: condition };
 }
 
-function localPath(archive: JSZip, base: string, href: string) {
-  const path = archivePath(base, href.trim());
+function archiveEntryPath(archive: JSZip, base: string, href: string) {
+  const path = archivePath(base, href);
   if (path && archive.file(path)) return path;
-  const literal = archivePath(base, href.trim().replaceAll("%", "%25"));
+  const literal = archivePath(base, href.replaceAll("%", "%25"));
   return literal && archive.file(literal) ? literal : null;
+}
+
+function localPath(archive: JSZip, base: string, href: string) {
+  return archiveEntryPath(archive, base, href.trim());
 }
 
 function dimensions(width: number, height: number) {
@@ -313,7 +591,8 @@ function svgViewport(node: XmlNode) {
   );
 }
 
-function toBase64(bytes: Uint8Array) {
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -342,7 +621,8 @@ export async function openEpub(archive: JSZip) {
   if (!archive.file("META-INF/container.xml")) throw new PreviewError({ code: "epub-no-package" });
   const container = parseXml(await readXmlText(archive, "META-INF/container.xml"));
   const fullPath = find(container, "rootfile")[0]?.attrs["full-path"] ?? "";
-  const rootfile = localPath(archive, "", fullPath);
+  // Surrounding spaces can belong to the ZIP entry name itself.
+  const rootfile = localPath(archive, "", fullPath) ?? archiveEntryPath(archive, "", fullPath);
   if (!rootfile) throw new PreviewError({ code: "epub-no-package" });
   const packageRoot = parseXml(await readXmlText(archive, rootfile));
   const pkg = find(packageRoot, "package")[0];
@@ -358,7 +638,7 @@ export async function openEpub(archive: JSZip) {
   >();
   for (const [id, item] of manifest) {
     const path = localPath(archive, rootfile, item.href ?? "");
-    const mime = item["media-type"];
+    const mime = normalizeImageMime(item["media-type"]);
     if (path && mime) {
       media.set(path, mime);
       if (
@@ -442,12 +722,18 @@ export async function openEpub(archive: JSZip) {
 
   const chapterTitles: (string | undefined)[] = Array.from({ length: chapters.length });
   const contents = new Map<string, EpubLocation & { title: string }>();
-  function addContents(base: string, href: string | undefined, label: XmlNode | undefined) {
+  function addContents(
+    base: string,
+    href: string | undefined,
+    label: XmlNode | undefined,
+    referencedTitle?: string,
+  ) {
     const location = href && resolve(base, href);
     if (!location || !label) return;
     const title =
       label.name === "a"
-        ? (shortTitle(label.attrs["aria-label"] ?? "") ??
+        ? (referencedTitle ??
+          shortTitle(label.attrs["aria-label"] ?? "") ??
           shortTitle(navLabelText(label)) ??
           shortTitle(label.attrs.title ?? ""))
         : shortTitle(text(label));
@@ -468,7 +754,11 @@ export async function openEpub(archive: JSZip) {
       const toc = find(root, "nav").find((node) =>
         node.attrs["epub:type"]?.split(/\s+/).includes("toc"),
       );
-      if (toc) for (const link of find(toc, "a")) addContents(path, link.attrs.href, link);
+      if (toc) {
+        const links = find(toc, "a");
+        const referencedTitle = navLinkTitles(root, links);
+        for (const link of links) addContents(path, link.attrs.href, link, referencedTitle(link));
+      }
     } else {
       function walk(node: XmlNode) {
         if (node.name === "navPoint")
@@ -542,38 +832,48 @@ export async function openEpub(archive: JSZip) {
       return value;
     }
 
-    function embeddedAsset(source: string, kind: "raster" | "font"): string {
-      const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
+    function embeddedAsset(source: string, kind: "raster" | "font" | "media"): string {
+      const bare = source.split("#", 1)[0]!;
+      const header =
+        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;[ \t]*base64[ \t]*,/i.exec(
+          bare,
+        );
       if (!header) return "";
-      const declared = header[1]?.toLowerCase();
+      // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
+      const type = header[1]?.toLowerCase();
+      const declared = type && !GENERIC_MIME_TYPES.has(type) ? type : undefined;
+      const legacy = embeddedLegacy[kind];
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
-      if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
-        return "";
-      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
+      if (expectedMime && !embeddedTypes[kind].includes(expectedMime)) return "";
+      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${bare}`;
       const existing = resources.get(cacheKey);
       if (existing !== undefined) return existing;
       if (++resourceCount > 2048) return "";
       resources.set(cacheKey, "");
       const maxBytes = Math.min(
-        (kind === "font" ? 24 : 8) * 1024 * 1024,
+        (kind === "raster" ? 8 : 24) * 1024 * 1024,
         32 * 1024 * 1024 - resourceSize,
       );
-      const base64 = source.slice(header[0].length).replace(/[\t\n\f\r ]/g, "");
-      if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
-      let decoded: string;
+      const rawBase64 = bare.slice(header[0].length);
+      let bytes: Uint8Array<ArrayBuffer>;
       try {
-        decoded = atob(base64);
+        const base64 = (
+          rawBase64.includes("%") ? decodeURIComponent(rawBase64) : rawBase64
+        ).replace(/[\t\n\f\r ]/g, "");
+        if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
+        bytes = base64Bytes(base64);
       } catch {
         return "";
       }
-      if (decoded.length > maxBytes) return "";
-      const bytes = Uint8Array.from(decoded, (char) => char.charCodeAt(0));
+      if (bytes.length > maxBytes) return "";
+      const headerBytes = String.fromCharCode(...bytes.subarray(0, 64));
       let mime: string | undefined;
-      if (kind === "font" && decoded.length >= 12)
-        mime = fontMimeBySignature.get(decoded.slice(0, 4));
+      if (kind === "font" && bytes.length >= 12)
+        mime = fontMimeBySignature.get(headerBytes.slice(0, 4));
       else if (kind === "raster" && previewImageSize(bytes))
         mime = rasterMimeByFirstByte[bytes[0]!];
+      else if (kind === "media") mime = sniffMediaMime(bytes, headerBytes, expectedMime);
       if (!mime || (expectedMime && expectedMime !== mime)) return "";
       const url = asset(bytes, mime);
       resources.set(cacheKey, url);
@@ -808,16 +1108,39 @@ export async function openEpub(archive: JSZip) {
       }
     }
 
-    async function attributes(node: XmlNode, attrs: readonly string[], base: string) {
-      let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
-      if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
-      for (const key of attrs) {
-        if (commonAttrs.includes(key)) continue;
-        const value = node.attrs[key];
-        if (value === undefined) continue;
-        result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
+    async function attributes(node: XmlNode, order: ReadonlyMap<string, number>, base: string) {
+      const rawAttrs = node.attrs;
+      let result = "";
+      for (const key of commonAttrs) {
+        const value = rawAttrs[key];
+        if (value !== undefined) result += attr(key, value);
       }
-      if (node.attrs.style) result += attr("style", await cssUrls(node.attrs.style, base));
+      if (!rawAttrs.lang) result += attr("lang", rawAttrs["xml:lang"]);
+      if (order.size > 0) {
+        const keys: string[] = [];
+        for (const key in rawAttrs) {
+          if (
+            Object.hasOwn(rawAttrs, key) &&
+            rawAttrs[key] !== undefined &&
+            !commonAttrSet.has(key) &&
+            order.has(key)
+          )
+            keys.push(key);
+        }
+        if (keys.length > 1) keys.sort((a, b) => order.get(a)! - order.get(b)!);
+        for (const key of keys) {
+          const value =
+            key === "type" && tagName(node) === "source"
+              ? rawAttrs.type?.replace(/^[^;]+/, (mime) => {
+                  const name = mime.trim().toLowerCase();
+                  return Object.hasOwn(legacyMedia, name) ? legacyMedia[name]! : mime;
+                })
+              : rawAttrs[key];
+          if (value === undefined) continue;
+          result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
+        }
+      }
+      if (rawAttrs.style) result += attr("style", await cssUrls(rawAttrs.style, base));
       return result;
     }
 
@@ -831,22 +1154,36 @@ export async function openEpub(archive: JSZip) {
       const tag = tagName(node);
       if (omitted.has(tag)) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
+      if (namespace === undefined && node.name === "epub:switch") {
+        let children = "";
+        for (const child of switchBranch(node)?.children ?? [])
+          children += await render(child, base, namespace, insideLink);
+        return children;
+      }
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
-        const target = localPath(archive, base, node.attrs.data ?? "");
-        const type = node.attrs.type?.trim().toLowerCase();
+        const data = (node.attrs.data ?? "").trim();
+        const embedded = /^data:/i.test(data);
+        const target = embedded ? null : localPath(archive, base, data);
+        const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
+        const imageType = !type || imageTypes.has(type);
         const imageObject =
           target &&
-          (!type || imageTypes.has(type)) &&
+          imageType &&
           (ext === "svg" || Object.hasOwn(images, ext) || imageTypes.has(media.get(target) ?? ""));
-        const src = imageObject ? await resource(target) : "";
+        const src =
+          embedded && imageType
+            ? embeddedAsset(data, "raster")
+            : imageObject
+              ? await resource(target)
+              : "";
         if (src) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
-          const props = await attributes(node, htmlAttrs, base);
+          const props = await attributes(node, htmlAttrOrder, base);
           const alt = node.attrs.alt === undefined ? attr("alt", shortTitle(text(node)) ?? "") : "";
           return bounded(
-            `<img${props}${alt}${attr("src", src + urlFragment(node.attrs.data ?? ""))}>`,
+            `<img${props}${alt}${attr("src", src + (embedded ? "" : urlFragment(data)))}>`,
           );
         }
       }
@@ -860,12 +1197,12 @@ export async function openEpub(archive: JSZip) {
         ? await attributes(
             node,
             namespace === "svg"
-              ? svgAttrs
+              ? svgAttrOrder
               : namespace === "math"
-                ? mathAttrs
+                ? mathAttrOrder
                 : formTag
-                  ? formAttrs
-                  : htmlAttrs,
+                  ? formAttrOrder
+                  : htmlAttrOrder,
             base,
           )
         : "";
@@ -874,8 +1211,9 @@ export async function openEpub(archive: JSZip) {
       if (tag === "svg")
         props +=
           ' xmlns="http://www.w3.org/2000/svg"' +
-          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "") +
-          attr("xml:space", node.attrs["xml:space"]);
+          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "");
+      // Inkscape preserves spaces on each text element rather than on the drawing.
+      if (namespace === "svg" && allowed) props += attr("xml:space", node.attrs["xml:space"]);
       if (tag === "math") props += ' xmlns="http://www.w3.org/1998/Math/MathML"';
       if (tag === "table" && node.children.some((child) => tagName(child) === "tr"))
         props += ' data-epub-direct-rows=""';
@@ -901,8 +1239,11 @@ export async function openEpub(archive: JSZip) {
         if (href?.startsWith("#")) props += attr("href", href);
       }
       if (namespace === undefined && (tag === "video" || tag === "audio" || tag === "source")) {
-        const href = node.attrs.src ?? "";
-        const src = await resource(localPath(archive, base, href));
+        const href = (node.attrs.src ?? "").trim();
+        const embedded = /^data:/i.test(href);
+        const src = embedded
+          ? embeddedAsset(href, "media")
+          : await resource(localPath(archive, base, href));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));
         if (tag !== "source") props += " controls" + attr("preload", node.attrs.preload);
@@ -910,9 +1251,13 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = node.attrs.poster ?? "";
-          const poster = await resource(localPath(archive, base, posterHref));
-          if (poster) props += attr("poster", poster + urlFragment(posterHref));
+          const posterHref = (node.attrs.poster ?? "").trim();
+          const posterEmbedded = /^data:/i.test(posterHref);
+          const poster = posterEmbedded
+            ? embeddedAsset(posterHref, "raster")
+            : await resource(localPath(archive, base, posterHref));
+          if (poster)
+            props += attr("poster", poster + (posterEmbedded ? "" : urlFragment(posterHref)));
         }
       }
       if (namespace === undefined && tag === "track") {
@@ -1006,7 +1351,7 @@ export async function openEpub(archive: JSZip) {
       if (body)
         for (const node of find(body, "style")) await addStyle(text(node), path, node.attrs.media);
       const title = [...(head ? find(head, "title") : []), ...find(body ?? root, "h1")]
-        .map((heading) => shortTitle(text(heading)))
+        .map((heading) => shortTitle(navLabelText(heading)))
         .find(Boolean);
       const content = body ?? html ?? root;
       let markup = "";
@@ -1019,8 +1364,8 @@ export async function openEpub(archive: JSZip) {
         html: markup,
         title,
         styles,
-        htmlAttrs: html ? bounded(await attributes(html, [], path)) : undefined,
-        bodyAttrs: body ? bounded(await attributes(body, [], path)) : undefined,
+        htmlAttrs: html ? bounded(await attributes(html, emptyAttrOrder, path)) : undefined,
+        bodyAttrs: body ? bounded(await attributes(body, emptyAttrOrder, path)) : undefined,
         fixed: authoredSize ?? imageSize,
       };
     }
