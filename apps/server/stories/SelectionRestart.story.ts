@@ -249,7 +249,13 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           },
         });
         const t1 = Thread.ref(`handoff-${mode}`);
-        const handoffToolId = TurnItemId.make(`turn-item:handoff:${mode}:tool`);
+        const handoffTool = {
+          id: TurnItemId.make(`turn-item:handoff:${mode}:tool`),
+          type: "dynamic_tool",
+          toolName: exclusive ? "mcp__t3-code__t3_worktree_handoff" : "t3-code.t3_worktree_handoff",
+          input: { branch: "repro-handoff" },
+          output: null,
+        } as const;
 
         yield* story(
           Story.when(Thread.create(t1, { worktreePath: cwd })),
@@ -261,20 +267,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             nativeThreadId = p.providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
             assert.isDefined(nativeThreadId);
           }),
-          ...(exclusive
-            ? [
-                Story.emit(
-                  Provider.turnItem(t1, {
-                    id: handoffToolId,
-                    type: "dynamic_tool",
-                    status: "running",
-                    toolName: "t3-code.t3_worktree_handoff",
-                    input: {},
-                    output: null,
-                  }),
-                ),
-              ]
-            : []),
+          Story.emit(Provider.turnItem(t1, { ...handoffTool, status: "running" })),
 
           // Handoff rebinds the thread's worktree and commits a queued continuation in one command.
           Story.when(
@@ -290,6 +283,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             : [
                 Story.call(Provider.interruptTurn, { threadId: t1 }),
                 Story.succeed(Provider.interruptTurn),
+                Story.emit(Provider.turnItem(t1, { ...handoffTool, status: "interrupted" })),
                 Story.emit(Provider.noWait(Provider.turnInterrupted(t1))),
                 Story.call(Provider.unloadThread, { threadId: t1 }),
                 Story.succeed(Provider.unloadThread),
@@ -334,12 +328,10 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
                 (item) => item.type === "run_interrupt_result" || item.type === "error",
               ),
             );
-            if (exclusive) {
-              assert.equal(
-                p.turnItems.find((item) => item.id === handoffToolId)?.status,
-                "interrupted",
-              );
-            }
+            assert.equal(
+              p.turnItems.find((item) => item.id === handoffTool.id)?.status,
+              "completed",
+            );
           }),
         );
       }),
