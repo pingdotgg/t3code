@@ -30,14 +30,20 @@ import {
   WorkspaceColumnMetricsContext,
   WorkspaceSlotOptionsContext,
 } from "../../../native/v5-workspace-context";
+import {
+  rememberedLayoutMetrics,
+  rememberLayoutMetrics,
+} from "../../../native/remembered-layout-metrics";
 import type { NativeLayoutMetrics } from "../../../lib/reserved-regions";
 import { useCompactWorkspaceTabs, useSystemWorkspaceTabBar } from "./useSystemWorkspaceTabBar";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
+import { useLaunchSettled } from "../../../lib/launchSettled";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
+const LIST_COLUMN = "primary";
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 
@@ -190,27 +196,33 @@ export function WorkspaceNativeTabs(props: {
   // once: iOS 26 fades bar items in the first time they enter it, which a first visit would show.
   const [prewarm, setPrewarm] = useState(false);
   const [columnMetrics, setColumnMetrics] = useState<ReadonlyMap<string, NativeLayoutMetrics>>(
-    () => new Map(),
+    () => {
+      const list = rememberedLayoutMetrics(LIST_COLUMN);
+      return new Map(list ? [[LIST_COLUMN, list]] : []);
+    },
   );
   const sharedColumnMetrics = {
     byColumn: columnMetrics,
-    publish: (column: string, metrics: NativeLayoutMetrics) =>
+    publish: (column: string, metrics: NativeLayoutMetrics) => {
       setColumnMetrics((current) =>
         JSON.stringify(current.get(column)) === JSON.stringify(metrics)
           ? current
           : new Map(current).set(column, metrics),
-      ),
+      );
+      if (column === LIST_COLUMN) rememberLayoutMetrics(column, metrics);
+    },
   };
   const [prewarmRequests, setPrewarmRequests] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
   const prewarmReady = mountedSlots.size > 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the JS thread to go idle after the first tab mounts
+  const launchSettled = useLaunchSettled();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the JS thread to go idle after the launch screen is gone; idle time comes earlier, while the first mount still blocks the rows
   useEffect(() => {
-    if (!prewarmReady || prewarm) return;
+    if (!launchSettled || !prewarmReady || prewarm) return;
     const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
     return () => cancelIdleCallback(handle);
-  }, [prewarmReady, prewarm]);
+  }, [launchSettled, prewarmReady, prewarm]);
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (
     <View style={{ flex: 1 }}>

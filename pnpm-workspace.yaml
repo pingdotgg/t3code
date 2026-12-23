@@ -269,7 +269,12 @@ patchedDependencies:
   micromark-core-commonmark@2.0.3: patches/micromark-core-commonmark@2.0.3.patch
   micromark-extension-gfm-footnote@2.1.0: patches/micromark-extension-gfm-footnote@2.1.0.patch
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
+  # iOS: its observers no longer create the audio session, which blocks JS on the audio server at launch.
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
+  # iOS: read main-thread values before JS needs them, and list the system fonts only when asked.
+  expo-constants@58.0.16: patches/expo-constants@58.0.16.patch
+  # iOS: read the app config off the JS thread, before the bundle runs.
+  expo-observe@58.1.2: patches/expo-observe@58.1.2.patch
   expo-camera@58.0.15: patches/expo-camera@58.0.15.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.6: patches/expo-network@58.0.6.patch
@@ -302,7 +307,12 @@ patchedDependencies:
   # scroll events no longer toggle it every vsync and halve ProMotion scrolling to 30 Hz.
   # hermesBytecode ships each worklet as a string, not an array that every launch builds.
   react-native-worklets@0.14.0: patches/react-native-worklets@0.14.0.patch
+  # iOS: attach the keyboard tracking view after the first frame; attaching lays out the whole window.
   react-native-keyboard-controller@1.23.0: patches/react-native-keyboard-controller@1.23.0.patch
+  # iOS: the inset of an edge that is off no longer causes a second commit at launch.
+  react-native-safe-area-context@5.11.1: patches/react-native-safe-area-context@5.11.1.patch
+  # iOS: load the module on the JS thread; JS otherwise waits for the main thread at launch.
+  gt-react-native@12.0.0-samsara.21: patches/gt-react-native@12.0.0-samsara.21.patch
   # Android: a nested WebView hands a vertical drag to its scrolling parent at the page's edge.
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out

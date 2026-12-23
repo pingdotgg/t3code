@@ -401,7 +401,7 @@ index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..a312b8fcdaf728220db3d6c04d92fd78
       * Replaces the current audio source with a new one.
       */
 diff --git a/ios/AudioModule.swift b/ios/AudioModule.swift
-index 6d26c72148005a36361168310dca6ebdeead8d85..040092bd069216bd7e55d923962e2c312111c71f 100644
+index 6d26c72148005a36361168310dca6ebdeead8d85..1f2b2c4a3672de2c0c0928cf87796ed8232cb00f 100644
 --- a/ios/AudioModule.swift
 +++ b/ios/AudioModule.swift
 @@ -6,6 +6,7 @@ public class AudioModule: Module {
@@ -457,7 +457,40 @@ index 6d26c72148005a36361168310dca6ebdeead8d85..040092bd069216bd7e55d923962e2c31
            deactivateSessionOnFailure: deactivateSessionOnFailure
          )
          recordSessionActive(true)
-@@ -895,11 +907,15 @@ public class AudioModule: Module {
+@@ -619,19 +631,20 @@ public class AudioModule: Module {
+   }
+ 
+   private func setupInterruptionHandling() {
+-    let session = AVAudioSession.sharedInstance()
++    // Only the shared session posts these. Naming it here would create it, which blocks the
++    // JavaScript thread on the audio server during the app start.
+     NotificationCenter.default.addObserver(
+       self,
+       selector: #selector(handleAudioSessionInterruption(_:)),
+       name: AVAudioSession.interruptionNotification,
+-      object: session
++      object: nil
+     )
+ 
+     NotificationCenter.default.addObserver(
+       self,
+       selector: #selector(handleAudioSessionRouteChange(_:)),
+       name: AVAudioSession.routeChangeNotification,
+-      object: session
++      object: nil
+     )
+ 
+     #if os(iOS)
+@@ -639,7 +652,7 @@ public class AudioModule: Module {
+       self,
+       selector: #selector(handleMediaServicesReset(_:)),
+       name: AVAudioSession.mediaServicesWereResetNotification,
+-      object: session
++      object: nil
+     )
+     #endif
+   }
+@@ -895,11 +908,15 @@ public class AudioModule: Module {
          if !mode.shouldRouteThroughEarpiece {
            categoryOptions.insert(.defaultToSpeaker)
          }
@@ -475,7 +508,7 @@ index 6d26c72148005a36361168310dca6ebdeead8d85..040092bd069216bd7e55d923962e2c31
        }
  #endif
  
-@@ -960,6 +976,7 @@ public class AudioModule: Module {
+@@ -960,6 +977,7 @@ public class AudioModule: Module {
      sessionQueue.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
        guard let self,
          self.sessionIsActive,

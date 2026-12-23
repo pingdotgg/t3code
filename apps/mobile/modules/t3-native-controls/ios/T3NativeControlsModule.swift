@@ -8,6 +8,7 @@ import WidgetKit
 
 @ExpoModule("T3NativeControls")
 public final class T3NativeControlsModule: Module {
+  private static let layoutMetricsKey = "t3.layout-metrics"
   private let presentationSources = T3PresentationSources()
   private var videoPresentation: T3NativeVideoPresentation?
   private var filePresentation: T3NativeFilePresentation?
@@ -18,6 +19,9 @@ public final class T3NativeControlsModule: Module {
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
+    OnCreate {
+      DispatchQueue.global(qos: .userInitiated).async { _ = T3TabBarIcons.shared }
+    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -53,6 +57,14 @@ public final class T3NativeControlsModule: Module {
     View(T3LayoutMetricsView.self) {
       ViewName("LayoutMetrics")
       Events("onMetricsChange")
+    }
+
+    // A column's safe area includes its navigation bar only after UIKit lays it out, so JS keeps the
+    // last value for the first render of the next launch.
+    Function("rememberedLayoutMetrics") { UserDefaults.standard.string(forKey: Self.layoutMetricsKey) }
+
+    Function("rememberLayoutMetrics") { (json: String) in
+      UserDefaults.standard.set(json, forKey: Self.layoutMetricsKey)
     }
 
     View(T3ScrollEdgeBleedView.self) {

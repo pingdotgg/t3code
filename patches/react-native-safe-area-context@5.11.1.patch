@@ -1,0 +1,33 @@
+diff --git a/ios/Fabric/RNCSafeAreaViewComponentView.mm b/ios/Fabric/RNCSafeAreaViewComponentView.mm
+index 1f90a4396c7d2637309f1d479f517bb1a7d9ec8c..5eac42a65a92cfa02bfd1833adb533dbd1cacdbd 100644
+--- a/ios/Fabric/RNCSafeAreaViewComponentView.mm
++++ b/ios/Fabric/RNCSafeAreaViewComponentView.mm
+@@ -155,6 +155,18 @@ void updateStateImmediately(const State &state, Callback &&callback)
+ }
+ #endif
+ 
++#if TARGET_OS_IPHONE
++- (UIEdgeInsets)insetsOfEnabledEdges:(UIEdgeInsets)insets
++{
++  const auto &edges = std::static_pointer_cast<const RNCSafeAreaViewProps>(_props)->edges;
++  return UIEdgeInsetsMake(
++      edges.top == "off" ? 0 : insets.top,
++      edges.left == "off" ? 0 : insets.left,
++      edges.bottom == "off" ? 0 : insets.bottom,
++      edges.right == "off" ? 0 : insets.right);
++}
++#endif
++
+ - (void)updateStateIfNecessaryMeasuringCorners:(BOOL)measureCorners
+ {
+   // A view detached from the window (e.g. a screen covered by a react-native-screens
+@@ -167,7 +179,8 @@ void updateStateImmediately(const State &state, Callback &&callback)
+     return;
+   }
+ #if TARGET_OS_IPHONE
+-  UIEdgeInsets safeAreaInsets = [self providerSafeAreaInsetsMeasuringCorners:measureCorners];
++  // An edge that is off does not change the layout, so its inset must not cause a commit.
++  UIEdgeInsets safeAreaInsets = [self insetsOfEnabledEdges:[self providerSafeAreaInsetsMeasuringCorners:measureCorners]];
+ 
+   if (UIEdgeInsetsEqualToEdgeInsetsWithThreshold(safeAreaInsets, _currentSafeAreaInsets, 1.0 / RCTScreenScale())) {
+     return;

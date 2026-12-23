@@ -1,0 +1,92 @@
+diff --git a/build/Constants.js b/build/Constants.js
+index fd9f04172c49e037ea547b4b6756580a22bfce99..0d4337d73ad8c7a7ff3583abed34705181bbb3c0 100644
+--- a/build/Constants.js
++++ b/build/Constants.js
+@@ -51,6 +51,13 @@ const constants = {
+     // Ensure this is null in bare workflow
+     appOwnership: appOwnership ?? null
+ };
++if (ExponentConstants?.getSystemFonts) {
++    let systemFonts;
++    Object.defineProperty(constants, 'systemFonts', {
++        get: () => (systemFonts ??= ExponentConstants.getSystemFonts()),
++        enumerable: true,
++    });
++}
+ Object.defineProperties(constants, {
+     /**
+    * Use `manifest` property by default.
+diff --git a/ios/EXConstants/ConstantsModule.swift b/ios/EXConstants/ConstantsModule.swift
+index 5b97b606d8e563d14964102e29ad8dda5896ee00..25422495a9e02b150a1eb94d9940652b9efe0dbf 100644
+--- a/ios/EXConstants/ConstantsModule.swift
++++ b/ios/EXConstants/ConstantsModule.swift
+@@ -5,13 +5,36 @@ import WebKit
+ #endif
+ 
+ public class ConstantsModule: Module {
+-  private lazy var constants = appContext?.constants?.constants() as? [String: Any] ?? [:]
++  private let mainThreadRead = DispatchGroup()
++  private var statusBarHeight = 0.0
++  private var deviceName = ""
+ 
+   public func definition() -> ModuleDefinition {
+     Name("ExponentConstants")
+ 
++    // Expo registers its native views on the main thread at launch. Reading these values before that
++    // means that JavaScript does not wait for the registration.
++    OnCreate {
++      DispatchQueue.main.async(group: mainThreadRead) {
++        #if os(iOS)
++        let size = UIApplication.shared.statusBarFrame.size
++        self.statusBarHeight = min(size.width, size.height)
++        #endif
++        self.deviceName = UIDevice.current.name
++      }
++    }
++
+     Constants {
+-      return constants
++      if !Thread.isMainThread {
++        mainThreadRead.wait()
++      }
++      return readConstants()
++    }
++
++    // Reading every font takes several milliseconds, so JavaScript asks for them only when used.
++    Function("getSystemFonts") { () -> [String] in
++      let families = UIFont.familyNames.filter { $0 != "System Font" }
++      return Set(families + families.flatMap(UIFont.fontNames(forFamilyName:))).sorted()
+     }
+ 
+     AsyncFunction("getWebViewUserAgentAsync") { () -> String? in
+@@ -23,4 +46,30 @@ public class ConstantsModule: Module {
+       #endif
+     }.runOnQueue(.main)
+   }
++
++  private func readConstants() -> [String: Any] {
++    #if DEBUG
++    let debugMode = true
++    #else
++    let debugMode = false
++    #endif
++    var constants: [String: Any] = [
++      "sessionId": UUID().uuidString,
++      "executionEnvironment": "bare",
++      "statusBarHeight": statusBarHeight,
++      "deviceName": deviceName,
++      "debugMode": debugMode,
++      "isHeadless": false,
++      "platform": [
++        "ios": ["buildNumber": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""]
++      ]
++    ]
++    if let url = Bundle.main.url(forResource: "EXConstants", withExtension: "bundle")?
++      .appendingPathComponent("app.config"),
++      let data = try? Data(contentsOf: url),
++      let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
++      constants["manifest"] = manifest
++    }
++    return constants
++  }
+ }

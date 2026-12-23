@@ -1,6 +1,26 @@
 import ExpoModulesCore
 import UIKit
 
+/// Remembers that this hardware has no hinge. The navigator waits for the first metrics, so without
+/// this every launch and every new column spends the full silent wait. A backup can move the
+/// defaults to another device, so the value belongs to one model.
+private enum T3HingeMemory {
+  private static let key = "t3.no-hinge-model"
+  private static let model: String = {
+    if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
+    var info = utsname()
+    uname(&info)
+    return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+  }()
+
+  static var knownAbsent: Bool = UserDefaults.standard.string(forKey: key) == model {
+    didSet {
+      guard knownAbsent != oldValue else { return }
+      UserDefaults.standard.set(knownAbsent ? model : nil, forKey: key)
+    }
+  }
+}
+
 /// Reports geometry in the observing view's coordinate space, including system
 /// reservations that safe-area rectangles cannot represent, such as the fold.
 final class T3LayoutMetricsView: ExpoView {
@@ -18,12 +38,13 @@ final class T3LayoutMetricsView: ExpoView {
     // Xcode 27.0 has Swift 6.4 but the 27.0 SDK (UIKit 9127.0.84), so gate on the SDK.
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      hasHinge = nil
+      hasHinge = T3HingeMemory.knownAbsent ? false : nil
       addInteraction(UIHingeInteraction { [weak self] _, update in
         guard let self, self.window != nil else { return }
         // Capability survives temporary detachment and does not follow the hinge angle.
         let hasHinge = self.hasHinge == true || update.hinge != nil
         guard self.hasHinge != hasHinge else { return }
+        if hasHinge { T3HingeMemory.knownAbsent = false }
         self.hasHinge = hasHinge
         self.publishMetrics()
       })
@@ -47,6 +68,7 @@ final class T3LayoutMetricsView: ExpoView {
     guard window != nil, hasHinge == nil else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
       guard let self, self.window != nil, self.hasHinge == nil else { return }
+      T3HingeMemory.knownAbsent = true
       self.hasHinge = false
       self.publishMetrics()
     }

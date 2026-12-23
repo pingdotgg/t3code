@@ -1,0 +1,47 @@
+diff --git a/ios/ObserveModule.swift b/ios/ObserveModule.swift
+index cc57a369d6f4f21986337aadaa7fa6bb10faaa2c..59b02c7e31dca5652229588baf16bb882c519ec6 100644
+--- a/ios/ObserveModule.swift
++++ b/ios/ObserveModule.swift
+@@ -43,9 +43,12 @@ public final class ObserveModule: Module {
+       }
+       // The observability manager needs to know the project id. Currently it's available only through `expo-constants`,
+       // which is not great as it requires the app context. Ideally if we move EAS-specific config to `expo-eas-client` at some point.
+-      if let manifest = getManifest(appContext), let projectId = getProjectId(manifest: manifest) {
+-        let baseUrl = getBaseUrl(manifest)
+-        ObservabilityManager.setEndpointUrl(baseUrl, projectId: projectId)
++      // Modules are created on the JavaScript thread before the bundle runs, so read the file on the actor.
++      AppMetricsActor.isolated { [weak appContext] in
++        if let manifest = getManifest(appContext), let projectId = getProjectId(manifest: manifest) {
++          let baseUrl = getBaseUrl(manifest)
++          ObservabilityManager.setEndpointUrl(baseUrl, projectId: projectId)
++        }
+       }
+     }
+ 
+@@ -113,6 +116,9 @@ public final class ObserveModule: Module {
+ }
+ 
+ private func getManifest(_ appContext: AppContext?) -> [String: Any]? {
++  if let manifest = readEmbeddedManifest() {
++    return manifest
++  }
+   guard let manifest = appContext?.constants?.constants()["manifest"] as? [String: Any] else {
+     observeLogger.warn("[EAS Observe] Unable to read the manifest")
+     return nil
+@@ -120,6 +126,16 @@ private func getManifest(_ appContext: AppContext?) -> [String: Any]? {
+   return manifest
+ }
+ 
++/// Reads the app config directly. The constants also list every system font, on the main thread.
++private func readEmbeddedManifest() -> [String: Any]? {
++  guard let bundleUrl = Bundle.main.resourceURL?.appendingPathComponent("EXConstants.bundle"),
++    let url = Bundle(url: bundleUrl)?.url(forResource: "app", withExtension: "config"),
++    let data = try? Data(contentsOf: url) else {
++    return nil
++  }
++  return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
++}
++
+ private func getProjectId(manifest: [String: Any]) -> String? {
+   let value = getManifestProperty("extra.eas.projectId", manifest)
+   guard let projectId = value as? String else {

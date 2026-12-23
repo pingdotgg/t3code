@@ -127,6 +127,7 @@ import {
   hydrateWorkspaceSelections,
   launchWorkspaceURL,
   markWorkspaceThreadReopened,
+  mayLaunchWithColumns,
   recordWorkspaceSelections,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
@@ -202,7 +203,10 @@ const appLinking = {
     },
   }),
   getInitialURL: () => {
-    if (Platform.OS === "android" && Linking.getLinkingURL() === null) return null;
+    // A launch without a link mounts Home in the first render instead of after a native round trip.
+    // Only a window that can start with columns reopens its last chat.
+    const opensOnList = Platform.OS === "android" || !mayLaunchWithColumns();
+    if (opensOnList && Linking.getLinkingURL() === null) return null;
     return readInitialURL();
   },
   getActionFromState: (
@@ -492,7 +496,8 @@ export default function App() {
   );
 }
 
-// iOS shows its bars before the rows are read; Android's first draw waits for the rows anyway.
+// UIKit builds the tabs and bars on the main thread while JS prepares the rows, so on iOS the screens
+// mount at once and only Home's list waits for them.
 const ScreensGate = Platform.OS === "ios" ? Fragment : WhenShellCachesRead;
 
 function AppContent() {

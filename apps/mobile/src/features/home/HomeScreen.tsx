@@ -21,6 +21,7 @@ import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  Fragment,
   use,
   useEffect,
   useLayoutEffect,
@@ -132,6 +133,7 @@ import {
   whenLaunchIdle,
   whenLaunchWorkMayRun,
 } from "../../lib/launchSettled";
+import { AfterScreenCommit } from "./WhenShellCachesRead";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
   useWorkspaceTabControls,
@@ -203,6 +205,8 @@ interface HomeScreenProps {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
 }
 
+// iOS mounts the screens before the cached rows are read; Android waits above the navigator.
+const ListGate = Platform.OS === "ios" ? AfterScreenCommit : Fragment;
 const wakeRowWhenIdle = (run: () => void) => void whenLaunchIdle().then(run);
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
@@ -1109,89 +1113,93 @@ export function HomeScreen(props: HomeScreenProps) {
         >
           <ThreadRowMetricsProvider value={rowMetrics}>
             <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
-              <GestureDetector gesture={homeScrollGesture}>
-                <AnimatedLegendList
-                  itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                  ref={listRef}
-                  onLayout={shelfAnchor.sync}
-                  onLoad={() => {
-                    shelfAnchor.sync();
-                    // React flushes the commit that shows the rows in a microtask it queued before
-                    // this one, so the splash goes away with the rows on screen.
-                    queueMicrotask(settleLaunchSplashHomeRows);
-                    void whenLaunchWorkMayRun().then(() =>
-                      activateVisibleRows(listRef.current?.getState().data ?? []),
-                    );
-                  }}
-                  onTouchStart={(event) => trackListTouches(event, true)}
-                  onTouchEnd={(event) => trackListTouches(event, false)}
-                  onTouchCancel={(event) => trackListTouches(event, false)}
-                  renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
-                  data={homeListItems}
-                  renderItem={renderItem}
-                  keyExtractor={keyExtractor}
-                  getItemType={(item) =>
-                    item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
-                  }
-                  itemsAreEqual={homeItemsAreEqual}
-                  estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
-                  drawDistance={THREAD_LIST_DRAW_DISTANCE}
-                  maintainVisibleContentPosition={maintainVisibleContentPosition}
-                  recycleItems
-                  extraData={extraData}
-                  ListHeaderComponent={listHeader}
-                  // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
-                  ListHeaderComponentStyle={{ zIndex: 1 }}
-                  ListFooterComponent={
-                    settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
-                      <ThreadListShowMoreRow
-                        pane={sidebarSurface ? "sidebar" : "screen"}
-                        hiddenCount={threadListLayout.hiddenSettledCount}
-                        {...(olderSettledShelf.loading
-                          ? { state: "loading" as const }
-                          : olderSettledFailed
-                            ? { state: "failed" as const }
-                            : {})}
-                        onPress={() =>
-                          showMoreOlderSettled(
-                            olderSettledShelf,
-                            olderSettledFailed,
-                            showMoreSettled,
-                          )
-                        }
-                      />
-                    ) : null
-                  }
-                  // Rows inset their own content, so the card needs the same inset to clear the edges.
-                  ListEmptyComponent={
-                    <View className={sidebarSurface ? "px-3" : "px-5"}>{listEmpty}</View>
-                  }
-                  style={{ flex: 1 }}
-                  automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-                  contentInsetAdjustmentBehavior="never"
-                  contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
-                  initialScrollIndex={remountScrollIndex}
-                  initialScrollOffset={
-                    remountScrollIndex === undefined && initialScrollOffset > 0
-                      ? initialScrollOffset - contentTopInset
-                      : undefined
-                  }
-                  showsVerticalScrollIndicator={false}
-                  keyboardDismissMode="on-drag"
-                  keyboardShouldPersistTaps="handled"
-                  {...scrollGateHandlers}
-                  scrollEventThrottle={16}
-                  contentContainerStyle={{
-                    paddingLeft:
-                      (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                    paddingRight:
-                      (contentSideInsets?.right ?? 0) +
-                      (sidebarSurface ? 8 : 0) +
-                      androidListGutter,
-                    paddingBottom: listPaddingBottom,
-                  }}
-                />
-              </GestureDetector>
+              <ListGate>
+                <GestureDetector gesture={homeScrollGesture}>
+                  <AnimatedLegendList
+                    itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                    ref={listRef}
+                    onLayout={shelfAnchor.sync}
+                    onLoad={() => {
+                      shelfAnchor.sync();
+                      // React flushes the commit that shows the rows in a microtask it queued before
+                      // this one, so the splash goes away with the rows on screen.
+                      queueMicrotask(settleLaunchSplashHomeRows);
+                      void whenLaunchWorkMayRun().then(() =>
+                        activateVisibleRows(listRef.current?.getState().data ?? []),
+                      );
+                    }}
+                    onTouchStart={(event) => trackListTouches(event, true)}
+                    onTouchEnd={(event) => trackListTouches(event, false)}
+                    onTouchCancel={(event) => trackListTouches(event, false)}
+                    renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
+                    data={homeListItems}
+                    renderItem={renderItem}
+                    keyExtractor={keyExtractor}
+                    getItemType={(item) =>
+                      item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                    }
+                    itemsAreEqual={homeItemsAreEqual}
+                    estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
+                    drawDistance={THREAD_LIST_DRAW_DISTANCE}
+                    maintainVisibleContentPosition={maintainVisibleContentPosition}
+                    recycleItems
+                    extraData={extraData}
+                    ListHeaderComponent={listHeader}
+                    // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
+                    ListHeaderComponentStyle={{ zIndex: 1 }}
+                    ListFooterComponent={
+                      settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
+                        <ThreadListShowMoreRow
+                          pane={sidebarSurface ? "sidebar" : "screen"}
+                          hiddenCount={threadListLayout.hiddenSettledCount}
+                          {...(olderSettledShelf.loading
+                            ? { state: "loading" as const }
+                            : olderSettledFailed
+                              ? { state: "failed" as const }
+                              : {})}
+                          onPress={() =>
+                            showMoreOlderSettled(
+                              olderSettledShelf,
+                              olderSettledFailed,
+                              showMoreSettled,
+                            )
+                          }
+                        />
+                      ) : null
+                    }
+                    // Rows inset their own content, so the card needs the same inset to clear the edges.
+                    ListEmptyComponent={
+                      <View className={sidebarSurface ? "px-3" : "px-5"}>{listEmpty}</View>
+                    }
+                    style={{ flex: 1 }}
+                    automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
+                    contentInsetAdjustmentBehavior="never"
+                    contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+                    initialScrollIndex={remountScrollIndex}
+                    initialScrollOffset={
+                      remountScrollIndex === undefined && initialScrollOffset > 0
+                        ? initialScrollOffset - contentTopInset
+                        : undefined
+                    }
+                    showsVerticalScrollIndicator={false}
+                    keyboardDismissMode="on-drag"
+                    keyboardShouldPersistTaps="handled"
+                    {...scrollGateHandlers}
+                    scrollEventThrottle={16}
+                    contentContainerStyle={{
+                      paddingLeft:
+                        (contentSideInsets?.left ?? 0) +
+                        (sidebarSurface ? 8 : 0) +
+                        androidListGutter,
+                      paddingRight:
+                        (contentSideInsets?.right ?? 0) +
+                        (sidebarSurface ? 8 : 0) +
+                        androidListGutter,
+                      paddingBottom: listPaddingBottom,
+                    }}
+                  />
+                </GestureDetector>
+              </ListGate>
             </SwipeableScrollGateProvider>
           </ThreadRowMetricsProvider>
           {recentSearchesOverlay}

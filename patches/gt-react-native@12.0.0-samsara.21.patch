@@ -1,0 +1,17 @@
+diff --git a/ios/GtReactNative.mm b/ios/GtReactNative.mm
+index 06a18375a6464a0eec57234d2a70378058a28a70..da9fa99c3cc8d7ffc97576f090e949a55b665891 100644
+--- a/ios/GtReactNative.mm
++++ b/ios/GtReactNative.mm
+@@ -6,6 +6,12 @@
+ 
+ RCT_EXPORT_MODULE();
+ 
++// A module with its own init otherwise loads on the main thread, and JavaScript waits for it.
+++ (BOOL)requiresMainQueueSetup
++{
++  return NO;
++}
++
+ - (instancetype)init
+ {
+   if ((self = [super init])) {

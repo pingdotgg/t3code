@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { isLaunchSettled } from "../../lib/launchSettled";
 import { shellCachesReadAtom } from "../../state/shell";
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
@@ -20,4 +21,20 @@ export function WhenShellCachesRead(props: { readonly children: ReactNode }) {
   }, [opened]);
   if (!opened && (read || waitEnded)) setOpened(true);
   return opened ? props.children : null;
+}
+
+/**
+ * Mounts its children in a task of their own, after the cached rows are read. React Native mounts a
+ * commit when its JS task ends, so this lets the UI thread mount the screen while JS renders rows.
+ */
+export function AfterScreenCommit(props: { readonly children: ReactNode }) {
+  // Later mounts have the rows already, and an empty frame would show.
+  const [opened, setOpened] = useState(isLaunchSettled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the JS task that commits the screen before the rows render
+  useEffect(() => {
+    if (opened) return;
+    const timer = setTimeout(() => setOpened(true), 0);
+    return () => clearTimeout(timer);
+  }, [opened]);
+  return opened ? <WhenShellCachesRead>{props.children}</WhenShellCachesRead> : null;
 }

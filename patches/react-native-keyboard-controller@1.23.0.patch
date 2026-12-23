@@ -1,7 +1,8 @@
 diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
+index 6eb3817789f89c684d4b5e1830b21a9cc4b2ba03..315bcd3d281a61620901e31660ca7c016fa49841 100644
 --- a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
 +++ b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
-@@ -66,6 +66,7 @@
+@@ -66,6 +66,7 @@ class KeyboardAnimationCallback(
    // state variables
    private var persistentKeyboardHeight = getCurrentKeyboardHeight()
    private var prevKeyboardHeight = getCurrentKeyboardHeight()
@@ -9,7 +10,7 @@ diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/K
    private var isKeyboardVisible = false
    private var isTransitioning = false
    private var duration = 0
-@@ -176,7 +177,10 @@
+@@ -176,7 +177,10 @@ class KeyboardAnimationCallback(
      // always verify insets, because sometimes default lifecycle methods may not be invoked
      // (when we press "Share" on Android 16, when Modal closes keyboard, when permission Alert presented etc.)
      val newHeight = getCurrentKeyboardHeight(insets)
@@ -21,6 +22,47 @@ diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/K
        Logger.w(
          TAG,
          "detected desynchronized state - force updating it: $newHeight",
+diff --git a/ios/observers/movement/KeyboardTrackingView.swift b/ios/observers/movement/KeyboardTrackingView.swift
+index eda522b9b52684395e0f89e7120a55d5e8fc8bfb..3708ffb66f40a0c0d39d4f48824c9206507d72c0 100644
+--- a/ios/observers/movement/KeyboardTrackingView.swift
++++ b/ios/observers/movement/KeyboardTrackingView.swift
+@@ -19,6 +19,7 @@ public final class KeyboardTrackingView: UIView {
+   private var keyboardHeight = 0.0
+   private weak var currentAttachedView: UIView?
+   private var isAttaching = false
++  private weak var pendingWindow: UIWindow?
+ 
+   static let invalidPosition: CGFloat = -.greatestFiniteMagnitude
+ 
+@@ -68,6 +69,20 @@ public final class KeyboardTrackingView: UIView {
+     }
+   }
+ 
++  // Attaching lays out the whole window, so do it after the first frame, or when a keyboard needs it.
++  @objc public func scheduleAttach(toWindow window: UIWindow) {
++    pendingWindow = window
++    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
++      self?.attachPending()
++    }
++  }
++
++  private func attachPending() {
++    guard let window = pendingWindow else { return }
++    pendingWindow = nil
++    attachToTopmostView(toWindow: window)
++  }
++
+   @objc public func attachToTopmostView(toWindow window: UIWindow? = nil) {
+     guard KeyboardControllerConfiguration.usesKeyboardLayoutGuideTracking else { return }
+ 
+@@ -108,6 +123,7 @@ public final class KeyboardTrackingView: UIView {
+   }
+ 
+   @objc private func keyboardWillAppear(_ notification: Notification) {
++    attachPending()
+     updateHeightFromNotification(notification)
+   }
+ 
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift
 index cdbd63359be9c04fbb0cb30b3cbd1e399bb72d9a..41a72bcc5ebde85237e6aa6bd8240712fdebc0cd 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift
@@ -39,7 +81,7 @@ index cdbd63359be9c04fbb0cb30b3cbd1e399bb72d9a..41a72bcc5ebde85237e6aa6bd8240712
  
    @objc func unmount() {
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
-index 545a5b20f6caac289afdfd11cd7596d57de14122..fbdc9840113ee8caaac685d6f14d7d9f3c725c75 100644
+index 545a5b20f6caac289afdfd11cd7596d57de14122..8a576d9d04973af754e2d9d327fe96df2c8536be 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 +++ b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 @@ -8,11 +8,17 @@
@@ -130,8 +172,21 @@ index ae97d611a7f727ebbb0e17eabbb3294e1cc76a2f..2ea1d2ddd3fac6ad418d97c700ab885f
  
    @objc public init(
      handler: @escaping (NSString, NSNumber, NSNumber, NSNumber, NSNumber) -> Void,
+diff --git a/ios/views/KeyboardControllerView.mm b/ios/views/KeyboardControllerView.mm
+index 0beddab68a51996c6e109c60b711418a171be2f1..4d61941fef0f6b80cc17082c2b34533103ed7403 100644
+--- a/ios/views/KeyboardControllerView.mm
++++ b/ios/views/KeyboardControllerView.mm
+@@ -279,7 +279,7 @@ using namespace facebook::react;
+ {
+   [super didMoveToWindow];
+   if (self.window) {
+-    [keyboardObserver.keyboardTrackingView attachToTopmostViewToWindow:self.window];
++    [keyboardObserver.keyboardTrackingView scheduleAttachToWindow:self.window];
+   }
+ }
+ 
 diff --git a/lib/commonjs/components/KeyboardChatScrollView/index.js b/lib/commonjs/components/KeyboardChatScrollView/index.js
-index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..9600d6c8ac857a3f56753f49b5a52e3eb830eaba 100644
+index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..94b2cfa573be33478750d25f569f776953c10696 100644
 --- a/lib/commonjs/components/KeyboardChatScrollView/index.js
 +++ b/lib/commonjs/components/KeyboardChatScrollView/index.js
 @@ -28,9 +28,12 @@ const KeyboardChatScrollView = /*#__PURE__*/(0, _react.forwardRef)(({
@@ -431,7 +486,7 @@ index f27c5a095129cf60831088a73ce94d44f3ba52cd..3c2f7569510d0a56fd937b6e91a6adc0
    const keepFocus = (options === null || options === void 0 ? void 0 : options.keepFocus) ?? false;
    const animated = (options === null || options === void 0 ? void 0 : options.animated) ?? true;
 diff --git a/lib/module/components/KeyboardChatScrollView/index.js b/lib/module/components/KeyboardChatScrollView/index.js
-index e0c83918d9569e2ff541e45d31460121c73ec225..724c62e2892f75f6bb53844b84c1ade1bf87c7ec 100644
+index e0c83918d9569e2ff541e45d31460121c73ec225..e11a0d98f3d9c149184a692f6e69d0d43ef9b27d 100644
 --- a/lib/module/components/KeyboardChatScrollView/index.js
 +++ b/lib/module/components/KeyboardChatScrollView/index.js
 @@ -1,9 +1,9 @@
@@ -818,7 +873,7 @@ index 5c92b3850e21039eb7f11eb2944e2478c0ebab88..01d310135f5328f687087db09d9efb6a
 +declare function useFrozenPadding({ freeze, offset, padding, currentHeight, }: UseFrozenPaddingOptions): void;
  export { useFrozenPadding };
 diff --git a/src/components/KeyboardChatScrollView/index.tsx b/src/components/KeyboardChatScrollView/index.tsx
-index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..5306506e791c64e6c64abc91499c8974ac318301 100644
+index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..c17cdd5df18e3b62713179a7c438da42e028e70a 100644
 --- a/src/components/KeyboardChatScrollView/index.tsx
 +++ b/src/components/KeyboardChatScrollView/index.tsx
 @@ -1,9 +1,13 @@

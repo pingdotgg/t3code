@@ -33,6 +33,40 @@ private final class WorkspaceTabBar: UITabBar {
   }
 }
 
+/// The bar is in the first frame, so the module draws its icons in the background while JavaScript loads.
+final class T3TabBarIcons: @unchecked Sendable {
+  static let shared = T3TabBarIcons()
+
+  let byTab: [String: UIImage]
+  let selectedThreads: UIImage?
+  let compose: UIImage?
+
+  private init() {
+    let bundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
+    byTab = [
+      "threads": UIImage(systemName: "text.bubble"),
+      "pullRequests": UIImage(named: "pull-request", in: bundle, compatibleWith: nil),
+      "issues": UIImage(named: "issue", in: bundle, compatibleWith: nil),
+      "workflows": UIImage(systemName: "point.3.connected.trianglepath.dotted"),
+      "usage": UIImage(systemName: "chart.bar.xaxis"),
+      "settings": UIImage(systemName: "gearshape"),
+    ].compactMapValues(Self.icon)
+    selectedThreads = Self.icon(UIImage(systemName: "text.bubble.fill"))
+    compose = Self.icon(UIImage(systemName: "square.and.pencil"))
+  }
+
+  // Give symbols and bitmap assets the same image box; UIKit otherwise scales symbols independently.
+  private static func icon(_ image: UIImage?) -> UIImage? {
+    guard let image = image?.withRenderingMode(.alwaysTemplate) else { return nil }
+    let canvas = CGSize(width: 28, height: 28)
+    let scale = min(24 / image.size.width, 24 / image.size.height)
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    return UIGraphicsImageRenderer(size: canvas).image { _ in
+      image.draw(in: CGRect(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2, width: size.width, height: size.height))
+    }.withRenderingMode(.alwaysTemplate)
+  }
+}
+
 final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   let onSelectionChange = EventDispatcher()
   let onCompose = EventDispatcher()
@@ -104,28 +138,20 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     }
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
-    configuration.image = tabIcon(UIImage(systemName: "square.and.pencil"))
+    configuration.image = T3TabBarIcons.shared.compose
     composeButton.configuration = configuration
   }
 
   private func prepareItems() {
-    let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
-    let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
       "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
       "usage": "Usage", "settings": "Settings",
     ]
-    let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
-    let symbols = [
-      "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
-      "usage": "chart.bar.xaxis", "settings": "gearshape",
-    ]
     for (tab, label) in labels {
-      let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
-      let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
+      let item = UITabBarItem(title: nil, image: T3TabBarIcons.shared.byTab[tab], tag: 0)
       item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
-      if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
+      if tab == "threads" { item.selectedImage = T3TabBarIcons.shared.selectedThreads }
       itemsByTab[tab] = item
     }
   }
@@ -156,17 +182,6 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     updateSelection()
-  }
-
-  // Give symbols and bitmap assets the same image box; UIKit otherwise scales symbols independently.
-  private func tabIcon(_ image: UIImage?) -> UIImage? {
-    guard let image else { return nil }
-    let canvas = CGSize(width: 28, height: 28)
-    let scale = min(24 / image.size.width, 24 / image.size.height)
-    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-    return UIGraphicsImageRenderer(size: canvas).image { _ in
-      image.draw(in: CGRect(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2, width: size.width, height: size.height))
-    }.withRenderingMode(.alwaysTemplate)
   }
 
   private func updateSelection() {
