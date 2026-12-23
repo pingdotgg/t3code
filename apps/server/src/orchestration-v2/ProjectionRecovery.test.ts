@@ -9,6 +9,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -323,6 +324,103 @@ it.effect.each(["startup", "shutdown"] as const)(
       yield* recovery.reconcile(trigger);
       assert.equal(yield* eventStore.latestSequence(), sequence);
     }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("startup ends provider activity an earlier deletion left behind", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    // Older versions purged a deleted run without ending its provider turn.
+    const threadId = yield* createThread("deleted-mid-turn", { deletedAt: now });
+    const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:attached`),
+      type: "provider-session.attached",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "running",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:detached`),
+      type: "provider-session.detached",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: { providerSessionId, detachedAt: now, reason: "Thread deleted." },
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:provider-turn`),
+      type: "provider-turn.updated",
+      threadId,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: ProviderTurnId.make(`provider-turn:${threadId}`),
+        providerThreadId,
+        nodeId: NodeId.make(`node:${threadId}:root`),
+        runAttemptId: RunAttemptId.make(`attempt:${threadId}`),
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const active = yield* sql<{ readonly kind: string }>`
+      SELECT 'turn' AS kind FROM orchestration_v2_projection_provider_turns
+      WHERE thread_id = ${threadId} AND (status = 'running' OR completed_at IS NULL)
+      UNION ALL
+      SELECT 'session' FROM orchestration_v2_projection_provider_sessions
+      WHERE provider_session_id = ${providerSessionId} AND status = 'running'
+      UNION ALL
+      SELECT 'thread' FROM orchestration_v2_projection_provider_threads
+      WHERE provider_thread_id = ${providerThreadId} AND status = 'active'
+    `;
+    assert.deepEqual(active, [], "a deleted thread still reports provider activity");
+  }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect("selects unfinished recovery work without reading settled thread histories", () =>
