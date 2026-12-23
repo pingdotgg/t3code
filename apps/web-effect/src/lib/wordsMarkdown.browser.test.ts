@@ -472,3 +472,30 @@ it.live("double-clicking inline code selects the whole snippet, as apps/web (#63
     expect(document.getSelection()?.toString()).toBe("vp run check-types --filter web");
   }),
 );
+
+it.live.each(["changeRequest", "mediaPage"] as const)(
+  "keeps issue and PR paths out of the viewer's workspace, as apps/web (#63665): %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        [
+          "Check `~/.agents/skills` and `~/.cursor/skills`, then /tmp/example.ts.",
+          "[local](src/main.ts) and [online](https://example.com/docs)",
+          "![screenshot](./shot.png)",
+        ].join("\n\n"),
+        undefined,
+        undefined,
+        { kind, provider: "github", url: "https://github.com/o/r/pull/1" },
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelector("a")?.textContent).toBe("online"),
+      );
+      expect(container.textContent).toContain(
+        "Check ~/.agents/skills and ~/.cursor/skills, then /tmp/example.ts.",
+      );
+      expect([...container.querySelectorAll("a, button")].map((link) => link.textContent)).toEqual([
+        "online",
+      ]);
+      expect(container.querySelector("img[alt='screenshot']")).toBeNull();
+    }),
+);

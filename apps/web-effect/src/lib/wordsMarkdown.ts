@@ -56,6 +56,7 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   FileManagerRevealKind,
+  isLocalEditorFileUrl,
   PullRequestContextMetadata,
   ThreadId,
   OrchestrationV2MessageMediaSizes,
@@ -1700,6 +1701,24 @@ type ChipMode = "link" | "menu" | "inert";
 const chipTargets = new WeakMap<Element, FileChipTarget>();
 
 /** File links and file-path code spans become file chips, as apps/web's ChatMarkdown draws them. */
+/** A link to a local file or editor URL keeps only its text. */
+function unwrapLocalFileLinks(node: HTMLElement) {
+  for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const href = anchor.getAttribute("href") ?? "";
+    if (parseMarkdownFileLink(href) !== null || isLocalEditorFileHref(href)) {
+      anchor.replaceWith(...anchor.childNodes);
+    }
+  }
+}
+
+const isLocalEditorFileHref = (href: string) => {
+  try {
+    return isLocalEditorFileUrl(new URL(href));
+  } catch {
+    return false;
+  }
+};
+
 function fileChips(
   node: HTMLElement,
   cwd: string | undefined,
@@ -1965,7 +1984,10 @@ function drawSource(
       input.mediaSizes,
     );
     node.replaceChildren(template.content);
-    autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
+    // apps/web's sourceControlContent: an issue's or change request's paths are its author's,
+    // not this machine's, so they stay as written.
+    const forgeContent = Boolean(input.changeRequest ?? input.mediaPage);
+    if (!forgeContent) autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
     if (input.userMessage !== true) tagSpeechMath(node, markdown, offset);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
@@ -1975,11 +1997,13 @@ function drawSource(
       const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
       if (citation !== null) replaceWithCitationCard(anchor, citation, resolve);
     }
-    fileChips(node, input.cwd, handlers.chips, resolve, {
-      windowsDrivePaths: input.windowsDrivePaths,
-      homeDirectory: input.homeDirectory,
-      baseDir: input.baseDir,
-    });
+    if (forgeContent) unwrapLocalFileLinks(node);
+    else
+      fileChips(node, input.cwd, handlers.chips, resolve, {
+        windowsDrivePaths: input.windowsDrivePaths,
+        homeDirectory: input.homeDirectory,
+        baseDir: input.baseDir,
+      });
     decorateLinks(node, input, resolve);
     const pendingTasks = taskLists(
       node,
