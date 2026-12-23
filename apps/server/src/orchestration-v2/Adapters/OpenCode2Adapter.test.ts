@@ -3272,6 +3272,74 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  const attachmentReadAsk = (attachmentsDir: string, path: string) => {
+    const tool = toolOf(SESSION, "call-read");
+    return {
+      id: "per_attachment_read",
+      events: [
+        ev("session.tool.input.started", { ...tool, name: "read" }),
+        ev("session.tool.called", { ...tool, name: "read", input: { path }, executed: false }),
+        ev("permission.asked", {
+          id: "per_attachment_read",
+          sessionID: SESSION,
+          action: "external_directory",
+          resources: [`${attachmentsDir}/*`],
+          save: [`${attachmentsDir}/*`],
+          source: { type: "tool", messageID: tool.assistantMessageID, id: tool.id },
+        }),
+      ],
+    };
+  };
+
+  it.effect("reads a file attached to the thread without asking", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-own-read-" });
+      const own = imgAttach("12345678", "own.png");
+      const path = resolveAttachmentPath({ attachmentsDir, attachment: own })!;
+      yield* fs.writeFileString(path, "data");
+      const ask = attachmentReadAsk(attachmentsDir, path);
+      const { thread } = yield* openResumed(
+        [...promptSeq(), execStart(), ...ask.events, ...permReply(ask.id), execOk()],
+        { supervised: true, attachmentsDir },
+      );
+      const turn = yield* thread.startTurn("Read it", {
+        attachments: [own],
+        runtimePolicy: policy("approval-required"),
+      });
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitRequest().pipe(Effect.as("asked for approval")),
+        turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status)),
+      );
+      assert.equal(outcome, "completed");
+    }),
+  );
+
+  it.effect("does not offer a session grant covering every thread's attachments", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-other-read-" });
+      const path = `${attachmentsDir}/thread-other-22222222-1234-1234-1234-123456789abc.csv`;
+      yield* fs.writeFileString(path, "data");
+      const ask = attachmentReadAsk(attachmentsDir, path);
+      const { harness, thread } = yield* openResumed(
+        [...promptSeq(), execStart(), ...ask.events, ...permReply(ask.id), execOk()],
+        { supervised: true, attachmentsDir },
+      );
+      const turn = yield* thread.startTurn("Read it", {
+        runtimePolicy: policy("approval-required"),
+      });
+      const request = yield* turn.awaitRequest();
+      const labels = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "approval_request" ? (e.turnItem.options ?? []) : []))
+        .map((option) => option.label);
+      assert.notInclude(labels, `Allow ${attachmentsDir}/* this session`);
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
   it.effect.each([false, true])(
     "formats turn and steer attachment paths and local file URLs (external=%s)",
     (external) =>
