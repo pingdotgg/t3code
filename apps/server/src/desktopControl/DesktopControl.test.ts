@@ -1,10 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { type OrchestrationV2RunStatus, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, type OrchestrationV2RunStatus, RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -32,6 +35,7 @@ const setup = (options: {
   readonly carefulVoice?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
+  readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly runs?: Queue.Queue<{
@@ -72,7 +76,10 @@ const setup = (options: {
     capture: (_display, _size, captureOptions) =>
       Effect.sync(() => {
         captures.push(captureOptions);
-        return `frame${captures.length}`;
+        return {
+          data: `frame${captures.length}`,
+          ...(options.capturedAt === undefined ? {} : { capturedAt: options.capturedAt }),
+        };
       }),
     stop: Effect.void,
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
@@ -89,18 +96,23 @@ const setup = (options: {
         return options.act ?? { results: steps.map(() => ({ status: "done" as const })) };
       }),
   });
+  const delivery = Effect.map(Clock.currentTimeMillis, (dispatchedAt) => ({
+    messageId: MessageId.make(`message-${sentTo.length + launched.length}`),
+    dispatchedAt,
+  }));
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     send: (threadId, text, revises) =>
-      Effect.sync(
-        () => void sentTo.push(revises ? { threadId, text, revises } : { threadId, text }),
-      ),
+      Effect.gen(function* () {
+        sentTo.push(revises ? { threadId, text, revises } : { threadId, text });
+        return yield* delivery;
+      }),
     launch: (text, like) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         launched.push({ text, like });
-        return ThreadId.make("thread-new");
+        return { threadId: ThreadId.make("thread-new"), ...(yield* delivery) };
       }),
     runs: options.runs === undefined ? Stream.never : Stream.fromQueue(options.runs),
     answers: options.answers === undefined ? Stream.never : Stream.fromQueue(options.answers),
@@ -258,6 +270,58 @@ describe("DesktopControl", () => {
           },
         ]);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("logs one line of times per pill request, without what was said", () =>
+    Effect.gen(function* () {
+      const logged: Array<Record<string, unknown>> = [];
+      const logger = Logger.make(({ message, fiber }) => {
+        if (String(message) === "tandem.voice") {
+          logged.push({ ...fiber.getRef(References.CurrentLogAnnotations) });
+        }
+      });
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { layer } = setup({
+        prompts,
+        capturedAt: 103.5,
+        act: { results: [{ status: "done" }], postedAt: 105 },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        // Sent at 102.5 on the helper's clock, read at 500 ms on the server's, dispatched at 1000.
+        yield* TestClock.adjust("1 second");
+        yield* Queue.offer(prompts, {
+          kind: "prompt",
+          text: "open my calendar",
+          timing: { voiceStart: 100, voiceEnd: 102, sentAt: 102.5, receivedAt: 500 },
+        });
+        yield* Effect.yieldNow;
+        const pill = { threadId: ThreadId.make("thread-new") };
+        yield* desktop.observe({}, pill);
+        yield* desktop.act({ commands: "click 1 1" }, pill);
+        yield* Queue.offer(prompts, { kind: "closed" });
+        yield* TestClock.adjust("1 minute");
+        expect(logged).toEqual([
+          {
+            messageId: "message-1",
+            threadId: "thread-new",
+            revises: false,
+            serverReceivedAt: 0.5,
+            voiceStart: 100,
+            voiceEnd: 102,
+            sentAt: 102.5,
+            dispatchedAt: 103,
+            firstPostedAt: 105,
+            frameAgeSeconds: 1.5,
+          },
+        ]);
+      }).pipe(
+        // Under the service, so the fibers it forks log here too.
+        Effect.provide(
+          layer.pipe(Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false }))),
+        ),
+      );
     }),
   );
 

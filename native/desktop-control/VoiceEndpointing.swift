@@ -39,6 +39,10 @@ struct VoiceEndpointer {
   /// The microphone's own last sound of speech; results arrive late, so they don't move it.
   private var lastLoud: TimeInterval = 0
   private var started: TimeInterval?
+  /// For the timing log: the first sound of speech since the last send.
+  private var firstVoice: TimeInterval?
+  /// For the timing log: the first and last sound of speech in what was last sent.
+  private(set) var sentVoice: (start: TimeInterval, end: TimeInterval)?
   private var askedToFinalize = false
   private var lastSent: (text: String, at: TimeInterval, quietFrom: TimeInterval)?
   private var resumed: TimeInterval?
@@ -57,6 +61,7 @@ struct VoiceEndpointer {
     volatile = ""
     deadline = nil
     started = nil
+    firstVoice = nil
     askedToFinalize = false
   }
 
@@ -68,6 +73,7 @@ struct VoiceEndpointer {
     if started == nil { started = now }
     // New volatile words mean the person is still talking; a final only settles words already heard.
     if !final, !text.isEmpty, text != volatile {
+      markVoice(at: now)
       lastVoice = max(lastVoice, now)
       askedToFinalize = false
     }
@@ -83,9 +89,15 @@ struct VoiceEndpointer {
 
   mutating func level(_ level: Double, at now: TimeInterval) {
     guard level >= Self.speakingLevel else { return }
+    markVoice(at: now)
     lastVoice = now
     lastLoud = now
     if lastSent != nil, resumed == nil { resumed = now }
+  }
+
+  /// A sound with no words that was followed by 2 s of quiet was noise, not the start of a request.
+  private mutating func markVoice(at now: TimeInterval) {
+    if firstVoice == nil || (shown.isEmpty && now - lastVoice > 2) { firstVoice = now }
   }
 
   mutating func tick(at now: TimeInterval) -> Action? {
@@ -124,6 +136,7 @@ struct VoiceEndpointer {
       .joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let began = started ?? now
+    sentVoice = firstVoice.map { ($0, lastVoice) }
     if careful, !volatile.isEmpty {
       owesFinalize = true
       dropFinalUntil = now + 3

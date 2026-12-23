@@ -372,6 +372,7 @@ func run(step: [String: Any]) throws -> [String: Any] {
   case "press":
     try press(keyCode: CGKeyCode(step["keyCode"] as? Int ?? 0), flags: UInt64(step["flags"] as? Int ?? 0))
   case "open":
+    notePosted()
     if let failure = openApp(step["app"] as? String ?? "") { return ["status": "failed", "detail": failure] }
   case "wait":
     try pause(step["seconds"] as? Double ?? 0)
@@ -437,7 +438,11 @@ func act(_ steps: [[String: Any]]) -> [String: Any] {
     pointerPassthrough.endClickThrough()
   }
   var results: [[String: Any]] = []
-  func stopped() -> [String: Any] { ["results": results, "stopped": stopSignal.current ?? "button"] }
+  firstPostedAt = nil
+  func output() -> [String: Any] {
+    firstPostedAt.map { ["results": results, "postedAt": $0] } ?? ["results": results]
+  }
+  func stopped() -> [String: Any] { output().merging(["stopped": stopSignal.current ?? "button"]) { a, _ in a } }
   for step in steps {
     if stopRequested() { return stopped() }
     pointer.renew()
@@ -461,7 +466,7 @@ func act(_ steps: [[String: Any]]) -> [String: Any] {
       break
     }
   }
-  return ["results": results]
+  return output()
 }
 
 func handle(_ line: String) async {
@@ -484,13 +489,13 @@ func handle(_ line: String) async {
         else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
       }
-      let data = try await captureEngine.capture(
+      let frame = try await captureEngine.capture(
         display: CGDirectDisplayID(request["display"] as? Int ?? 0),
         width: request["width"] as? Int ?? 0,
         height: request["height"] as? Int ?? 0,
         jpeg: request["jpeg"] as? Bool ?? false,
         rect: rect)
-      answer(["data": data])
+      answer(["data": frame.data, "capturedAt": frame.capturedAt])
     } catch {
       reply(["id": id, "ok": false, "error": error.localizedDescription])
     }

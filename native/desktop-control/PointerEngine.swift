@@ -869,8 +869,16 @@ func setMouseDeltas(_ event: CGEvent?, dx: Double, dy: Double) {
   event.setIntegerValueField(unacceleratedDeltaYField, value: iy)
 }
 
+/// When the current `act` batch first posted input, for the timing log.
+var firstPostedAt: TimeInterval?
+
+func notePosted() {
+  if firstPostedAt == nil { firstPostedAt = ProcessInfo.processInfo.systemUptime }
+}
+
 func postMouse(_ event: CGEvent?, waitForDelivery: Bool = true) {
   guard let event else { return }
+  notePosted()
   let ts = DispatchTime.now().uptimeNanoseconds
   event.timestamp = ts
   event.setIntegerValueField(.eventSourceUserData, value: eventTag)
@@ -883,6 +891,7 @@ func postMouse(_ event: CGEvent?, waitForDelivery: Bool = true) {
 /// Posts a keyboard event; routes to frontmost app PID while the Tandem pill holds keyboard focus.
 func postKey(_ event: CGEvent?) {
   guard let event else { return }
+  notePosted()
   event.timestamp = DispatchTime.now().uptimeNanoseconds
   event.setIntegerValueField(.eventSourceUserData, value: eventTag)
   let target = onMain { launcher.hasKeyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil }
