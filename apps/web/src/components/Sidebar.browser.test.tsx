@@ -702,6 +702,66 @@ describe("sidebar render isolation", () => {
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
   });
+
+  it("only re-renders the search results whose highlight changes", async () => {
+    // Keep visibility subscriptions fixed while counting highlight-driven renders.
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using _timers = fakeTimers();
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "Threa");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveLength(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    // The message search debounce renders the sidebar once; polling assertions advance fake
+    // timers, so finish it before counting.
+    vi.advanceTimersByTime(1_000);
+    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
+    const rendersOfUntouched = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    // The first move renders the sidebar once, to lock the message order.
+    vi.mocked(useQuietThreadShells).mockClear();
+    await userEvent.hover(results.nth(2));
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    expect(
+      rendersOfUntouched(),
+      "redundant search result renders while the highlight moved between other rows",
+    ).toBe(0);
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
+      0,
+    );
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.fill(search, "Thread");
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    expect(rendersOfUntouched(), "redundant search result renders while typing").toBe(0);
+  });
 });
 
 describe("sidebar settle sweep", () => {
@@ -1594,6 +1654,44 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("sidebar thread group rows", () => {
+  // regression: #62559 grouped rows drew the project icon after the layout hid it
+  it("hides the project icon on a grouped row when the layout hides it", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["projectIcon"] },
+    });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "icon-group", name: "Icon group" },
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const groupedRow = () =>
+      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
+    await expect.poll(groupedRow).not.toBeNull();
+
+    expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 

@@ -26,7 +26,7 @@ export interface CodexTurnTokenUsageState {
 }
 
 function codexTokenUsageBreakdown(
-  usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification__TokenUsageBreakdown,
+  usage: EffectCodexSchema.V2TokenUsageBreakdown,
 ): CodexCumulativeTokenUsage {
   return {
     inputTokens: usage.inputTokens,
