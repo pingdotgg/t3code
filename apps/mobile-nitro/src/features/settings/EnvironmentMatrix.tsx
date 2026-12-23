@@ -147,6 +147,7 @@ function GridRow(props: {
   const theme = useTheme();
   const size = useTextRoles();
   const { row } = props;
+  const { name, detail } = row.grid ?? row;
   return (
     <Pressable
       onPress={props.onPress}
@@ -163,11 +164,11 @@ function GridRow(props: {
       {props.leading}
       <View layout={{ flex: 1, paddingLeft: 8 }}>
         <Text fontSize={size("body")} color={theme.foreground} numberOfLines={1}>
-          {row.name}
+          {name}
         </Text>
-        {row.detail === undefined ? null : (
+        {detail === undefined ? null : (
           <Text fontSize={size("caption")} color={theme.muted} numberOfLines={1}>
-            {row.detail}
+            {detail}
           </Text>
         )}
       </View>
