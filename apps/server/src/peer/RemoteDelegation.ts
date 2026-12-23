@@ -183,8 +183,8 @@ export class RemoteDelegation extends Context.Service<
       run: PlacedRun,
     ) => Effect.Effect<{ readonly taskId: NodeId } | null, OrchestratorMcpFailure>;
     /**
-     * Launches a top-level thread on the least busy linked machine when Auto is on, or returns
-     * null, with nothing started, when it should start here.
+     * Launches a top-level thread on the least busy linked machine. Otherwise nothing is started:
+     * "here" when Auto picked this machine, null when it has no say in where the thread runs.
      */
     readonly launchOnLeastBusy: (
       scope: ThreadScope,
@@ -193,6 +193,7 @@ export class RemoteDelegation extends Context.Service<
       | (Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch> & {
           readonly environmentId: EnvironmentId;
         })
+      | "here"
       | null,
       OrchestratorMcpFailure
     >;
@@ -267,7 +268,7 @@ const workIdFor = (scope: ThreadScope, key: string) =>
   canonicalJsonDigest([scope.environmentId, remoteDelegateCommandId(scope, key)]);
 
 const make = Effect.gen(function* () {
-  const chooseLeastBusy = yield* LeastBusyMachine.make;
+  const leastBusy = yield* LeastBusyMachine.make;
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const delegatedWork = yield* DelegatedWork.DelegatedWork;
@@ -1097,7 +1098,7 @@ const make = Effect.gen(function* () {
     task: string,
     runs: PlacedRun["runs"],
   ) =>
-    chooseLeastBusy(
+    leastBusy.choose(
       scope,
       task,
       Effect.fnUntraced(function* (environmentId) {
@@ -1241,6 +1242,7 @@ const make = Effect.gen(function* () {
       commandId,
       Effect.gen(function* () {
         const known = placements.get(commandId);
+        if (known === undefined && !(yield* leastBusy.decides(input.message))) return null;
         const chosen =
           known === undefined
             ? yield* chooseFor(
@@ -1256,7 +1258,7 @@ const make = Effect.gen(function* () {
           ? { copyOf: undefined, files: [], checkout: undefined, launching: false, ...chosen }
           : null;
         remember(commandId, input.clientRequestId, placed);
-        if (placed === null) return null;
+        if (placed === null) return "here";
         const { environmentId, projectId } = placed;
         const { modelSelection, ...request } = input;
         placed.launching = true;
@@ -1293,7 +1295,7 @@ const make = Effect.gen(function* () {
                 );
                 yield* placed.release;
                 remember(commandId, input.clientRequestId, null);
-                return null;
+                return "here" as const;
               }),
             ),
           );

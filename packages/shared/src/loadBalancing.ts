@@ -21,6 +21,9 @@ function agentThreadSlots(resources: HostLoad): number {
 export const taskNeedsMac = (task: string) =>
   /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i.test(task);
 
+/** Free memory a machine needs to take work: a thread's own, and some for the builds running there. */
+const ROOM_MEMORY_BYTES = 2e9;
+
 const HAS_ROOM = 3;
 
 /**
@@ -65,7 +68,12 @@ export function chooseLoadBalancedEnvironment(
       }
       const memoryFree = resources.availableMemoryBytes / resources.totalMemoryBytes;
       // A full CPU slows work down, full memory gets it killed.
-      const room = memoryFree <= 0.05 ? 1 : resources.cpuUtilization >= 0.95 ? 2 : HAS_ROOM;
+      const room =
+        memoryFree <= 0.05 || resources.availableMemoryBytes < ROOM_MEMORY_BYTES
+          ? 1
+          : resources.cpuUtilization >= 0.95
+            ? 2
+            : HAS_ROOM;
       // The floors keep a full machine's slots, preference and threads in its score.
       const score =
         share *

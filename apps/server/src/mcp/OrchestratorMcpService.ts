@@ -3578,19 +3578,20 @@ const make = Effect.gen(function* () {
               : { repositories };
           },
         );
-        // A review only reads, so a copy of the checkout does. "shared" does not ask for this
-        // one: it is the default, and some models write out every default.
-        const reviewsCopy = input.isolation !== "worktree" && input.role === "review";
+        // A review or research only reads, so a copy of the checkout does. "shared" does not ask
+        // for this one: it is the default, and some models write out every default.
+        const readsCopy =
+          input.isolation !== "worktree" && (input.role === "review" || input.role === "research");
         const canRunElsewhere =
-          (input.isolation === "worktree" || reviewsCopy) &&
+          (input.isolation === "worktree" || readsCopy) &&
           !isRetryOfAcceptedDelegation &&
           (yield* threadLaunch.isSingleRepository(parent.thread.projectId));
         // A launch on another machine takes a profile or a model with options, not both.
         const optionsInProfile = childProfile !== null && input.target?.options !== undefined;
         if (canRunElsewhere && !optionsInProfile && input.target?.environmentId === undefined) {
-          const cwd = reviewsCopy ? parentCwd : undefined;
+          const cwd = readsCopy ? parentCwd : undefined;
           const placedTask =
-            reviewsCopy && cwd === undefined
+            readsCopy && cwd === undefined
               ? null
               : yield* remoteDelegation.delegateToLeastBusy(
                   scope,
