@@ -164,6 +164,14 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.quit).toHaveBeenCalledTimes(1);
   });
 
+  it("does not count unflagged repeats as a double press while the mode read is pending", async () => {
+    const harness = makeHarness({ getMode: () => new Promise(() => {}) });
+    await harness.send(makeInput({}));
+    await harness.holdFor(QUIT_DOUBLE_PRESS_MS, { isAutoRepeat: false });
+
+    expect(harness.quit).not.toHaveBeenCalled();
+  });
+
   it("does not complete a hold from quick presses whose releases macOS drops", async () => {
     const harness = makeHarness({ mode: "hold" });
     for (let press = 0; press < 20; press += 1) {

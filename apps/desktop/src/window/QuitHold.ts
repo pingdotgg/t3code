@@ -142,7 +142,7 @@ export function makeQuitShortcutHandler(
       modifierDown &&
       !extraModifierDown &&
       isQ &&
-      (input.isAutoRepeat || (mode === "hold" && holding && isStillHeld()));
+      (input.isAutoRepeat || (holding && isStillHeld()));
     if (isRepeat) {
       const now = performance.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
