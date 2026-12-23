@@ -16,6 +16,7 @@ import {
   newProviderEnvironmentNote,
   newProviderForm,
   newProviderOptions,
+  newProviderAwaitsSignIn,
   newProviderSignIn,
   type NewProviderProblem,
   newProviderView,
@@ -35,7 +36,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, type ScrollViewInstance, View } from "react-native";
+import { Keyboard, View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -47,8 +48,7 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import type { SheetPage } from "../../components/ui/Sheet.types";
-import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { SHEET_BAR_OVERLAP } from "../../components/ui/useBarInset";
+import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -63,17 +63,17 @@ type DetailsScroller = ReturnType<typeof detailsScroller>;
 
 /** Brings the first problem of the details into view, or their top. */
 function detailsScroller() {
-  let view: ScrollViewInstance | null = null;
+  let view: SheetFormHandle | null = null;
   const tops = new Map<NewProviderProblem, number>();
   return {
-    attach: (next: ScrollViewInstance | null) => {
+    attach: (next: SheetFormHandle | null) => {
       view = next;
     },
     place: (id: NewProviderProblem, top: number) => {
       tops.set(id, top);
     },
     show: (id: NewProviderProblem | undefined) =>
-      view?.scrollTo({ y: (id === undefined ? 0 : (tops.get(id) ?? 0)) - SHEET_BAR_OVERLAP }),
+      view?.scrollToSection(id === undefined ? 0 : (tops.get(id) ?? 0)),
   };
 }
 
@@ -519,9 +519,11 @@ function SignInPage({ view }: { readonly view: NewProviderView }) {
           </ListSection>
         );
       })}
-      <Text textRole="footnote" className="px-4 text-foreground-muted">
-        {gt`You can also sign in later from the provider's page.`}
-      </Text>
+      {newProviderAwaitsSignIn(added, sent) ? (
+        <Text textRole="footnote" className="px-4 text-foreground-muted">
+          {gt`You can also sign in later from the provider's page.`}
+        </Text>
+      ) : null}
     </SheetFormScrollView>
   );
 }
