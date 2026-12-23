@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   GitRefName,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -92,6 +93,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
   passedChecks: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Checks already announced as green while a required context had yet to report. */
+  reportedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** The progress notification whose run must start before a replacement watch can count it. */
+  reportedChecksMessageId: Schema.optional(MessageId),
   /**
    * Marks one wake owed once every check has finished: the checks still pending when the required
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
