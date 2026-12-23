@@ -7,7 +7,8 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as Cause from "effect/Cause";
 import { useGT, useMessages } from "gt-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "../state/environments";

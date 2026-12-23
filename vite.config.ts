@@ -221,7 +221,7 @@ const EFFECT_RULES = {
   "effecttsgo/prefer-effect-number": "off",
   "effecttsgo/prefer-effect-record": "off",
   "effecttsgo/prefer-effect-string": "off",
-  "effecttsgo/prefer-namespace-import": "off",
+  "effecttsgo/prefer-namespace-import": "error",
   "effecttsgo/prefer-schema-over-json": "off",
   "effecttsgo/prefer-schema-tagged-error": "error",
   "effecttsgo/prefer-schema-type-property": "error",

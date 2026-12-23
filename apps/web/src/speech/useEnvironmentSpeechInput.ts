@@ -27,7 +27,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

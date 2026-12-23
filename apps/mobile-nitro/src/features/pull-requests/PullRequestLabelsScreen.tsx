@@ -10,7 +10,7 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";

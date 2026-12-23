@@ -5,7 +5,7 @@ import {
   isProviderWorkspaceSnapshotScanning,
   type ProviderWorkspaceSnapshotRefreshState,
 } from "@t3tools/client-runtime/providerSkills";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "../../state/server";
 

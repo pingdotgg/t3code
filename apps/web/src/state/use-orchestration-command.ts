@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "./session";

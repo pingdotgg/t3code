@@ -24,7 +24,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
   createContext,

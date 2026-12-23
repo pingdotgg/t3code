@@ -17,7 +17,7 @@ import {
   relocateReviewComment,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";

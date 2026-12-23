@@ -4,7 +4,7 @@ import {
   type PullRequestListInput,
   type PullRequestListResult,
 } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";

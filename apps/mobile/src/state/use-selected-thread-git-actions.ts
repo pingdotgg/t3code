@@ -19,7 +19,7 @@ import {
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { type M, useMessages, msg } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { useBranches } from "./queries";
 import { threadEnvironment } from "./threads";

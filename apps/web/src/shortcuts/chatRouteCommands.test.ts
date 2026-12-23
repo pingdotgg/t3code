@@ -10,7 +10,7 @@ import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
 import { useUiStateStore } from "../uiStateStore";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import type { Project } from "../types";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";

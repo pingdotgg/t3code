@@ -10,7 +10,7 @@ import {
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId, HostPressure, ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";

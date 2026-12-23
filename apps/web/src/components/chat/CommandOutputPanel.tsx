@@ -2,7 +2,7 @@ import type { CommandOutputView } from "@t3tools/client-runtime/state/command-ou
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 

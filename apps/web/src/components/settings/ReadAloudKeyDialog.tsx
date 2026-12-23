@@ -18,7 +18,7 @@ import {
 import { T, useGT, useMessages, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useId, useState } from "react";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import type { EnvironmentPresentation } from "../../state/environments";

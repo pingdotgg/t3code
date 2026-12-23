@@ -37,7 +37,7 @@ import {
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 

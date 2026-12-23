@@ -4,7 +4,8 @@ import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ProjectReadFileResult, ServerProvider } from "@t3tools/contracts";
 import {

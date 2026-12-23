@@ -3,9 +3,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
-import { HttpClient } from "effect/http";
-import type { HttpBody } from "effect/http";
-import { OtlpSerialization } from "effect/observability";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpBody from "effect/http/HttpBody";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import { otlpExportAttemptFailuresTotal } from "./Metrics.ts";
 

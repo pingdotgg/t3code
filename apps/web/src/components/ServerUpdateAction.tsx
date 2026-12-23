@@ -6,7 +6,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { environmentSession } from "~/state/session";
 import type {
   DesktopUpdateChannel,

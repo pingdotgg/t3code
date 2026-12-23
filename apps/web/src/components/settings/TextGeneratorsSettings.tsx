@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

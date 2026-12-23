@@ -19,7 +19,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";

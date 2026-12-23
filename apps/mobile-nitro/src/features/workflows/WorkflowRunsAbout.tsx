@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";

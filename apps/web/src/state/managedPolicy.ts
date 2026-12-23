@@ -1,6 +1,6 @@
 import type { EnvironmentId, ManagedPolicySummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";

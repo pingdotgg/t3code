@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { NativeSyntheticEvent } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Result from "effect/Result";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -111,7 +111,7 @@ export function useReviewCommentSelectionController(input: {
   };
 
   const selectedRowIds = hasActiveTarget
-    ? pipe(
+    ? Function.pipe(
         getSelectedReviewCommentLines(activeCommentTarget),
         Arr.filterMap((line) => {
           const rowId = nativeReviewDiffData.rowIdByCommentLineId.get(line.id);

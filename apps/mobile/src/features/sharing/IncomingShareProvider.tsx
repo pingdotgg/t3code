@@ -11,7 +11,7 @@ import {
   type SharePayload,
 } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { CommonActions } from "@react-navigation/native";

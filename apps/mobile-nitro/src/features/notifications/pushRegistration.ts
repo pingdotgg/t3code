@@ -8,7 +8,7 @@ import type {
   RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 

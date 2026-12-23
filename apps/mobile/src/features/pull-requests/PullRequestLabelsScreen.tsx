@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, T, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";
 import { Platform, View } from "react-native";

@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/thread-group-editor";
 import { ProjectIconColor, type ProjectIconOverride, type ThreadGroup } from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

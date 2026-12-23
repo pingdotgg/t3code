@@ -23,7 +23,7 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";

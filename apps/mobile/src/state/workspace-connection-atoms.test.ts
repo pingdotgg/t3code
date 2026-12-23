@@ -8,7 +8,8 @@ import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/conn
 import type { EnvironmentShellSummary } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
 import { projectWorkspaceState } from "./workspaceModel";

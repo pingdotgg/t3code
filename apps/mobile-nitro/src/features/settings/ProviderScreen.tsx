@@ -31,7 +31,7 @@ import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-sec
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
 import { ProjectIconColor, type ProviderInstanceId } from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {

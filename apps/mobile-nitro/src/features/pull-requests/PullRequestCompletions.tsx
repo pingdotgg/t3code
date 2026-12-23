@@ -9,7 +9,8 @@ import {
   type PullRequestCompletion,
   type PullRequestCompletionSupport,
 } from "@t3tools/shared/pullRequestComposerTrigger";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
