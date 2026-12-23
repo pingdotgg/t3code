@@ -43,7 +43,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { Etag, HttpRouter } from "effect/http";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -417,7 +417,7 @@ const TestLayer = Layer.mergeAll(
   databaseLayer,
   baseRuntime,
   management,
-  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+  Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("compact-transport")),
   }),
   Layer.effectDiscard(seed).pipe(Layer.provide(baseRuntime)),

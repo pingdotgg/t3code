@@ -1,5 +1,5 @@
 import {
-  EnvironmentId,
+  type EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
@@ -8,15 +8,12 @@ import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -31,24 +28,9 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import * as ServerEnvironmentIdentity from "./ServerEnvironmentIdentity.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
-
-export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
-  "ServerEnvironmentIdPersistenceError",
-  {
-    operation: Schema.Literals(["check", "read", "write", "initialize"]),
-    environmentIdPath: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    if (this.operation === "initialize") {
-      return `Server environment ID file is missing or empty after initialization at '${this.environmentIdPath}'.`;
-    }
-    return `Server environment ID ${this.operation} failed at '${this.environmentIdPath}'.`;
-  }
-}
 
 export class ServerEnvironment extends Context.Service<
   ServerEnvironment,
@@ -57,13 +39,6 @@ export class ServerEnvironment extends Context.Service<
     readonly getDescriptor: Effect.Effect<ExecutionEnvironmentDescriptor>;
   }
 >()("t3/environment/ServerEnvironment") {}
-
-export class ServerEnvironmentIdentity extends Context.Service<
-  ServerEnvironmentIdentity,
-  {
-    readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
-  }
->()("t3/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
 
 function platformOs(platform: NodeJS.Platform): ExecutionEnvironmentDescriptor["platform"]["os"] {
   switch (platform) {
@@ -91,107 +66,12 @@ function platformArch(
   }
 }
 
-const makeIdentity = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const random = yield* SecureRandom.SecureRandom;
-
-  const readPersistedEnvironmentId = Effect.gen(function* () {
-    const exists = yield* fileSystem.exists(serverConfig.environmentIdPath).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ServerEnvironmentIdPersistenceError({
-            operation: "check",
-            environmentIdPath: serverConfig.environmentIdPath,
-            cause,
-          }),
-      ),
-    );
-    if (!exists) {
-      return null;
-    }
-
-    const raw = yield* fileSystem.readFileString(serverConfig.environmentIdPath).pipe(
-      Effect.map((value) => value.trim()),
-      Effect.mapError(
-        (cause) =>
-          new ServerEnvironmentIdPersistenceError({
-            operation: "read",
-            environmentIdPath: serverConfig.environmentIdPath,
-            cause,
-          }),
-      ),
-    );
-
-    return raw.length > 0 ? raw : null;
-  });
-
-  const persistEnvironmentId = Effect.fn("ServerEnvironmentIdentity.persistEnvironmentId")(
-    function* (value: string, mode: "create" | "recover") {
-      const destinationPath =
-        mode === "recover"
-          ? `${serverConfig.environmentIdPath}.recovery`
-          : serverConfig.environmentIdPath;
-      const tempPath = yield* fileSystem.makeTempFileScoped({
-        directory: serverConfig.stateDir,
-        prefix: ".environment-id-",
-      });
-      yield* fileSystem.writeFileString(tempPath, `${value}\n`);
-      // Publish the completed file without replacing an ID created by another process.
-      yield* fileSystem.link(tempPath, destinationPath).pipe(
-        Effect.catchIf(
-          (cause) => cause.reason._tag === "AlreadyExists",
-          () => Effect.void,
-        ),
-      );
-      if (mode === "recover") {
-        // Keep the recovery ID so delayed initializers also publish the same winner.
-        yield* fileSystem.remove(tempPath);
-        yield* fileSystem.copyFile(destinationPath, tempPath);
-        yield* fileSystem.rename(tempPath, serverConfig.environmentIdPath);
-      }
-    },
-    Effect.scoped,
-    Effect.mapError(
-      (cause) =>
-        new ServerEnvironmentIdPersistenceError({
-          operation: "write",
-          environmentIdPath: serverConfig.environmentIdPath,
-          cause,
-        }),
-    ),
-  );
-
-  let environmentIdRaw = yield* readPersistedEnvironmentId;
-  if (!environmentIdRaw) {
-    const generated = yield* random.uuidV4();
-    yield* persistEnvironmentId(generated, "create");
-    let winner = yield* readPersistedEnvironmentId;
-    if (winner === null) {
-      yield* persistEnvironmentId(generated, "recover");
-      winner = yield* readPersistedEnvironmentId;
-    }
-    if (winner === null) {
-      return yield* new ServerEnvironmentIdPersistenceError({
-        operation: "initialize",
-        environmentIdPath: serverConfig.environmentIdPath,
-      });
-    }
-    environmentIdRaw = winner;
-  }
-
-  const environmentId = EnvironmentId.make(environmentIdRaw);
-  return ServerEnvironmentIdentity.of({
-    getEnvironmentId: Effect.succeed(environmentId),
-  });
-});
-
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const identity = yield* ServerEnvironmentIdentity;
+  const identity = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
@@ -410,9 +290,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layerIdentity = Layer.effect(ServerEnvironmentIdentity, makeIdentity);
-
 export const layer = Layer.effect(ServerEnvironment, make).pipe(
-  Layer.provideMerge(layerIdentity),
+  Layer.provideMerge(ServerEnvironmentIdentity.layer),
   Layer.provide(ProcessRunner.layer),
 );

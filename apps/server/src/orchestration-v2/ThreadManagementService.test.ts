@@ -27,7 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -1000,7 +1000,7 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     expect(outputOf(transcript.items[0]?.item)).toBe("starting\nready\n");
   }).pipe(
     Effect.provide(layer),
-    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+    Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
     }),
   );

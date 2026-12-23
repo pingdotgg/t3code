@@ -76,7 +76,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -498,7 +498,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<
     OrchestrationV2ThreadTranscript,
     Orchestrator.OrchestratorV2Error | ThreadTranscriptTooLargeError,
-    ServerEnvironment.ServerEnvironmentIdentity
+    ServerEnvironmentIdentity.ServerEnvironmentIdentity
   >;
   readonly getThreadSnapshotWindow: Orchestrator.OrchestratorV2["Service"]["getThreadSnapshotWindow"];
   readonly getProjectThreadRecords: <K extends ProjectionRecordField>(
@@ -840,7 +840,7 @@ const make = Effect.gen(function* () {
         return yield* new ThreadTranscriptTooLargeError({ threadId });
       }
       const { projection } = yield* orchestrator.getThreadSnapshot(threadId);
-      const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+      const environment = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
       const transcript = {
         threadId: projection.thread.id,
         title: projection.thread.title,

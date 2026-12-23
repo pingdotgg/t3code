@@ -19,7 +19,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -66,7 +66,7 @@ const serveTunnel = (options?: {
     const layerAuth = EnvironmentAuth.layer.pipe(
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provide(layerSecretStore),
-      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(ServerEnvironmentIdentity.layer),
       Layer.provide(layerConfig),
       Layer.provideMerge(layerDatabase),
       Layer.provide(layerNode),

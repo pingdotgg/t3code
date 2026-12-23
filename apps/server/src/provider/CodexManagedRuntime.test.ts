@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
@@ -264,7 +264,7 @@ it.live.each([
           NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)),
         ]),
         Effect.provide(ServerSecretStore.layer),
-        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+        Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(
             EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
           ),

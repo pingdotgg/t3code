@@ -134,7 +134,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds } from "../threadRenderAttachments.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,

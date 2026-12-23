@@ -30,7 +30,7 @@ import {
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
-import * as ManagedSettings from "./managedSettings.ts";
+import { type ManagedSettings, unmanagedSettings } from "./unmanagedSettings.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -38,7 +38,7 @@ export class ManagedPolicy extends Context.Service<
     /** Where the policy is read from, whether or not a file exists there. */
     readonly path: string;
     readonly document: ManagedPolicyDocument | undefined;
-    readonly settings: ManagedSettings.ManagedSettings;
+    readonly settings: ManagedSettings;
     readonly providers: ManagedProviders.ManagedProviders;
     /** What clients are told; absent when no policy applies. */
     readonly summary: ManagedPolicySummary | undefined;
@@ -101,13 +101,15 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
     return ManagedPolicy.of({
       path,
       document: undefined,
-      settings: ManagedSettings.unmanagedSettings,
+      settings: unmanagedSettings,
       providers: ManagedProviders.unmanagedProviders,
       summary: undefined,
     });
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
-  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
+  // Most machines have no policy, and short CLI commands read it too.
+  const { makeManagedSettings } = yield* Effect.promise(() => import("./managedSettings.ts"));
+  const settings = makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }

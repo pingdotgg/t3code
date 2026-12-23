@@ -15,7 +15,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
-import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "./environment/ServerEnvironmentIdentity.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -184,7 +184,7 @@ describe("ServerLoggerLive", () => {
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Sqlite.layerMemory),
           Layer.provide(ServerSecretStore.layer),
-          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(ServerEnvironmentIdentity.layer),
           Layer.provideMerge(layerConfig({ host: "localhost", port: 3773 })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );

@@ -5,12 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 
 const layerEnvironmentAuthPolicy = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   EnvironmentAuthPolicy.layer.pipe(
-    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerEnvironmentIdentity.layer),
     Layer.provide(
       Layer.effect(
         ServerConfig.ServerConfig,

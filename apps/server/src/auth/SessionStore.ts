@@ -23,7 +23,7 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import type {
   ServerAuthInternalError,
@@ -562,7 +562,7 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const serverEnvironment = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
   const signer = yield* PayloadSigner.fromSecret(

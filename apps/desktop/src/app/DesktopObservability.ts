@@ -13,7 +13,7 @@ import { releaseChannelOf, releaseResourceAttributes } from "@t3tools/shared/rel
 import {
   parsePersistedServerObservabilitySettings,
   type PersistedServerObservabilitySettings,
-} from "@t3tools/shared/serverSettings";
+} from "@t3tools/shared/serverObservabilitySettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

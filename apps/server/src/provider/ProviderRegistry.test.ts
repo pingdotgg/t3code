@@ -1,7 +1,7 @@
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
@@ -599,7 +599,7 @@ const layerTestNodeServices = Layer.mergeAll(
     }),
   ),
   layerDefaultCodexAndSecrets,
-  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+  Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
   }),
   // A login shell that prints nothing, so refreshes never take PATH from the developer's profile.

@@ -40,7 +40,7 @@ import {
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -278,7 +278,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
-        ServerEnvironment.layerIdentity,
+        ServerEnvironmentIdentity.layer,
         FetchHttpClient.layer,
       ).pipe(
         Layer.provideMerge(layerSecrets),

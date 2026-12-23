@@ -23,7 +23,7 @@ import * as Deferred from "effect/Deferred";
 import { subscribeChatGptHandoff } from "./CodexChatGptHandoff.ts";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
@@ -86,7 +86,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
 ) {
   const secretStore = existingStore ?? (yield* makeTestSecretStore());
   const environmentId = secretStore.environmentId;
-  const environment = ServerEnvironment.ServerEnvironmentIdentity.of({
+  const environment = ServerEnvironmentIdentity.ServerEnvironmentIdentity.of({
     getEnvironmentId: Effect.succeed(environmentId),
   });
   const signingKeyFor = (kid: string) => {
@@ -272,7 +272,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
   }).pipe(
     Effect.provideService(AnalyticsService.AnalyticsService, analytics),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+    Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, environment),
   );
   const phase = (phase: string) =>
     auth.controller.subscribe("owner").pipe(
@@ -353,7 +353,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       }).pipe(
         Effect.provideService(AnalyticsService.AnalyticsService, analytics),
         Effect.provideService(ServerSecretStore.ServerSecretStore, destinationStore.service),
-        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+        Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, environment),
       );
       return { auth: destination, secrets: destinationStore.service };
     }),
@@ -365,7 +365,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         resource: `${origin}/v1`,
       }).pipe(
         Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+        Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, environment),
       ),
     recreateAuth: makeCodexChatGptAuth({
       instanceId,
@@ -373,7 +373,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       resource: `${origin}/v1`,
     }).pipe(
       Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-      Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+      Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, environment),
     ),
     startRemote,
     signIn: signInWithMethod(),
@@ -1462,7 +1462,7 @@ const makeRenewalBroker = Effect.gen(function* () {
   }).pipe(
     Effect.provide(ServerSecretStore.layer),
     Effect.provideService(HttpClient.HttpClient, http),
-    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+    Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(environmentId),
     }),
   );
@@ -1761,7 +1761,7 @@ it.effect(
         }).pipe(
           Effect.provide(slowRemoveSecrets),
           Effect.provideService(HttpClient.HttpClient, http),
-          Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
             getEnvironmentId: Effect.succeed(environmentId),
           }),
         );

@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
@@ -45,7 +45,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const broker = yield* CodexManagedTokenBroker.CodexManagedTokenBroker;
-  const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const environmentIdentity = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
   const auth = yield* makeCodexChatGptAuth({

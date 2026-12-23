@@ -7,6 +7,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import { Argument, Command } from "effect/cli";
@@ -27,7 +28,6 @@ import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pairCommand.ts";
 import type { policyCommand } from "./cli/policyCommand.ts";
 import type { projectCommand } from "./cli/projectCommand.ts";
-import type { serveCommand, startCommand } from "./cli/serveCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
 import type { serviceCommand } from "./cli/serviceCommand.ts";
 import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
@@ -96,6 +96,40 @@ const serviceLauncherCommand = Command.make("__service-launcher").pipe(
     Effect.promise(() => import("./cli/serviceLauncher.ts")).pipe(
       Effect.flatMap(({ runServiceLauncherCli }) =>
         Effect.sync(() => void runServiceLauncherCli()),
+      ),
+    ),
+  ),
+);
+
+// Loaded when a server starts, so `--help` skips contracts and the server modules.
+const server = Effect.promise(() => import("./cli/serverCommand.ts"));
+
+const startCommand = Command.make("start", { ...sharedServerCommandFlags }).pipe(
+  Command.withDescription("Same as `t3`."),
+  Command.unlisted,
+  Command.withHandler((flags) =>
+    Effect.flatMap(server, (module) =>
+      module.runServerCommand(flags, { rejectRunningServer: true }),
+    ),
+  ),
+);
+
+// Serve never bootstraps a project, so it does not offer the flag that asks for one.
+const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
+
+const serveCommand = Command.make("serve", serveCommandFlags).pipe(
+  Command.withShortDescription("Run T3 Code in this terminal, with no browser."),
+  Command.withDescription(
+    "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.flatMap(server, (module) =>
+      module.runServerCommand(
+        { ...flags, autoBootstrapProjectFromCwd: Option.none() },
+        {
+          startupPresentation: "headless",
+          forceAutoBootstrapProjectFromCwd: false,
+        },
       ),
     ),
   ),
@@ -180,19 +214,8 @@ function makeSubcommandEntries(
       unlisted: true,
       load: () => import("./cli/acpMcpBridge.ts").then((m) => m.acpMcpCallCommand),
     },
-    {
-      name: "start",
-      description: "Same as `t3`.",
-      unlisted: true,
-      load: () => import("./cli/serveCommand.ts").then((m) => m.startCommand),
-    },
-    {
-      name: "serve",
-      shortDescription: "Run T3 Code in this terminal, with no browser.",
-      description:
-        "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
-      load: () => import("./cli/serveCommand.ts").then((m) => m.serveCommand),
-    },
+    startCommand,
+    serveCommand,
     {
       name: "app",
       description: "Open a project in the running T3 Code desktop app.",
@@ -367,15 +390,6 @@ async function buildCli({
   const entries = makeSubcommandEntries(cloudEnabled);
   const selection = args === undefined ? "all" : subcommandsToLoad(args);
 
-  // A server start needs both the definitions and the server; load them together, not in turn.
-  if (
-    (args?.[0] === "serve" || args?.[0] === "start") &&
-    !args.some((arg) => /^(?:-h$|--help)/.test(arg))
-  ) {
-    // The command awaits the same import and reports its failure.
-    void import("./cli/serverCommand.ts").catch(() => {});
-  }
-
   const subcommands: ReadonlyArray<CliSubcommand> = await Promise.all(
     entries.map((entry) => {
       if (!isLazyDescriptor(entry)) return entry;
@@ -396,9 +410,7 @@ async function buildCli({
       "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
     ),
     Command.withHandler((flags) =>
-      Effect.promise(() => import("./cli/serverCommand.ts")).pipe(
-        Effect.flatMap(({ runDefaultServerCommand }) => runDefaultServerCommand(flags)),
-      ),
+      Effect.flatMap(server, (module) => module.runDefaultServerCommand(flags)),
     ),
     Command.withSubcommands(subcommands),
   );

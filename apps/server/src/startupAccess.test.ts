@@ -21,7 +21,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
-import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "./environment/ServerEnvironmentIdentity.ts";
 import { resolveBaseDir } from "./os-jank.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -249,7 +249,7 @@ describe("headlessServeOutput", () => {
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Sqlite.layerMemory),
       Layer.provide(ServerSecretStore.layer),
-      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(ServerEnvironmentIdentity.layer),
       Layer.provideMerge(layerConfig),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );

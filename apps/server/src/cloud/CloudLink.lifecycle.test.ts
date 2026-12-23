@@ -25,6 +25,7 @@ import {
   type ServiceUpdateRecord,
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
@@ -250,7 +251,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           EnvironmentAuth.layer.pipe(
             Layer.provide(layerManagedPolicy),
             Layer.provide(SqlitePersistence.layerMemory),
-            Layer.provide(ServerEnvironment.layerIdentity),
+            Layer.provide(ServerEnvironmentIdentity.layer),
           ),
         ),
         Layer.provideMerge(layerHarnessDeps),

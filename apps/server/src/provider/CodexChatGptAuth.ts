@@ -33,7 +33,7 @@ import { type SessionLockTask, withChatGptSessionLock } from "./CodexChatGptSess
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 
 const isSetupError = Schema.is(ProviderSetupError);
 const RESOURCE = "https://api.openai.com/v1";
@@ -188,7 +188,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   environmentLocks.set(store.binding.key, lock);
   const withSessionLock = <A, E, R>(task: SessionLockTask<A, E, R>) =>
     withChatGptSessionLock(secrets.directory, store.binding.key, options.instanceId, task);
-  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const environment = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const hostId = `urn:uuid:${yield* environment.getEnvironmentId}`;
   const resource = options.resource ?? RESOURCE;
   const failure = (operation: string, detail: string) =>

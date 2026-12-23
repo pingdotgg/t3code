@@ -45,6 +45,7 @@ import * as ServerConfig from "./config.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "./environment/ServerEnvironmentIdentity.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
@@ -344,7 +345,7 @@ const layerStartupDependencies = (options: {
   const layerAuth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(ServerEnvironment.layerIdentity),
+    Layer.provideMerge(ServerEnvironmentIdentity.layer),
     Layer.provide(layerCoreBase),
   );
   const layerServerEnvironment = Layer.succeed(

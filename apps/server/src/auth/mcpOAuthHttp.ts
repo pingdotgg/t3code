@@ -22,7 +22,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
 import { agentApprovalAppUrlConfig } from "../cloud/publicConfig.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
@@ -88,7 +88,7 @@ export const layerWithLinkState = <E = never>(
     Effect.fnUntraced(function* (handlers) {
       const oauth = yield* McpOAuth.McpOAuth;
       const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-      const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+      const serverEnvironment = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
       const hostedAppUrl = yield* agentApprovalAppUrlConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
       );

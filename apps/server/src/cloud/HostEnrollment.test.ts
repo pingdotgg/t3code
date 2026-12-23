@@ -14,7 +14,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import { CLOUD_LINKED_USER_ID } from "./config.ts";
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as HostEnrollment from "./HostEnrollment.ts";
@@ -77,7 +77,7 @@ function makeLayer(relay: ReturnType<typeof makeFakeRelay>) {
   return Layer.mergeAll(
     EnvironmentKeys.layer.pipe(Layer.provideMerge(secrets)),
     relay.layer,
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(ENVIRONMENT_ID),
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

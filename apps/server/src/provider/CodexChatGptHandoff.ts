@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 export function subscribeChatGptHandoff(
@@ -46,8 +46,8 @@ export function subscribeChatGptHandoff(
       }).pipe(
         Effect.provideService(ServerSecretStore.ServerSecretStore, store),
         Effect.provideService(
-          ServerEnvironment.ServerEnvironmentIdentity,
-          ServerEnvironment.ServerEnvironmentIdentity.of({
+          ServerEnvironmentIdentity.ServerEnvironmentIdentity,
+          ServerEnvironmentIdentity.ServerEnvironmentIdentity.of({
             getEnvironmentId: Effect.succeed(input.environmentId),
           }),
         ),

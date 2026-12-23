@@ -62,6 +62,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
@@ -1549,7 +1550,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       ) {
         yield* HostEnrollment.cancelHostRequest(result.hostRequest).pipe(
           Effect.provideService(EnvironmentSigningKey, signingKey),
-          Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+          Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, environment),
           Effect.provideService(SecureRandom.SecureRandom, random),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.timeout("5 seconds"),

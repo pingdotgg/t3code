@@ -13,8 +13,8 @@ import {
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
-  threadHtmlRenderAttachmentIds,
 } from "./attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds } from "./threadRenderAttachments.ts";
 
 describe("attachmentStore", () => {
   it("derives stable attachment ids for idempotent message retries", () => {

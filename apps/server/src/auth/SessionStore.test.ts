@@ -15,7 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -36,7 +36,7 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
   ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-auth-session-test-" })));
 
 const layerServerEnvironment = (environmentId: EnvironmentId) =>
-  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+  Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });
 

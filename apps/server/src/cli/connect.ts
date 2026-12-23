@@ -53,7 +53,7 @@ import {
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   isProcessAlive,
@@ -420,7 +420,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
     return { status: "not-authenticated" } satisfies RelayUnlinkResult;
   }
 
-  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const environment = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const environmentId = yield* environment.getEnvironmentId;
   const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
@@ -543,7 +543,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | HttpClient.HttpClient
     | Prompt.Environment
     | ServerConfig.ServerConfig
-    | ServerEnvironment.ServerEnvironmentIdentity
+    | ServerEnvironmentIdentity.ServerEnvironmentIdentity
     | ManagedPolicy.ManagedPolicy
   >,
   options?: {

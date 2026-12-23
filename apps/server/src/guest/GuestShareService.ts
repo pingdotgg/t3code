@@ -45,8 +45,8 @@ import {
   removeAttachmentFiles,
   resolveAttachmentPath,
   resolveAttachmentPathById,
-  threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds } from "../threadRenderAttachments.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";

@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -44,7 +45,7 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
   Layer.provide(Sqlite.layerMemory),
   Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerEnvironment.layerIdentity),
+  Layer.provideMerge(ServerEnvironmentIdentity.layer),
   Layer.provide(layerConfig),
 );
 const notLinked: McpOAuthHttp.McpOAuthCloudLinkState = {
@@ -919,7 +920,7 @@ it.effect(
       Layer.provide(layerPolicy),
       Layer.provide(Sqlite.layerMemory),
       Layer.provideMerge(ServerSecretStore.layer),
-      Layer.provideMerge(ServerEnvironment.layerIdentity),
+      Layer.provideMerge(ServerEnvironmentIdentity.layer),
       Layer.provide(layerConfig),
     );
     const layerSettings = Layer.unwrap(

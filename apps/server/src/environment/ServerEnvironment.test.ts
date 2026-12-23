@@ -21,6 +21,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "./ServerEnvironmentIdentity.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
@@ -214,11 +215,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       let remaining = 2;
       let emptyReads = 0;
       const readIdentity = Effect.gen(function* () {
-        const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+        const identity = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
         return yield* identity.getEnvironmentId;
       }).pipe(
         Effect.tap(() => Deferred.succeed(firstInitialized, undefined)),
-        Effect.provide(Layer.fresh(ServerEnvironment.layerIdentity)),
+        Effect.provide(Layer.fresh(ServerEnvironmentIdentity.layer)),
         Effect.provideService(ServerConfig.ServerConfig, serverConfig),
         Effect.provideService(FileSystem.FileSystem, {
           ...fileSystem,

@@ -67,6 +67,7 @@
     "./htmlRender": "./src/htmlRender.ts",
     "./favicon": "./src/favicon.ts",
     "./Struct": "./src/Struct.ts",
+    "./serverObservabilitySettings": "./src/serverObservabilitySettings.ts",
     "./serverSettings": "./src/serverSettings.ts",
     "./agentTools": "./src/agentTools.ts",
     "./backgroundActivitySettings": "./src/backgroundActivitySettings.ts",

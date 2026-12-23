@@ -51,7 +51,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -187,7 +187,7 @@ const serveOrchestrationHttp = (
     const routes = HttpApiBuilder.layer(TranscriptTestApi).pipe(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(
-        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
       ),
@@ -265,7 +265,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     )
       .getThreadTranscript(thread.id)
       .pipe(
-        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+        Effect.provideService(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
         Effect.flip,

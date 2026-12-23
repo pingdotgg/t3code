@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
@@ -205,7 +205,7 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
   claims: Readonly<Record<string, unknown>>,
 ) {
   const signingKey = yield* EnvironmentSigningKey;
-  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+  const environmentId = yield* (yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity)
     .getEnvironmentId;
   const random = yield* SecureRandom.SecureRandom;
   const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);

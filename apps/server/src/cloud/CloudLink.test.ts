@@ -19,6 +19,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
@@ -99,7 +100,7 @@ const makeBaseLayer = (policy?: ManagedPolicyDocument) => {
     ServerSettings.ServerSettingsService.layerTest(),
     ManagedPolicy.layerTest(policy),
     SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
-    ServerEnvironment.layerIdentity.pipe(
+    ServerEnvironmentIdentity.layer.pipe(
       Layer.provide(layerConfig),
       Layer.provide(NodeServices.layer),
       Layer.provide(NodePlatformCrypto.layer),

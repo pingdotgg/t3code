@@ -50,7 +50,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { Rpc, RpcGroup, RpcServer, RpcSerialization } from "effect/rpc";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../src/config.ts";
-import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../src/environment/ServerEnvironmentIdentity.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
@@ -241,7 +241,7 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
     layerRuntime,
     ProjectStore.layer,
     OrchestrationEventStore.layer,
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    Layer.succeed(ServerEnvironmentIdentity.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
     }),
   ).pipe(

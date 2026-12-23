@@ -20,7 +20,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -57,7 +57,7 @@ const makeAuthLayer = (prefix: string) => {
     Layer.provideMerge(layerSqlite),
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerEnvironmentIdentity.layer),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix })),
     Layer.provide(layerBase),
   );

@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerEnvironmentIdentity from "../environment/ServerEnvironmentIdentity.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import * as Protocol from "./CodexManagedTokenProtocol.ts";
 
@@ -43,7 +43,7 @@ export class CodexManagedTokenBroker extends Context.Service<
 const io = <A>(f: () => Promise<A>) =>
   Effect.tryPromise({ try: f, catch: (cause) => new BrokerStartError({ cause }) });
 const acquireListener = Effect.gen(function* () {
-  const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const identity = yield* ServerEnvironmentIdentity.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
   const platform = yield* HostProcess.Platform;
   const uid = yield* HostProcess.UserId;
