@@ -11,6 +11,7 @@ import {
 /** One command row's output as a client holds it. */
 export interface CommandOutputView {
   readonly output: TerminalOutputState;
+  readonly savedOutputPath?: string | null | undefined;
   /** False once the command settled and `output` is final. */
   readonly running: boolean;
 }
@@ -35,6 +36,7 @@ export function applyCommandOutputFrame(
       { ...base, truncated: base.truncated || frame.truncated },
       frame.text,
     ),
+    savedOutputPath: frame.savedOutputPath,
     running: frame.running,
   };
 }

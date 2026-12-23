@@ -1074,7 +1074,9 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": ["Åtgärder för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Redigera",
+  "208d81634c27618c": "godkände tidigare",
   "6e3e39ec5d8319cb": "godkände",
+  "bfaa7f90c32d95c8": "drog tillbaka sitt godkännande",
   "19457e00ddb1a4bb": "begärde ändringar",
   "c6ddd60e25c3224f": "kommenterade",
   "4d4125862abfa642": "startade en diskussion",
@@ -2564,6 +2566,8 @@
   "98766e54ad2d4470": "Inga utdata.",
   "e49f3905197ce71b": "Kunde inte läsa in utdata.",
   "cebc83d08a9ca1ac": "Utdata är inte längre tillgängliga.",
+  "40adb5cd08074f76": "Utdata har kortats ned",
+  "08f051faff6541de": "Kopiera sökväg till loggen",
   "2a114c4f5385d50d": "Läser in utdata…",
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
@@ -4181,6 +4185,7 @@
   "1d14864a4e15c953": "Kunde inte slutföra röstinspelningen.",
   "30ddc1e7b6b674a5": "Utkastet ändrades medan röstinmatningen pågick. Transkriptionen lades inte till.",
   "b41988d3bac56d0c": "Inget tal upptäcktes.",
+  "4250f1bc9600c13a": "Ingen fil på den sökvägen matchar en modellvariant som stöds och som inte redan är installerad.",
   "7f312331e19e4fea": "Livetranskriberingen slutade svara.",
   "2dbbedc82a1e6f3b": "Rösttranskriberingen avbröts.",
   "3fe7f357b504912f": "Samtycket till röstinspelning återkallades.",
@@ -5982,9 +5987,17 @@
   "9a6397f82ad26163": ["Öppna löst diskussion i ", ["path"]],
   "2ea75752b27ee653": ["Öppna olöst diskussion i ", ["path"]],
   "61f42539358d6835": ["Visa commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " godkände tidigare" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " godkände" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " drog tillbaka sitt godkännande" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
