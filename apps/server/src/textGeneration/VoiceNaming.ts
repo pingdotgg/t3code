@@ -1,4 +1,5 @@
-import type { AuthSessionId, VoiceNamingMessage, VoiceNamingRequest } from "@t3tools/contracts";
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceNamingMessage, VoiceNamingRequest } from "@t3tools/contracts/orchestrationV2";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";

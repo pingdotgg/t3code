@@ -1,4 +1,4 @@
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { VoiceTranscriber } from "./transcription.ts";
 
 export interface VoiceRecording {
