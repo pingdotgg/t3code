@@ -17,18 +17,12 @@ const STAND_INS: ReadonlyArray<readonly [character: string, standIn: string]> = 
 const HAS_STAND_IN =
   /[\u1680\uF0F1\uF0F2]|&#(?:x0*(?:1680|f0f[12])|0*(?:5760|6168[12]));|%E1%9A%80|%EF%83%B[12]/i;
 
-// Words, unlike micromark, reads `<a title=[x](/a.b)>` as a tag and, after `$$` math, `[r]: [x](/a.b)`
-// as a definition. Both would hide the text.
-const MAY_HIDE = /(?:<[a-z][^<>]*=|\[[^^[\]][^[\]]*\]:)\s*[^\s<>]*$/i;
-
 type Destination = NonNullable<ReturnType<typeof spacedPathDestination>>;
 
 function candidates(markdown: string): Destination[] {
-  return Array.from(markdown.matchAll(/\]\([ \t]*(?=[^\s<])/g), (match) => {
-    const destination = spacedPathDestination(markdown, match.index + match[0].length);
-    const before = destination && markdown.slice(Math.max(0, match.index - 200), match.index);
-    return before && MAY_HIDE.test(before) ? null : destination;
-  }).filter((destination) => destination !== null);
+  return Array.from(markdown.matchAll(/\]\([ \t]*(?=[^\s<])/g), (match) =>
+    spacedPathDestination(markdown, match.index + match[0].length),
+  ).filter((destination) => destination !== null);
 }
 
 function replacePaths(
@@ -53,13 +47,17 @@ const mask = (path: string) =>
 
 // GFM, because a footnote or table decides what is a definition, which shows nothing.
 const parser = unified().use(remarkParse).use(remarkGfm);
-const MAX_CACHED_BLOCKS = 128;
+const MAX_CACHED_BLOCKS = 256;
+// Room for a list of about 100 links. The parser takes quadratic time on open brackets.
+const MAX_BLOCK_CHARS = 32_000;
+const MAX_BLOCK_BRACKETS = 512;
 const pathsByBlock = new Map<string, readonly Destination[]>();
 
 /** The destinations in `block` that a parser reads as links or images once masked. */
 function blockPaths(block: string): readonly Destination[] {
   const cached = pathsByBlock.get(block);
   if (cached) return cached;
+  if (block.length > MAX_BLOCK_CHARS || block.split("[").length > MAX_BLOCK_BRACKETS) return [];
   const found = candidates(block);
   if (found.length === 0) return found;
   // remark-parse leaves one leading BOM out of its offsets.
@@ -76,7 +74,8 @@ function blockPaths(block: string): readonly Destination[] {
     const type = typeByEnd.get(end);
     return type === "image" || (type === "link" && !insideLink);
   });
-  if (pathsByBlock.size >= MAX_CACHED_BLOCKS) pathsByBlock.clear();
+  if (pathsByBlock.size >= MAX_CACHED_BLOCKS)
+    pathsByBlock.delete(pathsByBlock.keys().next().value!);
   pathsByBlock.set(block, paths);
   return paths;
 }
@@ -84,8 +83,10 @@ function blockPaths(block: string): readonly Destination[] {
 function replaceSpacedPaths(markdown: string, replace: (path: string) => string): string {
   if (!markdown.includes("](") || HAS_STAND_IN.test(markdown) || candidates(markdown).length === 0)
     return markdown;
-  // By block, so a growing reply parses only its open block again.
-  return (splitMarkdownBlocks(markdown) ?? [markdown])
+  // By block, so a growing reply parses only its open block again. The splitter takes no `\r`.
+  let end = 0;
+  return (splitMarkdownBlocks(markdown.replaceAll("\r\n", " \n")) ?? [markdown])
+    .map(({ length }) => markdown.slice(end, (end += length)))
     .map((block) => replacePaths(block, blockPaths(block), replace))
     .join("");
 }
@@ -107,8 +108,8 @@ export function unmaskPathSpaces(text: string): string {
 }
 
 /** Writes those destinations in angle brackets, for the native parsers, which take text. */
-export const markdownWithAngledPaths = (markdown: string) =>
-  replaceSpacedPaths(markdown, (path) => `<${path}>`);
+export const markdownWithAngledPaths = (markdown: string, only?: (path: string) => boolean) =>
+  replaceSpacedPaths(markdown, (path) => (only?.(path) === false ? path : `<${path}>`));
 
 /** Reads bare local destinations with spaces as links and images. Must follow `remarkParse`. */
 export function remarkKeepPathSpaces(this: Processor) {

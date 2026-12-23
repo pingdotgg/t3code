@@ -49,8 +49,13 @@ function unclosedBlockEnd(text: string): string | undefined {
 
 /** Appends an embed for each saved image the reply does not already show. */
 export function appendGeneratedImageEmbeds(reply: string, savedPaths: Iterable<string>): string {
-  // Clients that cannot read a bare path with spaces show the stored reply too.
-  const text = markdownWithAngledPaths(reply);
+  // A bare path with spaces now counts as shown, so no embed is added. Older clients would show it
+  // as text.
+  const saved = Array.from(savedPaths);
+  const keys = new Set(saved.map(normalizeProjectPathForComparison));
+  const text = markdownWithAngledPaths(reply, (path) =>
+    keys.has(normalizeProjectPathForComparison(markdownDestinationHostPath(path) ?? path)),
+  );
   const shown = new Set(
     chatMarkdownImageSources(text).flatMap((source) => {
       const path = markdownDestinationHostPath(source);
@@ -58,7 +63,7 @@ export function appendGeneratedImageEmbeds(reply: string, savedPaths: Iterable<s
     }),
   );
   const missing = new Map<string, string>();
-  for (const path of savedPaths) {
+  for (const path of saved) {
     const key = normalizeProjectPathForComparison(path);
     if (!shown.has(key) && !missing.has(key)) missing.set(key, path);
   }

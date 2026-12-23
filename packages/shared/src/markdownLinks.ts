@@ -1106,11 +1106,13 @@ const NOT_ONE_PATH = [
   // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
   / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
   // A file and more text, which today may link the file: `/tmp/a.ts and b/c.ts`.
-  /\.[a-z]\w*(?::[\d:-]+)?(?:[,;:]+ | (?:and|or|then|for|to|in|with|vs|is|[+&=→]+)(?=[ .]))/i,
+  /\.[a-z]\w*(?::[\d:-]+)?(?:[,;:]+ | +[^\s\\/]+ )/i,
+  // Link resolvers cut a path at its first `#` or `?`, so it can only end a file name.
+  /^[^#?]*[#?][^]*[\\/ ]/,
   // A system program and its arguments.
   /^\/(?:(?:usr|opt|snap)\/(?:[^/ ]+\/)*)?s?bin\/[^/ ]+ /,
   // Already a link with a title: `/docs (1/2)`.
-  /^\S* +\([^()]*\)$/,
+  /^\S* +\((?:[^()\\]|\\.)*\)$/,
   // An unclosed title or code. A lone `%` ends up encoded wrong.
   /["`]|%(?![\da-f]{2})/i,
 ];
@@ -1122,9 +1124,7 @@ function isSpacedPath(path: string): boolean {
   const name = path.slice(nameStart);
   const file = name.split(/[#?]/, 1)[0]!;
   const hasExtension = EXTENSION.test(file);
-  // Link resolvers cut a path at its first `#` or `?`, which is right only after a file name.
-  if (/[#?]/.test(path.slice(0, nameStart)) || (file !== name && !hasExtension)) return false;
-  if (FILE_THEN_WORD.test(file)) return false;
+  if ((file !== name && !hasExtension) || FILE_THEN_WORD.test(file)) return false;
   if (!LOCAL_ROOT.test(path)) {
     const firstName = path.split(/[\\/]/, 1)[0]!;
     if (nameStart === 0 || !hasExtension || firstName.includes(":") || PROSE.test(firstName))
@@ -1135,6 +1135,9 @@ function isSpacedPath(path: string): boolean {
   return path.startsWith("\\\\") || parseMarkdownFileLink(path) !== null;
 }
 
+// Text before a destination that would vanish: Words, unlike micromark, reads `<a title=[x](/a.b)>`
+// as a tag and, after `$$` math, `[r]: [x](/a.b)` as a definition. Or a destination on a new line.
+const NO_DESTINATION = /(?:<[a-z][^<>]*=|\[[^^[\]][^[\]]*\]:)\s*[^\s<>]*\]\([ \t]*$|[\r\n][ \t]*$/i;
 const TITLE_END = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')[ \t]*\)/y;
 // The rest of an enclosing link's label: `[outer [x](/a b.ts) and [1]](/c.md)`. Bounded, so a line
 // of many links stays linear.
@@ -1164,7 +1167,8 @@ export function spacedPathDestination(markdown: string, hrefStart: number) {
     } else return null;
     if (end === 0) continue;
     const path = markdown.slice(hrefStart, match.index).trimEnd();
-    if (!isSpacedPath(path)) return null;
+    const before = markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
+    if (!isSpacedPath(path) || NO_DESTINATION.test(before)) return null;
     INSIDE_LINK.lastIndex = end;
     return {
       hrefStart,
