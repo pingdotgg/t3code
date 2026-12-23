@@ -489,6 +489,54 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect.each([
+    { name: "stays hours ahead", corrected: false },
+    { name: "is corrected while the relay answers", corrected: true },
+  ])("restores a link marked revoked when a skewed host clock $name", ({ corrected }) => {
+    const relayNow = 1_800_000_000;
+    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
+      [tunnelSecret, confirmedOriginSecret, ...linkSecrets, [CLOUD_LINK_REVOKED, "true"]],
+      {
+        onRequest: () => (corrected ? TestClock.setTime(relayNow * 1_000) : Effect.void),
+        respond: () => {
+          const body = requests.at(-1)?.body;
+          if (body?._tag !== "Uint8Array") throw new Error("Expected a JSON recovery request");
+          const { proof } = JSON.parse(new TextDecoder().decode(body.body)) as { proof: string };
+          const { iat } = JSON.parse(Buffer.from(proof.split(".")[1]!, "base64url").toString()) as {
+            iat: number;
+          };
+          const headers = { date: "Fri, 15 Jan 2027 08:00:00 GMT" };
+          return Math.abs(iat - relayNow) > 60
+            ? Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "not_authorized",
+                  traceId: "trace-skewed",
+                },
+                { status: 401, headers },
+              )
+            : Response.json({ status: "ready" }, { headers });
+        },
+      },
+    );
+
+    // Set before the harness starts: moving the TestClock later steps its forked timers for minutes.
+    return TestClock.setTime((relayNow + 8.5 * 60 * 60) * 1_000).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toMatchObject({
+            status: "ready",
+          });
+          expect(requests).toHaveLength(2);
+          expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+          expect(applyConfigCalls).toEqual([tunnelConfig]);
+        }).pipe(run),
+      ),
+    );
+  });
+
   it.effect("marks a link the relay rejects as revoked and stops its tunnel", () => {
     const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
       [tunnelSecret, ...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"]],

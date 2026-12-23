@@ -38,6 +38,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
 } from "@t3tools/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -766,11 +767,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     });
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [runtimeBytes, markerBytes, revoked] = yield* Effect.all([
-          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-          secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
-          secrets.get(CLOUD_LINK_REVOKED),
-        ]);
+        const [runtimeBytes, markerBytes, revoked] = yield* Effect.all(
+          [
+            secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+            secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+            secrets.get(CLOUD_LINK_REVOKED),
+          ],
+          { concurrency: 3 },
+        );
         // Registration clears the mark and starts the tunnel if the relay still accepts the link.
         if (Option.isNone(runtimeBytes) || Option.isSome(revoked)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
@@ -1077,10 +1081,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const makeManagedTunnelRecoveryProof = Effect.fn(
     "environment.cloud.makeManagedTunnelRecoveryProof",
-  )(function* (input: ManagedTunnelRecoveryProofInput) {
+  )(function* (input: ManagedTunnelRecoveryProofInput, issuedAtMillis: number) {
     const configuredIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
-    const now = yield* DateTime.now;
-    const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
+    const issuedAt = Math.floor(issuedAtMillis / 1_000);
     const claims = {
       iss: `t3-env:${input.environmentId}`,
       aud: normalizeRelayIssuer(
@@ -1115,7 +1118,40 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
   });
 
-  /** Stops the tunnel but keeps credentials: clock skew can cause 401s. A relink during the request returns false without marking; accepted registration clears the mark. */
+  /** A host booted before NTP sync dates proofs outside the relay's window; re-date once with the relay's clock. */
+  const relayRequestWithRecoveryProof = Effect.fn(
+    "environment.cloud.relayRequestWithRecoveryProof",
+  )(function* <A>(
+    input: ManagedTunnelRecoveryProofInput,
+    send: (proof: string) => Effect.Effect<A, RelayRequestError>,
+  ) {
+    // Read before sending: NTP can correct the clock while the relay is answering.
+    const issuedAtMillis = yield* Clock.currentTimeMillis;
+    return yield* makeManagedTunnelRecoveryProof(input, issuedAtMillis).pipe(
+      Effect.flatMap(send),
+      Effect.catchTags({
+        RelayRequestError: Effect.fn("environment.cloud.redateRecoveryProof")(function* (error) {
+          const relayDateMillis = error.relayDateMillis;
+          if (error.rejection !== "unauthorized" || relayDateMillis === undefined) {
+            return yield* error;
+          }
+          const skewMillis = issuedAtMillis - relayDateMillis;
+          if (Math.abs(skewMillis) <= 30_000) {
+            return yield* error;
+          }
+          yield* Effect.logWarning(
+            "T3 Connect refused a recovery proof dated with this machine's clock; retrying with the relay's time",
+            { skewMillis },
+          );
+          return yield* makeManagedTunnelRecoveryProof(input, relayDateMillis).pipe(
+            Effect.flatMap(send),
+          );
+        }),
+      }),
+    );
+  });
+
+  /** Stops the tunnel but keeps credentials, so a link the relay accepts again recovers. A relink during the request returns false without marking; accepted registration clears the mark. */
   const markLinkRevoked = (credential: string, cause: RelayRequestError) =>
     endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
@@ -1167,26 +1203,25 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     const environmentId = yield* environment.getEnvironmentId;
     const relayUrlValue = bytesToString(relayUrl.value);
     const cloudUserIdValue = bytesToString(cloudUserId.value);
-    const proof = yield* makeManagedTunnelRecoveryProof({
-      action: "register",
-      environmentId,
-      cloudUserId: cloudUserIdValue,
-      relayUrl: relayUrlValue,
-      tunnelId: config.tunnelId,
-      origin,
-    });
+    const tunnelId = config.tunnelId;
     const credential = bytesToString(environmentCredential.value);
-    const registered = yield* relayClientRequest({
-      url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
-      token: credential,
-      payload: {
+    const registered = yield* relayRequestWithRecoveryProof(
+      {
+        action: "register",
+        environmentId,
         cloudUserId: cloudUserIdValue,
-        tunnelId: config.tunnelId,
+        relayUrl: relayUrlValue,
+        tunnelId,
         origin,
-        proof,
       },
-      schema: RelayManagedEndpointRecoveryRegistrationResponse,
-    }).pipe(
+      (proof) =>
+        relayClientRequest({
+          url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
+          token: credential,
+          payload: { cloudUserId: cloudUserIdValue, tunnelId, origin, proof },
+          schema: RelayManagedEndpointRecoveryRegistrationResponse,
+        }),
+    ).pipe(
       Effect.catchTags({
         RelayRequestError: (error) =>
           error.rejection === "unauthorized"
@@ -1281,30 +1316,31 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     const relayUrlValue = bytesToString(relayUrl.value);
     const cloudUserIdValue = bytesToString(cloudUserId.value);
     const origin = parsedOrigin.origin;
-    const proof = yield* makeManagedTunnelRecoveryProof({
-      action: "recover",
-      environmentId,
-      cloudUserId: cloudUserIdValue,
-      relayUrl: relayUrlValue,
-      origin,
-    });
     const credential = bytesToString(environmentCredential.value);
     if (options?.onRelayRequest !== undefined) {
       yield* options.onRelayRequest;
     }
-    const recovered = yield* relayClientRequest({
-      url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel`,
-      token: credential,
-      payload: {
+    const recovered = yield* relayRequestWithRecoveryProof(
+      {
+        action: "recover",
+        environmentId,
         cloudUserId: cloudUserIdValue,
+        relayUrl: relayUrlValue,
         origin,
-        proof,
       },
-      schema: RelayManagedEndpointRecoveryResponse,
-      timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
-    }).pipe(
+      (proof) =>
+        relayClientRequest({
+          url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel`,
+          token: credential,
+          payload: { cloudUserId: cloudUserIdValue, origin, proof },
+          schema: RelayManagedEndpointRecoveryResponse,
+          timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
+        }),
+    ).pipe(
       Effect.tapError((error) =>
-        error.rejection === "unauthorized" ? markLinkRevoked(credential, error) : Effect.void,
+        error._tag === "RelayRequestError" && error.rejection === "unauthorized"
+          ? markLinkRevoked(credential, error)
+          : Effect.void,
       ),
     );
     if (recovered.endpointRuntime.providerKind !== "cloudflare_tunnel") {
