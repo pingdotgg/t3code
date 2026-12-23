@@ -85,6 +85,8 @@ export interface WordsHastOptions {
   /** An agent's reply: a Codex question block that ends it renders without its `:::` lines. */
   readonly questions?: boolean;
   readonly localFileLinks?: boolean;
+  /** Find is open: formulas carry the text the server searches, which costs a second parse. */
+  readonly mathSearch?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -1439,7 +1441,7 @@ function populateMathSearchText(walk: Walk): void {
     if (MATH_SEARCH_MARKDOWN_SYNTAX.test(raw)) needsParse = true;
     targets.push({ entry, start, end, raw });
   }
-  if (!needsParse || targets.length === 0) return;
+  if (!needsParse || !walk.options.mathSearch) return;
 
   targets.sort((left, right) => left.start - right.start);
   const disjoint: MathSearchTarget[] = [];
