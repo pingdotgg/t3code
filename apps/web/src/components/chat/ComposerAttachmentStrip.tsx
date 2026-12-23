@@ -851,12 +851,16 @@ export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
   onAddSecret,
+  open,
+  onOpenChange,
 }: {
   readonly onOpenPicker: () => void;
   /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
   /** Present when the environment can keep a key out of chat; the button then opens a menu. */
   readonly onAddSecret?: (() => void) | undefined;
+  readonly open?: boolean | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
@@ -891,7 +895,7 @@ export function ComposerAttachButton({
         ? gt`Attach files or a secret`
         : gt`Attach`;
   return (
-    <Menu>
+    <Menu open={open} onOpenChange={onOpenChange}>
       <SharedTooltipTrigger
         render={
           <MenuTrigger

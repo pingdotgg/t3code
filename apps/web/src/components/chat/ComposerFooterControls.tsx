@@ -12,7 +12,6 @@ import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrima
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
-import { useComposerMenuState } from "./useComposerMenuState";
 import {
   RuntimeModeLimitsTargetContext,
   useProviderRuntimeModeLimits,
@@ -23,7 +22,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   size?: "sm" | "xs";
-  hidden?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** How the permissions chip shows: hidden while the thread matches the user's default. */
   accessDisplay?: "label" | "icon" | "hidden";
   /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
@@ -35,7 +35,6 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const size = props.size ?? "sm";
   const accessDisplay = props.accessDisplay ?? "label";
   const composerFloatingLayerProps = useComposerMenuProps();
-  const [open, setOpen] = useComposerMenuState(props.hidden);
   const permissionsChipRef = useRef<HTMLButtonElement>(null);
   const runtimeModeOption =
     props.runtimeModeOptions.find((option) => option.mode === props.runtimeMode) ??
@@ -45,8 +44,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const permissionsTooltip = gt`Permissions: ${{ mode: runtimeModeOption.label }}. ${{ description: runtimeModeOption.description }}`;
   const permissionsChip = (
     <Menu
-      open={open}
-      onOpenChange={setOpen}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
       onOpenChangeComplete={(isOpen) =>
         focusRequestedPermission(isOpen, permissionsChipRef.current)
       }

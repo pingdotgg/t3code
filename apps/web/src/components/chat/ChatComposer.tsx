@@ -317,7 +317,11 @@ import {
   submitComposerDraft,
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
-import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
+import {
+  notifyIfDraftWorkPending,
+  pendingDraftWork,
+  useHasPendingDraftWork,
+} from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
@@ -417,6 +421,8 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { useComposerMenuState } from "./useComposerMenuState";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -3445,6 +3451,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const composerControlsOwnership = resolveComposerControlsOwnership({
+    matchesDefault:
+      compatibleRuntimeMode === props.defaultRuntimeMode || props.permissionsShownInStrip,
+    collapsed: composerControlsCollapsed,
+    measuredHiddenBlockCount: restingHiddenBlockCount,
+  });
+  const [isComposerPermissionsMenuOpen, setIsComposerPermissionsMenuOpen] = useComposerMenuState(
+    composerMenusClosed ||
+      !composerControlsOwnership.showModeBlock ||
+      composerControlsOwnership.hiddenBlockCount > 0 ||
+      showProviderUnavailable,
+  );
+  const [isComposerOverflowMenuOpen, setIsComposerOverflowMenuOpen] = useComposerMenuState(
+    composerMenusClosed ||
+      composerControlsOwnership.hiddenBlockIds.length === 0 ||
+      showProviderUnavailable,
+  );
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -3468,7 +3491,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
-        composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
         showProviderUnavailable={showProviderUnavailable}
@@ -3492,6 +3514,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         terminalOpen={terminalOpen}
         modelPickerOpen={isComposerModelPickerOpen}
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
+        permissionsMenuOpen={isComposerPermissionsMenuOpen}
+        onPermissionsMenuOpenChange={setIsComposerPermissionsMenuOpen}
+        overflowMenuOpen={isComposerOverflowMenuOpen}
+        onOverflowMenuOpenChange={setIsComposerOverflowMenuOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
       />
@@ -4975,9 +5001,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const attachMenuHidden =
+    !showComposerAttachAction ||
+    speechInput.freezesEditor ||
+    hiddenThread ||
+    (!canPickLocalFolder && !(canStorePastedSecrets && !requiresSelections));
+  const [isComposerAttachMenuOpen, setIsComposerAttachMenuOpen] =
+    useComposerMenuState(attachMenuHidden);
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
+        open={isComposerAttachMenuOpen}
+        onOpenChange={setIsComposerAttachMenuOpen}
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
         onAddSecret={
@@ -5004,6 +5039,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         context: { composerEmpty: true, turnRunning: true },
       });
   const composerSkillUsage = useComposerSkillUsage();
+  const hasPendingDraftWork = useHasPendingDraftWork(attachmentTargetKey);
   const isTurnActive = phase === "running" || phase === "connecting";
   const shortcutSendDisabled =
     !canOperateThread ||
@@ -5026,8 +5062,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !speechInput.freezesEditor &&
     !composerSuggestionsVisible &&
     !isComposerModelPickerOpen &&
+    !isComposerPermissionsMenuOpen &&
+    !isComposerOverflowMenuOpen &&
+    !isComposerAttachMenuOpen &&
     !isStashMenuOpen &&
     !messageHasPreparingImages &&
+    !hasPendingDraftWork &&
+    keys.length === 0 &&
     prompt.trim().length === 0 &&
     !composerDraftHasUserContent(composerDraft);
   const shortcutChips = showShortcutChips

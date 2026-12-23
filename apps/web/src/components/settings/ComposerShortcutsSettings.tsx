@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { getClientSettings, subscribeClientSettings } from "../../hooks/useSettings";
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentProviders } from "~/state/environments";
 import { sameComposerShortcuts } from "../chat/composerShortcutChips.logic";
@@ -50,15 +51,23 @@ function normalizeSkillKey(name: string): string {
   return providerSkillSearchText(name.trim());
 }
 
-// Module-level owner so remounts and Settings restore-defaults both invalidate any open Undo toast.
+// Module-level owner so remounts, restore-defaults, and cross-tab updates invalidate Undo.
 let undoClearToastId: string | null = null;
+let unsubscribeUndoClearWatch: (() => void) | null = null;
 let shortcutMutationGeneration = 0;
+
+function stopUndoClearWatch(): void {
+  unsubscribeUndoClearWatch?.();
+  unsubscribeUndoClearWatch = null;
+}
 
 export function invalidateComposerShortcutsUndo(): void {
   shortcutMutationGeneration += 1;
+  stopUndoClearWatch();
   if (undoClearToastId !== null) {
-    toastManager.close(undoClearToastId);
+    const toastId = undoClearToastId;
     undoClearToastId = null;
+    toastManager.close(toastId);
   }
 }
 
@@ -251,17 +260,36 @@ export function ComposerShortcutsSettingsSection() {
     invalidateComposerShortcutsUndo();
     const clearGeneration = shortcutMutationGeneration;
     updateSettings({ composerShortcuts: [] });
-    undoClearToastId = toastManager.add({
+    unsubscribeUndoClearWatch = subscribeClientSettings(() => {
+      if (shortcutMutationGeneration !== clearGeneration) return;
+      if (getClientSettings().composerShortcuts.length > 0) {
+        invalidateComposerShortcutsUndo();
+      }
+    });
+    const toastId = toastManager.add({
       title: gt`Cleared pinned quick chips`,
+      onClose: () => {
+        if (undoClearToastId === toastId) {
+          undoClearToastId = null;
+          stopUndoClearWatch();
+        }
+      },
       actionProps: {
         children: gt({ context: "verb, revert action" })`Undo`,
         onClick: () => {
-          if (shortcutMutationGeneration !== clearGeneration) return;
-          undoClearToastId = null;
+          if (
+            shortcutMutationGeneration !== clearGeneration ||
+            getClientSettings().composerShortcuts.length > 0
+          ) {
+            invalidateComposerShortcutsUndo();
+            return;
+          }
+          invalidateComposerShortcutsUndo();
           updateSettings({ composerShortcuts: previous });
         },
       },
     });
+    undoClearToastId = toastId;
   };
 
   const isPinnedDirty = !sameComposerShortcuts(

@@ -62,7 +62,6 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
-  composerControlsHidden: boolean;
   restingHiddenBlockCount: number;
   iconOnlyBlockCount: number;
   showProviderUnavailable: boolean;
@@ -86,6 +85,10 @@ export function ComposerControlsBar(props: {
   terminalOpen: boolean;
   modelPickerOpen: boolean;
   onModelPickerOpenChange: (open: boolean) => void;
+  permissionsMenuOpen: boolean;
+  onPermissionsMenuOpenChange: (open: boolean) => void;
+  overflowMenuOpen: boolean;
+  onOverflowMenuOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
@@ -107,7 +110,6 @@ export function ComposerControlsBar(props: {
     compatibleRuntimeModeOptions,
     handleRuntimeModeChange,
     composerControlsCollapsed,
-    composerControlsHidden,
     restingHiddenBlockCount: measuredHiddenBlockCount,
     iconOnlyBlockCount,
     showProviderUnavailable,
@@ -131,6 +133,10 @@ export function ComposerControlsBar(props: {
     terminalOpen,
     modelPickerOpen,
     onModelPickerOpenChange,
+    permissionsMenuOpen,
+    onPermissionsMenuOpenChange,
+    overflowMenuOpen,
+    onOverflowMenuOpenChange,
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
@@ -176,7 +182,8 @@ export function ComposerControlsBar(props: {
               runtimeMode={compatibleRuntimeMode}
               runtimeModeOptions={compatibleRuntimeModeOptions}
               size={controlSize}
-              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+              open={permissionsMenuOpen}
+              onOpenChange={onPermissionsMenuOpenChange}
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
               onRuntimeModeChange={handleRuntimeModeChange}
@@ -306,7 +313,8 @@ export function ComposerControlsBar(props: {
             runtimeMode={compatibleRuntimeMode}
             runtimeModeOptions={compatibleRuntimeModeOptions}
             size={controlSize}
-            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
+            open={overflowMenuOpen}
+            onOpenChange={onOverflowMenuOpenChange}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
             onRuntimeModeChange={handleRuntimeModeChange}

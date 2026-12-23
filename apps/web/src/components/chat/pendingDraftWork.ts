@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { hasPendingKeys } from "./pendingKeys";
 import { toastManager } from "../ui/toast";
@@ -9,16 +10,31 @@ class PendingDraftWork {
   private readonly counts = new Map<string, number>();
   private readonly skillTextReads = new Set<string>();
   private readonly waiters = new Map<string, Set<() => void>>();
+  private readonly listeners = new Set<() => void>();
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   begin(draftKey: string): void {
-    this.counts.set(draftKey, (this.counts.get(draftKey) ?? 0) + 1);
+    const previous = this.counts.get(draftKey) ?? 0;
+    this.counts.set(draftKey, previous + 1);
+    if (previous === 0) this.emit();
   }
 
   end(draftKey: string): void {
     const remaining = (this.counts.get(draftKey) ?? 0) - 1;
     if (remaining > 0) this.counts.set(draftKey, remaining);
     else {
-      this.counts.delete(draftKey);
+      const hadWork = this.counts.delete(draftKey);
+      if (hadWork) this.emit();
       for (const finish of this.waiters.get(draftKey) ?? []) finish();
     }
   }
@@ -74,6 +90,16 @@ class PendingDraftWork {
 
 // Keep claims across composer remounts.
 export const pendingDraftWork = new PendingDraftWork();
+
+const subscribePendingDraftWork = (listener: () => void) => pendingDraftWork.subscribe(listener);
+
+export function useHasPendingDraftWork(draftKey: string): boolean {
+  return useSyncExternalStore(
+    subscribePendingDraftWork,
+    () => pendingDraftWork.has(draftKey),
+    () => false,
+  );
+}
 
 export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResolver): boolean {
   if (hasPendingKeys(draftKey)) {
