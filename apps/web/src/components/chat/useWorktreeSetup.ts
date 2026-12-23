@@ -3,7 +3,6 @@ import {
   pendingWorktreeSetupStage,
   WORKTREE_SETUP_STAGE_ORDER,
   type EnvironmentId,
-  type ModelSelection,
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
@@ -11,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useState } from "react";
+import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
@@ -40,8 +40,7 @@ export function useWorktreeSetup(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly serverProjection: ThreadStructure | null;
   readonly activityRun: Thread["latestRun"] | null;
-  /** The composer's model, which a retried setup starts on. */
-  readonly modelSelection: ModelSelection | null;
+  readonly composerRef: ComposerHandleRef;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
@@ -53,7 +52,7 @@ export function useWorktreeSetup(input: {
     threadRef,
     serverProjection,
     activityRun,
-    modelSelection,
+    composerRef,
     localPreparing,
     sendQueuesBehindSetup,
     userMessages,
@@ -195,12 +194,13 @@ export function useWorktreeSetup(input: {
   const retryPreparation = useStableCallback((runId: RunId) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
+    const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         runId,
-        ...(modelSelection === null ? {} : { modelSelection }),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
       },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });

@@ -905,9 +905,10 @@ function WorkspacePreparationRetryButton(props: {
       );
     },
   );
+  // The composer shows the shell's model, which can be newer than the thread detail's.
   const threadModelSelection = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => thread?.projection.thread.modelSelection,
+    environmentThreadShells.threadShellAtom(scopeThreadRef(props.environmentId, props.threadId)),
+    (shell) => shell?.modelSelection,
   );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
