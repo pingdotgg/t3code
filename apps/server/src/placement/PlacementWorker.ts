@@ -18,8 +18,6 @@ import {
 } from "@t3tools/contracts";
 import {
   isPlacementSession,
-  type PlacementBankedReset,
-  type PlacementEntryDecision,
   type PlacementReading,
   placementAcceptsNewWork,
   placementAccountKey,
@@ -44,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { DELEGATE_LAUNCH_HELD_CODE } from "../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -65,11 +64,11 @@ import {
 } from "./delegateRestart.ts";
 import {
   decideProfile,
+  dueBankedReset,
   holdsReleasableLimit,
   type PlacementBook,
   PlacementBookRef,
   placementCooldownKey,
-  peerLimitedUntil,
   placementLimitedUntil,
   placementRefilledSince,
   recordPlacementLimit,
@@ -121,20 +120,6 @@ const showsRefill = (before: PlacementReading | null, now: PlacementReading | nu
     ),
   );
 
-/** An account that ran out while a banked reset could bring it back. */
-interface PendingReset {
-  /** Its threads wait for the refill until then, instead of moving. */
-  readonly until: number;
-  readonly banked: PlacementBankedReset;
-  /** The latest reading before the refill. */
-  before: PlacementReading | null;
-  nextReadAt: number;
-  /** A credit was used, here or elsewhere, so this wait uses no other. */
-  used: boolean;
-  /** When a reset used here applied, and when the spent windows would have reset. */
-  applied: { readonly at: number; readonly resets: ReadonlyArray<number> } | null;
-}
-
 /** The limit-recovery choice for this failed run's reset, if one was made. */
 const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
   const recovery = thread.limitRecovery;
@@ -166,6 +151,10 @@ const resumesEarly = (thread: OrchestrationV2ThreadShell, nowMs: number) => {
   if (recovery === null) return true;
   return recovery.autoResume ? Date.parse(recovery.resetAt) > nowMs : sweepArmed(recovery);
 };
+
+/** Its launch was held for an earlier refusal, so its provider never saw it. */
+const heldLaunch = (thread: OrchestrationV2ThreadShell) =>
+  thread.status === "failed" && thread.lastErrorCode === DELEGATE_LAUNCH_HELD_CODE;
 
 /** Placement refused this run: its account was at the minimum its rule keeps. */
 const stoppedAtMinimum = (thread: OrchestrationV2ThreadShell) =>
@@ -400,6 +389,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const restartRefusalReason = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
     nowMs: number,
+    allowBackgroundCommand: boolean,
   ) {
     if (!isRestartableDelegate(thread)) return "thread is not a restartable delegate";
     if (isLive(thread)) return "thread is already running";
@@ -423,7 +413,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) {
       return "thread is snoozed";
     }
-    if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) {
+    if (
+      thread.pendingBackgroundTasks?.some(
+        (task) => !allowBackgroundCommand || task.kind !== "command" || task.needsUserAction,
+      )
+    ) {
       return "thread has pending background work";
     }
     const parentId = thread.lineage.parentThreadId;
@@ -766,9 +760,22 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       // Once its reset passed, whether a run resumes was settled then.
       return Number.isFinite(reset) ? reset > nowMs : nowMs - failedAt <= LIMIT_FAILURE_WINDOW_MS;
     }
-    if (!stoppedAtMinimum(thread) || nowMs - failedAt < SWEEP_EVERY_MS) return false;
+    const account = placementAccountKey(thread.modelSelection);
+    const rule = settings.placementRules[account];
+    if (!stoppedAtMinimum(thread)) {
+      if (nowMs - failedAt > LIMIT_FAILURE_WINDOW_MS) return false;
+      if (heldLaunch(thread)) return true;
+      // A peer may have used the last credit before this host saw the refusal, even before startup.
+      if (!rule?.useBankedResets || book.refilledAccounts.has(account)) return false;
+      const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
+      return (
+        reading?.resetCredits?.availableCount === 0 &&
+        reading.checkedAt > failedAt &&
+        reading.windows.length > 0
+      );
+    }
+    if (nowMs - failedAt < SWEEP_EVERY_MS) return false;
     // An unread account ranks as free, so only a reading or a rule without a minimum counts.
-    const rule = settings.placementRules[placementAccountKey(thread.modelSelection)];
     const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
     return (
       (rule?.minSessionPercent === undefined && rule?.minWeeklyPercent === undefined) ||
@@ -776,25 +783,21 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     );
   };
 
-  /** Accounts waiting for a banked reset, by `placementAccountKey`. */
-  const pendingResets = new Map<string, PendingReset>();
-  /** When a spent reading, and when only a refusal, may start each account's next wait. */
-  const nextReset = new Map<string, { readonly spent: number; readonly refused: number }>();
+  const { pendingResets, nextResetWait } = book;
 
   const resetWaitOver = (nowMs: number) =>
     [...pendingResets.values()].some((pending) => nowMs >= pending.until);
 
-  /** Whether the thread's account is about to come back by a banked reset, so it stays there. */
-  const waitsForBankedReset = (
-    thread: OrchestrationV2ThreadShell,
-    own: PlacementEntryDecision | undefined,
-    nowMs: number,
-  ) => {
+  /** Whether a banked reset is about to bring the stopped thread's account back, so it stays there. */
+  const waitsForBankedReset = (thread: OrchestrationV2ThreadShell, nowMs: number) => {
     const pending = pendingResets.get(placementAccountKey(thread.modelSelection));
-    if (pending === undefined || nowMs >= pending.until) return false;
-    return isLive(thread)
-      ? own?.state === "exhausted"
-      : thread.lastErrorClass === "usage_limit" && !stoppedAtMinimum(thread);
+    return (
+      pending !== undefined &&
+      nowMs < pending.until &&
+      !isLive(thread) &&
+      thread.lastErrorClass === "usage_limit" &&
+      !stoppedAtMinimum(thread)
+    );
   };
 
   const redeem = Effect.fnUntraced(function* (input: ProviderConsumeResetCreditInput) {
@@ -827,21 +830,10 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         pendingResets.delete(account);
         continue;
       }
-      const bankedReset = (at: number, ifSpent?: "session" | "weekly") =>
-        placementBankedReset(selection, providers, book.sources, at, ifSpent);
       const readingAt = (at: number) => placementReading(selection, providers, book.sources, at);
       let known = pendingResets.get(account);
       if (known === undefined) {
-        const next = nextReset.get(account);
-        // A provider can refuse a run, here or on a linked environment, before a reading shows
-        // the account spent.
-        const refused =
-          nowMs >= (next?.refused ?? 0) &&
-          (placementLimitedUntil(book, selection, nowMs) !== null ||
-            peerLimitedUntil(book, selection, nowMs) !== null);
-        const banked =
-          (nowMs >= (next?.spent ?? 0) ? bankedReset(nowMs) : null) ??
-          (refused ? (bankedReset(nowMs, "session") ?? bankedReset(nowMs, "weekly")) : null);
+        const banked = dueBankedReset(book, selection, { settings, providers, now: nowMs });
         if (banked === null) continue;
         known = {
           until: nowMs + BANKED_RESET_HOLD_MS,
@@ -849,14 +841,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           before: readingAt(nowMs),
           nextReadAt: nowMs,
           used: false,
-          applied: null,
+          resets: [],
         };
         pendingResets.set(account, known);
       }
       const pending = known;
       const finish = (at: number, used: boolean) => {
         pendingResets.delete(account);
-        nextReset.set(account, {
+        nextResetWait.set(account, {
           spent: at + (used ? BANKED_RESET_RETRY_MS : BANKED_RESET_RECHECK_MS),
           refused: at + BANKED_RESET_RETRY_MS,
         });
@@ -868,10 +860,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           pending.before = now ?? pending.before;
           return false;
         }
-        recordPlacementRefill(book, selection, selections, {
-          ...(pending.applied ?? { at, resets: [] }),
-          shownAt: at,
-        });
+        recordPlacementRefill(book, selection, selections, { at, resets: pending.resets });
         finish(at, true);
         return true;
       };
@@ -893,7 +882,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         }
         const readAt = yield* currentTime;
         if (settled(readAt) || pending.used) return;
-        const due = bankedReset(readAt);
+        const due = placementBankedReset(selection, providers, book.sources, readAt);
         // A pool can name another of its accounts now, which this refresh may not have read.
         if (due === null || !sameResetAccount(pending.banked.input, due.input)) return;
         pending.used = creditUsed(pending.banked.credits, due.credits);
@@ -914,8 +903,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         const at = yield* currentTime;
         // Any other outcome can also mean that another machine was faster; the usage tells.
         if (outcome === "reset" || outcome === "alreadyRedeemed") {
-          pending.applied = { at, resets };
-          recordPlacementRefill(book, selection, selections, { at, shownAt: at, resets });
+          pending.resets = resets;
+          recordPlacementRefill(book, selection, selections, { at, resets });
         }
         settled(at);
       });
@@ -953,13 +942,27 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       arriving: thread.id,
     });
     if (decision === null) return false;
-    const own = decision.ranked.find((entry) => sameEntry(entry.selection, thread.modelSelection));
     const lifted = limitLifted(thread, settings, providers, nowMs);
-    const waits =
-      waitsForBankedReset(thread, own, nowMs) &&
-      !(lifted && own !== undefined && placementAcceptsNewWork(own));
+    const waits = waitsForBankedReset(thread, nowMs);
+    const resumesHere =
+      lifted &&
+      decision.ranked.some(
+        (entry) =>
+          sameEntry(entry.selection, thread.modelSelection) && placementAcceptsNewWork(entry),
+      );
+    const keepsShell =
+      (waits || resumesHere) &&
+      providers.some(
+        (provider) =>
+          provider.instanceId === thread.modelSelection.instanceId &&
+          provider.driver === "claudeAgent",
+      );
     const refusalOf = (candidate: OrchestrationV2ThreadShell) =>
-      restartRefusalReason(lifted || waits ? withoutRecoverySnooze(candidate) : candidate, nowMs);
+      restartRefusalReason(
+        lifted || waits ? withoutRecoverySnooze(candidate) : candidate,
+        nowMs,
+        keepsShell,
+      );
     if ((yield* refusalOf(thread)) !== null) return false;
     // It neither moves nor reports back as failed.
     if (waits) return true;
@@ -1086,9 +1089,19 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       );
   const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
 
+  let hubsRead = false;
+
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
-    const nowMs = yield* currentTime;
     const settings = yield* settingsService.getSettings;
+    if (!hubsRead && Object.values(settings.usageLimitSources).some((source) => source.enabled)) {
+      // After a restart, a refusal the account has recovered from would move its threads until the
+      // first reading.
+      if ((yield* usageSources.current).length === 0) {
+        yield* usageSources.refresh.pipe(Effect.timeoutOption("15 seconds"));
+      }
+      hubsRead = true;
+    }
+    const nowMs = yield* currentTime;
     const shell = yield* projections.getShellSnapshot({ location: "active" });
     // Share provider rejections across all profile paths.
     for (const thread of shell.threads) {
@@ -1099,7 +1112,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (isUnroutable(thread)) recordUnroutableEntry(book, thread.modelSelection, failedAt);
       if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") continue;
       // The provider never refused it, and linked environments keep to their own rules.
-      if (stoppedAtMinimum(thread) || metRefilledLimit(thread)) continue;
+      if (stoppedAtMinimum(thread) || heldLaunch(thread) || metRefilledLimit(thread)) continue;
       recordPlacementLimit(
         book,
         thread.modelSelection,
@@ -1277,6 +1290,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (handedOffEntry && placementAcceptsNewWork(handedOffEntry)) handovers.delete(thread.id);
       if (!isLive(thread) && !failedOnItsAccount(thread)) continue;
 
+      if (waitsForBankedReset(thread, nowMs)) continue;
       // A limit that resets soon is waited for on the same account, which keeps its prompt
       // cache, unless another account must take work before its weekly allowance is wasted,
       // the current account is no longer an active profile entry, or the thread was handed over
@@ -1304,7 +1318,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
             to: thread.modelSelection,
             reason: stoppedAtMinimum(thread)
               ? "Its account is above its minimum again."
-              : "A banked reset refilled its account.",
+              : heldLaunch(thread)
+                ? "Its account has usage again."
+                : "A banked reset refilled its account.",
             at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
           },
           true,
@@ -1317,7 +1333,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         );
         continue;
       }
-      if (waitsForBankedReset(thread, currentTarget, nowMs)) continue;
       // Placement stopped this run itself, so it also resumes it, however far the reset is. Limit
       // recovery may have snoozed it first, without a resume.
       if (!isLive(thread) && stoppedAtMinimum(thread) && !movesNow(thread, nowMs)) {
