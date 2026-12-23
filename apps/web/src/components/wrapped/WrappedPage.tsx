@@ -74,7 +74,8 @@ function StartSlide({
         background: ENDING.bg,
         color: ENDING.ink,
         ...cssVars({
-          "--foreground": ENDING.ink,
+          "--contrast-foreground": ENDING.ink,
+          "--contrast-accent": "rgba(28,16,54,.1)",
           "--primary": ENDING.accent,
           "--contrast-primary-foreground": "#FFFFFF",
           "--primary-foreground": "#FFFFFF",

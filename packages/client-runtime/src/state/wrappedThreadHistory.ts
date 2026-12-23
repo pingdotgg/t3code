@@ -23,7 +23,7 @@ import { getInitialServerConfig, request, subscribe } from "../rpc/client.ts";
 const FROM = Date.parse(WRAPPED_FROM);
 const UNTIL = Date.parse(WRAPPED_UNTIL);
 const COMPARED = Date.parse(COMPARED_FROM);
-const THREADS_AT_ONCE = 12;
+const THREADS_AT_ONCE = 32;
 
 /** Clients give a prompt a bare UUID. Ids the server or an agent makes start with what they are. */
 const CLIENT_MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -130,7 +130,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   for (const shell of shells.values()) {
     const settledAt = millis(shell.settledAt);
     if (within(settledAt, FROM)) settled.push([thread(shell.id), settledAt]);
-    const wroteAt = millis(shell.latestUserAuthoredMessageAt ?? shell.latestUserMessageAt);
+    const wroteAt = millis(shell.latestUserAuthoredMessageAt);
     if (wroteAt !== null && wroteAt >= FROM) own.push(shell.id);
     else addTurn(shell.id, shell.latestRunStartedAt, shell.latestRunCompletedAt);
   }
