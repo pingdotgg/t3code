@@ -726,6 +726,21 @@ export function hiddenAccessNote(
     : msg`Not shown because this device can't see who has access: ${{ environments: labels(hidden) }}`;
 }
 
+/**
+ * What an empty clients list says. A failed read has its own row and no text here, because it
+ * doesn't mean that nobody has access.
+ */
+export function emptyAccessNote(
+  environments: ReadonlyArray<AccessEnvironment>,
+): string | Msg | null {
+  const columns = accessColumns(environments);
+  if (columns.some(({ read }) => read === "pending")) return msg("Checking…");
+  if (!environments.some(({ online }) => online)) return msg("No connected environments.");
+  return columns.length > 0 && columns.every(({ read }) => read === "ready")
+    ? msg("No authorized clients.")
+    : hiddenAccessNote(environments);
+}
+
 /** Which environments the clients list leaves out while they're offline, or null for none. */
 export function offlineAccessNote(
   environments: ReadonlyArray<AccessEnvironment>,

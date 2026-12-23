@@ -4,6 +4,7 @@ import {
   accessColumns,
   type AccessEnvironment,
   buildAccessEnvironmentRows,
+  emptyAccessNote,
   hasOpenAccessLinks,
   hiddenAccessNote,
 } from "@t3tools/client-runtime/access-matrix";
@@ -202,6 +203,7 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
   const devices = rows.filter(({ kind }) => kind !== "sessions");
   const others = rows.filter(({ kind }) => kind === "sessions");
   const hidden = hiddenAccessNote(environments);
+  const empty = rows.length > 0 ? null : emptyAccessNote(environments);
   const matrix = {
     environments: columns,
     renderIcon: (row: AccessClientRow) => (
@@ -246,14 +248,8 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
           {...(hidden === null ? {} : { footer: messages(hidden) })}
         />
       ) : null}
-      {rows.length > 0 ? null : (
-        <Text className="px-2 text-base text-foreground-muted">
-          {columns.some(({ read }) => read === "pending")
-            ? gt`Checking…`
-            : hidden === null
-              ? gt`No connected environments.`
-              : messages(hidden)}
-        </Text>
+      {empty === null ? null : (
+        <Text className="px-2 text-base text-foreground-muted">{messages(empty)}</Text>
       )}
     </>
   );

@@ -15,6 +15,7 @@ import {
   deviceRevocation,
   deviceRevocationCopy,
   deviceRevocationFailure,
+  emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
   revokeDevice,
@@ -129,9 +130,11 @@ export function AccessClientsSettings(props: {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const columns = accessColumns(environments);
   const unread = environments.filter(({ failure }) => failure !== null);
-  const notes = [offlineAccessNote(environments), hiddenAccessNote(environments)].flatMap((note) =>
-    note === null ? [] : [m(note)],
-  );
+  const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
+  const empty = emptyNote === null ? null : m(emptyNote);
+  const notes = [offlineAccessNote(environments), hiddenAccessNote(environments)]
+    .flatMap((note) => (note === null ? [] : [m(note)]))
+    .filter((note) => note !== empty);
   const open = (row: AccessClientRow) => {
     const waiting = row.kind === "request" ? row.places[0] : undefined;
     if (waiting === undefined) setOpenKey(row.key);
@@ -172,25 +175,23 @@ export function AccessClientsSettings(props: {
         ))}
         {rows.length > 0 ? (
           <ClientsTable rows={rows} environments={columns} onOpen={open} />
-        ) : (
-          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-            {columns.some(({ read }) => read === "pending")
-              ? gt`Checking…`
-              : columns.length === 0
-                ? gt`No connected environments.`
-                : gt`No authorized clients.`}
+        ) : empty === null ? null : (
+          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(empty)}>
+            {empty}
           </p>
         )}
       </SettingsSection>
       {notes.length > 0 ? (
         <div className="-mt-3.5 space-y-1 px-3 text-xs text-muted-foreground sm:px-4">
           {notes.map((note) => (
-            <p key={note}>{note}</p>
+            <p key={note} dir={textDirection(note)}>
+              {note}
+            </p>
           ))}
         </div>
       ) : null}
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
-        <DialogPopup className="max-w-xl">
+        <DialogPopup>
           {openKey === null ? null : (
             <ClientDetails
               key={openKey}
@@ -223,12 +224,11 @@ function ClientsTable(props: {
     },
   ].filter(({ rows }) => rows.length > 0);
   return (
-    <div className="overflow-hidden rounded-[inherit]">
-      <Table
-        aria-label={gt`Clients on every environment`}
-        className="min-w-[calc(10rem+var(--environments)*8rem)] table-fixed sm:min-w-[calc(18rem+var(--environments)*8rem)]"
-        style={{ "--environments": environments.length } as CSSProperties}
-      >
+    <div
+      className="overflow-hidden rounded-[inherit] [--table-min-width:calc(10rem+var(--environments)*8rem)] sm:[--table-min-width:calc(18rem+var(--environments)*8rem)]"
+      style={{ "--environments": environments.length } as CSSProperties}
+    >
+      <Table layout="fixed" aria-label={gt`Clients on every environment`}>
         <colgroup>
           <col className="w-40 sm:w-72" />
           {environments.map(({ environmentId }) => (
@@ -475,7 +475,9 @@ function ClientDetails(props: {
     return (
       <>
         <DialogHeader>
-          <DialogTitle>{name ?? gt`Client`}</DialogTitle>
+          <DialogTitle dir={name === undefined ? undefined : textDirection(name)}>
+            {name ?? gt`Client`}
+          </DialogTitle>
           <DialogDescription>
             {gt`This client isn't listed by any connected environment.`}
           </DialogDescription>
@@ -551,7 +553,12 @@ function ClientDetails(props: {
           })}
         </SettingsGroup>
         {note === null ? null : (
-          <p className="px-3 text-xs whitespace-pre-line text-muted-foreground sm:px-4">{note}</p>
+          <p
+            className="px-3 text-xs whitespace-pre-line text-muted-foreground sm:px-4"
+            dir={textDirection(note)}
+          >
+            {note}
+          </p>
         )}
       </DialogPanel>
       {revocation !== null && revocation.targets.length > 1 ? (
@@ -588,7 +595,12 @@ function PlaceRow(props: {
         <p className="truncate text-sm font-medium" dir={textDirection(environment.label)}>
           {environment.label}
         </p>
-        <p className="wrap-anywhere text-xs text-muted-foreground">{props.details}</p>
+        <p
+          className="wrap-anywhere text-xs text-muted-foreground"
+          dir={textDirection(props.details)}
+        >
+          {props.details}
+        </p>
       </div>
       <span className="shrink-0 text-xs text-muted-foreground">{props.state}</span>
       {props.onRevoke === undefined ? null : (
@@ -632,9 +644,13 @@ function RevokeDialog(props: {
       {current === null ? null : (
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{current.step.title}</AlertDialogTitle>
-            <AlertDialogDescription className="whitespace-pre-line">
-              {current.step.message}
+            <AlertDialogTitle dir={textDirection(current.step.title)}>
+              {current.step.title}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <span className="block whitespace-pre-line" dir={textDirection(current.step.message)}>
+                {current.step.message}
+              </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

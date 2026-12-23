@@ -208,7 +208,11 @@ function AccessSettings() {
   // Settings search can point at a section of the list that isn't showing.
   const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
   const targetView = target === ALL_CLIENTS_SECTION_ID ? "clients" : "environments";
-  if (target !== "" && view !== targetView) setView(targetView);
+  const [followedTarget, setFollowedTarget] = useState("");
+  if (target !== followedTarget) {
+    setFollowedTarget(target);
+    if (target !== "") setView(targetView);
+  }
   const showsClients = several && view === "clients";
   const picker =
     accessEnvironmentId !== null && !showsClients ? (
@@ -278,7 +282,10 @@ function AccessSettings() {
             value={[view]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "environments" || value === "clients") setView(value);
+              if (value !== "environments" && value !== "clients") return;
+              setView(value);
+              // A section that never appeared would otherwise take the focus when it does.
+              if (target !== "") void navigate({ hash: "", replace: true, resetScroll: false });
             }}
           >
             <Toggle value="environments">{gt`Environments`}</Toggle>
@@ -292,7 +299,7 @@ function AccessSettings() {
           onOpenRequest={(environmentId) => {
             setSelectedEnvironmentId(environmentId);
             setView("environments");
-            void navigate({ to: ".", hash: "connect-devices", replace: true });
+            void navigate({ hash: "connect-devices", replace: true, resetScroll: false });
           }}
         />
       ) : (
