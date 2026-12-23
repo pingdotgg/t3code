@@ -378,6 +378,7 @@ import {
   PreviewAdjustInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
+import { BrowserProfile } from "./browserProfile.ts";
 import {
   DeviceActionInput,
   DeviceCloseInput,
@@ -816,6 +817,7 @@ export const WS_METHODS = {
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
+  subscribeBrowserProfiles: "subscribeBrowserProfiles",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
@@ -2296,6 +2298,13 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
   stream: true,
 });
 
+const WsSubscribeBrowserProfilesRpc = Rpc.make(WS_METHODS.subscribeBrowserProfiles, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(BrowserProfile),
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
   payload: PreviewStopLocalServerInput,
   error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
@@ -3039,6 +3048,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewReportStatusRpc,
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
+  WsSubscribeBrowserProfilesRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,

@@ -30,18 +30,32 @@ const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
-export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
-  if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
+function resolvePreviewRuntime(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+): PreviewRuntime | undefined {
+  if (!get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities.serverBrowser)
+    return undefined;
   // Without its tunnel, another environment's tabs stream from it, as on the web.
   if (
     isPreviewSupportedInRuntime() &&
-    environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom) &&
-    appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
+    environmentId !== get(primaryEnvironmentIdAtom) &&
+    get(desktopLoadsLoopbackAtom(environmentId))
   ) {
     return undefined;
   }
   return "server";
 }
+
+export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
+  return resolvePreviewRuntime((atom) => appAtomRegistry.get(atom), environmentId);
+}
+
+export const previewRuntimeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => resolvePreviewRuntime(get, environmentId)).pipe(
+    Atom.withLabel(`preview:runtime:${environmentId}`),
+  ),
+);
 
 export function alternatePreviewRuntime(
   environmentId: EnvironmentId,

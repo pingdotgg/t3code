@@ -3726,10 +3726,33 @@ it.effect(
         const manager = yield* Manager.PreviewManager;
         yield* Effect.yieldNow;
         const reportProfiles = yield* browser.profileReporter;
-        yield* reportProfiles({
+        const report = reportProfiles({
           profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
           defaultProfileId: "profile-work",
         });
+        // Clients follow the catalog live; repeating a report, as a reconnect does, sends nothing.
+        const profileNames = yield* browser.profiles.pipe(
+          Stream.map((profiles) => profiles.map((profile) => profile.name)),
+          Stream.tap((names) =>
+            names.includes("Work") ? Effect.void : Effect.andThen(report, report),
+          ),
+          Stream.takeUntil((names) => names.includes("Last")),
+          Stream.tap((names) =>
+            names.includes("Work")
+              ? reportProfiles({
+                  profiles: [{ id: "profile-last", name: "Last", kind: "persistent" }],
+                  defaultProfileId: "default",
+                })
+              : Effect.void,
+          ),
+          Stream.runCollect,
+        );
+        expect(profileNames).toEqual([
+          ["Default", "Incognito"],
+          ["Default", "Incognito", "Work"],
+          ["Default", "Incognito", "Last"],
+        ]);
+        yield* report;
         const openWith = (profileId?: string) =>
           broker.invoke<PreviewAutomationStatus>({
             scope,

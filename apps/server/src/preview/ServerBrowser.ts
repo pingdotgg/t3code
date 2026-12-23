@@ -75,6 +75,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
 
@@ -355,6 +356,8 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+    /** The merged profiles of every reporting client, now and after each change. */
+    readonly profiles: Stream.Stream<ReadonlyArray<BrowserProfile>>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -2243,6 +2246,10 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const currentProfiles = () => reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+  const profilesRef = yield* SubscriptionRef.make(currentProfiles());
+  const publishProfiles = SubscriptionRef.update(profilesRef, currentProfiles);
+
   const saveReportedProfiles = Effect.fn("ServerBrowser.saveReportedProfiles")(function* () {
     if (catalogToSave === null) return;
     const contents = encodeSavedProfiles({
@@ -2269,7 +2276,7 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         reportsByClient.delete(client);
         rebuildReportedProfiles();
-      }),
+      }).pipe(Effect.andThen(publishProfiles)),
   ).pipe(
     Effect.map(
       (client): ProfileReporter =>
@@ -2282,6 +2289,7 @@ const make = Effect.gen(function* () {
             rebuildReportedProfiles();
             catalogToSave = reportedProfiles;
           }).pipe(
+            Effect.andThen(publishProfiles),
             Effect.andThen(saveReportedProfiles),
             // A disconnect, even while an earlier save holds the lock, must not drop this
             // report's save or leave the saved-content cache stale.
@@ -2291,7 +2299,7 @@ const make = Effect.gen(function* () {
   );
 
   const profileStatus = () => {
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = currentProfiles();
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
@@ -2304,7 +2312,7 @@ const make = Effect.gen(function* () {
 
   const resolveOpenProfile = (requested: string | undefined): string | undefined => {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = currentProfiles();
     const wanted = requested.toLowerCase();
     const match =
       findBrowserProfile(profiles, requested) ??
@@ -4241,6 +4249,8 @@ const make = Effect.gen(function* () {
     attachViewer,
     clearProfile,
     profileReporter,
+    // A client reports again on every reconnect, usually with nothing new.
+    profiles: SubscriptionRef.changes(profilesRef).pipe(Stream.changes),
     openDownload,
     answerFileChooser,
   });
