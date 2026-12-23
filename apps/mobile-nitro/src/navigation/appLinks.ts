@@ -103,6 +103,7 @@ export type SettingsLinkScreen =
         | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
         | "Provider"
         | "ProviderSecret"
         | "ProviderVariable"

@@ -202,6 +202,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scheduler from "effect/Scheduler";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -2044,32 +2045,40 @@ export const makeClaudeQueryRunner = (
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
-        child.once("exit", () => {
-          if (descendants) {
-            // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
-            descendants.retire();
-            const stop = descendants.stop;
-            runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
-          }
-        });
         if (stdio) {
-          child.once("exit", stdio.close);
           child.once("error", stdio.close);
         }
         // A spawn that fails emits only "error".
         const releaseAgent = portDiscovery.trackAgent();
-        child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
         processExited = child.exitCode !== null || child.signalCode != null;
+        let resolveProcessExit: (() => void) | undefined;
         processExit = new Promise<void>((resolve) => {
           if (processExited) resolve();
-          else
-            child.once("exit", () => {
-              processExited = true;
-              resolve();
-            });
+          else resolveProcessExit = resolve;
           // Without a pid it never started. An abort emits "error" too, and "exit" follows.
           child.once("error", () => cliPid() === undefined && resolve());
+        });
+        // Keep exit cleanup in one listener so the SDK's own exit listeners stay within Node's default limit.
+        child.once("exit", () => {
+          try {
+            if (descendants) {
+              // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
+              descendants.retire();
+              const stop = descendants.stop;
+              runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
+            }
+          } catch {}
+          try {
+            stdio?.close();
+          } catch {}
+          try {
+            releaseAgent();
+          } catch {}
+          if (resolveProcessExit) {
+            processExited = true;
+            resolveProcessExit();
+          }
         });
         return child;
       };
@@ -4472,6 +4481,16 @@ export function claudeAutoModeUnavailableNotice(
   }
 }
 
+const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
+  free: "it needs a paid Claude plan",
+  preference: "your organization turned it off",
+  extra_usage_disabled: "it needs usage credits, which are off for this account",
+  network_error: "Claude Code could not check whether it is available",
+  not_first_party: "this API provider does not offer it",
+  disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set",
+  model_not_allowed: "this model cannot use it",
+};
+
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
@@ -6239,6 +6258,12 @@ interface ActiveClaudeTurnContext {
   heldResult: SDKResultMessage | undefined;
   // Claude can run another model than requested, such as when an organization disallows it.
   executedModel: string | undefined;
+  // Fast was on when the turn started and has stayed on; turning it on later does not count.
+  fastRequested: boolean;
+  // Speed of the last reply; null when it named none, undefined before the first one.
+  fastModeReplySpeed: "standard" | "fast" | null | undefined;
+  // Claude Code keeps reporting Fast as on when the API refuses it, so only this text tells.
+  fastModeRefusal: string | undefined;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -6295,6 +6320,8 @@ interface ClaudeLiveQueryContext {
   readonly program: string | undefined;
   readonly startedWithApiModelId: string;
   readonly closed: Deferred.Deferred<void, never>;
+  // The process is gone, but handling its exit can still wait for a replay to finish.
+  streamEnded: boolean;
   lastTurn: ActiveClaudeTurnContext | null;
   // "early" echoes on the first frame; "acknowledged" confirms uuid acceptance, but resume turns can still precede the prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
@@ -6896,6 +6923,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
+  const announcedFastModeNotices = new Set<string>();
   // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
   // Adapter-wide because an idle provider session closes before the user resends.
   const missingNativeThreads = new Set<string>();
@@ -7287,6 +7315,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Option.getOrUndefined(availability)?.autoDisabledBy,
           );
           const nativeItemId = `auto-mode-unavailable:${turn.providerTurnId}`;
+          yield* emitSystemNotice(turn, nativeItemId, notice);
+        });
+        const emitSystemNotice = Effect.fnUntraced(function* (
+          turn: ActiveClaudeTurnContext,
+          nativeItemId: string,
+          notice: string,
+        ) {
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -7317,6 +7352,47 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               updatedAt: now,
             },
           });
+        });
+        const announceFastMode = Effect.fnUntraced(function* (
+          turn: ActiveClaudeTurnContext,
+          result: SDKResultMessage,
+        ) {
+          const live = yield* Ref.get(queryContext);
+          const speed = turn.fastModeReplySpeed;
+          if (
+            !turn.fastRequested ||
+            live?.selection.settings.fastMode !== true ||
+            speed === undefined ||
+            speed === "fast" ||
+            result.is_error ||
+            // A wake may have run before Fast was turned on.
+            isClaudeProviderContinuationTurn(turn.input) ||
+            isClaudeTaskNotificationOriginResult(result) ||
+            announcedFastModeNotices.has(live.nativeThreadId)
+          ) {
+            return;
+          }
+          const state = result.fast_mode_state;
+          const offReason = result.fast_mode_disabled_reason ?? "";
+          const detail = state === "off" ? CLAUDE_FAST_MODE_OFF_REASONS[offReason] : undefined;
+          const cause =
+            state === "cooldown"
+              ? "Fast mode is cooling down after a rate limit."
+              : detail && `Fast mode is off: ${detail}.`;
+          const refused = cause === undefined ? turn.fastModeRefusal : undefined;
+          const turnedOff = state === "off" && offReason !== "pending";
+          if (!cause && !refused && !turnedOff && speed === null) return;
+          announcedFastModeNotices.add(live.nativeThreadId);
+          if (announcedFastModeNotices.size > 1000) {
+            const oldest = announcedFastModeNotices.values().next().value;
+            if (oldest !== undefined) announcedFastModeNotices.delete(oldest);
+          }
+          yield* emitSystemNotice(
+            turn,
+            `fast-mode:${turn.providerTurnId}`,
+            refused ??
+              `${cause ?? "Fast mode was not applied."} Claude is answering at standard speed.`,
+          );
         });
         const openedNativeThreads = yield* Ref.make(new Set<string>());
         const markOpenedNativeThread = (nativeThreadId: string) =>
@@ -11696,7 +11772,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           input.context.pendingSteers.clear();
           const currentQuery = yield* Ref.get(queryContext);
           for (const [, { messageId, liveQuery }] of droppedSteers) {
-            if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
+            const exited = liveQuery !== currentQuery || liveQuery.streamEnded;
+            if (input.status !== "interrupted" && exited) continue;
             yield* emitSteerStatus(
               input.context,
               messageId,
@@ -11884,6 +11961,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 },
               });
             }
+          }
+
+          if (input.status === "completed" && input.result !== undefined) {
+            yield* announceFastMode(input.context, input.result);
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
@@ -12099,6 +12180,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
           }
+          // A held result keeps the turn open, and Claude can still abort it for the next steer.
+          yield* Ref.update(steeredTurns, (current) => {
+            const next = new Set(current);
+            next.delete(input.context.providerTurnId);
+            return next;
+          });
           yield* Ref.update(interruptedTurns, (current) => {
             const next = new Set(current);
             next.delete(input.context.providerTurnId);
@@ -13408,6 +13495,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
+            if (
+              message.type === "system" &&
+              message.subtype === "notification" &&
+              message.key === "fast-mode-overage-rejected" &&
+              message.text
+            ) {
+              context.fastModeRefusal = message.text;
+            }
           }
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
@@ -13687,6 +13782,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
                 context.rootModels.add(message.message.model);
+                context.fastModeReplySpeed = message.message.usage?.speed ?? null;
+                if (context.fastModeReplySpeed === "fast") {
+                  context.fastModeRefusal = undefined;
+                  announcedFastModeNotices.delete(liveQuery.nativeThreadId);
+                }
                 context.executedModel = resolveClaudeReportedModelSlug(
                   modelCatalog,
                   message.message.model,
@@ -14809,11 +14909,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
               return;
             }
-            yield* Ref.update(steeredTurns, (current) => {
-              const next = new Set(current);
-              next.delete(context.providerTurnId);
-              return next;
-            });
             for (const taskId of context.subagentsByTaskId.keys()) {
               const model = yield* transcriptModel(context, liveQuery.nativeThreadId, taskId);
               const status = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId)?.task.status;
@@ -14938,6 +15033,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               status === "completed" &&
               terminalFailure === null &&
               context.pendingSteers.size > 0 &&
+              !liveQuery.streamEnded &&
               claudeEchoedPromptUuids(message).length > 0
             ) {
               context.heldResult = message;
@@ -15197,6 +15293,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
+            // What was not held of the other turn has already reached this one.
+            context.fastModeReplySpeed = undefined;
+            context.fastModeRefusal = undefined;
             if (liveQuery.promptEchoMode === "early") {
               yield* Effect.logInfo("orchestration-v2.claude-wake-turn-before-prompt", {
                 providerTurnId: context.providerTurnId,
@@ -16034,6 +16133,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           selection: CompiledClaudeModelSelection,
         ) {
           live.pendingSelection = undefined;
+          if (selection.settings.fastMode !== true) {
+            // Claude can answer at standard speed before it acknowledges the change.
+            const running = yield* Ref.get(activeTurn);
+            if (running !== null) running.fastRequested = false;
+          }
           // Preserve launcher-selected models unless the model changed or a failed update left it unknown.
           yield* (
             live.selection.queryIdentity === "" ||
@@ -16568,6 +16672,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             permissionMode: queryOptions.permissionMode,
             stopping: false,
             exitCause: undefined,
+            streamEnded: false,
             handedOffSubagents: new Set(),
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
@@ -16725,6 +16830,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
             Effect.exit,
+            Effect.tap(() => Effect.sync(() => (context.streamEnded = true))),
             Effect.flatMap(
               Effect.fnUntraced(function* (exit: ClaudeQueryStreamExit) {
                 if (exit._tag === "Failure") {
@@ -17019,7 +17125,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               unresolvedToolUseBatches: new Map(),
               heldResult: undefined,
               executedModel: undefined,
+              fastRequested: querySession.selection.settings.fastMode === true,
+              fastModeReplySpeed: undefined,
+              fastModeRefusal: undefined,
             };
+            if (!context.fastRequested) {
+              announcedFastModeNotices.delete(querySession.nativeThreadId);
+            }
             if (
               !(yield* backgroundCompactionEnabled) ||
               (querySession.query.claimBackgroundCompaction !== undefined &&
@@ -17139,6 +17251,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   );
             if (userMessage !== null && !turnInput.resume) {
+              yield* turnInput.onPromptOffer ?? Effect.void;
               yield* attachTurn;
               yield* offerUserMessage;
               return;
@@ -17550,48 +17663,51 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (liveSteerSelection !== undefined) {
               yield* applySelectionLive(existing, liveSteerSelection);
             }
-            // The turn can end while the message is prepared or the selection changes.
-            // A steer offered then would start a new turn the orchestrator never
-            // asked for, so the steer fails and the orchestrator starts the follow-up turn.
-            if (
-              (yield* Ref.get(activeTurn))?.providerTurnId !== turnInput.providerTurnId ||
-              (yield* Ref.get(queryContext)) !== existing ||
-              // No yield between this check and the set below.
-              currentTurn.steersClosed
-            ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider turn ${turnInput.providerTurnId} ended before the steer was sent.`,
-              });
-            }
-            // Register before offering: Claude can start the steer and end the turn before offer returns.
             const messageId = turnInput.message.messageId;
             const requeuedIfUnread = turnInput.requeuedIfUnread === true;
-            currentTurn.steerUuids.add(steerUuid);
-            currentTurn.pendingSteers.set(steerUuid, {
-              messageId,
-              text: turnInput.message.text,
-              requeuedIfUnread,
-              direct:
-                turnInput.message.scheduledTaskId === undefined &&
-                turnInput.message.createdBy === "user" &&
-                (turnInput.message.creationSource === "web" ||
-                  turnInput.message.creationSource === "mobile"),
-              liveQuery: existing,
-              pdfReservation,
-              appContextOffered,
-              appContextBefore,
-            });
-            yield* Ref.update(steeredTurns, (current) => {
-              const next = new Set(current);
-              next.add(turnInput.providerTurnId);
-              return next;
-            });
-            yield* emitSteerStatus(currentTurn, messageId, "pending");
+            // The turn can end while the message is prepared or the selection changes, and Claude
+            // would run a steer sent after that as a turn nobody asked for. Check, register and send
+            // in one scheduler step, so an ending turn never settles a steer Claude did not get.
+            const send = Effect.gen(function* () {
+              if (
+                (yield* Ref.get(activeTurn))?.providerTurnId !== turnInput.providerTurnId ||
+                (yield* Ref.get(queryContext)) !== existing ||
+                existing.streamEnded ||
+                currentTurn.steersClosed
+              ) {
+                // Its item is still pending, so it becomes the next turn even after a restart.
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: CLAUDE_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
+              // Register before offering: Claude can start the steer and end the turn before offer returns.
+              currentTurn.steerUuids.add(steerUuid);
+              currentTurn.pendingSteers.set(steerUuid, {
+                messageId,
+                text: turnInput.message.text,
+                requeuedIfUnread,
+                direct:
+                  turnInput.message.scheduledTaskId === undefined &&
+                  turnInput.message.createdBy === "user" &&
+                  (turnInput.message.creationSource === "web" ||
+                    turnInput.message.creationSource === "mobile"),
+                liveQuery: existing,
+                pdfReservation,
+                appContextOffered,
+                appContextBefore,
+              });
+              yield* Ref.update(steeredTurns, (current) => {
+                const next = new Set(current);
+                next.add(turnInput.providerTurnId);
+                return next;
+              });
+              yield* emitSteerStatus(currentTurn, messageId, "pending");
+              yield* existing.query.offer(userMessage, commitOffer);
+            }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
-              restore(existing.query.offer(userMessage, commitOffer)).pipe(
-                Effect.tap(() => Effect.sync(commitOffer)),
-              ),
+              restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),
             ).pipe(
               Effect.onError(() =>
                 currentTurn.pendingSteers.delete(steerUuid)

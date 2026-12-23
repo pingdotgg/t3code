@@ -95,7 +95,7 @@ export function SettingsToolsServerRouteScreen({
         {row === undefined ? (
           <Text className="px-2 text-base text-foreground-muted">
             {tools.online.length === 0
-              ? gt`Use the filter above to select a connected environment.`
+              ? gt`Connect an environment to change its settings.`
               : gt`This MCP server no longer exists.`}
           </Text>
         ) : (

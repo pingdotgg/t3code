@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./state/runtime.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
 import { msg, part, plural, type M, type Msg } from "gt-i18n";
 
@@ -17,7 +18,9 @@ export interface MatrixEnvironment {
 }
 
 export type MatrixState =
-  | { readonly kind: "on" | "off" | "none" | "offline" | "sign-in" }
+  /** `text` replaces the usual word for it. */
+  | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
+  | { readonly kind: "offline" | "sign-in" }
   /** Not read yet, or the read failed. Never shown as "Not added". */
   | { readonly kind: "unknown"; readonly failed: boolean }
   /** `text` says what failed, when more is known than that it failed to start. */
@@ -33,10 +36,21 @@ export interface MatrixRow {
   readonly name: string;
   /** A second line that tells it from a row with the same name, such as its project. */
   readonly detail?: string | undefined;
+  /** The name and second line for the grid, whose first column is narrow, when they differ. */
+  readonly grid?: { readonly name: string; readonly detail: string } | undefined;
   readonly states: ReadonlyMap<EnvironmentId, MatrixState>;
   /** The environments that have it, on or off. */
   readonly added: ReadonlySet<EnvironmentId>;
 }
+
+/** The environments the filter counts, offline ones included and ones switched off left out. */
+export const matrixEnvironmentIds = (
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+  selected: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] =>
+  [...presentations].flatMap(([id, { entry }]) =>
+    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
+  );
 
 const NONE: MatrixState = { kind: "none" };
 const OFFLINE: MatrixState = { kind: "offline" };
@@ -74,11 +88,11 @@ export function sortMatrixEnvironments<Environment extends MatrixEnvironment>(
 export function matrixStateLabel(state: MatrixState): string | Msg {
   switch (state.kind) {
     case "on":
-      return msg({ context: "state on one environment" })`On`;
+      return state.text ?? msg({ context: "state on one environment" })`On`;
     case "off":
-      return msg({ context: "state on one environment" })`Off`;
+      return state.text ?? msg({ context: "state on one environment" })`Off`;
     case "none":
-      return msg("Not added");
+      return state.text ?? msg("Not added");
     case "offline":
       return msg({ context: "state of an environment" })`Offline`;
     case "sign-in":
@@ -155,7 +169,7 @@ export function matrixCount(
     if (unknown !== undefined) return matrixStateLabel(unknown);
     return states.length > 0 && states.every((state) => state.kind === "off")
       ? matrixStateLabel({ kind: "off" })
-      : msg("Not added");
+      : matrixStateLabel(states.find((state) => state.kind === "none") ?? NONE);
   }
   if (online.length === 1) {
     const state = states[0]!;
@@ -164,6 +178,20 @@ export function matrixCount(
   return added.length === 1
     ? added[0]!.label
     : msg`${{ count: added.length }} of ${{ total: online.length }}`;
+}
+
+/** Where a row waits for a sign-in, or null when nowhere does. */
+export function matrixSignInNote(
+  row: Pick<MatrixRow, "states">,
+  online: ReadonlyArray<MatrixEnvironment>,
+): string | Msg | null {
+  const waiting = online.filter((environment) => matrixState(row, environment).kind === "sign-in");
+  if (waiting.length === 0) return null;
+  return online.length === 1
+    ? matrixStateLabel({ kind: "sign-in" })
+    : waiting.length === 1
+      ? msg`Needs sign-in on ${{ environment: waiting[0]!.label }}`
+      : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
 }
 
 /** What a write to several environments left behind. */

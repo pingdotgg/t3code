@@ -31,6 +31,7 @@ import {
   environmentWriteFailure,
   type MatrixEnvironment,
   type MatrixRow,
+  matrixSignInNote,
   type MatrixState,
   matrixState,
   type RefusedWrite,
@@ -184,15 +185,6 @@ export function refreshToolsEnvironment(
     registry.refresh(serverEnvironment.mcpGatewayServers({ environmentId, input: { projectId } }));
   }
 }
-
-/** The environments the filter counts, offline ones included and ones switched off left out. */
-export const toolsEnvironmentIds = (
-  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
-  selected: ReadonlySet<EnvironmentId> | null,
-): EnvironmentId[] =>
-  [...presentations].flatMap(([id, { entry }]) =>
-    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
-  );
 
 export interface ToolsProjectGroup {
   readonly key: string;
@@ -576,17 +568,8 @@ export function toolRowNote(
               : msg`Failed to start on ${{ count: failed.length }} environments`,
     };
   }
-  const signIn = where("sign-in");
-  if (signIn.length > 0) {
-    return {
-      tone: "warning",
-      text: single
-        ? msg({ context: "state on one environment" })`Needs sign-in`
-        : signIn.length === 1
-          ? msg`Needs sign-in on ${{ environment: signIn[0]!.label }}`
-          : msg`Needs sign-in on ${{ count: signIn.length }} environments`,
-    };
-  }
+  const signIn = matrixSignInNote(row, online);
+  if (signIn !== null) return { tone: "warning", text: signIn };
   const unread = online.filter((environment) => {
     const state = matrixState(row, environment);
     return state.kind === "unknown" && state.failed;
