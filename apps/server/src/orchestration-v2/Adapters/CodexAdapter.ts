@@ -440,14 +440,22 @@ function isCodexActiveWriterError(error: unknown): boolean {
   );
 }
 
-// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
-function isCodexGoalsUnsupportedError(error: unknown): boolean {
+// Codex reports a method it does not have as an unknown variant, not as -32601.
+function isCodexUnknownMethodError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
     (error.code === -32601 ||
-      (error.code === -32600 &&
-        (error.errorMessage === "goals feature is disabled" ||
-          error.errorMessage.startsWith("Invalid request: unknown variant"))))
+      (error.code === -32600 && error.errorMessage.startsWith("Invalid request: unknown variant")))
+  );
+}
+
+// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
+function isCodexGoalsUnsupportedError(error: unknown): boolean {
+  return (
+    isCodexUnknownMethodError(error) ||
+    (isCodexAppServerRequestError(error) &&
+      error.code === -32600 &&
+      error.errorMessage === "goals feature is disabled")
   );
 }
 
@@ -10114,6 +10122,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
                 modelSelection,
               );
+              // ChatGPT subscription sharing rejects service tiers.
+              const serviceTier =
+                adapterOptions.resolveRuntime === undefined
+                  ? getCodexServiceTierOptionValue(modelSelection)
+                  : undefined;
               // thread/compact/start takes no model: Codex would compact with the last turn's, which
               // may be one the user switched away from. A Codex without this request still does.
               yield* client
@@ -10121,9 +10134,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                   model: modelSelection.model,
                   ...(effort === undefined ? {} : { effort }),
+                  ...(serviceTier === undefined ? {} : { serviceTier }),
                 })
                 .pipe(
-                  Effect.catch((cause) =>
+                  Effect.catchIf(isCodexUnknownMethodError, (cause) =>
                     Effect.logWarning("orchestration-v2.codex-compaction-model-update-failed", {
                       cause,
                     }),

@@ -162,6 +162,7 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
+        case "CursorCompactionKeptModelError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -179,6 +180,14 @@ function curatedCauseMessages(cause: unknown): {
             CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)
           ) {
             return { known: `Codex rejected the goal: ${rejection}.`, category: categoryMessage() };
+          }
+          // Only a compaction lets this request fail; elsewhere its failure is logged.
+          if ((cause as Record<string, unknown>).method === "thread/settings/update") {
+            return {
+              known:
+                "Codex could not switch this thread to the selected model, so nothing was compacted. Try again or choose another model.",
+              category: categoryMessage(),
+            };
           }
           const access =
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);

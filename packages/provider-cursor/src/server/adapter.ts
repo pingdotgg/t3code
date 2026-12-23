@@ -296,6 +296,21 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
   }
 }
 
+/** A compaction that failed on the model a background shell kept, not on the selected one. */
+class CursorCompactionKeptModelError extends Schema.TaggedError<CursorCompactionKeptModelError>()(
+  "CursorCompactionKeptModelError",
+  {
+    model: Schema.String,
+    selected: Schema.String,
+    reason: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Compaction ran on "${this.model}", not "${this.selected}", because a background shell was still running. Once the shell ends, send /compact again.${this.reason === undefined ? "" : ` ${this.reason}`}`;
+  }
+}
+
 function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
   const others = servers.filter((server) => server !== T3_MCP_SERVER);
   return [
@@ -3171,6 +3186,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               reportLaunch: true,
               summarize: isCompressCommand(turnInput.message),
             });
+            const compactionFailure = (reason: string | undefined, cause?: unknown) =>
+              agent.modelSelection.model === turnInput.modelSelection.model
+                ? undefined
+                : new CursorCompactionKeptModelError({
+                    model: agent.modelSelection.model,
+                    selected: turnInput.modelSelection.model,
+                    reason,
+                    cause,
+                  });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const known = yield* Ref.get(told);
             // A conversation this process has not sent to was told on its first run.
@@ -3282,7 +3306,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                 })
-                .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      (compacted
+                        ? compactionFailure(CursorAgentSdk.cursorSdkFailureMessage(error), error)
+                        : undefined) ??
+                      classifyCursorModelRejection(turnInput.modelSelection)(error),
+                  ),
+                );
               return {
                 sdkRun,
                 mcpServers,
@@ -3421,6 +3453,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               yield* handleInteractionUpdate(context, update);
             }
 
+            const failureMessage = (message: string | undefined) =>
+              (compacted ? compactionFailure(message)?.message : undefined) ?? message;
+
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
                 Effect.gen(function* () {
@@ -3466,13 +3501,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                                 ? makeProviderFailure({
                                     cause: result.error,
                                     // makeProviderFailure never reads a cause's own text.
-                                    message: result.error?.message,
+                                    message: failureMessage(result.error?.message),
                                     class: CursorAgentSdk.isCursorUsageLimitError(result.error)
                                       ? "usage_limit"
                                       : "provider_error",
                                   })
                                 : makeProviderFailure({
-                                    message: transportFailure,
+                                    message: failureMessage(transportFailure),
                                     class: "transport_error",
                                   }),
                           }
@@ -3496,9 +3531,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         : {
                             failure: makeProviderFailure({
                               cause,
-                              message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
-                                ? CursorAgentSdk.cursorSdkFailureMessage(cause)
-                                : undefined,
+                              message: failureMessage(
+                                CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
+                                  ? CursorAgentSdk.cursorSdkFailureMessage(cause)
+                                  : undefined,
+                              ),
                               class: CursorAgentSdk.isCursorUsageLimitError(cause)
                                 ? "usage_limit"
                                 : "transport_error",

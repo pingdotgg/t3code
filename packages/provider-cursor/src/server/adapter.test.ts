@@ -476,18 +476,23 @@ describe("CursorAdapter", () => {
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
       const openedModels: Array<string | undefined> = [];
+      const shell = { id: "1", pid: undefined, command: "pnpm dev" };
       const runner = makeCursorRunner({
         agentId: "native-cursor-error",
         onSend: ({ input, agentId, runId, sendIndex }) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             summarizeRequests.push(input.summarize === true);
+            if (sendIndex === 4) {
+              yield* input.onBackgroundShell!({ ...shell, type: "started", stop: () => {} });
+            }
             return {
               agentId,
               runId,
               wait: Effect.succeed(
-                cursorRunResult("finished", {
+                cursorRunResult(sendIndex === 5 ? "error" : "finished", {
                   id: runId,
                   requestId: `native-request-${sendIndex}`,
+                  ...(sendIndex === 5 ? { error: { message: "Key refused." } } : {}),
                   result:
                     sendIndex === 1
                       ? "Error: RetriableError: WritableIterable is closed"
@@ -521,6 +526,15 @@ describe("CursorAdapter", () => {
       const modelSelection = { instanceId, model: "composer-2" };
       yield* (yield* thread.compact("/compact", { modelSelection })).awaitTerminal();
       assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
+
+      // Reopening would stop a running shell, so the old model compacts and its failure says so.
+      yield* thread.turn("start a shell", { modelSelection });
+      const kept = yield* (yield* thread.compact("/compact")).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
+      assert.equal(
+        kept.failure?.message,
+        'Compaction ran on "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again. Key refused.',
+      );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
