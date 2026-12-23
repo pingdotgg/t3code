@@ -194,10 +194,27 @@ describe("project query refresh", () => {
       expect(savedQuery.isFile).toBe(false);
 
       // An unsaved draft stays visible so the user does not lose edits.
-      registry.set(optimistic, { saved: false, data: file("unsaved draft") });
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: false,
+      });
       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
         "unsaved draft",
       );
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;
