@@ -740,6 +740,8 @@ export const layerWithOptions = (
       const openGenerations = yield* Ref.make(0);
       /** Kept until the latest open records its release, so an older release still sees it was replaced. */
       const latestOpenGeneration = new Map<string, number>();
+      /** Completes once the session last live under an id has closed, its process included. */
+      const latestSessionClosed = new Map<string, Deferred.Deferred<void>>();
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -4081,6 +4083,15 @@ export const layerWithOptions = (
                 // Released before the attach could hold it: open a fresh session instead.
               }
 
+              // A released session leaves the live map before its process exits, and Codex refuses to
+              // resume a conversation until the old process lets go of it.
+              const previousClosed = latestSessionClosed.get(key);
+              if (previousClosed !== undefined) {
+                yield* Deferred.await(previousClosed).pipe(
+                  Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
+                );
+              }
+
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
               const prepared = yield* prepareMcpSession(
@@ -4103,7 +4114,14 @@ export const layerWithOptions = (
               }
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
-              yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
+              yield* Scope.addFinalizer(
+                sessionScope,
+                Effect.suspend(() => {
+                  if (latestSessionClosed.get(key) === sessionClosed)
+                    latestSessionClosed.delete(key);
+                  return Deferred.done(sessionClosed, Exit.void);
+                }),
+              );
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
               const requestIdleRelease =
@@ -4226,6 +4244,7 @@ export const layerWithOptions = (
                 const updated = new Map(current);
                 updated.set(key, entry);
                 latestOpenGeneration.set(key, entry.openGeneration);
+                latestSessionClosed.set(key, sessionClosed);
                 return updated;
               });
               yield* dropReservation;
