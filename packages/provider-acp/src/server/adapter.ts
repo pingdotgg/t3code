@@ -7165,6 +7165,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   reports: new Map([...reports].filter(([key]) => !offered.has(key))),
                   offered: noWakeReports.offered,
                 }));
+                for (const subagent of idleOutlivingSubagents.get(sessionId)?.values() ?? []) {
+                  if (subagent.wakeTranscript === "pending") {
+                    subagent.wakeTranscript = undefined;
+                  }
+                }
                 yield* clearOwner;
                 yield* resolveTurnAttached(false);
               }),

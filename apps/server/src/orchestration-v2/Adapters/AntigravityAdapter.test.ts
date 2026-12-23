@@ -3126,6 +3126,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
 
         assert.equal(agy.harness.subagents().at(-1)?.result, "Third.");
+        yield* profile.writeMembers("worker-1", "working");
+        yield* agy.pollParkedSubagents;
+        yield* Queue.take(agy.offered);
+        yield* profile.writeMembers("worker-1", "mentions");
+        yield* agy.offers[4]!.retireAfterSwitch!.retire();
+        yield* agy.pollParkedSubagents;
+        assert.lengthOf(agy.offers, 5);
+
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
@@ -3135,7 +3143,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
         );
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
-        assert.lengthOf(agy.offers, 4);
+        assert.lengthOf(agy.offers, 5);
       }).pipe(Effect.provide(layerSession)),
   );
 
