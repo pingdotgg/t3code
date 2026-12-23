@@ -1,7 +1,8 @@
 import { reviewRepositoryLabel } from "@t3tools/client-runtime/state/review-repositories";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
-import type { ReviewRepositoriesResult, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewRepositoriesResult } from "@t3tools/contracts/review";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -224,10 +225,11 @@ function ReviewHeader(
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
 const ReviewNotice = function ReviewNotice(props: { readonly notice: string }) {
+  const gt = useGT();
   return (
     <ContentBand tone="warning">
-      <Text className="text-xs font-t3-bold uppercase text-warning-foreground">
-        <T>Partial diff</T>
+      <Text className="text-xs font-t3-bold text-warning-foreground">
+        {gt`Partial diff`.toUpperCase()}
       </Text>
       <Text className="text-xs leading-normal text-warning-foreground">{props.notice}</Text>
     </ContentBand>

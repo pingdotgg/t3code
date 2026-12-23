@@ -1,6 +1,9 @@
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useSyncExternalStore } from "react";
-import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import {
+  type OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
 import {
   legacyReviewCommentSpans,

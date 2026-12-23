@@ -1,4 +1,4 @@
-import type { ReviewRepositoriesResult } from "@t3tools/contracts";
+import type { ReviewRepositoriesResult } from "@t3tools/contracts/review";
 
 type ReviewGitSectionKind = "working-tree" | "branch-range";
 type ReviewSectionItem = { readonly id: string; readonly kind: ReviewGitSectionKind | "turn" };
