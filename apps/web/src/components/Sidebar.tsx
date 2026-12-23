@@ -155,8 +155,6 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { deadlineAfter } from "@t3tools/client-runtime/clock";
-import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   useEnvironmentIdentities,
@@ -451,6 +449,7 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
+  readonly inbox: ReturnType<typeof inboxReturns.observe>;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
@@ -534,44 +533,15 @@ function routeThreadOnly(
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
 }
 
-const WORKING_ENTRY_HOLD_MS = 2_000;
-
-// After Send, the open row keeps its place in Active briefly so a click already on its way to
-// the next row still lands there. Opening another thread releases it at once, and a turn that
-// ends meanwhile never enters Working.
-function useHeldWorkingEntry(
-  partition: ReturnType<typeof partitionSidebarThreads>,
-  routeKey: string | null,
-) {
-  const { activeThreads, workingThreads } = partition;
-  const index =
-    routeKey === null ? -1 : activeThreads.findIndex((row) => threadShellKey(row) === routeKey);
-  const [place, setPlace] = useState<{
-    routeKey: string | null;
-    index: number;
-    deadline: number | null;
-  }>({ routeKey, index, deadline: null });
-  const elapsed = useDeadlinePassed(place.deadline);
-  const held =
-    index === -1 && place.index !== -1 && place.routeKey === routeKey
-      ? workingThreads.find(
-          (row) => threadShellKey(row) === routeKey && (!elapsed || !isThreadWorking(row)),
-        )
-      : undefined;
-  if (held === undefined) {
-    if (place.routeKey !== routeKey || place.index !== index || place.deadline !== null) {
-      setPlace({ routeKey, index, deadline: null });
-    }
-    return partition;
-  }
-  if (place.deadline === null) {
-    setPlace({ ...place, deadline: deadlineAfter(WORKING_ENTRY_HOLD_MS) });
-  }
-  return {
-    ...partition,
-    activeThreads: activeThreads.toSpliced(place.index, 0, held),
-    workingThreads: workingThreads.filter((row) => row !== held),
-  };
+// Apart from the partition, so opening a thread or picking up a row repartitions only when it
+// moves one. The version re-observes when a grace or hold ends.
+function observeInbox(input: {
+  readonly threads: readonly EnvironmentThreadShell[] | null;
+  readonly openThreadKey: string | null;
+  readonly dragging: boolean;
+  readonly version: number;
+}) {
+  return inboxReturns.observe(input.threads, input.openThreadKey, input.dragging);
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
@@ -581,6 +551,7 @@ function useSidebarThreads(input: {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly dragging: boolean;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
@@ -596,6 +567,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    dragging,
     threads,
     delegatedUnderParent,
     routeRowThreadKey,
@@ -644,7 +616,13 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const livePartition = partitionSidebarThreads({
+  const inbox = observeInbox({
+    threads: workingShelfEnabled ? threads : null,
+    openThreadKey: routeRowThreadKey,
+    dragging,
+    version: inboxReturnsVersion,
+  });
+  const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -652,13 +630,10 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
+    inbox,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
-  const partition = useHeldWorkingEntry(
-    livePartition,
-    workingShelfEnabled && optimisticDrop === null ? routeRowThreadKey : null,
-  );
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
@@ -803,10 +778,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
+    inbox,
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
     threads,
@@ -815,8 +790,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     workingShelfEnabled,
     sortActiveBySend,
-    isWorking: inboxObservation.isWorking,
-    inboxReturnAt: inboxObservation.returnedAt,
+    isWorking: inbox.isWorking,
+    inboxReturnAt: inbox.returnedAt,
     sortSettled,
     overrideThread:
       optimisticDrop === null
@@ -852,7 +827,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  : workingShelfEnabled &&
+                      !grouped.group &&
+                      inbox.isWorking(thread) &&
+                      isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -892,7 +870,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     visibleThreads: partition.visibleThreads,
     searchableThreads: partition.searchableThreads,
     snoozeNow: preciseNow,
-    inboxReturnAt: inboxObservation.returnedAt,
+    inboxReturnAt: inbox.returnedAt,
   };
 }
 
@@ -1549,6 +1527,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    dragging: dragState !== null,
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,

@@ -205,6 +205,12 @@ type ThreadKeyInput = Pick<EnvironmentThreadShell, "environmentId" | "id">;
 const WORKING_EXIT_GRACE_MS = 2_000;
 
 /**
+ * How long the open thread keeps its place in Active after it starts working, so a click
+ * or tap already on its way to a neighbouring row when a message is sent still lands there.
+ */
+const WORKING_ENTRY_HOLD_MS = 2_000;
+
+/**
  * A run that ended this long ago has no continuation about to start, so its thread gets no
  * grace. A client sees this for work that ended while it was closed or disconnected; the
  * margin is wide so a client clock that runs ahead of the server does not cancel the grace.
@@ -219,6 +225,9 @@ const STALE_EXIT_MS = 60_000;
 interface InboxTrackState {
   working: boolean;
   pending: { deadline: number; completedAt: number | null } | null;
+  /** Set while the thread keeps the place `idle` had before it started working. */
+  hold: { deadline: number; idle: TrackedInboxThread } | null;
+  thread: TrackedInboxThread;
   hasPlacement: boolean;
   archivedAt: string | null;
   deletedAt: string | null;
@@ -236,6 +245,16 @@ interface InboxTrackState {
 
 const EMPTY_INBOX_RETURNS: ReadonlyMap<string, number> = new Map();
 
+function isParked(thread: TrackedInboxThread, now: string): boolean {
+  return (
+    thread.archivedAt != null ||
+    thread.deletedAt != null ||
+    thread.pinnedAt != null ||
+    thread.settledOverride === "settled" ||
+    effectiveSnoozed(thread, { now })
+  );
+}
+
 export function createInboxReturnTracker() {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;
   const states = new Map<string, InboxTrackState>();
@@ -244,6 +263,7 @@ export function createInboxReturnTracker() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let version = 0;
   let observeEpoch = 0;
+  let holdsPaused = false;
   let lastObservedWorking: ReadonlyMap<string, boolean> | null = null;
   let lastObservedReturns: ReadonlyMap<string, number> | null = null;
   let lastObserved: {
@@ -260,6 +280,9 @@ export function createInboxReturnTracker() {
       next = Infinity;
       for (const state of states.values()) {
         if (state.pending !== null && state.pending.deadline < next) next = state.pending.deadline;
+        if (!holdsPaused && state.hold !== null && state.hold.deadline < next) {
+          next = state.hold.deadline;
+        }
       }
     }
     if (next === Infinity) {
@@ -278,6 +301,11 @@ export function createInboxReturnTracker() {
             state.working = false;
             returns.set(key, state.pending.completedAt ?? at);
             state.pending = null;
+          }
+          if (!holdsPaused && state.hold !== null && state.hold.deadline <= at) {
+            state.hold = null;
+            state.working = isThreadWorking(state.thread);
+            inboxKeys.delete(state.thread);
           }
         }
         lastObserved = null;
@@ -298,7 +326,15 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
-    observe(threads: readonly TrackedInboxThread[] | null): {
+    /**
+     * `openThreadKey` is the thread on screen beside the list. `dragging` keeps its hold past
+     * the deadline, so a drag ends in the section it started in.
+     */
+    observe(
+      threads: readonly TrackedInboxThread[] | null,
+      openThreadKey: string | null = null,
+      dragging = false,
+    ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
@@ -312,6 +348,7 @@ export function createInboxReturnTracker() {
         lastObservedReturns = null;
         return { isWorking: isThreadWorking, returnedAt: () => undefined };
       }
+      holdsPaused = dragging;
       observeEpoch += 1;
       const epoch = observeEpoch;
       const initialStateCount = states.size;
@@ -370,15 +407,8 @@ export function createInboxReturnTracker() {
             previous.snoozedAt !== snoozedAt ||
             previous.snoozedUntil !== snoozedUntil ||
             previous.activeOrderKey !== activeOrderKey;
-          const excluded =
-            thread.archivedAt != null ||
-            thread.deletedAt != null ||
-            thread.pinnedAt != null ||
-            thread.settledOverride === "settled" ||
-            effectiveSnoozed(thread, {
-              // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
-              now: (observedAt ??= new Date(at).toISOString()),
-            });
+          // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
+          const excluded = isParked(thread, (observedAt ??= new Date(at).toISOString()));
           // A run end already seen while the thread kept working (background subagents) is not stale.
           const endedLongAgo =
             endedAt !== null && endedAt <= at - STALE_EXIT_MS && previous.endedAt !== endedAt;
@@ -389,7 +419,26 @@ export function createInboxReturnTracker() {
             };
           }
         }
-        const working = actual || (pending !== null && pending.deadline > at);
+        const orderedAt = thread.activeOrderAt ?? null;
+        let hold: InboxTrackState["hold"] = null;
+        if (previous !== undefined && key === openThreadKey && previous.orderedAt === orderedAt) {
+          if (
+            actual &&
+            !previous.working &&
+            !isThreadWorking(previous.thread) &&
+            // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
+            !isParked(previous.thread, (observedAt ??= new Date(at).toISOString()))
+          ) {
+            // A send during a hold starts it again from the same place.
+            hold = {
+              deadline: at + WORKING_ENTRY_HOLD_MS,
+              idle: previous.hold?.idle ?? previous.thread,
+            };
+          } else if (previous.hold !== null && (dragging || previous.hold.deadline > at)) {
+            hold = previous.hold;
+          }
+        }
+        const working = hold === null && (actual || (pending !== null && pending.deadline > at));
         if (previous?.working && !working) {
           const returnTime = completedAt ?? at;
           if (returns.get(key) !== returnTime) {
@@ -398,9 +447,19 @@ export function createInboxReturnTracker() {
           }
         }
         // A move seen after the return replaces it, whatever the client and server clocks say.
-        const orderedAt = thread.activeOrderAt ?? null;
         if (previous !== undefined && previous.orderedAt !== orderedAt) {
           if (returns.delete(key)) returnsChanged = true;
+        }
+        if (hold !== null) {
+          const returnedAt = returns.get(key);
+          inboxKeys.set(thread, {
+            at: returnedAt,
+            key: inboxThreadSortKey(hold.idle, returnedAt),
+          });
+          if (!dragging && hold.deadline < nextDeadline) nextDeadline = hold.deadline;
+        } else if (previous !== undefined && previous.hold !== null) {
+          inboxKeys.delete(thread);
+          workingChanged = true;
         }
         const nextPending = working ? pending : null;
         if (nextPending !== null && nextPending.deadline < nextDeadline) {
@@ -411,6 +470,8 @@ export function createInboxReturnTracker() {
           states.set(key, {
             working,
             pending: nextPending,
+            hold,
+            thread,
             hasPlacement,
             archivedAt,
             deletedAt,
@@ -429,6 +490,8 @@ export function createInboxReturnTracker() {
           if (previous.working !== working) workingChanged = true;
           previous.working = working;
           previous.pending = nextPending;
+          previous.hold = hold;
+          previous.thread = thread;
           previous.hasPlacement = hasPlacement;
           previous.archivedAt = archivedAt;
           previous.deletedAt = deletedAt;
