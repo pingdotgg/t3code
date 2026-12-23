@@ -74,9 +74,15 @@ const isUsableLanIpv4Address = (address: string): boolean =>
   !isBenchmarkingAddressHost(address) &&
   !isTailscaleIpv4Address(address);
 
-// Private bridges and VM adapters are fallbacks; host bridges can carry the real LAN address.
 const HOST_ONLY_INTERFACE =
   /^(bridge\d|utun|ipsec|ppp|tun|tap|wg|docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|VirtualBox|VMware)/;
+
+// Hyper-V external switches also use vEthernet and can carry the host's LAN address.
+const isHostOnlyInterface = (name: string): boolean =>
+  HOST_ONLY_INTERFACE.test(name) ||
+  name === "vEthernet (Default Switch)" ||
+  name === "vEthernet (WSL)" ||
+  name === "vEthernet (WSL (Hyper-V firewall))";
 
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
@@ -105,8 +111,8 @@ const resolveLanAdvertisedHost = (
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
   return preferred?.address ?? null;
 };
@@ -256,13 +262,6 @@ export const DesktopServerExposureSetModeError = Schema.Union([
 ]);
 export type DesktopServerExposureSetModeError = typeof DesktopServerExposureSetModeError.Type;
 
-export const DesktopServerExposureError = Schema.Union([
-  DesktopServerExposureNoNetworkAddressError,
-  DesktopServerExposureModePersistenceError,
-  DesktopTailscaleServePersistenceError,
-]);
-export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
-
 export interface DesktopServerExposureBackendConfig {
   readonly port: number;
   readonly bindHost: string;
@@ -380,7 +379,7 @@ function resolveRuntimeState(input: {
   readonly advertisedHostOverride: Option.Option<string>;
 }): ResolvedRuntimeState {
   const advertisedHostOverride = Option.getOrUndefined(input.advertisedHostOverride);
-  const requestedExposure = resolveDesktopServerExposure({
+  const exposure = resolveDesktopServerExposure({
     mode: input.requestedMode,
     port: input.port,
     networkInterfaces: input.networkInterfaces,
@@ -388,21 +387,13 @@ function resolveRuntimeState(input: {
   });
   const unavailable =
     input.requestedMode === "network-accessible" &&
-    requestedExposure.endpointUrl === null &&
+    exposure.endpointUrl === null &&
     !Object.values(input.networkInterfaces).some((addresses) =>
       addresses?.some(
         (address) =>
           !address.internal && address.family === "IPv4" && isTailscaleIpv4Address(address.address),
       ),
     );
-  const exposure = unavailable
-    ? resolveDesktopServerExposure({
-        mode: "local-only",
-        port: input.port,
-        networkInterfaces: input.networkInterfaces,
-        ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
-      })
-    : requestedExposure;
 
   return {
     state: runtimeStateFromResolvedExposure({
@@ -518,6 +509,8 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ port });
       const settings = yield* desktopSettings.get;
       const currentNetworkInterfaces = yield* readNetworkInterfaces;
+      // Binds every interface even before an address exists, so a network that connects after
+      // launch works without a restart.
       const resolved = resolveRuntimeState({
         requestedMode: withinPolicy(settings).serverExposureMode,
         settings: withinPolicy(settings),
