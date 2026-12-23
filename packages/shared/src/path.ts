@@ -74,6 +74,19 @@ export function isSameOrInsideProjectPath(root: string, target: string): boolean
   return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
+/**
+ * The `cwd` a command row keeps: the folder the command ran in, only when it is a full path
+ * outside `workspace`, the thread's own folder. Most commands run inside it and add nothing.
+ */
+export function commandCwdOutside(
+  cwd: unknown,
+  workspace: string | null | undefined,
+): { readonly cwd?: string } {
+  const folder = typeof cwd === "string" ? cwd.trim() : "";
+  if (!isAbsolutePath(folder)) return {};
+  return workspace != null && isSameOrInsideProjectPath(workspace, folder) ? {} : { cwd: folder };
+}
+
 export function normalizeFileMetadataPath(value: string): string {
   const trimmed = value.trim();
   return isWindowsDrivePath(trimmed) || isUncPath(trimmed)

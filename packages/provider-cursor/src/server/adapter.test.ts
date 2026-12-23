@@ -1116,7 +1116,7 @@ describe("CursorAdapter", () => {
             }),
             toolDelta("tool-call-started", "fast-shell", {
               type: "shell",
-              args: { command: "fast-shell" },
+              args: { command: "fast-shell", workingDirectory: "/work/guides" },
             }),
             {
               type: "shell-tool-call-delta",
@@ -1166,6 +1166,16 @@ describe("CursorAdapter", () => {
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
 
+      // regression: #63956 the folder a command ran in, outside the thread's own, stays on its row
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) => (item.type === "command_execution" ? [[item.input, item.cwd]] : [])),
+        [
+          ["slow-shell", undefined],
+          ["fast-shell", "/work/guides"],
+        ],
+      );
       const shellItemIds = new Map(
         harness
           .turnItems()

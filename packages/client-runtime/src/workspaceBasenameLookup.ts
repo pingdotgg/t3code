@@ -566,13 +566,29 @@ type AgentDirectoryRoots = () => ReadonlyArray<string> | Promise<ReadonlyArray<s
 export type AgentDirectoryGroup = AgentDirectoryRoots | { readonly paths: AgentDirectoryRoots };
 
 /**
- * The groups for the folders the agent itself pointed at: where it changed into first, exactly as
- * before any other evidence counted, then where else it ran commands, then what it named.
+ * The lookup order for a reply: where the agent changed into, where else it ran commands, its
+ * delegates' worktrees, then the folders it only named. A named folder is a guess from an argument,
+ * so a file there never wins over a delegate's.
  */
 export function agentDirectoryGroups(
   directories: AgentDirectories,
+  delegates: AgentDirectoryRoots,
 ): ReadonlyArray<AgentDirectoryGroup> {
-  return [() => directories.changed, () => directories.ran, { paths: () => directories.named }];
+  return [
+    () => directories.changed,
+    () => directories.ran,
+    delegates,
+    { paths: () => directories.named },
+  ];
+}
+
+/**
+ * The agent's folders a lookup has been through by the time it reaches the delegates, for
+ * {@link agentDelegateWorktrees} to leave out. A `ran` folder past the search limit was never
+ * searched, so a delegate working there is still looked in.
+ */
+export function agentSearchedDirectories(directories: AgentDirectories): ReadonlyArray<string> {
+  return [...directories.changed, ...directories.ran.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)];
 }
 
 /**

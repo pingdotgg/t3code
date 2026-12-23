@@ -1941,7 +1941,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         toolCallId: "call_gates",
         kind: "execute",
         title: "bin/gates back",
-        rawInput: { CommandLine: "bin/gates back", WaitMsBeforeAsync: 10000 },
+        rawInput: { CommandLine: "bin/gates back", Cwd: "/work/guides", WaitMsBeforeAsync: 10000 },
       } as const;
       const cmd2 = {
         toolCallId: "call_tests",
@@ -1981,6 +1981,16 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       });
       yield* agy.send(u.cmdDone(cmd2, "34 passed"));
       assert.equal((yield* Queue.takeAll(agy.scheduledFinalizes)).at(-1), "2 minutes");
+      // regression: #63956 the folder a command ran in, outside the thread's own, stays on its row
+      assert.deepEqual(
+        agy.harness
+          .turnItems()
+          .flatMap((item) => (item.type === "command_execution" ? [[item.input, item.cwd]] : [])),
+        [
+          ["bin/gates back", "/work/guides"],
+          ["bin/session test", undefined],
+        ],
+      );
 
       yield* TestClock.adjust("8 seconds");
       yield* agy.send(u.msg("gates passed; waiting for tests."));

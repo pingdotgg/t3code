@@ -19,6 +19,7 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
+  agentSearchedDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -194,7 +195,7 @@ async function findReplyFile(
     agentDelegateWorktrees(
       items,
       reply,
-      [workspaceRoot, ...changed, ...directories.ran],
+      [workspaceRoot, ...agentSearchedDirectories({ ...directories, changed })],
       await threadFamilies.readWithFamily(
         appAtomRegistry,
         environmentId,
@@ -226,7 +227,7 @@ async function findReplyFile(
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
   const found = await findAgentReplyFile(
     relativePath,
-    [...agentDirectoryGroups({ ...directories, changed }), delegates],
+    agentDirectoryGroups({ ...directories, changed }, delegates),
     literalFile,
     searchRoot,
   );

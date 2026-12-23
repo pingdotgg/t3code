@@ -3,7 +3,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { isAbsolutePath, isSameOrInsideProjectPath } from "@t3tools/shared/path";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -359,16 +359,11 @@ export function openCodeToolTurnItem(
   switch (openCodeToolProjectionKind(tool.name)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");
-      const workdir = recordString(input, "workdir")?.trim();
-      const ranElsewhere =
-        workdir !== undefined &&
-        isAbsolutePath(workdir) &&
-        (tool.directory === undefined || !isSameOrInsideProjectPath(tool.directory, workdir));
       return {
         ...base,
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
-        ...(ranElsewhere ? { cwd: workdir } : {}),
+        ...commandCwdOutside(recordString(input, "workdir"), tool.directory),
         ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),

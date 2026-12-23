@@ -12,6 +12,7 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
+  agentSearchedDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
@@ -85,19 +86,17 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 if (!threadRef || !reply || !markdownCwd) return [];
                 const items = readThreadTurnItems(threadRef);
                 const visited = agentReplyDirectories(items, reply, markdownCwd);
-                return [
-                  ...agentDirectoryGroups(visited),
-                  async () =>
-                    agentDelegateWorktrees(
-                      items,
-                      reply,
-                      [markdownCwd, ...visited.changed, ...visited.ran],
-                      await readEnvironmentThreadsWithFamily(
-                        threadRef.environmentId,
-                        reply.sourceThreadId,
-                      ),
+                return agentDirectoryGroups(visited, async () =>
+                  agentDelegateWorktrees(
+                    items,
+                    reply,
+                    [markdownCwd, ...agentSearchedDirectories(visited)],
+                    await readEnvironmentThreadsWithFamily(
+                      threadRef.environmentId,
+                      reply.sourceThreadId,
                     ),
-                ];
+                  ),
+                );
               }}
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}

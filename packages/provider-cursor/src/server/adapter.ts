@@ -10,6 +10,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
@@ -1379,6 +1380,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           return planId;
         });
 
+        const sessionCwd = input.runtimePolicy.cwd;
         const parentTarget = (context: ActiveCursorTurn): CursorProjectionTarget => ({
           threadId: context.input.threadId,
           runId: context.input.runId,
@@ -1735,6 +1737,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ...base,
                 type: "command_execution",
                 input: toolCall.args.command,
+                ...commandCwdOutside(toolCall.args.workingDirectory, sessionCwd),
                 ...(outputText.length === 0 ? {} : { output: outputText }),
                 ...(toolCall.result?.status === "success"
                   ? { exitCode: toolCall.result.value.exitCode }

@@ -377,6 +377,7 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
+  agentSearchedDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -4030,7 +4031,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           agentDelegateWorktrees(
             items,
             reply,
-            [workspaceRoot, ...changed, ...directories.ran],
+            [workspaceRoot, ...agentSearchedDirectories({ ...directories, changed })],
             await threadFamilies.readWithFamily(
               appAtomRegistry,
               props.environmentId,
@@ -4055,7 +4056,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return (
           (await findAgentReplyFile(
             relativePath,
-            [...agentDirectoryGroups({ ...directories, changed }), delegates],
+            agentDirectoryGroups({ ...directories, changed }, delegates),
             literalFile,
             searchRoot,
           )) ??

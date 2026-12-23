@@ -5336,6 +5336,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   turnId,
                   id: "bg-cmd",
                   command: BG_COMMAND,
+                  cwd: "/work/guides",
                   processId: "4242",
                   status: "inProgress",
                 });
@@ -5348,6 +5349,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                         turnId,
                         id: "bg-cmd",
                         command: BG_COMMAND,
+                        cwd: "/work/guides",
                         processId: "4242",
                         status: "completed",
                         aggregatedOutput: "CODEX_BG_WAKE_DONE\n",
@@ -5374,12 +5376,13 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         .eventsOf("turn_item.updated")
         .flatMap((event) =>
           event.turnItem.type === "command_execution"
-            ? [[event.turnItem.status, event.turnItem.completionWake]]
+            ? [[event.turnItem.status, event.turnItem.completionWake, event.turnItem.cwd]]
             : [],
         );
+      // regression: #63956 the folder a command ran in, outside the thread's own, stays on its row
       assert.deepEqual(commands, [
-        ["running", "always"],
-        ["completed", "always"],
+        ["running", "always", "/work/guides"],
+        ["completed", "always", "/work/guides"],
       ]);
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

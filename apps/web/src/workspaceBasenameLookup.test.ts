@@ -6,6 +6,7 @@ import {
   agentDelegateWorktrees,
   agentDirectoryGroups,
   agentReplyDirectories,
+  agentSearchedDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -312,29 +313,69 @@ describe("agentReplyDirectories", () => {
     });
   });
 
-  it("searches only where the agent ran commands, before a delegate's folder", async () => {
+  // Delegates come from the real selector, so what a client leaves out of it is under test too.
+  const find = (
+    relativePath: string,
+    items: ReadonlyArray<ReturnType<typeof command>>,
+    searched: Array<string>,
+  ) => {
     const files = new Set(["/work/docs/setup.md", "/delegate/docs/setup.md"]);
+    const directories = read(...items);
+    return findAgentReplyFile(
+      relativePath,
+      agentDirectoryGroups(directories, () =>
+        agentDelegateWorktrees(
+          [{ ...reply, item: { type: "assistant_message", completedAt: null } }],
+          reply,
+          ["/work/app", ...agentSearchedDirectories(directories)],
+          [
+            {
+              worktreePath: "/delegate",
+              createdAt: DateTime.makeUnsafe(0),
+              lineage: {
+                parentThreadId: ThreadId.make("thread"),
+                relationshipToParent: "subagent" as const,
+                rootThreadId: ThreadId.make("thread"),
+              },
+            },
+          ],
+        ),
+      ),
+      async (roots) =>
+        roots.map((root) => `${root}/${relativePath}`).find((path) => files.has(path)) ?? null,
+      async (root) => {
+        searched.push(root);
+        return {
+          root,
+          entries: [...files]
+            .filter((path) => path.startsWith(`${root}/`))
+            .map((path) => ({ path: path.slice(root.length + 1), kind: "file" as const })),
+        };
+      },
+    );
+  };
+
+  it("searches only where the agent ran commands, before a delegate's folder", async () => {
     const searched: Array<string> = [];
-    const find = (directories: ReturnType<typeof read>) =>
-      findAgentReplyFile(
-        "setup.md",
-        [...agentDirectoryGroups(directories), () => ["/delegate"]],
-        async (roots) =>
-          roots.map((root) => `${root}/setup.md`).find((path) => files.has(path)) ?? null,
-        async (root) => {
-          searched.push(root);
-          return {
-            root,
-            entries: [...files]
-              .filter((path) => path.startsWith(`${root}/`))
-              .map((path) => ({ path: path.slice(root.length + 1), kind: "file" as const })),
-          };
-        },
-      );
     const visits = ["/old", "/a", "/b", "/c", "/d"].map((folder) => command(`cd ${folder} && ls`));
-    expect(await find(read(...visits, command("cat /work/guides/notes.md")))).toBe(
+    expect(
+      await find("setup.md", [...visits, command("cat /work/guides/notes.md")], searched),
+    ).toBe("/delegate/docs/setup.md");
+    expect(searched).toEqual(["/d", "/c", "/b", "/a", "/delegate"]);
+  });
+
+  it("opens a delegate's file before one above a path the agent only named", async () => {
+    expect(await find("docs/setup.md", [command("cat /work/guides/notes.md")], [])).toBe(
       "/delegate/docs/setup.md",
     );
+  });
+
+  it("still searches a delegate's folder the agent ran in but the search never reached", async () => {
+    const searched: Array<string> = [];
+    const visits = ["/delegate", "/a", "/b", "/c", "/d"].map((folder) =>
+      command(`git -C ${folder} status`),
+    );
+    expect(await find("setup.md", visits, searched)).toBe("/delegate/docs/setup.md");
     expect(searched).toEqual(["/d", "/c", "/b", "/a", "/delegate"]);
   });
 });

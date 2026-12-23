@@ -51,6 +51,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -2344,6 +2345,8 @@ function buildAcpStandardToolTurnItem(input: {
   };
   readonly toolCall: AcpToolCallState;
   readonly searchedFile: boolean;
+  /** The thread's folder; a command's own folder is kept on its row only when this is known. */
+  readonly workspace?: string | null;
 }): OrchestrationV2TurnItem {
   const { base, toolCall, searchedFile } = input;
   const { status, title } = base;
@@ -2447,6 +2450,7 @@ function buildAcpStandardToolTurnItem(input: {
         ...base,
         type: "command_execution",
         input: toolCall.command ?? monitorCommand,
+        ...(input.workspace == null ? {} : commandCwdOutside(toolCall.data.cwd, input.workspace)),
         ...commandDescription(rawInputRecord),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
@@ -6744,6 +6748,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 toolCall,
                 context.input.runtimePolicy.cwd ?? process.cwd(),
               ),
+              workspace: context.input.runtimePolicy.cwd,
             });
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
