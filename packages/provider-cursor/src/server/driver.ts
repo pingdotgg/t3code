@@ -4,6 +4,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
+import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -13,9 +14,14 @@ import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeCursorTextGeneration } from "./textGeneration.ts";
-import { makeCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
+import type { CursorAdapterDriverEnv } from "./adapter.ts";
+import { CursorProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -50,7 +56,7 @@ const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
 });
 
 export type CursorDriverEnv =
-  | CursorAdapterV2DriverEnv
+  | CursorAdapterDriverEnv
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | Path.Path
@@ -65,7 +71,7 @@ export const CursorDriver: ProviderDriver<
 > = {
   driverKind: DRIVER_KIND,
   metadata: {
-    displayName: "Cursor",
+    displayName: "Grok Build",
     supportsMultipleInstances: true,
   },
   configSchema: CursorSettings,
@@ -107,7 +113,7 @@ export const CursorDriver: ProviderDriver<
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
-      displayName: displayName ?? "Cursor",
+      displayName: displayName ?? "Grok Build",
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
@@ -126,14 +132,14 @@ export const CursorDriver: ProviderDriver<
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Could not open the Cursor credential store.",
+            detail: "Could not open the Grok Build credential store.",
             cause,
           }),
       ),
     );
     const auth = yield* makeCursorAuth({
       instanceId,
-      displayName: displayName ?? "Cursor",
+      displayName: displayName ?? "Grok Build",
       enabled,
       ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
       store: credentials.store,
@@ -147,7 +153,8 @@ export const CursorDriver: ProviderDriver<
                   new ProviderSetupError({
                     instanceId,
                     operation: "start",
-                    detail: provider.message ?? "Could not verify the Cursor sign-in. Try again.",
+                    detail:
+                      provider.message ?? "Could not verify the Grok Build sign-in. Try again.",
                   }),
                 ),
           ),
@@ -164,54 +171,67 @@ export const CursorDriver: ProviderDriver<
       });
 
     let catalogModels: ReadonlyArray<ServerProviderModel> = [];
-    const orchestrationAdapter = yield* makeCursorAdapterV2({
+    let catalogSdkModels: ReadonlyArray<SDKModel> = [];
+    // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
+    // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
+    let catalogRejected = false;
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      environment: processEnv,
-      getModels: () => catalogModels,
-    }).pipe(
-      Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-        ...sdkRunner,
-        open: (input) =>
-          auth.requireApiKey.pipe(
-            Effect.flatMap((apiKey) =>
-              Effect.acquireRelease(
-                sdkRunner
-                  .open({ ...input, options: { ...input.options, apiKey } })
-                  .pipe(
-                    Effect.flatMap((session) =>
-                      Effect.cached(session.close).pipe(
-                        Effect.map((close) => ({ ...session, close })),
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeCursorAdapter }) =>
+        makeCursorAdapter({
+          instanceId,
+          environment: processEnv,
+          getModels: () => catalogModels,
+          getSdkModels: () => catalogSdkModels,
+        }).pipe(
+          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+            ...sdkRunner,
+            open: (input) =>
+              auth.requireApiKey.pipe(
+                Effect.flatMap((apiKey) =>
+                  Effect.acquireRelease(
+                    sdkRunner
+                      .open({ ...input, options: { ...input.options, apiKey } })
+                      .pipe(
+                        Effect.flatMap((session) =>
+                          Effect.cached(session.close).pipe(
+                            Effect.map((close) => ({ ...session, close })),
+                          ),
+                        ),
                       ),
-                    ),
+                    (session) => session.close.pipe(Effect.ignore),
                   ),
-                (session) => session.close.pipe(Effect.ignore),
+                ),
+                auth.withAccess,
+                Effect.mapError((cause) =>
+                  isSdkRunnerError(cause)
+                    ? cause
+                    : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
+                ),
               ),
-            ),
-            auth.withAccess,
-            Effect.mapError((cause) =>
-              isSdkRunnerError(cause)
-                ? cause
-                : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
-            ),
-          ),
-      }),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Cursor orchestration adapter.",
-            cause,
           }),
+        ),
+    });
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER_KIND,
+      load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+        Effect.flatMap(({ makeCursorTextGeneration }) =>
+          makeCursorTextGeneration(
+            effectiveConfig,
+            processEnv,
+            auth.requireApiKey,
+            auth.withAccess,
+            () => catalogModels,
+            () => catalogSdkModels,
+            sdkRunner,
+          ),
+        ),
       ),
-    );
-    const textGeneration = yield* makeCursorTextGeneration(
-      effectiveConfig,
-      processEnv,
-      auth.requireApiKey,
-      auth.withAccess,
-      () => catalogModels,
-    );
+    });
 
     const checkProvider = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
@@ -250,7 +270,38 @@ export const CursorDriver: ProviderDriver<
           }
         }),
       ),
+      Effect.provideServiceEffect(
+        CursorSdkCatalog.CursorSdkCatalog,
+        Effect.map(CursorSdkCatalog.CursorSdkCatalog, (catalog) =>
+          CursorSdkCatalog.CursorSdkCatalog.of({
+            // Untraced: CursorSdkCatalog.read already spans this call.
+            read: Effect.fnUntraced(function* (apiKey) {
+              catalogRejected = false;
+              const snapshot = yield* catalog.read(apiKey).pipe(
+                Effect.tapError((error) =>
+                  Effect.sync(() => {
+                    catalogRejected = error.status !== undefined && error.status < 500;
+                  }),
+                ),
+              );
+              if (snapshot.models.length > 0) catalogSdkModels = snapshot.models;
+              return snapshot;
+            }),
+          }),
+        ),
+      ),
       Effect.provide(CursorSdkCatalog.layer),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+
+    const checkUsageLimits = auth.readApiKey.pipe(
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((apiKey) =>
+        readCursorUsageLimits(effectiveConfig, {
+          ...processEnv,
+          CURSOR_API_KEY: apiKey,
+        }),
+      ),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
@@ -263,13 +314,19 @@ export const CursorDriver: ProviderDriver<
       initialSnapshot: (settings) =>
         buildInitialCursorProviderSnapshot(settings.provider).pipe(Effect.map(stampSnapshot)),
       checkProvider,
+      checkUsageLimits,
+      retryCheckSoon: (provider) =>
+        provider.enabled &&
+        provider.status === "error" &&
+        provider.auth.status !== "unauthenticated" &&
+        !catalogRejected,
     }).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build Cursor snapshot.",
+            detail: "Failed to build Grok Build snapshot.",
             cause,
           }),
       ),
@@ -297,7 +354,7 @@ export const CursorDriver: ProviderDriver<
                     new ProviderDriverError({
                       driver: DRIVER_KIND,
                       instanceId,
-                      detail: `Failed to discover Cursor skills for '${cwd}'`,
+                      detail: `Failed to discover Grok Build skills for '${cwd}'`,
                       cause,
                     }),
                 ),

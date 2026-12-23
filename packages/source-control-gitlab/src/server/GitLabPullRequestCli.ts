@@ -89,16 +89,23 @@ import {
   SERVER_VERSION_GRAPHQL_QUERY,
   SOURCE_BRANCH_GRAPHQL_QUERY,
   type GitLabDiffRefs,
+  type GitLabAwardEmojiPage,
   type GitLabMergeRequestDetail,
   type GitLabMergeRequestListItem,
   type GitLabMergeRequestListState,
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
-import type {
-  ProviderChangeRequestSummary,
-  ProviderChangeRequestWatchFingerprint,
-  ProviderFileStats,
-  ProviderListCursor,
+import {
+  type ProviderCheck,
+  type ProviderCheckLog,
+  type ProviderCheckReference,
+  type ProviderCheckRerun,
+  type ProviderChangeRequestSummary,
+  type ProviderChangeRequestWatchFingerprint,
+  type ProviderFileStats,
+  type ProviderListCursor,
+  type ProviderRepositoryRef,
+  tailLogLines,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
@@ -356,6 +363,8 @@ const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
 const MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
+const CHECK_IS_NOT_A_JOB = "This check does not identify a native GitLab job.";
 
 export interface GitLabDiscussionThreads {
   readonly threads: ReadonlyArray<PullRequestConversationThread>;
@@ -424,6 +433,17 @@ export class GitLabPullRequestCli extends Context.Service<
       /** `false` skips a fork's maintainer edits permission read, for views that never show it. */
       readonly maintainerEdits?: boolean;
     }) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
+
+    readonly readCheckLogs: (
+      input: ProviderRepositoryRef & {
+        readonly checks: ReadonlyArray<ProviderCheckReference>;
+        readonly tailLines: number;
+      },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, GitLabPullRequestCliError>;
+
+    readonly rerunChecks: (
+      input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitLabPullRequestCliError>;
 
     /** Approval and head pipeline state, read in one GraphQL request per 100 merge requests. */
     readonly getListStates: (input: {
@@ -645,6 +665,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
+      /** The head the caller reviewed; an approval refuses any other. */
+      readonly expectedHeadSha?: string;
     }) => Effect.Effect<void, GitLabPullRequestCliError>;
 
     readonly replyToDiscussion: (input: {
@@ -671,12 +693,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly number: number;
     }) => Effect.Effect<
-      {
-        readonly reactions: ReadonlyArray<PullRequestReaction>;
-        readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
-        readonly editedAtByNoteId: ReadonlyMap<string, string>;
-        readonly botLogins: ReadonlySet<string>;
-      },
+      Omit<GitLabAwardEmojiPage, "nextCursor" | "nextApproverCursor">,
       GitLabPullRequestCliError
     >;
 
@@ -694,6 +711,13 @@ export class GitLabPullRequestCli extends Context.Service<
 
 function projectPath(repository: string): string {
   return encodeURIComponent(repository.trim());
+}
+
+function checkJobPath(check: ProviderCheckReference): string | null {
+  const [, projectId, jobId] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(check.nativeId ?? "") ?? [];
+  return projectId === undefined || jobId === undefined
+    ? null
+    : `projects/${projectId}/jobs/${jobId}`;
 }
 
 function gitLabReviewPositionLines(
@@ -794,7 +818,7 @@ const gitLabLineRange = Effect.fn("GitLabPullRequestCli.lineRange")(function* (
     gitLabLineCounters(patch, header, comment.position),
   );
   return first.line_code === last.line_code ? {} : { line_range: { start: first, end: last } };
-}, Effect.provide(Digest.layerWebCrypto));
+});
 
 function stateParam(state: PullRequestListState): string {
   return state === "open" ? "opened" : state;
@@ -1057,6 +1081,7 @@ function actionArgs(
 /** @public */
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
+  const digest = yield* Digest.Digest;
 
   const api = (input: {
     readonly cwd: string;
@@ -1620,46 +1645,53 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Best-effort: a trigger job read that fails, or a full page that may have left out the one
+  // Best-effort: an unanswered trigger job read, or a full page that may have left out the one
   // whose pipeline failed, adds no rows and leaves the detail as it was.
   const triggerJobChecks = (input: {
     readonly cwd: string;
+    readonly host?: string | undefined;
     readonly pipeline: { readonly id: number; readonly projectId: number };
-  }): Effect.Effect<ReadonlyArray<PullRequestCheck>> =>
-    api({
-      cwd: input.cwd,
-      // `bridges` rather than `trigger_jobs`: GitLab 19.2 deprecates it but still serves it, and
-      // older self-managed installs know no other name.
-      path: `projects/${input.pipeline.projectId}/pipelines/${input.pipeline.id}/bridges?${query([
-        ["per_page", String(MAX_PAGE_SIZE)],
-      ])}`,
-    }).pipe(
-      Effect.map((result) => {
-        const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
-        return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
-          ? decoded.success.checks
-          : [];
-      }),
-      Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => []),
+  }): Effect.Effect<ReadonlyArray<PullRequestCheck>, GitLabPullRequestCliError> =>
+    orWhenUnanswered(
+      api({
+        cwd: input.cwd,
+        host: input.host,
+        // `bridges` rather than `trigger_jobs`: GitLab 19.2 deprecates it but still serves it, and
+        // older self-managed installs know no other name.
+        path: `projects/${input.pipeline.projectId}/pipelines/${input.pipeline.id}/bridges?${query([
+          ["per_page", String(MAX_PAGE_SIZE)],
+        ])}`,
+      }).pipe(
+        Effect.map((result) => {
+          const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
+          return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
+            ? decoded.success.checks
+            : [];
+        }),
+      ),
+      [],
     );
 
-  // Best-effort: stages that can't be read keep the merge request's single pipeline check.
+  // Best-effort: an unanswered stage read keeps the merge request's single pipeline check.
   const pipelineStageChecks = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
     readonly repository: string;
     readonly number: number;
     readonly url: string;
-  }): Effect.Effect<ReadonlyArray<PullRequestCheck> | null> =>
+  }): Effect.Effect<ReadonlyArray<ProviderCheck> | null, GitLabPullRequestCliError> =>
     URL.canParse(input.url)
-      ? graphqlRead({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "getPipelineStageChecks",
-          query: PIPELINE_STAGES_GRAPHQL_QUERY,
-          variables: { fullPath: input.repository, iid: String(input.number) },
-          decode: (raw) => decodePipelineStageChecksJson(raw, new URL(input.url).origin),
-        }).pipe(Effect.orElseSucceed(() => null))
+      ? orWhenUnanswered(
+          graphqlRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation: "getPipelineStageChecks",
+            query: PIPELINE_STAGES_GRAPHQL_QUERY,
+            variables: { fullPath: input.repository, iid: String(input.number) },
+            decode: (raw) => decodePipelineStageChecksJson(raw, new URL(input.url).origin),
+          }),
+          null,
+        )
       : Effect.succeed(null);
 
   const projectUsers = (input: {
@@ -1730,76 +1762,6 @@ export const make = Effect.gen(function* () {
       ? `${mergeRequest}/award_emoji`
       : `${mergeRequest}/notes/${encodeURIComponent(input.noteId)}/award_emoji`;
   };
-
-  const awardsPage = (input: {
-    readonly cwd: string;
-    readonly host?: string | undefined;
-    readonly repository: string;
-    readonly number: number;
-    readonly cursor: string | null;
-    readonly page: number;
-    readonly collected: {
-      readonly reactions: ReadonlyArray<PullRequestReaction>;
-      readonly reactionsByNoteId: Map<string, ReadonlyArray<PullRequestReaction>>;
-      readonly editedAtByNoteId: Map<string, string>;
-      readonly botLogins: Set<string>;
-    } | null;
-  }): Effect.Effect<
-    {
-      readonly reactions: ReadonlyArray<PullRequestReaction>;
-      readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
-      readonly editedAtByNoteId: ReadonlyMap<string, string>;
-      readonly botLogins: ReadonlySet<string>;
-    },
-    GitLabPullRequestCliError
-  > =>
-    api({
-      cwd: input.cwd,
-      host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({
-        query: AWARD_EMOJI_GRAPHQL_QUERY,
-        variables: {
-          fullPath: input.repository,
-          iid: String(input.number),
-          cursor: input.cursor,
-        },
-      }),
-    }).pipe(
-      Effect.flatMap((result) => {
-        const decoded = decodeAwardEmojiJson(result.stdout.trim());
-        if (!Result.isSuccess(decoded)) {
-          return Effect.fail(
-            new GitLabMergeRequestReadError({
-              command: "glab",
-              cwd: input.cwd,
-              operation: "listReactions",
-              cause: decoded.failure,
-            }),
-          );
-        }
-        const collected = input.collected ?? {
-          reactions: decoded.success.reactions,
-          reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
-          editedAtByNoteId: new Map<string, string>(),
-          botLogins: new Set<string>(),
-        };
-        for (const [id, reactions] of decoded.success.reactionsByNoteId)
-          collected.reactionsByNoteId.set(id, reactions);
-        for (const [id, editedAt] of decoded.success.editedAtByNoteId)
-          collected.editedAtByNoteId.set(id, editedAt);
-        for (const login of decoded.success.botLogins) collected.botLogins.add(login);
-        return decoded.success.nextCursor === null || input.page >= CONVERSATION_PAGES
-          ? Effect.succeed(collected)
-          : awardsPage({
-              ...input,
-              cursor: decoded.success.nextCursor,
-              page: input.page + 1,
-              collected,
-            });
-      }),
-    );
 
   /** The stats connection hands back one page, so a repository's rows are asked for 100 at a time. */
   const STAT_IIDS_PER_REQUEST = 100;
@@ -2293,6 +2255,82 @@ export const make = Effect.gen(function* () {
   return GitLabPullRequestCli.of({
     getViewerUsername: viewerUsername,
 
+    readCheckLogs: Effect.fn("GitLabPullRequestCli.readCheckLogs")(function* (input) {
+      return yield* Effect.forEach(
+        input.checks,
+        (check): Effect.Effect<ProviderCheckLog, GitLabPullRequestCliError> => {
+          const { name, url } = check;
+          const path = checkJobPath(check);
+          if (path === null) {
+            return Effect.succeed({
+              name,
+              url,
+              log: null,
+              truncated: false,
+              detail: CHECK_IS_NOT_A_JOB,
+            });
+          }
+          return api({
+            cwd: input.cwd,
+            host: input.host,
+            path: `${path}/trace`,
+            maxOutputBytes: CHECK_LOG_MAX_BYTES,
+            timeoutMs: 60_000,
+          }).pipe(
+            Effect.map((response) => {
+              if (response.stdout === "" && !response.stdoutTruncated) {
+                return {
+                  name,
+                  url,
+                  log: null,
+                  truncated: false,
+                  detail: "GitLab returned an empty log for this job.",
+                };
+              }
+              const tail = tailLogLines(response.stdout, input.tailLines);
+              return {
+                name,
+                url,
+                log: tail.log,
+                truncated: tail.truncated || response.stdoutTruncated,
+                detail: response.stdoutTruncated
+                  ? "The log is too large; this is from its start."
+                  : null,
+              };
+            }),
+            Effect.catchTags({
+              GitLabCliCommandError: (error) =>
+                Effect.succeed({ name, url, log: null, truncated: false, detail: error.detail }),
+            }),
+          );
+        },
+        { concurrency: 4 },
+      );
+    }),
+
+    rerunChecks: Effect.fn("GitLabPullRequestCli.rerunChecks")(function* (input) {
+      const located = input.checks.map((check) => ({
+        check,
+        path: checkJobPath(check),
+      }));
+      const paths = new Set(located.flatMap(({ path }) => (path === null ? [] : [path])));
+      const outcomes = new Map<string, string | null>();
+      yield* Effect.forEach(
+        paths,
+        (path) =>
+          api({ cwd: input.cwd, host: input.host, path: `${path}/retry`, method: "POST" }).pipe(
+            Effect.as<string | null>(null),
+            Effect.catchTags({ GitLabCliCommandError: (error) => Effect.succeed(error.detail) }),
+            Effect.tap((detail) => Effect.sync(() => outcomes.set(path, detail))),
+          ),
+        { discard: true },
+      );
+      return located.map(({ check, path }) => {
+        const detail = path === null ? CHECK_IS_NOT_A_JOB : (outcomes.get(path) ?? null);
+        return { name: check.name, rerun: detail === null, detail };
+      });
+    }),
+
     listMergeRequests: Effect.fn("GitLabPullRequestCli.listMergeRequests")(function (input) {
       const perPage = Math.min(input.limit + 1, MAX_PAGE_SIZE);
       const page = Math.floor((input.cursor?.delivered ?? 0) / perPage) + 1;
@@ -2384,6 +2422,7 @@ export const make = Effect.gen(function* () {
         if (stages !== null) return { ...detail, checks: stages };
         const downstream = yield* triggerJobChecks({
           cwd: input.cwd,
+          host: input.host,
           pipeline: detail.headPipeline,
         });
         return downstream.length === 0
@@ -2425,8 +2464,62 @@ export const make = Effect.gen(function* () {
       return notesPage({ ...input, page: 1, collected: [] });
     }),
 
-    listReactions: Effect.fn("GitLabPullRequestCli.listReactions")(function (input) {
-      return awardsPage({ ...input, cursor: null, page: 1, collected: null });
+    listReactions: Effect.fn("GitLabPullRequestCli.listReactions")(function* (input) {
+      const reactionsByNoteId = new Map<string, ReadonlyArray<PullRequestReaction>>();
+      const editedAtByNoteId = new Map<string, string>();
+      const botLogins = new Set<string>();
+      const approvers = new Map<string, PullRequestActor>();
+      let reactions: ReadonlyArray<PullRequestReaction> = [];
+      let approvalHeadSha: string | null = null;
+      let cursor: string | null = null;
+      let approverCursor: string | null = null;
+      const seenApproverCursors = new Set<string>();
+      for (let page = 1; ; page++) {
+        const data: GitLabAwardEmojiPage = yield* graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "listReactions",
+          query: AWARD_EMOJI_GRAPHQL_QUERY,
+          variables: {
+            fullPath: input.repository,
+            iid: String(input.number),
+            cursor,
+            approverCursor,
+            readNotes: page === 1 || cursor !== null,
+            readApprovers: page === 1 || approverCursor !== null,
+          },
+          decode: decodeAwardEmojiJson,
+        });
+        if (page === 1) {
+          reactions = data.reactions;
+          approvalHeadSha = data.approvalHeadSha;
+        } else if (approvalHeadSha !== data.approvalHeadSha) {
+          approvalHeadSha = null;
+        }
+        for (const [id, values] of data.reactionsByNoteId) reactionsByNoteId.set(id, values);
+        for (const [id, editedAt] of data.editedAtByNoteId) editedAtByNoteId.set(id, editedAt);
+        for (const login of data.botLogins) botLogins.add(login);
+        for (const [login, actor] of data.approvers) approvers.set(login, actor);
+        cursor = page < CONVERSATION_PAGES ? data.nextCursor : null;
+        approverCursor = data.nextApproverCursor;
+        if (approverCursor !== null) {
+          if (seenApproverCursors.has(approverCursor)) {
+            approvalHeadSha = null;
+            approverCursor = null;
+          } else {
+            seenApproverCursors.add(approverCursor);
+          }
+        }
+        if (cursor === null && approverCursor === null) break;
+      }
+      return {
+        reactions,
+        reactionsByNoteId,
+        editedAtByNoteId,
+        botLogins,
+        approvers,
+        approvalHeadSha,
+      };
     }),
 
     getFileRevisions: fileRevisions,
@@ -2701,7 +2794,7 @@ export const make = Effect.gen(function* () {
         path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
         method: "PUT",
         // GitLab label names cannot contain a comma.
-        // @effect-diagnostics-next-line globalJsonInEffect:off
+        // oxlint-disable-next-line effecttsgo/global-json-in-effect
         stdin: JSON.stringify({
           [input.applied ? "add_labels" : "remove_labels"]: input.labels.join(","),
         }),
@@ -2978,6 +3071,15 @@ export const make = Effect.gen(function* () {
       }
       if (input.comments.length > 0) {
         const refs = yield* getDiffRefs(input);
+        // Line comments are placed on the head read here, so it must be the one reviewed.
+        if (input.expectedHeadSha !== undefined && refs.headSha !== input.expectedHeadSha) {
+          return yield* new GitLabMutationRefusedError({
+            command: "glab",
+            cwd: input.cwd,
+            operation: "submitReview",
+            reasons: [`the head is now ${refs.headSha}, not ${input.expectedHeadSha}`],
+          });
+        }
         const rangedFileHeaders = input.comments.flatMap((comment) =>
           comment.startPosition !== undefined &&
           (comment.startPosition.kind !== "context" || comment.position.kind !== "context")
@@ -2993,6 +3095,7 @@ export const make = Effect.gen(function* () {
           input.comments,
           (comment) =>
             gitLabLineRange(patch, comment).pipe(
+              Effect.provideService(Digest.Digest, digest),
               Effect.flatMap((lineRange) =>
                 api({
                   cwd: input.cwd,
@@ -3027,7 +3130,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           path: `${mergeRequest}/notes`,
           method: "POST",
-          // @effect-diagnostics-next-line globalJsonInEffect:off
+          // oxlint-disable-next-line effecttsgo/global-json-in-effect -- serializes a fixed literal body from an already typed string for the CLI's stdin
           stdin: JSON.stringify({ body: input.body }),
         });
       }
@@ -3037,6 +3140,11 @@ export const make = Effect.gen(function* () {
           host: input.host,
           path: `${mergeRequest}/approve`,
           method: "POST",
+          // GitLab answers 409 when `sha` is no longer the merge request's head.
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : // oxlint-disable-next-line effecttsgo/global-json-in-effect -- serializes a fixed literal body from an already typed string for the CLI's stdin
+              { stdin: JSON.stringify({ sha: input.expectedHeadSha }) }),
         });
       }
     }),

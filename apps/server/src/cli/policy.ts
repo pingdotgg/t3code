@@ -1,17 +1,22 @@
 import * as Console from "effect/Console";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { type ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts";
+import { readManagedPolicyFile, signRemotePolicy } from "@t3tools/shared/managedPolicyFile";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
+import { expandHomePath } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -94,14 +99,15 @@ const checkCommand = Command.make("check", {
   Command.withDescription("Validate a policy file before deploying it."),
   Command.withHandler(
     Effect.fn("cli.policy.check")(function* ({ file }) {
+      const policyFile = yield* expandHomePath(file);
       // Startup treats a missing file as no policy; a draft that is not there checks nothing.
-      if (!(yield* (yield* FileSystem.FileSystem).exists(file))) {
+      if (!(yield* (yield* FileSystem.FileSystem).exists(policyFile))) {
         return yield* new CliError.UserError({
           cause: file,
           userMessage: `No policy file at ${file}.`,
         });
       }
-      const policy = yield* ManagedPolicy.load(file);
+      const policy = yield* ManagedPolicy.load(policyFile);
       yield* Console.log(describePolicy(policy, yield* ManagedPolicy.loadedPolicy(policy)));
     }),
   ),
@@ -127,18 +133,28 @@ const templatesCommand = Command.make("templates", {
   ),
   Command.withHandler(
     Effect.fn("cli.policy.templates")(function* ({ directory, policy }) {
+      // path.join("", ...) writes into the current folder, which the user did not name.
+      if (directory.trim().length === 0) {
+        return yield* new CliError.UserError({
+          cause: directory,
+          userMessage: "The output directory cannot be empty.",
+        });
+      }
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       let document = SAMPLE_POLICY;
       if (Option.isSome(policy)) {
-        if (!(yield* fs.exists(policy.value))) {
+        const file = yield* expandHomePath(policy.value);
+        if (!(yield* fs.exists(file))) {
           return yield* new CliError.UserError({
             cause: policy.value,
             userMessage: `No policy file at ${policy.value}.`,
           });
         }
-        const loaded = (yield* ManagedPolicy.load(policy.value)).document;
-        if (loaded !== undefined) document = loaded;
+        // A pointer goes into the profile as it is; only what it points at is a policy to vet.
+        const written = yield* readManagedPolicyFile(file);
+        if (written?.remote === undefined) yield* ManagedPolicy.fromDocument(file, written);
+        if (written !== undefined) document = written;
       }
       const random = yield* SecureRandom.SecureRandom;
       const profile = macosProfile(document, {
@@ -148,10 +164,11 @@ const templatesCommand = Command.make("templates", {
       if (profile._tag === "Invalid") {
         return yield* new CliError.UserError({ cause: document, userMessage: profile.reason });
       }
+      const outputDir = yield* expandHomePath(directory);
       const files = [
-        [path.join(directory, "windows", "t3code.admx"), windowsAdmx()],
-        [path.join(directory, "windows", "en-US", "t3code.adml"), windowsAdml()],
-        [path.join(directory, "macos", "t3code.mobileconfig"), profile.profile],
+        [path.join(outputDir, "windows", "t3code.admx"), windowsAdmx()],
+        [path.join(outputDir, "windows", "en-US", "t3code.adml"), windowsAdml()],
+        [path.join(outputDir, "macos", "t3code.mobileconfig"), profile.profile],
       ] as const;
       for (const [file, contents] of files) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -162,7 +179,63 @@ const templatesCommand = Command.make("templates", {
   ),
 );
 
+const signCommand = Command.make("sign", {
+  file: Argument.String("file").pipe(Argument.withDescription("Policy file to sign.")),
+  key: Flag.String("key").pipe(
+    Flag.withDescription("Ed25519 private key, a PKCS#8 PEM file (openssl genpkey)."),
+  ),
+  url: Flag.String("url").pipe(
+    Flag.withSchema(ManagedPolicyRemote.fields.url),
+    Flag.withDescription("The https URL the result will be served from, as in the pointer."),
+  ),
+}).pipe(
+  Command.withDescription("Print a policy signed for a machine that points at a remote policy."),
+  Command.withHandler(
+    Effect.fn("cli.policy.sign")(function* ({ file, key, url }) {
+      const fs = yield* FileSystem.FileSystem;
+      const policyFile = yield* expandHomePath(file);
+      const document = yield* readManagedPolicyFile(policyFile);
+      if (document === undefined || document.remote !== undefined) {
+        return yield* new CliError.UserError({
+          cause: file,
+          userMessage:
+            document === undefined
+              ? `No policy file at ${file}.`
+              : `${file} points at a remote policy. Sign the policy to publish there instead.`,
+        });
+      }
+      yield* ManagedPolicy.fromDocument(policyFile, document);
+      const token = yield* signRemotePolicy({
+        document,
+        url,
+        privateKey: Redacted.make(yield* fs.readFileString(yield* expandHomePath(key))),
+      });
+      yield* Console.log(Redacted.value(token));
+    }),
+  ),
+);
+
+const describeManageableSettings = () =>
+  listManageableSettings()
+    .map(
+      ([path, value]) =>
+        `${path} = ${value === undefined ? "(no default)" : JSON.stringify(value)}`,
+    )
+    .join("\n");
+
+const settingsCommand = Command.make("settings").pipe(
+  Command.withDescription("List the settings a policy can manage, with their defaults."),
+  Command.withHandler(() => Console.log(describeManageableSettings())),
+);
+
 export const policyCommand = Command.make("policy").pipe(
   Command.withDescription("Inspect the administrator's managed policy."),
-  Command.withSubcommands([showCommand, checkCommand, templatesCommand]),
+  Command.withSubcommands([
+    showCommand,
+    checkCommand,
+    settingsCommand,
+    templatesCommand,
+    signCommand,
+  ]),
+  Command.provide(FetchHttpClient.layer),
 );

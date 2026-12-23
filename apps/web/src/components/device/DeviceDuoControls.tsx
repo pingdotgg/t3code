@@ -9,7 +9,7 @@ import {
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { DeviceDuoGlyph } from "./DeviceDuoGlyph";
 import { Button } from "~/components/ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const FOLDS = [
   { id: "closed", angle: 0 },
@@ -39,11 +39,11 @@ export function DeviceDuoControls(props: {
   // correct display frame.
   const foldWaits = props.state.pending && (stand || props.state.requested?.control === "pose");
   const foldLabels = {
-    closed: gt("Closed", { $context: "iPhone Duo fold shape" }),
+    closed: gt({ context: "iPhone Duo fold shape" })`Closed`,
     half: phoneVertical
-      ? gt("Book", { $context: "iPhone Duo fold shape" })
-      : gt("Laptop", { $context: "iPhone Duo fold shape" }),
-    open: gt("Open", { $context: "iPhone Duo fold shape" }),
+      ? gt({ context: "iPhone Duo fold shape" })`Book`
+      : gt({ context: "iPhone Duo fold shape" })`Laptop`,
+    open: gt({ context: "iPhone Duo fold shape" })`Open`,
   };
   const button = (
     key: string,
@@ -53,30 +53,30 @@ export function DeviceDuoControls(props: {
     glyph: React.ReactNode,
     waits = false,
   ) => (
-    <Tooltip key={key}>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon"
-            variant={pressed ? "secondary" : "ghost"}
-            disabled={!props.enabled || waits}
-            aria-label={label}
-            aria-pressed={pressed}
-            data-pressed={pressed ? "" : undefined}
-            onClick={onClick}
-          />
-        }
-      >
-        {glyph}
-      </TooltipTrigger>
-      <TooltipPopup side="left">{label}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      key={key}
+      render={
+        <Button
+          size="icon"
+          variant={pressed ? "secondary" : "ghost"}
+          disabled={!props.enabled || waits}
+          aria-label={label}
+          aria-pressed={pressed}
+          data-pressed={pressed ? "" : undefined}
+          onClick={onClick}
+        />
+      }
+      label={label}
+      side="left"
+    >
+      {glyph}
+    </SharedTooltipTrigger>
   );
   const group =
     "pointer-events-auto flex shrink-0 flex-col items-center gap-1 rounded-full border border-border/50 bg-background/80 p-1 shadow-sm";
   return (
-    <div aria-label={gt("iPhone Duo stands")} className="flex flex-col items-center gap-2">
-      <div role="group" aria-label={gt("Fold shape")} className={group}>
+    <div aria-label={gt`iPhone Duo stands`} className="flex flex-col items-center gap-2">
+      <div role="group" aria-label={gt`Fold shape`} className={group}>
         {FOLDS.map(({ id, angle: value }) =>
           button(
             id,
@@ -95,7 +95,7 @@ export function DeviceDuoControls(props: {
           ),
         )}
       </div>
-      <div role="group" aria-label={gt("Device stance")} className={group}>
+      <div role="group" aria-label={gt`Device stance`} className={group}>
         {STANDS.map(({ id, label }) =>
           button(
             id,
@@ -110,21 +110,20 @@ export function DeviceDuoControls(props: {
         )}
       </div>
       {props.state.error ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                tabIndex={0}
-                role="alert"
-                aria-label={props.state.error}
-                className="pointer-events-auto text-xs text-destructive"
-              >
-                !
-              </span>
-            }
-          />
-          <TooltipPopup side="left">{props.state.error}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <span
+              tabIndex={0}
+              role="alert"
+              aria-label={props.state.error}
+              className="pointer-events-auto text-xs text-destructive"
+            >
+              !
+            </span>
+          }
+          label={props.state.error}
+          side="left"
+        />
       ) : null}
     </div>
   );

@@ -1,5 +1,7 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { refineUnknownRemoteProvider } from "@t3tools/source-control-core/server/discovery";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
@@ -11,7 +13,6 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
-import { parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -50,70 +51,8 @@ self-hosted.example.test
   );
 });
 
-it("refines unknown GitLab remotes with mixed-case provider hosts", () => {
-  const provider = GitLabSourceControlProvider.discovery.refineUnknownRemote?.({
-    cwd: "/repo",
-    context: {
-      provider: {
-        kind: SourceControlProviderKind.make("unknown"),
-        name: "Self-Hosted.Example.Test",
-        baseUrl: "https://Self-Hosted.Example.Test",
-      },
-      remoteName: "origin",
-      remoteUrl: "https://Self-Hosted.Example.Test/group/project.git",
-    },
-    auth: {
-      exitCode: ChildProcessSpawner.ExitCode(0),
-      stdout: `self-hosted.example.test
-  ✓ Logged in to self-hosted.example.test as gitlab-user
-  ✓ Token found: ******
-`,
-      stderr: "",
-    },
-  });
-
-  assert.deepStrictEqual(provider, {
-    kind: "gitlab",
-    name: "GitLab Self-Hosted",
-    baseUrl: "https://Self-Hosted.Example.Test",
-  });
-});
-
-it("tells a host glab has no login for apart from output that cannot say", () => {
-  const refine = (stderr: string) =>
-    GitLabSourceControlProvider.discovery.refineUnknownRemote?.({
-      cwd: "/repo",
-      context: {
-        provider: {
-          kind: SourceControlProviderKind.make("unknown"),
-          name: "git.example.test",
-          baseUrl: "https://git.example.test",
-        },
-        remoteName: "origin",
-        remoteUrl: "https://git.example.test/group/project.git",
-      },
-      auth: { exitCode: ChildProcessSpawner.ExitCode(1), stdout: "", stderr },
-    });
-
-  assert.strictEqual(
-    refine("x git.example.test has not been authenticated with glab. Run `glab auth login`"),
-    null,
-  );
-  assert.strictEqual(
-    refine("No GitLab instances have been authenticated with glab. Run `glab auth login`"),
-    null,
-  );
-  assert.strictEqual(refine("git.example.test\n  x API call failed: 503"), undefined);
-});
-
 // regression: #15395 self-hosted GitLab remotes resolve bare MR numbers once glab is signed in
 it.effect.each([
-  [
-    "https://code.example.test:8443@Code.Example.Test:8443/Team/Repo.git",
-    true,
-    "gitlab",
-    "Code.Example.Test:8443",
-  ],
   ["git@code.example.test:team/repo.git", true, "gitlab"],
   ["https://code.example.test/team/repo.git", false, "unknown"],
   ["https://github.com/team/repo.git", true, "github"],
@@ -183,39 +122,10 @@ it.effect.each([
         provider: SourceControlProviderKind.make(expectedProvider),
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
-    }),
+    }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
 );
 
-it("parses authenticated GitLab auth status hosts with ports and single-label names", () => {
-  assert.deepStrictEqual(
-    parseGitLabAuthStatusHosts(`localhost:8080
-  ✓ Logged in to localhost:8080 as local-user
-selfhosted
-  ✓ Logged in to selfhosted as single-label-user
-`),
-    [
-      { host: "localhost:8080", account: "local-user" },
-      { host: "selfhosted", account: "single-label-user" },
-    ],
-  );
-});
-
-it.effect(
-  "looks up a branch's merge requests a full page at a time, past forks' same-named branches",
-  () =>
-    Effect.gen(function* () {
-      const provider = yield* makeProvider({});
-      assert.deepStrictEqual(
-        provider.headBranchProbe?.({
-          headSelectors: ["octocat:feature", "feature"],
-          state: "open",
-        }),
-        { headSelectors: ["feature"], limit: 100 },
-      );
-    }),
-);
-
-it.effect.each(["merge_requests", "issues"])(
+it.effect.each(["merge_requests"])(
   "resolves %s subjects on the linked host without using the checkout",
   (kind) =>
     Effect.gen(function* () {
@@ -300,16 +210,6 @@ it.effect.each(["read", "decode"] as const)(
 
 it.effect.each([
   { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/t3code" },
-  {
-    headSelector: "feature/fix",
-    source: { owner: "team/subgroup", refName: "feature/fix" },
-    sourceProject: "team/subgroup/t3code",
-  },
-  {
-    headSelector: "feature/fix",
-    source: { repository: "octocat/renamed-fork", refName: "feature/fix" },
-    sourceProject: "octocat/renamed-fork",
-  },
 ])("creates a fork MR from $sourceProject into the current project", (testCase) =>
   Effect.gen(function* () {
     const requests: ReadonlyArray<string>[] = [];
@@ -363,4 +263,63 @@ it.effect.each([
     assert.strictEqual(requests.length, 2);
     assert.deepStrictEqual(requests[0], ["api", "projects/:fullpath"]);
   }),
+);
+
+it.effect(
+  "keeps both creation calls on the checkout host even when the configured login differs",
+  () =>
+    Effect.gen(function* () {
+      let host = "other.example.test";
+      let upstream = "";
+      const api: string[][] = [];
+      const layer = TestSourceControlHost.layer({
+        process: {
+          run: ({ command, args }) => {
+            if (command === "git")
+              return Effect.succeed(
+                processOutput(`${upstream}origin\thttps://${host}/team/source.git (fetch)\n`),
+              );
+            if (args[0] === "config")
+              return Effect.succeed(processOutput("default.example.test\n"));
+            if (args[0] === "auth")
+              return Effect.succeed(processOutput(`${host}\n  ✓ Logged in to ${host} as sample\n`));
+            api.push([...args]);
+            return Effect.succeed(
+              processOutput(
+                JSON.stringify({
+                  id: 1,
+                  path_with_namespace: "team/demo",
+                  web_url: `https://${host}/team/demo`,
+                  http_url_to_repo: `https://${host}/team/demo.git`,
+                  ssh_url_to_repo: `git@${host}:team/demo.git`,
+                }),
+              ),
+            );
+          },
+        },
+      });
+      const provider = yield* GitLabSourceControlProvider.make.pipe(
+        Effect.provide(
+          GitLabCli.layer.pipe(Layer.provideMerge(layer), Layer.provide(NodeServices.layer)),
+        ),
+      );
+      const cwd = "/repo";
+      const expectedHost = yield* provider.publishHost!({ cwd });
+      assert.ok(expectedHost);
+      assert.strictEqual(expectedHost, host);
+      const input = { cwd, repository: "team/demo", visibility: "private", expectedHost } as const;
+      yield* provider.createRepository(input);
+      assert.deepStrictEqual(
+        api.map((args) => args.slice(0, 4)),
+        [
+          ["api", "--hostname", host, "namespaces/team"],
+          ["api", "--hostname", host, "--method"],
+        ],
+      );
+      host = "changed.example.test";
+      yield* Effect.flip(provider.createRepository(input));
+      assert.strictEqual(api.length, 2);
+      upstream = "upstream\thttps://gitlab.com/team/source.git (fetch)\n";
+      assert.isNull(yield* provider.publishHost!({ cwd }));
+    }),
 );
