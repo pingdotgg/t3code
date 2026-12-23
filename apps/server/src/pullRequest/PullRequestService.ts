@@ -540,6 +540,9 @@ function repositoryReadError(
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
   }
+  if (error?.reason === "rate-limited") {
+    return `${repository} could not be read due to a rate limit. Try again later.`;
+  }
   return error?.accessHint === undefined
     ? `${repository} could not be read.`
     : `${repository} could not be read. ${error.accessHint}`;

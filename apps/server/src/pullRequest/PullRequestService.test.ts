@@ -1938,7 +1938,7 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
       {
         projectId: "p2" as ProjectId,
         projectTitle: "docs",
-        message: "acme/docs could not be read.",
+        message: "acme/docs could not be read due to a rate limit. Try again later.",
         reason: "rate-limited",
       },
     ]);
