@@ -1,5 +1,5 @@
 import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
-import { graphemeCutIndex, splitsGrapheme } from "@t3tools/shared/String";
+import { graphemeCutIndex, graphemeCutOffset } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
@@ -216,14 +216,6 @@ export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string 
   return `${shortLabel} #${link.number}`;
 }
 
-/** How many leading `characters` fit in `limit` UTF-16 units. */
-function charactersWithin(characters: readonly string[], limit: number): number {
-  let count = 0;
-  let units = 0;
-  while (count < characters.length && (units += characters[count]!.length) <= limit) count += 1;
-  return count;
-}
-
 export function truncateEnd(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
     return value;
@@ -231,18 +223,20 @@ export function truncateEnd(value: string, maxLength: number): string {
   if (maxLength <= 0) {
     return "";
   }
-  const characters = Array.from(value);
-  const end = graphemeCutIndex(characters, charactersWithin(characters, maxLength - 1));
-  return `${characters.slice(0, end).join("").trimEnd()}…`;
+  return `${value.slice(0, graphemeCutOffset(value, maxLength - 1)).trimEnd()}…`;
 }
 
 /** Keeps the start and end of `value`, in at most `maxLength` UTF-16 units. */
 export function truncateMiddle(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
-  const characters = Array.from(value);
   const kept = Math.floor((maxLength - 1) / 2);
-  const head = graphemeCutIndex(characters, charactersWithin(characters, maxLength - 1 - kept));
-  let tail = characters.length - charactersWithin([...characters].reverse(), kept);
-  while (tail < characters.length && splitsGrapheme(characters, tail)) tail += 1;
-  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
+  const head = maxLength - 1 - kept;
+  if (!/[^\x20-\x7e]/.test(value))
+    return `${value.slice(0, head)}…${value.slice(value.length - kept)}`;
+  const characters = Array.from(value);
+  let tail = characters.length;
+  let units = 0;
+  while (tail > 0 && (units += characters[tail - 1]!.length) <= kept) tail -= 1;
+  while (tail < characters.length && graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  return `${value.slice(0, graphemeCutOffset(value, head))}…${characters.slice(tail).join("")}`;
 }

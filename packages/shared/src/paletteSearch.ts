@@ -3,7 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
-import { graphemeCutIndex, splitsGrapheme } from "./String.ts";
+import { clusterCutIndex } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -1886,8 +1886,8 @@ function graphemeBoundary(
     if (offsets[mid]! < index) cut = mid + 1;
     else high = mid;
   }
-  if (!forward) cut = graphemeCutIndex(characters, cut);
-  while (forward && cut < characters.length && splitsGrapheme(characters, cut)) cut += 1;
+  if (!forward) cut = clusterCutIndex(characters, cut);
+  while (forward && cut < characters.length && clusterCutIndex(characters, cut) < cut) cut += 1;
   return offsets[cut]!;
 }
 
@@ -1901,7 +1901,6 @@ export function splitSearchText(
   const getTable = () => (table ??= buildGraphemeOffsets(text));
   let cursor = 0;
   for (const range of ranges) {
-    if (range.end <= cursor) continue;
     const start = Math.max(cursor, graphemeBoundary(text, range.start, false, getTable));
     const end = graphemeBoundary(text, range.end, true, getTable);
     if (end <= start) continue;

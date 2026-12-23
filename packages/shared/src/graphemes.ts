@@ -19,24 +19,18 @@ const continuesLetter = (text: string, index: number) =>
   /^\p{M}/u.test(text.slice(index, index + 2)) ||
   endsInJoinedLetter(text.slice(Math.max(0, index - 2), index + 1));
 
-/** Where the letter, flag or emoji containing `text[index]` starts. Pass `segments` to reuse them. */
-export function graphemeStart(
-  text: string,
-  index: number,
-  segments = graphemeSegmenter().segment(text),
-): number {
+/** Where the letter, flag or emoji containing `text[index]` starts. */
+export function graphemeStart(text: string, index: number): number {
   if (index >= text.length) return text.length;
+  const segments = graphemeSegmenter().segment(text);
   let start = segments.containing(index)!.index;
   while (start > 0 && continuesLetter(text, start)) start = segments.containing(start - 1)!.index;
   return start;
 }
 
 /** Where the letter, flag or emoji containing `text[index]` ends. */
-export function graphemeEnd(
-  text: string,
-  index: number,
-  segments = graphemeSegmenter().segment(text),
-): number {
+export function graphemeEnd(text: string, index: number): number {
+  const segments = graphemeSegmenter().segment(text);
   let end = index;
   do {
     const cluster = segments.containing(end)!;

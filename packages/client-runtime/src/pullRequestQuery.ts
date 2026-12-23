@@ -1,5 +1,5 @@
 import type { PullRequestListFilters } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemePrefixWithoutSegmenter } from "@t3tools/shared/String";
 
 const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {
   approved: "approved",
@@ -37,7 +37,7 @@ const MAX_QUALIFIER_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
 
 function boundedText(value: string, limit: number): string {
-  return value.slice(0, splitsSurrogatePair(value, limit) ? limit - 1 : limit).trim();
+  return graphemePrefixWithoutSegmenter(value, limit).trim();
 }
 
 function qualifierValue(raw: string): string {

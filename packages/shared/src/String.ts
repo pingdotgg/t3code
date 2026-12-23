@@ -81,10 +81,6 @@ const splitsJoinedLetter = (characters: readonly string[], end: number) =>
   end < characters.length &&
   endsInJoinedLetter(characters.slice(Math.max(0, end - 2), end + 1).join(""));
 
-/** Whether a cut before `characters[end]` splits a letter, without walking back to where it starts. */
-export const splitsGrapheme = (characters: readonly string[], end: number) =>
-  splitsJoinedLetter(characters, end) || clusterCutIndex(characters, end) < end;
-
 /** Moves a cut before `characters[end]` back so it does not split a letter, flag or emoji. */
 export function graphemeCutIndex(characters: readonly string[], end: number): number {
   let cut = clusterCutIndex(characters, end);
@@ -92,8 +88,30 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
   return cut;
 }
 
+/**
+ * Where to end `text` to keep at most `limit` UTF-16 units without splitting a letter, flag or emoji.
+ * 0 when the first one is longer than `limit`.
+ */
+export function graphemeCutOffset(text: string, limit: number): number {
+  if (text.length <= limit) return text.length;
+  // Two more units hold the whole character at the cut.
+  const characters = Array.from(text.slice(0, limit + 2));
+  let end = characters.length;
+  let units = Math.min(text.length, limit + 2);
+  while (units > limit) units -= characters[--end]!.length;
+  const cut = graphemeCutIndex(characters, end);
+  while (end > cut) units -= characters[--end]!.length;
+  return units;
+}
+
+/** `graphemePrefix` for code that also runs on Hermes, which lacks Intl.Segmenter. */
+export function graphemePrefixWithoutSegmenter(text: string, limit: number): string {
+  const end = graphemeCutOffset(text, limit);
+  return end > 0 ? text.slice(0, end) : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 /** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
-function clusterCutIndex(characters: readonly string[], end: number): number {
+export function clusterCutIndex(characters: readonly string[], end: number): number {
   if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
   if (isBreakControl(characters[end] ?? "")) return end;
   // GB9: a joiner always belongs to the character before it.

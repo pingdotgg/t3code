@@ -11,7 +11,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemePrefixWithoutSegmenter } from "@t3tools/shared/String";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -443,6 +443,5 @@ export function issueProjectChoices<Project extends IssueFilterProject>(
 
 /** A pasted wall of text searches by its start rather than failing the server's 200-unit limit. */
 export function issueSearchQuery(typed: string): string {
-  const trimmed = typed.trim();
-  return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
+  return graphemePrefixWithoutSegmenter(typed.trim(), 200).trim();
 }

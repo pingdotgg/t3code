@@ -1,5 +1,4 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { graphemeEnd, graphemeSegmenter, graphemeStart } from "@t3tools/shared/graphemes";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
@@ -39,16 +38,16 @@ function composedCharacters(text: string): string[] {
   return chars;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 // A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
 function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
-  const segments = graphemeSegmenter().segment(value);
+  const segments = graphemes.segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
-    const covered = (whole.at(-1) ?? -1) + 1;
-    if (end <= covered) continue;
-    const to = graphemeEnd(value, end - 1, segments);
-    const from = Math.max(graphemeStart(value, start, segments), covered);
-    for (let i = from; i < to; i += 1) whole.push(i);
+    const last = segments.containing(end - 1)!;
+    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
+    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
   }
   return whole;
 }

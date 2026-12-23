@@ -1,6 +1,7 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
 import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
+import { graphemePrefixWithoutSegmenter } from "@t3tools/shared/String";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -330,10 +331,7 @@ export function threadGroupEditTargets<T extends Listed>(
 
 /** A typed group name the contract accepts, or null when nothing is left. */
 export function threadGroupName(raw: string) {
-  const name = raw
-    .replace(/\p{Cc}/gu, " ")
-    .trim()
-    .slice(0, 80)
+  const name = graphemePrefixWithoutSegmenter(raw.replace(/\p{Cc}/gu, " ").trim(), 80)
     .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
