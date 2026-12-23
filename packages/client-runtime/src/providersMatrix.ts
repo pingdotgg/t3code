@@ -212,6 +212,11 @@ function matchAccounts(cells: ReadonlyArray<ProviderCell>): ReadonlyArray<Match>
   return matches;
 }
 
+const MIXED: MatrixState = {
+  kind: "off",
+  text: msg({ context: "on in some checkouts, off in others" })`Mixed`,
+};
+
 function providerCellState(
   provider: ServerProvider | undefined,
   { enabled, mixed, projectScoped }: ProviderInstanceEnablement,
@@ -220,7 +225,7 @@ function providerCellState(
   if (provider === undefined) return { kind: "unknown", failed: false };
   if (provider.status === "disabled") {
     // The device has it off, so nothing checked it for the project that turns it on.
-    return projectScoped && enabled ? { kind: "on" } : { kind: "unknown", failed: false };
+    return !projectScoped ? { kind: "unknown", failed: false } : mixed ? MIXED : { kind: "on" };
   }
   if (!isProviderAvailable(provider)) {
     return { kind: "failed", text: msg({ context: "provider status" })`Unavailable` };
@@ -237,7 +242,7 @@ function providerCellState(
   }
   if (status === "warning") return { kind: "failed", text: msg("Needs attention") };
   return mixed
-    ? { kind: "off", text: msg({ context: "on in some checkouts, off in others" })`Mixed` }
+    ? MIXED
     : { kind: "on", text: msg({ context: "a provider that can be used" })`Ready` };
 }
 
@@ -421,7 +426,13 @@ export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote |
     case "on":
       return {
         tone: "muted",
-        text: [summary.headline, enablementNote].filter(Boolean).join(" · "),
+        text: [
+          // Off on the device, its status is only that; the project still has it on.
+          cell.provider?.status === "disabled" ? null : summary.headline,
+          enablementNote,
+        ]
+          .filter(Boolean)
+          .join(" · "),
       };
     default:
       return enablementNote === undefined ? null : { tone: "muted", text: enablementNote };
