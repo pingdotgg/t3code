@@ -4200,6 +4200,7 @@
   "0c4ec0d50bf9f420": ["Aprovar ", ["level"]],
   "64a47e3d433dc74c": "Negando…",
   "1017e5f07acb58b8": "Feche esta página e inicie o login novamente pelo seu agente.",
+  "6bb3737f6cec520c": ["Em um dispositivo já conectado a este ambiente, abra Configurações → Compartilhamento e acesso e aprove o código. Ou execute", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " na máquina do ambiente. Depois, recarregue esta página."],
   "dfcb681be96b3254": ["Este agente quer usar as threads de todos os projetos em", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Este agente quer usar as threads de todos os projetos em", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",

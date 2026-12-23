@@ -3742,6 +3742,7 @@
   "0c4ec0d50bf9f420": ["Approve ", ["level"]],
   "64a47e3d433dc74c": "Denying…",
   "1017e5f07acb58b8": "Close this page and start the sign-in again from your agent.",
+  "6bb3737f6cec520c": ["On a device already connected to this environment, open Settings → Sharing & access and approve the code. Or run", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " ", "on the environment's machine. Then reload this page."],
   "dfcb681be96b3254": ["This agent wants to use the threads in every project on", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["This agent wants to use the threads in every project on", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",

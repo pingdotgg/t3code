@@ -3994,6 +3994,7 @@
   "0c4ec0d50bf9f420": ["Godkänn ", ["level"]],
   "64a47e3d433dc74c": "Nekar…",
   "1017e5f07acb58b8": "Stäng den här sidan och starta inloggningen igen från din agent.",
+  "6bb3737f6cec520c": ["Öppna Inställningar → Delning och åtkomst på en enhet som redan är ansluten till den här miljön och godkänn koden. Eller kör", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " på miljöns dator. Ladda sedan om den här sidan."],
   "dfcb681be96b3254": ["Den här agenten vill använda trådarna i alla projekt på", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Den här agenten vill använda trådarna i alla projekt på", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",
