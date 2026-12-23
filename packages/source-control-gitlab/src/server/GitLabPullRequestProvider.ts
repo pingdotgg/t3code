@@ -1,6 +1,7 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
 import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -105,6 +106,17 @@ const PROJECT_MERGE_CAPABILITIES_TTL = Duration.minutes(15);
 const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
+/** Short, because one checkout's timeout answers for every project on the host. */
+const UNREAD_VERSION_TTL = Duration.minutes(5);
+/** Five full pages take gitlab.com up to 20 s, and `glab` is given 30. */
+const PROJECTS_PER_READ = 5;
+/** GitLab's largest page. */
+const MAX_BATCHED_ROWS = 100;
+
+/** The checkout whose `glab` reads a host's version; any checkout on the host will do. */
+class VersionReadCheckout extends Context.Service<VersionReadCheckout, { readonly cwd: string }>()(
+  "@t3tools/source-control-gitlab/server/GitLabPullRequestProvider/VersionReadCheckout",
+) {}
 
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
@@ -151,25 +163,36 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? MERGE_REQUEST_DETAIL_TTL : Duration.zero),
     },
   );
+  // Null when the version could not be read: the host lists through REST until it is asked again.
   const graphqlListSupport = yield* Cache.makeWith(
-    (key: string) => {
-      const [cwd, host] = JSON.parse(key) as [string, string | undefined];
-      // A host whose version read fails keeps failing it; remember REST rather than ask each poll.
-      return cli.supportsGraphqlList({ cwd, host }).pipe(
+    (host: string) =>
+      VersionReadCheckout.use(({ cwd }) => cli.supportsGraphqlList({ cwd, host })).pipe(
         Effect.catchIf(
           (cause) =>
             cause._tag !== "GitLabCliUnavailableError" &&
             cause._tag !== "GitLabCliAuthenticationError" &&
             cause._tag !== "GitLabCliRateLimitError",
-          () => Effect.succeed(false),
+          () => Effect.succeed(null),
         ),
-      );
-    },
+      ),
     {
       capacity: READ_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? GRAPHQL_LIST_SUPPORT_TTL : Duration.zero),
+      timeToLive: (exit) =>
+        !Exit.isSuccess(exit)
+          ? Duration.zero
+          : exit.value === null
+            ? UNREAD_VERSION_TTL
+            : GRAPHQL_LIST_SUPPORT_TTL,
+      requireServicesAt: "lookup",
     },
   );
+  // Without a known version the REST list still answers, only with fewer filters.
+  const listsThroughGraphql = (input: { readonly cwd: string; readonly host: string }) =>
+    Cache.get(graphqlListSupport, input.host).pipe(
+      Effect.provideService(VersionReadCheckout, { cwd: input.cwd }),
+      Effect.map((supported) => supported === true),
+      Effect.orElseSucceed(() => false),
+    );
   const projectMergeCapabilities = yield* Cache.makeWith(
     (key: string) => {
       const [cwd, repository, host] = JSON.parse(key) as [string, string, string];
@@ -373,9 +396,7 @@ export const make = Effect.gen(function* () {
     getViewer: (input) => cli.getViewerUsername(input).pipe(Effect.mapError(fail("getViewer"))),
 
     listChangeRequests: (input) =>
-      Cache.get(graphqlListSupport, JSON.stringify([input.cwd, input.host])).pipe(
-        // Without a known version the REST list still answers, only with fewer filters.
-        Effect.orElseSucceed(() => false),
+      listsThroughGraphql(input).pipe(
         Effect.flatMap((graphql) =>
           cli.listMergeRequests({
             cwd: input.cwd,
@@ -410,6 +431,29 @@ export const make = Effect.gen(function* () {
         ),
         Effect.mapError(fail("listChangeRequests")),
       ),
+
+    listFirstChangeRequests: {
+      repositoriesPerRead: PROJECTS_PER_READ,
+      read: Effect.fn("GitLabPullRequestProvider.listFirstChangeRequests")(
+        function* (input) {
+          // GitLab's time goes into rows, so sharing a read saves time only where most projects
+          // have few: everyone's closed or merged requests fill every page.
+          const sparse = input.state === "open" || input.involvement !== "all";
+          if (!sparse || input.limit > MAX_BATCHED_ROWS) return [];
+          if (!(yield* listsThroughGraphql(input))) return [];
+          const projects = yield* cli.listFirstMergeRequests(input);
+          return projects.map(({ repository, batch: { listStates: states, ...batch } }) => ({
+            repository,
+            page: {
+              ...batch,
+              items: batch.items.map((item) => withListState(item, states ?? new Map())),
+              continues: true,
+            },
+          }));
+        },
+        Effect.mapError(fail("listFirstChangeRequests")),
+      ),
+    },
 
     getFileStats: (input) =>
       cli.getMergeRequestFileStats(input).pipe(Effect.mapError(fail("getFileStats"))),

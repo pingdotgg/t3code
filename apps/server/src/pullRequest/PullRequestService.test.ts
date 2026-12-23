@@ -2572,6 +2572,88 @@ it.effect("keeps reading a host's thinned-out slices until a filtered page is fu
   }),
 );
 
+it.effect("lists many repositories in few reads with the rows each has when read alone", () =>
+  Effect.gen(function* () {
+    const gitlab = SourceControlProviderKind.make("gitlab");
+    const rowsOf: Record<string, ReadonlyArray<ProviderChangeRequest>> = {
+      "g/busy": [9, 8, 7, 7, 7, 6, 5].map((day, index) =>
+        changeRequest(index + 1, `2026-07-0${day}T00:00:00Z`),
+      ),
+      "g/quiet": [changeRequest(20, "2026-07-02T00:00:00Z")],
+      "g/unseen": [changeRequest(30, "2026-07-01T00:00:00Z")],
+      // Enough repositories that they have to share reads.
+      ...Object.fromEntries(Array.from({ length: 3 }, (_, index) => [`g/z${index + 10}`, []])),
+    };
+    const pageOf = (repository: string, from: number, count: number) => {
+      const rows = rowsOf[repository] ?? [];
+      return {
+        items: rows.slice(from, from + count),
+        truncated: from + count < rows.length,
+        continues: true,
+        resumeAfter: String(from + count),
+      };
+    };
+    const alone: Array<string> = [];
+    const together: Array<ReadonlyArray<string>> = [];
+    const listing = (failsFirst: boolean) =>
+      Effect.gen(function* () {
+        const service = yield* makeService({
+          projects: Object.keys(rowsOf).map((repository) =>
+            project({
+              id: repository,
+              title: repository,
+              workspaceRoot: `/${repository}`,
+              repository,
+              provider: "gitlab",
+            }),
+          ),
+          providers: [
+            fakePullRequestProvider(gitlab, {
+              listChangeRequests: (input) => {
+                const from = Number(input.cursor?.resumeAfter ?? 0);
+                alone.push(`${input.repository} ${from}+${input.limit}`);
+                return Effect.succeed(pageOf(input.repository, from, input.limit));
+              },
+              listFirstChangeRequests: {
+                repositoriesPerRead: 2,
+                read: (input) => {
+                  together.push(input.repositories);
+                  return failsFirst
+                    ? Effect.fail(
+                        new PullRequestProviderError({
+                          provider: gitlab,
+                          operation: "listFirstChangeRequests",
+                          reason: "failed",
+                          detail: "The query timed out.",
+                        }),
+                      )
+                    : Effect.succeed(
+                        input.repositories
+                          .filter((repository) => repository !== "g/unseen")
+                          .map((repository) => ({
+                            repository,
+                            page: pageOf(repository, 0, input.limit),
+                          })),
+                      );
+                },
+              },
+            }),
+          ],
+        });
+        const { entries, nextCursors, errors } = yield* service.list({ state: "open", limit: 6 });
+        return { rows: entries.map((entry) => entry.number), nextCursors, errors };
+      });
+
+    const batched = yield* listing(false);
+    assert.strictEqual(together.length, 3);
+    assert.strictEqual(together.flat().length, 6);
+    assert.deepStrictEqual(alone.toSorted(), ["g/unseen 0+6"]);
+    assert.deepStrictEqual(batched.rows, [1, 2, 3, 4, 5, 6, 20, 30]);
+
+    assert.deepStrictEqual(yield* listing(true), batched);
+  }),
+);
+
 it.effect("hands a host's resume position back, even after a slice it emptied", () =>
   Effect.gen(function* () {
     const resumed: Array<string | undefined> = [];

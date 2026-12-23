@@ -59,6 +59,7 @@ import {
   decodeMergeRequestChangesJson,
   decodeGraphqlListSupportJson,
   decodeMergeRequestGraphqlListJson,
+  decodeMergeRequestGraphqlProjectListsJson,
   decodeMergeRequestListJson,
   decodeMergeRequestFileStatsJson,
   decodeMergeRequestWatchFingerprintJson,
@@ -418,6 +419,26 @@ export class GitLabPullRequestCli extends Context.Service<
        */
       readonly graphql?: boolean;
     }) => Effect.Effect<GitLabMergeRequestListBatch, GitLabPullRequestCliError>;
+
+    /**
+     * Each project's first page from one GraphQL read, for a host with `supportsGraphqlList` and a
+     * `limit` of at most 100. A project is absent when the reader cannot see its merge requests or
+     * its page lost rows to decoding.
+     */
+    readonly listFirstMergeRequests: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repositories: ReadonlyArray<string>;
+      readonly state: PullRequestListState;
+      readonly involvement: PullRequestInvolvement;
+      readonly viewer: string;
+      readonly limit: number;
+      readonly query?: string | undefined;
+      readonly filters?: PullRequestListFilters | undefined;
+    }) => Effect.Effect<
+      ReadonlyArray<{ readonly repository: string; readonly batch: GitLabMergeRequestListBatch }>,
+      GitLabPullRequestCliError
+    >;
 
     /** Whether this host's GraphQL list takes every filter the REST list does. */
     readonly supportsGraphqlList: (input: {
@@ -902,7 +923,8 @@ function filterParams(input: {
  * declared, since GraphQL rejects a declared variable the query never reads.
  */
 function graphqlListQuery(input: {
-  readonly repository: string;
+  /** One path reads `project`, several read `projects`. */
+  readonly repository: string | ReadonlyArray<string>;
   readonly state: PullRequestListState;
   readonly involvement: PullRequestInvolvement;
   readonly viewer: string;
@@ -937,8 +959,9 @@ function graphqlListQuery(input: {
       ? [["reviewStates", "[MergeRequestReviewState!]", ["REQUESTED_CHANGES"]] as const]
       : []),
   ];
+  const several = typeof input.repository !== "string";
   const declarations = [
-    "$fullPath: ID!",
+    ...(several ? ["$fullPaths: [String!]", "$projectCount: Int!"] : ["$fullPath: ID!"]),
     "$first: Int!",
     "$after: String",
     ...args.map(([name, type]) => `$${name}: ${type}`),
@@ -951,18 +974,26 @@ function graphqlListQuery(input: {
     ...args.map(([name]) => `${name}: $${name}`),
     ...(excluded.length === 0 ? [] : ["not: { labels: $notLabels }"]),
   ];
+  const mergeRequests = `mergeRequests(${usages.join(", ")}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${LIST_ITEM_GRAPHQL_FIELDS} }
+    }`;
   return {
     query: `query(${declarations.join(", ")}) {
   metadata { enterprise }
-  project(fullPath: $fullPath) {
-    mergeRequests(${usages.join(", ")}) {
-      pageInfo { hasNextPage endCursor }
-      nodes { ${LIST_ITEM_GRAPHQL_FIELDS} }
-    }
+  ${
+    several
+      ? `projects(fullPaths: $fullPaths, first: $projectCount) { nodes { fullPath ${mergeRequests} } }`
+      : `project(fullPath: $fullPath) { ${mergeRequests} }`
   }
 }`,
     variables: {
-      fullPath: input.repository.trim(),
+      ...(typeof input.repository === "string"
+        ? { fullPath: input.repository.trim() }
+        : {
+            fullPaths: input.repository.map((path) => path.trim()),
+            projectCount: input.repository.length,
+          }),
       first: input.first,
       after: input.after ?? null,
       ...Object.fromEntries(args.map(([name, , value]) => [name, value])),
@@ -973,6 +1004,9 @@ function graphqlListQuery(input: {
 
 /** The list cursor carries GitLab's own position only when it fits the cursor's alphabet. */
 const RESUME_AFTER_PATTERN = /^[\w.:~+-]{1,128}$/u;
+
+const resumeAfterOf = (endCursor: string | null): string | undefined =>
+  endCursor !== null && RESUME_AFTER_PATTERN.test(endCursor) ? endCursor : undefined;
 
 function diffCursorPage(cursor: string): number | null {
   return /^[1-9][0-9]{0,6}$/.test(cursor) ? Number(cursor) : null;
@@ -1818,6 +1852,7 @@ export const make = Effect.gen(function* () {
     readonly query: string;
     readonly variables: Record<string, unknown>;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
+    readonly maxOutputBytes?: number;
   }) =>
     api({
       cwd: input.cwd,
@@ -1825,6 +1860,7 @@ export const make = Effect.gen(function* () {
       path: "graphql",
       method: "POST",
       stdin: JSON.stringify({ query: input.query, variables: input.variables }),
+      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
@@ -1968,10 +2004,7 @@ export const make = Effect.gen(function* () {
         const collected = [...input.collected, ...page.items];
         const states = new Map([...input.states, ...page.states]);
         const cursorAdvance = input.cursorAdvance + page.rawCount;
-        const resumeAfter =
-          page.endCursor !== null && RESUME_AFTER_PATTERN.test(page.endCursor)
-            ? page.endCursor
-            : undefined;
+        const resumeAfter = resumeAfterOf(page.endCursor);
         if (
           page.hasNextPage &&
           resumeAfter !== undefined &&
@@ -2379,6 +2412,39 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+
+    listFirstMergeRequests: Effect.fn("GitLabPullRequestCli.listFirstMergeRequests")(
+      ({ repositories, ...input }) =>
+        graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "listFirstMergeRequests",
+          ...graphqlListQuery({
+            ...input,
+            repository: repositories,
+            first: input.limit,
+            after: undefined,
+          }),
+          decode: decodeMergeRequestGraphqlProjectListsJson,
+          maxOutputBytes: MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES,
+        }).pipe(
+          Effect.map((projects) =>
+            projects.flatMap(({ repository, page }) => {
+              // Read on its own, the project carries on past the rows that failed to decode.
+              if (page.hasNextPage && page.items.length < page.rawCount) return [];
+              const resumeAfter = resumeAfterOf(page.endCursor);
+              const batch: GitLabMergeRequestListBatch = {
+                items: page.items,
+                truncated: page.hasNextPage,
+                cursorAdvance: page.rawCount,
+                ...(resumeAfter === undefined ? {} : { resumeAfter }),
+                listStates: page.states,
+              };
+              return [{ repository, batch }];
+            }),
+          ),
+        ),
+    ),
 
     supportsGraphqlList: Effect.fn("GitLabPullRequestCli.supportsGraphqlList")((input) =>
       graphqlRead({

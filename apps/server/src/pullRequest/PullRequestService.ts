@@ -92,12 +92,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   type ProviderArtifacts,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestPage,
   type ProviderChangeRequestActivity,
   type ProviderRemarkCursor,
   type ProviderCheckLog,
@@ -689,6 +691,14 @@ function withRateLimitBackoff(
       ? {}
       : {
           listChangeRequestsAcross: wrap("listChangeRequestsAcross", api.listChangeRequestsAcross),
+        }),
+    ...(api.listFirstChangeRequests === undefined
+      ? {}
+      : {
+          listFirstChangeRequests: {
+            ...api.listFirstChangeRequests,
+            read: wrap("listFirstChangeRequests", api.listFirstChangeRequests.read),
+          },
         }),
     ...(api.forgetListedChangeRequests === undefined
       ? {}
@@ -1832,6 +1842,37 @@ const make = Effect.gen(function* () {
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
 
+    const toBatch = (
+      project: SupportedProject,
+      cursor: ListCursor | undefined,
+      viewer: string,
+      page: ProviderChangeRequestPage,
+      observedAt: number,
+    ): RepositoryBatch => {
+      // The boundary instant was asked for inclusively, so the rows already sent at it
+      // come back with the slice. Dropping them here rather than asking for strictly
+      // older is what keeps their neighbours at the same instant from being skipped.
+      const items =
+        cursor === undefined
+          ? page.items
+          : page.items.filter(
+              (item) =>
+                item.updatedAt !== cursor.updatedBefore || !cursor.seenAt.includes(item.number),
+            );
+      return {
+        key: project.cursorKey,
+        entries: items
+          .filter((item) => matchesRowFilters(item, input.filters, viewer))
+          .map((item) => toEntry({ project, item, viewer, observedAt })),
+        errors: [],
+        truncated: page.truncated,
+        nextCursor:
+          page.continues && page.truncated
+            ? nextListCursor(cursor, page.items, items, page.cursorAdvance, page.resumeAfter)
+            : null,
+      };
+    };
+
     const readSlice = (
       project: SupportedProject,
       cursor: ListCursor | undefined,
@@ -1864,37 +1905,9 @@ const make = Effect.gen(function* () {
           .pipe(
             observeRead,
             requests.withPermit,
-            Effect.map(({ value: page, observedAt }): RepositoryBatch => {
-              // The boundary instant was asked for inclusively, so the rows already sent at it
-              // come back with the slice. Dropping them here rather than asking for strictly
-              // older is what keeps their neighbours at the same instant from being skipped.
-              const items =
-                cursor === undefined
-                  ? page.items
-                  : page.items.filter(
-                      (item) =>
-                        item.updatedAt !== cursor.updatedBefore ||
-                        !cursor.seenAt.includes(item.number),
-                    );
-              return {
-                key,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
-                errors: [],
-                truncated: page.truncated,
-                nextCursor:
-                  page.continues && page.truncated
-                    ? nextListCursor(
-                        cursor,
-                        page.items,
-                        items,
-                        page.cursorAdvance,
-                        page.resumeAfter,
-                      )
-                    : null,
-              };
-            }),
+            Effect.map(({ value: page, observedAt }) =>
+              toBatch(project, cursor, viewer, page, observedAt),
+            ),
             Effect.catch((error): Effect.Effect<RepositoryBatch> =>
               Effect.succeed({
                 key,
@@ -1919,32 +1932,85 @@ const make = Effect.gen(function* () {
     // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
     // reading until it has a page's worth or runs out. The reads are bounded: a filter that
     // matches nothing would otherwise walk the repository's whole history in one request.
+    const fill = (
+      project: SupportedProject,
+      viewer: string,
+      batch: RepositoryBatch,
+      reads: number,
+    ): Effect.Effect<RepositoryBatch> => {
+      const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
+      if (
+        input.filters === undefined ||
+        cursor === null ||
+        batch.errors.length > 0 ||
+        batch.entries.length >= limit ||
+        reads >= FILTERED_LIST_READS
+      ) {
+        return Effect.succeed(batch);
+      }
+      return readSlice(project, cursor, viewer).pipe(
+        Effect.flatMap((next) =>
+          // A slice that failed keeps the cursor before it, so the reader can try again.
+          next.errors.length > 0
+            ? Effect.succeed(batch)
+            : fill(
+                project,
+                viewer,
+                { ...next, entries: [...batch.entries, ...next.entries] },
+                reads + 1,
+              ),
+        ),
+      );
+    };
     const readRepository = (
       project: SupportedProject,
       viewer: string,
-    ): Effect.Effect<RepositoryBatch> => {
-      const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
-        const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
-        if (
-          input.filters === undefined ||
-          cursor === null ||
-          batch.errors.length > 0 ||
-          batch.entries.length >= limit ||
-          reads >= FILTERED_LIST_READS
-        ) {
-          return Effect.succeed(batch);
-        }
-        return readSlice(project, cursor, viewer).pipe(
-          Effect.flatMap((next) =>
-            // A slice that failed keeps the cursor before it, so the reader can try again.
-            next.errors.length > 0
-              ? Effect.succeed(batch)
-              : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
+    ): Effect.Effect<RepositoryBatch> =>
+      readSlice(project, cursorOf(project), viewer).pipe(
+        Effect.flatMap((batch) => fill(project, viewer, batch, 1)),
+      );
+
+    const readFirstPages = (
+      chunk: ReadonlyArray<SupportedProject>,
+      viewer: string,
+      read: NonNullable<PullRequestProviderApi["listFirstChangeRequests"]>["read"],
+    ): Effect.Effect<ReadonlyArray<RepositoryBatch>> => {
+      const first = chunk[0]!;
+      return read({
+        cwd: first.project.workspaceRoot,
+        host: first.host,
+        repositories: chunk.map((project) => project.repository),
+        state: input.state,
+        involvement,
+        viewer,
+        limit,
+        query: input.query,
+        filters: input.filters,
+      }).pipe(
+        observeRead,
+        requests.withPermit,
+        Effect.map(({ value, observedAt }) => ({
+          pages: new Map(
+            value.map(({ repository, page }) => [repository.trim().toLowerCase(), page]),
           ),
-        );
-      };
-      return readSlice(project, cursorOf(project), viewer).pipe(
-        Effect.flatMap((batch) => fill(batch, 1)),
+          observedAt,
+        })),
+        Effect.orElseSucceed(() => ({
+          pages: new Map<string, ProviderChangeRequestPage>(),
+          observedAt: 0,
+        })),
+        Effect.flatMap(({ pages, observedAt }) =>
+          Effect.forEach(
+            chunk,
+            (project) => {
+              const page = pages.get(project.repository.trim().toLowerCase());
+              return page === undefined
+                ? readRepository(project, viewer)
+                : fill(project, viewer, toBatch(project, undefined, viewer, page, observedAt), 1);
+            },
+            { concurrency: REPOSITORY_CONCURRENCY },
+          ),
+        ),
       );
     };
 
@@ -1958,7 +2024,12 @@ const make = Effect.gen(function* () {
         Effect.forEach(chunk, (project) => readRepository(project, viewer), {
           concurrency: REPOSITORY_CONCURRENCY,
         });
-      if (readAcross === undefined) return separately();
+      if (readAcross === undefined) {
+        const firstPages = first.api.listFirstChangeRequests;
+        return chunk.length === 1 || firstPages === undefined
+          ? separately()
+          : readFirstPages(chunk, viewer, firstPages.read);
+      }
 
       const cursor = cursorOf(first);
       return readAcross({
@@ -2043,7 +2114,11 @@ const make = Effect.gen(function* () {
     const together = new Map<string, Array<SupportedProject>>();
     const separate: Array<SupportedProject> = [];
     for (const project of selected) {
-      if (project.api.listChangeRequestsAcross === undefined) {
+      if (
+        project.api.listChangeRequestsAcross === undefined &&
+        // A continuation resumes each repository from its own position.
+        (project.api.listFirstChangeRequests === undefined || cursorOf(project) !== undefined)
+      ) {
         separate.push(project);
         continue;
       }
@@ -2054,8 +2129,18 @@ const make = Effect.gen(function* () {
     }
     const chunks = separate.map((project) => [project]);
     for (const group of together.values()) {
-      for (let start = 0; start < group.length; start += REPOSITORY_SEARCH_CHUNK) {
-        chunks.push(group.slice(start, start + REPOSITORY_SEARCH_CHUNK));
+      const { listFirstChangeRequests } = group[0]!.api;
+      // A host answers a first-page read one repository after another, so repositories share a read
+      // only once there are more of them than host CLIs that run at a time.
+      const size =
+        listFirstChangeRequests === undefined
+          ? REPOSITORY_SEARCH_CHUNK
+          : Math.min(
+              Math.ceil(group.length / VcsProcess.NON_GIT_PROCESS_CONCURRENCY),
+              listFirstChangeRequests.repositoriesPerRead,
+            );
+      for (let start = 0; start < group.length; start += size) {
+        chunks.push(group.slice(start, start + size));
       }
     }
     // Account lookups and searches share the same limit. A search waits only for its own viewer.

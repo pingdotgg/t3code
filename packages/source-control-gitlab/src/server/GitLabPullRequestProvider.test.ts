@@ -1050,7 +1050,7 @@ describe("review decisions", () => {
         );
         versionReads = 0;
         yield* unreadable.listChangeRequests(listing);
-        yield* unreadable.listChangeRequests(listing);
+        yield* unreadable.listChangeRequests({ ...listing, cwd: "/another-checkout" });
         expect(graphqlFlags).toEqual([true, false, false]);
         expect(versionReads).toBe(1);
       }),

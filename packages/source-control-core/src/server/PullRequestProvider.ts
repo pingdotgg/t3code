@@ -473,6 +473,29 @@ export interface PullRequestProviderApi {
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
   /**
+   * For a host that lists several repositories in one read but keeps a position in each: every
+   * repository's first page, as `listChangeRequests` would answer it. The caller reads a repository
+   * missing from the answer on its own.
+   */
+  readonly listFirstChangeRequests?: {
+    readonly repositoriesPerRead: number;
+    readonly read: (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly repositories: ReadonlyArray<string>;
+      readonly state: PullRequestListState;
+      readonly involvement: PullRequestInvolvement;
+      readonly viewer: string;
+      readonly limit: number;
+      readonly query?: string | undefined;
+      readonly filters?: PullRequestListFilters | undefined;
+    }) => Effect.Effect<
+      ReadonlyArray<{ readonly repository: string; readonly page: ProviderChangeRequestPage }>,
+      PullRequestProviderError
+    >;
+  };
+
+  /**
    * For a provider that keeps what belongs to a row of a listing until the row moves. Called when
    * somebody refreshes, because a renamed label moves no row. A finished turn does not call it.
    */

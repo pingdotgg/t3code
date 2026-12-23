@@ -320,6 +320,53 @@ layer("GitLabPullRequestCli.layer", (it) => {
       }),
   );
 
+  it.effect("reads several projects' newest rows at once, without one it cannot see into", () =>
+    Effect.gen(function* () {
+      const { data } = JSON.parse(graphqlListPage([1], { hasNextPage: true, endCursor: "c1" }));
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              data: {
+                metadata: data.metadata,
+                projects: {
+                  nodes: [
+                    { fullPath: "acme/web", ...data.project },
+                    { fullPath: "acme/private", mergeRequests: null },
+                  ],
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const projects = yield* cli.listFirstMergeRequests({
+        cwd: "/w",
+        repositories: ["acme/web", "acme/private"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 20,
+      });
+
+      const { query, variables } = graphqlRequestOf(0);
+      expect(variables).toEqual({
+        fullPaths: ["acme/web", "acme/private"],
+        projectCount: 2,
+        first: 20,
+        after: null,
+        state: "opened",
+      });
+      expect(query).not.toContain("$fullPath:");
+      expect(projects).toMatchObject([
+        { repository: "acme/web", batch: { truncated: true, cursorAdvance: 1, resumeAfter: "c1" } },
+      ]);
+      expect(projects[0]?.batch.items.map((item) => item.number)).toEqual([1]);
+    }),
+  );
+
   it.effect("walks GraphQL pages by GitLab's cursor and hands the last one back", () =>
     Effect.gen(function* () {
       mockedExecute
