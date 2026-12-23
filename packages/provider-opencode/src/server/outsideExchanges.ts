@@ -24,7 +24,14 @@ export interface SessionMessage {
   readonly failed?: boolean;
   /** A prompt T3 sent, where its id says so. */
   readonly own?: boolean;
+  /** Written by OpenCode inside the exchange already open: a compaction, or the prompt it sends itself afterwards. */
+  readonly internal?: boolean;
 }
+
+// Enough for the exchanges that usually follow a turn; a longer tail costs one more read.
+const RECENT_MESSAGES = 100;
+// A turn that is no longer in the session must not cost a walk over all of it on every visit.
+const MAX_MESSAGES = 500;
 
 /**
  * The exchanges that began after the turn of the prompt `afterNativeTurnId` had ended, and have
@@ -67,6 +74,7 @@ export function outsideMessages(
     }
   };
   for (const message of messages.slice(anchor + 1)) {
+    if (message.internal === true) continue;
     if (message.role === "assistant") {
       reply = message;
       exchange?.push(message);
@@ -86,47 +94,73 @@ export function outsideMessages(
   return outside;
 }
 
-/** A 1.x session's messages, oldest first, without the ones an undo left behind. */
+/**
+ * A 1.x session's messages around `through`, oldest first, without the ones an undo left behind.
+ * Reads the newest ones first and the whole session only when `through` is older than those.
+ */
 export const readOpenCode1Session = Effect.fn("OpenCode.readOpenCode1Session")(function* (
   client: OpencodeClient,
   sessionID: string,
+  through: string,
 ) {
-  const [session, messages] = yield* Effect.tryPromise({
-    try: (signal) =>
-      Promise.all([
-        client.session.get({ sessionID }, { signal }),
-        client.session.messages({ sessionID }, { signal }),
-      ]),
-    catch: (cause) =>
-      new OpenCodeRuntimeError({
-        operation: "readOpenCode1Session",
-        detail: "Could not read the OpenCode session.",
-        cause,
-      }),
-  });
-  const all = messages.data ?? [];
+  const request = <A>(read: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({
+      try: read,
+      catch: (cause) =>
+        new OpenCodeRuntimeError({
+          operation: "readOpenCode1Session",
+          detail: "Could not read the OpenCode session.",
+          cause,
+        }),
+    });
+  const [session, recent] = yield* request((signal) =>
+    Promise.all([
+      client.session.get({ sessionID }, { signal }),
+      client.session.messages({ sessionID, limit: RECENT_MESSAGES }, { signal }),
+    ]),
+  );
+  let all = recent.data ?? [];
+  if (all.length >= RECENT_MESSAGES && !all.some(({ info }) => info.id === through)) {
+    all =
+      (yield* request((signal) => client.session.messages({ sessionID }, { signal }))).data ?? [];
+  }
   const reverted = all.findIndex(({ info }) => info.id === session.data?.revert?.messageID);
+  // OpenCode 1.x compacts inside a turn with messages of its own: a user message holding the
+  // request, the summary, then, when it compacted on its own, a prompt that carries the turn on.
+  let compacting = false;
+  let carriesOn = false;
   return (reverted < 0 ? all : all.slice(0, reverted)).map(({ info, parts }): SessionMessage => {
     const text = parts
       .flatMap((part) =>
         part.type === "text" && part.ignored !== true && part.synthetic !== true ? [part.text] : [],
       )
       .join("\n");
-    return info.role === "user"
-      ? { id: info.id, role: "user", text, createdAt: info.time.created }
-      : {
-          id: info.id,
-          role: "assistant",
-          text,
-          createdAt: info.time.created,
-          completedAt: info.time.completed,
-          finish: info.finish,
-          failed: info.error !== undefined,
-        };
+    if (info.role === "user") {
+      const compaction = parts.find((part) => part.type === "compaction");
+      const internal = compaction !== undefined || carriesOn;
+      compacting = compaction?.auto === true;
+      carriesOn = false;
+      return { id: info.id, role: "user", text, createdAt: info.time.created, internal };
+    }
+    const summary = info.summary === true;
+    if (summary) {
+      carriesOn = compacting && info.error === undefined;
+      compacting = false;
+    }
+    return {
+      id: info.id,
+      role: "assistant",
+      text,
+      createdAt: info.time.created,
+      completedAt: info.time.completed,
+      finish: info.finish,
+      failed: info.error !== undefined,
+      internal: summary,
+    };
   });
 });
 
-/** A 2.x session's messages from `through` on, oldest first; all of them when it is not there. */
+/** A 2.x session's messages from `through` on, oldest first; its newest ones when it is not among them. */
 export const readOpenCode2Session = Effect.fn("OpenCode.readOpenCode2Session")(function* (
   client: OpenCodeClient,
   sessionID: string,
@@ -138,6 +172,7 @@ export const readOpenCode2Session = Effect.fn("OpenCode.readOpenCode2Session")(f
     client.message.list,
   ).pipe(
     Stream.takeUntil((message) => message.id === through),
+    Stream.take(MAX_MESSAGES),
     Stream.runCollect,
   );
   return newestFirst.toReversed().flatMap((message): Array<SessionMessage> => {

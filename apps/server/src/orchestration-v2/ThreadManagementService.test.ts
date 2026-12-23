@@ -167,7 +167,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
 });
 
 it.effect(
-  "a slow read of turns made outside T3 holds a send briefly and an open not at all",
+  "opening a thread or coming back to it reads turns made outside T3, and neither waits",
   () => {
     const threadId = ThreadId.make("thread:thread-management:native-history");
     const synced: Array<ThreadId> = [];
@@ -200,21 +200,33 @@ it.effect(
         visitedAt: "2026-01-01T00:00:00.000Z",
         opened: true,
       });
-      const send = yield* threads
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("command:native-history:send"),
-          threadId,
-          messageId: MessageId.make("message:native-history:send"),
-          text: "Sent by an agent.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "agent",
-          creationSource: "mcp",
-        })
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust("1 second");
-      yield* Fiber.join(send);
+      // A visit that only moves the read watermark is not one of them.
+      yield* threads.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("command:native-history:streamed"),
+        threadId,
+        visitedAt: "2026-01-01T00:00:01.000Z",
+      });
+      yield* threads.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("command:native-history:returned"),
+        threadId,
+        visitedAt: "2026-01-01T00:00:01.000Z",
+        returned: true,
+      });
+      // A send reads nothing and waits for nothing.
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:native-history:send"),
+        threadId,
+        messageId: MessageId.make("message:native-history:send"),
+        text: "Sent by an agent.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* Effect.yieldNow;
       expect(synced).toEqual([threadId, threadId]);
     }).pipe(Effect.provide(layer));
   },

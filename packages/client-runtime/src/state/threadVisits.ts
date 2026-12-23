@@ -64,6 +64,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * Changes each time the user comes back to the app, for a client that has no `viewingAtom`.
+   * With one, `viewingAtom` turning true again is the return.
+   */
+  readonly returnsAtom?: Atom.Atom<number>;
 }
 
 interface ThreadVisitTrackerHooks {
@@ -219,10 +224,39 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     );
   };
 
+  // A turn the provider ran in another app reaches no client and leaves the shell as it was, so
+  // coming back to a thread that stayed on screen asks the server to look. It repeats the
+  // watermark the server already has, and stays out of the dedupe and retry state above.
+  let away = false;
+  // The session a returned visit failed on; a mobile app often comes back before its socket does.
+  let returnRefusedOn: number | null = null;
+  const returned = () => {
+    const shell = hooks.shell();
+    returnRefusedOn = null;
+    if (!active || openPending || !hooks.viewing() || shell?.lastVisitedAt == null) return;
+    const generation = hooks.sessionGeneration();
+    hooks.send(
+      {
+        environmentId: shell.environmentId,
+        input: { threadId: shell.id, visitedAt: shell.lastVisitedAt, returned: true },
+      },
+      (accepted) => {
+        if (active && !accepted) returnRefusedOn = generation;
+      },
+    );
+  };
+
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
+    if (!hooks.viewing()) {
+      away = true;
+      return;
+    }
     if (shell === null) return;
-    if (!hooks.viewing()) return;
+    if (away || (returnRefusedOn !== null && returnRefusedOn !== hooks.sessionGeneration())) {
+      away = false;
+      returned();
+    }
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
@@ -330,6 +364,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   return {
     update: () => onShell(hooks.shell()),
+    returned,
     stop: () => {
       active = false;
       clearTimer();
@@ -350,7 +385,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const registry = get.registry;
       const shellAtom = options.threadShellAtom(ref);
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
-      const { viewingAtom } = options;
+      const { viewingAtom, returnsAtom } = options;
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,
@@ -378,6 +413,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       get.subscribe(shellAtom, tracker.update, { immediate: true });
       get.subscribe(sessionGenerationAtom, tracker.update);
       if (viewingAtom) get.subscribe(viewingAtom, tracker.update);
+      if (returnsAtom) get.subscribe(returnsAtom, tracker.returned);
     }).pipe(Atom.withLabel(`thread-visit-tracker:${key}`));
   });
   return (ref: ScopedThreadRef | null) => (ref === null ? IDLE_TRACKER : family(threadKey(ref)));

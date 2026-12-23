@@ -3802,6 +3802,9 @@ export const OrchestrationV2Command = Schema.Union([
     // Older servers ignore both fields and only move the read watermark.
     opened: Schema.optional(Schema.Boolean),
     searchQuery: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    // The user came back to a thread that stayed on screen, so the server looks for turns its
+    // provider ran elsewhere meanwhile. It counts as no open.
+    returned: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.mark-unread"),

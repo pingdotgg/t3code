@@ -475,6 +475,22 @@ export function visitThread(input: {
   );
 }
 
+/** Asks the server to look for turns the thread's provider ran in another app meanwhile. */
+export function returnToThread(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  return runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.visit,
+    {
+      environmentId: input.environmentId,
+      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), returned: true },
+    },
+    { reportFailure: false },
+  );
+}
+
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while
  * the push animates. Returns the release; the screen's own readers keep it alive once mounted.

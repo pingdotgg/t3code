@@ -932,16 +932,17 @@ it.effect("appends an exchange made outside T3 once, after the run that was last
             page.items.flatMap(({ item }) => ("text" in item && item.text ? [item.text] : [])),
           ),
         );
-    // A send goes ahead without a slow read, so its run is under way when the read answers.
+    // A send does not wait for the read, so its run is under way when the read answers. A second
+    // visit meanwhile starts no second read.
     const once = sync(threadId);
     const slow = yield* Effect.all([once, once], { concurrency: 2 }).pipe(Effect.forkChild);
     yield* Deferred.await(reads[0]!);
-    yield* Deferred.await(reads[1]!);
     yield* sink.write({ events: [...ran(2, ["Back in T3"], "running"), turn(2)] });
     yield* Deferred.succeed(release, undefined);
     expect([...(yield* Fiber.join(slow))].sort()).toEqual([0, 2]);
     yield* sink.write({ events: ran(2, []) });
     expect(yield* once).toBe(0);
+    expect(read).toBe(2);
     expect(yield* texts(threadId)).toEqual([
       "Imported",
       "Again",

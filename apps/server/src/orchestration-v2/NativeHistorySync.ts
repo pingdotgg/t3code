@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread, OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -41,8 +41,10 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
 
   /** The thread's last T3 turn, when the thread is idle and that turn completed. */
-  const lastTurn = Effect.fn("NativeHistorySync.lastTurn")(function* (threadId: ThreadId) {
-    const thread = yield* projections.getThread(threadId);
+  const lastTurn = Effect.fn("NativeHistorySync.lastTurn")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const threadId = thread.id;
     const active = thread.activeProviderThreadId;
     if (active === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
     const { providerThreads, providerTurns, runs } = yield* projections.getThreadRecords(
@@ -76,21 +78,32 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // One read per thread at a time, so its lookup of what is already stored stays true.
+  const reading = new Set<ThreadId>();
   const sync = Effect.fn("NativeHistorySync.sync")(
     function* (threadId: ThreadId) {
+      if (reading.has(threadId)) return 0;
+      reading.add(threadId);
+      yield* Effect.addFinalizer(() => Effect.sync(() => reading.delete(threadId)));
       const thread = yield* projections.getThread(threadId);
       const adapter = yield* registry.get(thread.modelSelection.instanceId);
       const read = adapter.readMessagesAfterTurn;
       if (read === undefined) return 0;
-      const anchor = yield* lastTurn(threadId);
+      const anchor = yield* lastTurn(thread);
       if (anchor === undefined) return 0;
       const { providerThread, afterNativeTurnId } = anchor;
       const outside = Option.getOrUndefined(
         yield* read({ providerThread, afterNativeTurnId }).pipe(Effect.timeoutOption(READ_TIMEOUT)),
       );
       if (outside === undefined || outside.length === 0) return 0;
+      // Every later visit reads the same exchange again until T3 runs a turn; stop here then.
+      const existing = yield* projections.getMessagesById(
+        threadId,
+        outside.map((message) => message.id),
+      );
+      if (outside.every((message) => existing.has(message.id))) return 0;
 
-      // A send does not wait long for this read, so its run can be under way by now. The messages
+      // Nothing waits for this read, so a run can be under way by now. The messages
       // still belong after the run that was last when the read began, unless the conversation was
       // switched or rewound meanwhile.
       return yield* threadCommands.withLock(
@@ -120,10 +133,6 @@ const make = Effect.gen(function* () {
             runs.some((run) => run.ordinal > anchor.lastRunOrdinal)
           )
             return 0;
-          const existing = yield* projections.getMessagesById(
-            threadId,
-            outside.map((message) => message.id),
-          );
           // The read can also return the turn of a run that finished meanwhile.
           const added = outside.filter(
             (message) => !existing.has(message.id) && !turns.has(message.nativeTurnId),
@@ -153,6 +162,7 @@ const make = Effect.gen(function* () {
     // A thread works without these messages, and this runs on every open: stay out of the way.
     (effect, threadId) =>
       effect.pipe(
+        Effect.scoped,
         Effect.catchCause((cause) =>
           Effect.logDebug("Could not read turns made outside T3", { threadId, cause }).pipe(
             Effect.as(0),

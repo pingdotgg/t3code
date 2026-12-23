@@ -704,7 +704,6 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
-const NATIVE_HISTORY_SEND_WAIT = "1 second";
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -935,14 +934,12 @@ const make = Effect.gen(function* () {
     }
   };
 
-  // Turns made outside T3 belong ahead of the message being sent, so a send waits for them, but
-  // only briefly: a read that is still going finishes in the background and places them ahead of
-  // the new run then. An open never waits.
+  // A turn the provider ran outside T3 reaches no client, so showing the thread, or coming back
+  // to it, is when the server looks. Nothing waits for the read.
   const syncNativeHistory = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
-    const sent = command.type === "message.dispatch";
-    if (!sent && !(command.type === "thread.visit" && command.opened === true)) return;
-    const reading = yield* nativeHistory.sync(command.threadId).pipe(Effect.forkIn(layerScope));
-    if (sent) yield* Fiber.join(reading).pipe(Effect.timeoutOption(NATIVE_HISTORY_SEND_WAIT));
+    if (command.type !== "thread.visit") return;
+    if (command.opened !== true && command.returned !== true) return;
+    yield* nativeHistory.sync(command.threadId).pipe(Effect.forkIn(layerScope));
   });
 
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {

@@ -110,13 +110,15 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  returnToThread,
   threadEnvironment,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
@@ -522,6 +524,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   useEffect(() => {
     void visitThread(threadRef);
+  }, [threadRef]);
+
+  // The app coming back, or its connection after it, is a return to the thread on screen.
+  useEffect(() => {
+    const look = () => {
+      if (currentAppState() === "active") void returnToThread(threadRef);
+    };
+    const stopAppState = onAppStateChange(look);
+    const stopSession = appAtomRegistry.subscribe(
+      environmentCatalog.sessionGenerationAtom(threadRef.environmentId),
+      look,
+    );
+    return () => {
+      stopAppState();
+      stopSession();
+    };
   }, [threadRef]);
 
   useEffect(() => {

@@ -451,7 +451,18 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-thread-visit-shell:${key}`));
 });
 
+// The app coming back to the foreground is a return to the thread on screen.
+const appReturns = Atom.make((get) => {
+  let count = 0;
+  const subscription = AppState.addEventListener("change", (state) => {
+    if (state === "active") get.setSelf(++count);
+  });
+  get.addFinalizer(() => subscription.remove());
+  return count;
+}).pipe(Atom.withLabel("mobile-app-returns"));
+
 const threadVisitTracker = createThreadVisitTracker({
+  returnsAtom: appReturns,
   threadOpens,
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,

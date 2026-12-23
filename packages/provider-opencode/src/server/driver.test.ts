@@ -866,14 +866,38 @@ it.layer(layer)("OpenCodeDriver exchanges made outside T3", (it) => {
     info: { id, role: "assistant", time: { created, completed }, finish },
     parts: [{ type: "text", text }],
   });
+  const compaction = (id: string, created: number, overflow: boolean) => ({
+    info: { id, role: "user", time: { created } },
+    parts: [{ type: "compaction", auto: true, overflow }],
+  });
+  const summary = (id: string, created: number) => ({
+    info: {
+      id,
+      role: "assistant",
+      summary: true,
+      time: { created, completed: created + 1 },
+      finish: "stop",
+    },
+    parts: [{ type: "text", text: "Summary" }],
+  });
   const session = [
     user("msg_t3", 10, "From T3"),
     assistant("msg_t3_step", 11, 12, "tool-calls", ""),
     user("msg_t3_steer", 13, "Steered from T3"),
-    assistant("msg_t3_reply", 14, 20, "stop", "T3 reply"),
+    // OpenCode ran out of context, compacted and sent the prompt again itself.
+    compaction("msg_t3_compaction", 14, true),
+    summary("msg_t3_summary", 15),
+    user("msg_t3_replay", 17, "From T3"),
+    assistant("msg_t3_reply", 18, 20, "stop", "T3 reply"),
     user("msg_outside", 30, "From OpenCode"),
-    assistant("msg_outside_step", 31, 32, "tool-calls", "Working"),
-    assistant("msg_outside_reply", 33, 40, "stop", "OpenCode reply"),
+    assistant("msg_outside_step", 31, 32, "stop", "Working"),
+    compaction("msg_outside_compaction", 33, false),
+    summary("msg_outside_summary", 34),
+    {
+      info: { id: "msg_outside_continue", role: "user", time: { created: 36 } },
+      parts: [{ type: "text", synthetic: true, text: "Continue if you have next steps" }],
+    },
+    assistant("msg_outside_reply", 37, 40, "stop", "OpenCode reply"),
     user("msg_running", 50, "Still running"),
     assistant("msg_running_reply", 51, undefined, undefined, "Partial"),
   ];

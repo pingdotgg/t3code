@@ -1159,7 +1159,7 @@ export class ProviderAdapter extends Context.Service<
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
     /**
      * The messages of turns completed after `afterNativeTurnId`, oldest first; none when that turn
-     * is no longer in the thread. Runs when a thread is opened and before each send, so it must
+     * is no longer in the thread. Runs when a thread is opened or returned to, so it must
      * not open a session. Absent when the provider has no read that cheap.
      */
     readonly readMessagesAfterTurn?: (input: {

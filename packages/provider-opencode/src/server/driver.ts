@@ -784,7 +784,7 @@ export const OpenCodeDriver: ProviderDriver<
               reader.readOpenCode2Session(client, sessionId, afterNativeTurnId),
             )
           : withSdkClient(host.paths.cwd, (client) =>
-              reader.readOpenCode1Session(client, sessionId),
+              reader.readOpenCode1Session(client, sessionId, afterNativeTurnId),
             );
         return reader.outsideMessages(messages, afterNativeTurnId);
       },

@@ -51,7 +51,11 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
+function setup(
+  threadName: string,
+  initial: Omit<Shell, "environmentId" | "id"> | null,
+  signals?: "viewing" | "returns",
+) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
   const ref = { environmentId, threadId };
@@ -66,7 +70,11 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
   const threadOpens = makeThreadOpenLedger();
+  const viewingAtom = Atom.make(true);
+  const returnsAtom = Atom.make(0);
   const tracker = createThreadVisitTracker({
+    ...(signals === "viewing" ? { viewingAtom } : {}),
+    ...(signals === "returns" ? { returnsAtom } : {}),
     threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
@@ -97,6 +105,8 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
       pendingResult = Deferred.await(deferred);
       return () => Deferred.doneUnsafe(deferred, Effect.fail("disconnected"));
     },
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
+    comeBack: () => registry.set(returnsAtom, registry.get(returnsAtom) + 1),
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
     setOnline: (value: boolean) => {
@@ -134,6 +144,36 @@ it("records the open once, then throttles streaming visits", () => {
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 1_000);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(12) }]);
 });
+
+it.each(["viewing", "returns"] as const)(
+  "asks the server to look again on coming back to a thread whose shell did not change (%s)",
+  (signals) => {
+    using t = setup(
+      "thread-returned",
+      { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null },
+      signals,
+    );
+    t.mount();
+    expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+    // The server confirms the visit; from here the shell never changes.
+    t.update({ lastVisitedAt: at(10), opens: { openedAt: 1 } });
+
+    // The user works in the provider's own app, then comes back.
+    if (signals === "viewing") {
+      t.setViewing(false);
+      t.setViewing(true);
+    } else {
+      t.comeBack();
+    }
+    expect(t.visits.slice(1)).toEqual([
+      { threadId: t.ref.threadId, visitedAt: at(10), returned: true },
+    ]);
+
+    // It is no visit of its own: nothing is retried or repeated afterwards.
+    vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS * 2);
+    expect(t.visits).toHaveLength(2);
+  },
+);
 
 it("sends an unseen completion without waiting for the throttle", () => {
   using t = setup("thread-completion", {
