@@ -1931,6 +1931,8 @@ function splitMarkdownBlocks(
   if (inFootnoteDef) finishFootnoteDef();
   flush(sourceLines.length);
 
+  const definitionsFor = chunkDefinitions(definitions);
+  const chunkLinks = chunks.map((chunk) => definitionsFor(chunk.text));
   let footnotes: MarkdownFootnotes | undefined;
   if (
     isBodyLine !== null &&
@@ -1942,14 +1944,13 @@ function splitMarkdownBlocks(
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.
       if (chunks[index]!.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return [];
+      const links = chunkLinks[index]!;
       const refs: string[] = [];
       let block: string[] = [];
       let blockQuoteDepth = 0;
       const flushBlock = () => {
         if (block.length === 0) return;
-        refs.push(
-          ...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, definitions, math),
-        );
+        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, links, math));
         block = [];
       };
       let tableColumns = 0;
@@ -1959,7 +1960,7 @@ function splitMarkdownBlocks(
           const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, definitions, math, true));
+            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, links, math, true));
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
@@ -2000,10 +2001,9 @@ function splitMarkdownBlocks(
     }
   }
 
-  const definitionsFor = chunkDefinitions(definitions);
   return {
-    chunks: chunks.map((chunk) => ({ ...chunk, definitions: definitionsFor(chunk.text) })),
-    definitions: definitionsFor(footnotes?.definitions ?? ""),
+    chunks: chunks.map((chunk, index) => ({ ...chunk, definitions: chunkLinks[index]!.text })),
+    definitions: definitionsFor(footnotes?.definitions ?? "").text,
     ...(footnotes && { footnotes }),
   };
 }
@@ -2015,11 +2015,13 @@ const looseLabel = (label: string) => footnoteLabelKey(label.replace(/[\s\\>]+/g
 /** Gives each piece the first definitions, plus later ones its text names, up to the size limit. */
 function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
   const shared: string[] = [];
+  const sharedIdentifiers = new Set<string>();
   let sharedChars = 0;
   const later = new Map<string, string>();
   for (const [identifier, definition] of definitions) {
     if (sharedChars + definition.length < SHARED_DEFINITIONS_MAX_CHARS) {
       shared.push(definition);
+      sharedIdentifiers.add(identifier);
       sharedChars += definition.length + 1;
     } else {
       const label = looseLabel(identifier);
@@ -2029,7 +2031,7 @@ function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
   }
   const prefix = shared.join("\n");
   return (text: string) => {
-    if (later.size === 0) return prefix;
+    if (later.size === 0) return { text: prefix, has: (id: string) => sharedIdentifiers.has(id) };
     const named = new Set<string>();
     let room = LARGE_MARKDOWN_CHUNK_MAX_CHARS - text.length;
     for (const [, label] of text.matchAll(REFERENCE_LABEL)) {
@@ -2038,7 +2040,13 @@ function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
       named.add(definition);
       room -= definition.length + 1;
     }
-    return named.size === 0 ? prefix : `${prefix}\n${[...named].join("\n")}`;
+    return {
+      text: named.size === 0 ? prefix : `${prefix}\n${[...named].join("\n")}`,
+      /** Whether this piece got the definition, as one that did not fit leaves its images as text. */
+      has: (id: string) =>
+        sharedIdentifiers.has(id) ||
+        (definitions.has(id) && named.has(later.get(looseLabel(id)) ?? "")),
+    };
   };
 }
 
