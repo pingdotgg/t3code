@@ -1321,13 +1321,7 @@ describe("threadHistoryPaging", () => {
       cursor = page.nextCursor;
     }
     expect(pages).toBe(3);
-    expect(expanded).toHaveLength(1_063);
-    expect(expanded).toContain("item-2");
-    expect(expanded).toContain("item-82");
-    expect(expanded).toContain("item-83");
-    expect(expanded).toContain("item-84");
-    expect(expanded).not.toContain("item-165");
-    expect(expanded).not.toContain("item-324");
+    expect(expanded).toEqual(timeline.slice(2, 1_065).map((row) => String(row.sourceItemId)));
 
     // Any live subagent in the run keeps settled sibling subagents in that run visible too.
     // Without the running sibling, item-83 was deferred (asserted above as foldedIds.has("item-83") === false).
