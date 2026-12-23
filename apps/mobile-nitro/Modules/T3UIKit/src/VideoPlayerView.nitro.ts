@@ -16,6 +16,7 @@ export declare class VideoPlayerView extends View {
   showsControls: boolean;
   play(): void;
   pause(): void;
+  /** Android reports a 0 x 0 size when it can only play the sound. */
   setOnReady(
     listener: ((width: number, height: number, durationSec: number) => void) | undefined,
   ): void;

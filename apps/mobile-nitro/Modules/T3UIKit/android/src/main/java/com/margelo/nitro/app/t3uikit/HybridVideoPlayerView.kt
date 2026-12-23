@@ -24,6 +24,7 @@ private constructor(
 ) : HybridVideoPlayerViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaPlayer: MediaPlayer? = null
+  private var audioOnlyPlayer: MediaPlayer? = null
   private var loadedUrl = ""
   private var controllerAttached: Boolean? = null
   private var onReadyListener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
@@ -91,21 +92,35 @@ private constructor(
     }
   }
 
+  private fun reportReady(mp: MediaPlayer) {
+    val hasPicture = mp !== audioOnlyPlayer
+    onReadyListener?.callAndForget(
+      if (hasPicture) mp.videoWidth.toDouble() else 0.0,
+      if (hasPicture) mp.videoHeight.toDouble() else 0.0,
+      if (mp.duration > 0) mp.duration / 1000.0 else 0.0,
+    )
+  }
+
   private fun loadVideo(urlString: String) {
     videoView.stopPlayback()
     mediaPlayer = null
+    audioOnlyPlayer = null
     if (urlString.isBlank()) return
     videoView.setOnPreparedListener { mp ->
       mediaPlayer = mp
       mp.isLooping = loop
       applyVolume()
-      val duration = if (mp.duration > 0) mp.duration / 1000.0 else 0.0
-      onReadyListener?.callAndForget(
-        mp.videoWidth.toDouble(),
-        mp.videoHeight.toDouble(),
-        duration,
-      )
+      reportReady(mp)
       if (autoplay) videoView.start() else videoView.seekTo(1)
+    }
+    // Without a decoder for the video, Android plays the sound alone and raises no error. The
+    // notice can arrive before or after the player is prepared.
+    videoView.setOnInfoListener { mp, what, _ ->
+      if (what == MediaPlayer.MEDIA_INFO_VIDEO_NOT_PLAYING && mp !== audioOnlyPlayer) {
+        audioOnlyPlayer = mp
+        if (mp === mediaPlayer) reportReady(mp)
+      }
+      false
     }
     videoView.setOnErrorListener { _, what, extra ->
       onErrorListener?.callAndForget("Could not play video ($what/$extra).")

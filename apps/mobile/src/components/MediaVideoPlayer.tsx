@@ -70,6 +70,14 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
+  const loadedSource = useEvent(player, "sourceLoad");
+  const { videoTrack } = useEvent(player, "videoTrackChange", { videoTrack: player.videoTrack });
+  // Android keeps playing the sound over a black frame when it cannot show the video; iOS draws its
+  // own audio-only graphic. Android can also play a track it reports as unsupported, so check both.
+  const audioOnly =
+    Platform.OS === "android" &&
+    videoTrack === null &&
+    loadedSource?.availableVideoTracks.some((track) => track.isSupported) === false;
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
@@ -131,6 +139,12 @@ function LoadedMediaVideo(props: {
       ) : loadState === "pending" || status === "loading" ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+        </View>
+      ) : audioOnly && status === "readyToPlay" ? (
+        <View pointerEvents="none" className="absolute inset-x-0 top-0 items-center px-4 pt-3">
+          <AppText accessibilityLiveRegion="polite" className="text-center text-sm text-white/80">
+            <T>Audio only in this player</T>
+          </AppText>
         </View>
       ) : null}
     </View>
