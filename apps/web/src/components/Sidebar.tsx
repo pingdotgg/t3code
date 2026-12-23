@@ -26,6 +26,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -222,6 +223,7 @@ import {
   threadGroupDestinations,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
+  resolveThreadLastVisitedAt,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -318,6 +320,7 @@ import {
 declare module "@tanstack/react-router" {
   interface HistoryState {
     sidebarFileDropId?: string;
+    deferredVisitThreadKey?: string;
   }
 }
 
@@ -1904,7 +1907,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const planForwardNavigation = (
     threadKey: string,
     coParkingKeys?: ReadonlySet<string>,
-    wrap = true,
+    action: "park" | "send" = "park",
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
@@ -1918,7 +1921,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? []
         : [
             ...orderedKeys.slice(currentIndex + 1),
-            ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
+            ...(action === "park" ? orderedKeys.slice(0, currentIndex) : []),
           ].flatMap((key) => {
             const thread = threadByKeyRef.current.get(key);
             return thread &&
@@ -1931,16 +1934,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return () => {
       // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
-      const nextRef = nextCardRefs.find((ref) => {
+      for (const ref of nextCardRefs) {
         const thread = readThreadShell(ref);
-        return (
-          thread !== null &&
-          thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now })
+        if (!thread || thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) {
+          continue;
+        }
+        const key = scopedThreadKey(ref);
+        const lastVisitedAt = resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          useUiStateStore.getState().threadLastVisitedAtById[key],
         );
-      });
-      if (nextRef) navigateToThread(nextRef);
-      else if (shell) {
+        const deferVisit = action === "park" && hasUnseenCompletion({ ...thread, lastVisitedAt });
+        navigateToThread(ref, deferVisit ? { deferredVisitThreadKey: key } : undefined);
+        return;
+      }
+      if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
         );
@@ -1995,7 +2003,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
-      planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
+      planForwardNavigation(scopedThreadKey(threadRef), undefined, "send") ?? (() => {}),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
