@@ -468,7 +468,7 @@ export const customModelDraft = (mode: CustomModelMode): CustomModelDraft =>
   mode.kind === "add" ? EMPTY_CUSTOM_MODEL : draftFromDefinition(mode.entry);
 
 /** Whether closing the form would lose something, incomplete options included. */
-export function customModelDraftChanged(mode: CustomModelMode, draft: CustomModelDraft): boolean {
+function customModelDraftChanged(mode: CustomModelMode, draft: CustomModelDraft): boolean {
   const content = ({ slug, name, descriptors }: CustomModelDraft) =>
     JSON.stringify([
       slug,
@@ -480,6 +480,28 @@ export function customModelDraftChanged(mode: CustomModelMode, draft: CustomMode
     ]);
   return content(draft) !== content(customModelDraft(mode));
 }
+
+/** What to ask before the form closes, or null when closing it loses nothing. */
+export const customModelCloseQuestion = (
+  mode: CustomModelMode,
+  draft: CustomModelDraft,
+  saving: boolean,
+) =>
+  saving
+    ? {
+        title: msg("Close while it's being saved?"),
+        message: msg("It's still saved once that finishes."),
+        stay: msg("Keep open"),
+        leave: msg("Close"),
+      }
+    : customModelDraftChanged(mode, draft)
+      ? {
+          title: msg("Discard changes?"),
+          message: msg("Your unsaved changes will be lost."),
+          stay: msg("Keep editing"),
+          leave: msg("Discard changes"),
+        }
+      : null;
 
 export type SettledCustomModel =
   | { readonly kind: "problem"; readonly field: "slug" | "options" | "form"; readonly text: string }

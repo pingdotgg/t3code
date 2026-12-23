@@ -1,7 +1,7 @@
 import {
+  customModelCloseQuestion,
   type CustomModelDraft,
   customModelDraft,
-  customModelDraftChanged,
   type CustomModelMode,
   customModelPlaceholder,
   type EditorChoice,
@@ -135,7 +135,7 @@ export function CustomModelSheet(props: {
       },
     });
   };
-  const changed = customModelDraftChanged(mode, draft);
+  const question = customModelCloseQuestion(mode, draft, saving);
   const locked = saving || props.lock !== null;
 
   const pages: SheetPage[] = [];
@@ -314,12 +314,12 @@ export function CustomModelSheet(props: {
       open={open}
       dismissDisabled={saving}
       onCloseRequest={
-        changed
+        question !== null
           ? () =>
-              Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-                { text: gt`Keep editing`, style: "cancel" },
+              Dialog.alert(m(question.title), m(question.message), [
+                { text: m(question.stay), style: "cancel" },
                 {
-                  text: gt`Discard changes`,
+                  text: m(question.leave),
                   style: "destructive",
                   onPress: () => setOpen(false),
                 },
