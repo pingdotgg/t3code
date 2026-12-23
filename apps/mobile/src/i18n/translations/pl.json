@@ -7241,6 +7241,7 @@
   "87b0fa38f9b4a6f9": "Zatrzymaj",
   "6f4adb92c63e4dd7": [["count", "plural", { "few": ["Rozwiń dane użytkownika, ", ["count"], " pytania"], "many": ["Rozwiń dane użytkownika, ", ["count"], " pytań"], "one": ["Rozwiń dane użytkownika, ", ["count"], " pytanie"], "other": ["Rozwiń dane użytkownika, ", ["count"], " pytań"] }]],
   "14e81fc5c0d311d9": "Zwiń dane użytkownika",
+  "2e34de0062311a6e": "Prześlij odpowiedź",
   "d6b5637818cf8693": "Zaznacz wszystkie pasujące odpowiedzi",
   "545e67cafc32dc6b": "To połączenie nie może przesłać odpowiedzi.",
   "24072b0c95f5549b": ["Klonowanie ", { "i": 1, "v": "v" }],
