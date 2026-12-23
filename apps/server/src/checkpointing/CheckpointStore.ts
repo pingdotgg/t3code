@@ -3,7 +3,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import type { CheckpointStoreError } from "./Errors.ts";
@@ -107,9 +106,7 @@ export class CheckpointStore extends Context.Service<
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
-    readonly saveIndex: (
-      cwd: string,
-    ) => Effect.Effect<Effect.Effect<void>, CheckpointStoreError, Scope.Scope>;
+    readonly saveIndex: VcsCheckpointOps["saveIndex"];
 
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
@@ -219,6 +216,7 @@ export const make = Effect.gen(function* () {
       const checkpoints = yield* resolveCheckpoints(cwd);
       return yield* checkpoints.saveIndex(cwd);
     },
+    Effect.orElseSucceed(() => Effect.void),
   );
 
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(

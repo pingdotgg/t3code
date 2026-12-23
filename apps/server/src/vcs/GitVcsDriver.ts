@@ -3090,7 +3090,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
       function* (cwd) {
         const operation = "GitVcsDriver.checkpoints.saveIndex";
-        const submodules = (yield* hasGitlinks(cwd)) ? yield* listSubmodules(cwd) : [];
+        const submodules = (yield* hasGitlinks(cwd))
+          ? yield* listSubmodules(cwd).pipe(Effect.orElseSucceed(() => []))
+          : [];
         const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
         const located = yield* execute({
           operation,
