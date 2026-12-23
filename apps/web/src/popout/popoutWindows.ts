@@ -10,6 +10,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
+import { closeThreadDevTools } from "~/browser/desktopTabLifetime";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { isElectron } from "~/env";
@@ -186,6 +187,7 @@ function handleNativePopoutClose(kind: DesktopPopoutWindowKind): void {
   void window.desktopBridge?.popoutWindows?.setOpen(kind, false);
   if (!closedRef) return;
   if (kind === "right-panel") {
+    closeThreadDevTools(closedRef);
     useRightPanelStore.getState().setMaximized(closedRef, false);
     useRightPanelStore.getState().close(closedRef);
   } else {
