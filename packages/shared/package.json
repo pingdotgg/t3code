@@ -168,6 +168,7 @@
     "./codexArtifactTemplates": "./src/codexArtifactTemplates.ts",
     "./codexFileCitations": "./src/codexFileCitations.ts",
     "./codexMarkdownDirectives": "./src/codexMarkdownDirectives.ts",
+    "./codexQuestionBlocks": "./src/codexQuestionBlocks.ts",
     "./markdownGithubAlerts": "./src/markdownGithubAlerts.ts",
     "./markdownChunks": "./src/markdownChunks.ts",
     "./markdownStreamBlocks": "./src/markdownStreamBlocks.ts",
@@ -213,9 +214,6 @@
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts"
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@noble/curves": "catalog:",
