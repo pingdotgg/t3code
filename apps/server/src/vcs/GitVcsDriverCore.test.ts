@@ -611,6 +611,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
       NodeFS.utimesSync(`${assetPath}.copy`, 1, 1);
       NodeFS.renameSync(`${assetPath}.copy`, assetPath);
 
+      // A second stale entry makes the background refresh swap the index, which the lock refuses.
+      NodeFS.utimesSync(path.join(cwd, "README.md"), 1, 1);
+      const changedFiles = driver
+        .getReviewDiffPreview({ cwd, sourceKind: "working-tree" })
+        .pipe(
+          Effect.map(({ sources }) =>
+            sources[0]?.files?.map((file) => [file.path, file.additions]),
+          ),
+        );
+      const lockPath = path.join(cwd, ".git", "index.lock");
+      yield* fs.writeFileString(lockPath, "");
+      assert.deepStrictEqual(yield* changedFiles, [["asset.txt", 1]]);
+      yield* fs.remove(lockPath);
+      assert.deepStrictEqual(yield* changedFiles, [["asset.txt", 1]]);
+
       const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
       assert.isTrue(status.hasWorkingTreeChanges);
@@ -644,6 +659,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
         const reading = yield* Deferred.make<void>();
         let refreshes = 0;
         let refreshFails = true;
+        let refreshStalls = false;
+        const refreshing = yield* Deferred.make<void>();
         let stalledStatus = false;
         let relaxed = false;
         let reviewRelaxed = false;
@@ -654,6 +671,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
               if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
               if (command.args.includes("--refresh")) {
                 refreshes++;
+                if (refreshStalls) {
+                  return Deferred.succeed(refreshing, undefined).pipe(
+                    Effect.as(
+                      ChildProcessSpawner.makeHandle({
+                        ...makeSuccessfulHandle(""),
+                        exitCode: Effect.never,
+                      }),
+                    ),
+                  );
+                }
                 if (refreshFails) {
                   return Effect.succeed(
                     ChildProcessSpawner.makeHandle({
@@ -691,19 +718,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
         // A failed refresh is not retried until the index changes: it re-reads the whole drive.
         assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
         assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
-        yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
-        assert.deepStrictEqual({ refreshes, reviewRelaxed }, { refreshes: 1, reviewRelaxed: true });
+        const review = driver
+          .getReviewDiffPreview({ cwd, sourceKind: "working-tree" })
+          .pipe(Effect.map(() => ({ refreshes, reviewRelaxed })));
+        assert.deepStrictEqual(yield* review, { refreshes: 1, reviewRelaxed: false });
 
         refreshFails = false;
         yield* git(cwd, ["commit", "--allow-empty", "-m", "same index"]);
         NodeFS.utimesSync(path.join(cwd, "README.md"), 1, 1);
         yield* git(cwd, ["update-index", "--refresh"]);
         assert.deepStrictEqual(yield* poll, { refreshes: 2, relaxed: false, files: [] });
-        yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
-        assert.deepStrictEqual(
-          { refreshes, reviewRelaxed },
-          { refreshes: 2, reviewRelaxed: false },
-        );
+        assert.deepStrictEqual(yield* review, { refreshes: 2, reviewRelaxed: false });
 
         // The refresh cannot see a later touch, so only `git status` proves the file unchanged.
         NodeFS.utimesSync(blob, 100, 100);
@@ -718,6 +743,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
         assert.isTrue(Exit.isFailure(yield* Fiber.join(stalled)));
         stalledStatus = false;
         assert.deepStrictEqual(yield* poll, { refreshes: 4, relaxed: false, files: [] });
+
+        // Changes relaxes only while a refresh is slow, and later reads do not wait for it again.
+        refreshStalls = true;
+        yield* git(cwd, ["update-index", "--force-write-index"]);
+        const slowReview = yield* review.pipe(Effect.forkScoped);
+        yield* Deferred.await(refreshing);
+        yield* TestClock.adjust("3 seconds");
+        assert.deepStrictEqual(yield* Fiber.join(slowReview), {
+          refreshes: 5,
+          reviewRelaxed: true,
+        });
+        reviewRelaxed = false;
+        assert.deepStrictEqual(yield* review, { refreshes: 5, reviewRelaxed: true });
       }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(wslDriveDir)))),
   );
 });

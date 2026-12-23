@@ -137,7 +137,7 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
-const DRIVE_INDEX_REFRESH_WAIT = Duration.seconds(3);
+const DRIVE_INDEX_REFRESH_WAIT_MS = 3_000;
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
 // per logical core and saturates the host on high-core Macs or concurrent worktree checkouts.
 const MACOS_DEFAULT_CHECKOUT_WORKERS_CAP = 6;
@@ -1564,9 +1564,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
-  // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
+  // Shared-drive index path -> its stamp when a refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
-  const failedDriveRefreshes = new Map<string, string>();
+  const failedDriveRefreshes = new Map<
+    string,
+    { readonly stamp: string; readonly slow: boolean }
+  >();
+  const driveRefreshStartedAt = new Map<string, number>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // Git on one OS reading an index Git on the other wrote (WSL on a drive mount, Windows on a
   // network share) sees every inode, owner and ctime differ and re-reads every file, which can
@@ -1582,9 +1586,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     hostPlatform === "win32"
       ? isUncPath(physicalPath)
       : driveMountInfo !== "" && windowsMountFor(driveMountInfo, physicalPath) !== undefined;
-  // Untraced: it runs on every status poll.
-  const isOnSharedDrive = Effect.fnUntraced(function* (cwd: string) {
-    if (hostPlatform !== "win32" && driveMountInfo === "") return false;
+  // Untraced: it runs on every status poll. The caller has already resolved the common dir, so a
+  // local checkout on Windows does no work here.
+  const isOnSharedDrive = Effect.fnUntraced(function* (
+    cwd: string,
+    gitCommonDir: string | undefined,
+  ) {
+    if (hostPlatform === "win32" ? !isUncPath(gitCommonDir ?? "") : driveMountInfo === "") {
+      return false;
+    }
     // A symlinked alias must classify by the mount the checkout really lives on.
     const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
     return isPhysicalPathOnSharedDrive(physicalCwd);
@@ -4821,8 +4831,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         try: () => cachedRefresh.key === indexFileStamp(indexPath).key,
         catch: () => false,
       }).pipe(Effect.orElseSucceed(() => false)));
-    if (skipped) return true;
+    if (skipped) return "reused" as const;
 
+    let indexLocked = false;
     const saveFailed = (cause: unknown) =>
       new GitCommandError({
         operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
@@ -4900,7 +4911,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           yield* Effect.try({
             try: () => {
               const lockPath = `${indexPath}.lock`;
-              const lock = NodeFS.openSync(lockPath, "wx");
+              let lock: number;
+              try {
+                lock = NodeFS.openSync(lockPath, "wx");
+              } catch (cause) {
+                indexLocked = NodeFS.existsSync(lockPath);
+                throw cause;
+              }
               try {
                 NodeFS.closeSync(lock);
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
@@ -4917,7 +4934,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
-    return false;
+    return indexLocked ? ("locked" as const) : ("attempted" as const);
   });
 
   // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
@@ -4949,40 +4966,58 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   // On a shared drive the refresh runs in the background, since rehashing an index the other OS
-  // wrote can outlast the read. Until one succeeds, reads compare only size and whole-second mtime.
-  const driveIndexReady = Effect.fnUntraced(function* (
+  // wrote can outlast the read. "slow" means a full stat check would not finish either: the refresh
+  // is still running, or failed after outlasting a read's own limit.
+  const driveIndexState = Effect.fnUntraced(function* (
     cwd: string,
     indexFile: string,
     repositoryPaths: Pick<GitRepositoryPaths, "gitCommonDir" | "worktreeRoot"> | null,
   ) {
     const currentStamp = readIndexStamp(cwd, indexFile).pipe(Effect.orElseSucceed(() => undefined));
-    const isRefreshed = Effect.map(
-      currentStamp,
-      (current) => current !== undefined && refreshedIndexKeys.get(indexFile)?.key === current,
-    );
-    if (yield* isRefreshed) return true;
-    const stamp = yield* currentStamp;
-    if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
+    const knownState = Effect.map(currentStamp, (stamp) => {
+      if (stamp === undefined) return "failed" as const;
+      if (refreshedIndexKeys.get(indexFile)?.key === stamp) return "ready" as const;
+      const failure = failedDriveRefreshes.get(indexFile);
+      if (failure?.stamp !== stamp) return stamp;
+      return failure.slow ? ("slow" as const) : ("failed" as const);
+    });
+    const known = yield* knownState;
+    if (known === "ready" || known === "slow" || known === "failed") return known;
     const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
     yield* FiberMap.run(
       indexRefreshes,
       key,
-      withPrivateLfsStorage(repositoryPaths?.gitCommonDir, (env) =>
-        saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
-      ).pipe(
-        Effect.andThen(isRefreshed),
-        Effect.map((refreshed) => {
-          if (refreshed) failedDriveRefreshes.delete(indexFile);
-          else failedDriveRefreshes.set(indexFile, stamp);
-        }),
-      ),
+      Effect.gen(function* () {
+        const startedAt = yield* Clock.currentTimeMillis;
+        driveRefreshStartedAt.set(key, startedAt);
+        const outcome = yield* withPrivateLfsStorage(repositoryPaths?.gitCommonDir, (env) =>
+          saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+        );
+        if (refreshedIndexKeys.get(indexFile)?.key === (yield* currentStamp)) {
+          failedDriveRefreshes.delete(indexFile);
+        } else if (outcome !== "locked") {
+          // A lock is soon released, so the next read tries again.
+          const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+          failedDriveRefreshes.set(indexFile, {
+            stamp: known,
+            slow: elapsed >= DEFAULT_TIMEOUT_MS,
+          });
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => driveRefreshStartedAt.delete(key)))),
       { onlyIfMissing: true },
     );
     const running = yield* FiberMap.get(indexRefreshes, key);
     if (Option.isSome(running)) {
-      yield* Fiber.await(running.value).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT));
+      // Reads share one wait per refresh, so a long refresh does not delay each of them.
+      const now = yield* Clock.currentTimeMillis;
+      const waited = now - (driveRefreshStartedAt.get(key) ?? now);
+      const finished = yield* Fiber.await(running.value).pipe(
+        Effect.timeoutOption(Math.max(0, DRIVE_INDEX_REFRESH_WAIT_MS - waited)),
+      );
+      if (Option.isNone(finished)) return "slow" as const;
     }
-    return yield* isRefreshed;
+    const state = yield* knownState;
+    return state === "ready" || state === "slow" ? state : ("failed" as const);
   });
 
   const isDefaultRefName = (name: string | null, base: string | null) =>
@@ -5239,10 +5274,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       use: (env: NodeJS.ProcessEnv | undefined) => Effect.Effect<A, E, R>,
     ) => withPrivateLfsStorage(repositoryPaths?.gitCommonDir, use);
     const onSharedDrive =
-      indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnSharedDrive(cwd));
+      indexPath !== undefined &&
+      options?.fullStatCheck !== true &&
+      (yield* isOnSharedDrive(cwd, repositoryPaths?.gitCommonDir));
+    // Until a refresh succeeds, polls compare only size and whole-second mtime.
     const relaxStatCheck =
       onSharedDrive &&
-      !(yield* driveIndexReady(cwd, path.resolve(cwd, indexPath), repositoryPaths));
+      (yield* driveIndexState(cwd, path.resolve(cwd, indexPath), repositoryPaths)) !== "ready";
     const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
@@ -5261,7 +5299,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.all(
           [
             (resolvedIndexPath && !onSharedDrive
-              ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable)
+              ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable).pipe(
+                  Effect.map((outcome) => outcome === "reused"),
+                )
               : Effect.succeed(onSharedDrive)
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
@@ -9230,10 +9270,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
           : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
 
+    // A relaxed check can hide an edit, so the file list uses it only when a full one would time
+    // out. Reads of named files check only those files and stay full.
     const relaxStatCheck =
+      input.file === undefined &&
       repository.gitDir !== null &&
       isPhysicalPathOnSharedDrive(repository.physicalCwd ?? cwd) &&
-      !(yield* driveIndexReady(cwd, path.join(repository.gitDir, "index"), repository));
+      (yield* driveIndexState(cwd, path.join(repository.gitDir, "index"), repository)) === "slow";
     const diffArgs = [
       ...(relaxStatCheck ? ["-c", "core.checkStat=minimal"] : []),
       ...REVIEW_DIFF_ARGS,
