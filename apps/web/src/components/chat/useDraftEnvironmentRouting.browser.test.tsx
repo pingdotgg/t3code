@@ -497,6 +497,41 @@ it("starts a project's thread on its only machine when no other can take it", as
   expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
 });
 
+it("sends from the draft's own machine when Auto may use none of the project's", async () => {
+  const { a, b, draftId, input, store } = setup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
+        draftThread: store.getDraftSession(draftId),
+      }}
+      onPrepared={prepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
+it("still sends when another machine drops out while Auto chooses", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const prepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(<Harness input={input} onPrepared={prepared} />);
+  resources.refreshSelection.mockImplementation(async () => {
+    await screen.rerender(<Harness input={withOfflineMachine(input, b)} onPrepared={prepared} />);
+    return a;
+  });
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
 it("sends work that needs a Mac to a Mac", async () => {
   const { a, draftId, input, store } = setup();
   store.setPrompt(draftId, "Fix the iOS build");
