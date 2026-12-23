@@ -25,11 +25,11 @@ import { pushSettingsPage } from "./settings-navigation";
 /** One provider account on several environments: how it is doing on each, and its settings there. */
 export function SettingsProviderEnvironmentsRouteScreen({
   route,
-}: StaticScreenProps<{ readonly accountKey: string }>) {
+}: StaticScreenProps<{ readonly accountKeys: ReadonlyArray<string> }>) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { environments, online, rows } = useProviderAccounts();
-  const [page, setPage] = useState(() => openProviderPage(route.params.accountKey));
+  const [page, setPage] = useState(() => openProviderPage(route.params.accountKeys));
   const found = findProviderRow(rows, page);
   if (found !== null && found.page !== page) setPage(found.page);
   // Keeps the title when the account goes away.

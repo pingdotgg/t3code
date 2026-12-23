@@ -58,7 +58,7 @@ export function ProvidersScreen() {
         instanceId: cell.instance.instanceId,
       });
     } else {
-      navigation.push("ProviderEnvironments", { accountKey: row.key });
+      navigation.push("ProviderEnvironments", { accountKeys: row.keys });
     }
   };
   return (

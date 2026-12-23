@@ -65,7 +65,7 @@ export function SettingsProviderAccountsRouteScreen() {
         instanceId: cell.instance.instanceId,
       });
     } else {
-      pushSettingsPage(navigation, "SettingsProviderEnvironments", { accountKey: row.key });
+      pushSettingsPage(navigation, "SettingsProviderEnvironments", { accountKeys: row.keys });
     }
   };
   return (

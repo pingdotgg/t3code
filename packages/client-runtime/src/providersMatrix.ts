@@ -109,6 +109,8 @@ export interface ProviderCell {
 
 /** One account: an instance, matched across environments. */
 export interface ProviderAccountRow extends MatrixRow {
+  /** One per instance, for `openProviderPage`. */
+  readonly keys: ReadonlyArray<string>;
   readonly driver: string;
   readonly iconUrl: string | undefined;
   readonly accentColor: string | undefined;
@@ -137,20 +139,18 @@ function accountOf(provider: ServerProvider | undefined): Account | null {
       };
 }
 
-/** False when any part both report differs, such as two workspaces of one email. */
-const accountsAgree = (left: Account, right: Account): boolean => {
-  const same = (a: string | null | undefined, b: string | null | undefined) => a != null && a === b;
-  const differ = (a: string | null | undefined, b: string | null | undefined) =>
-    a !== undefined && b !== undefined && a !== b;
-  return (
-    !differ(left.email, right.email) &&
-    !differ(left.workspace, right.workspace) &&
-    !differ(left.endpoint, right.endpoint) &&
-    (same(left.email, right.email) ||
-      same(left.workspace, right.workspace) ||
-      same(left.endpoint, right.endpoint))
+/** Whether a part both report differs, such as two workspaces of one email. */
+const accountsDiffer = (left: Account, right: Account): boolean =>
+  (["email", "workspace", "endpoint"] as const).some(
+    (part) => left[part] !== undefined && right[part] !== undefined && left[part] !== right[part],
   );
-};
+
+/** Whether they share a part, and nothing says they differ. */
+const accountsAgree = (left: Account, right: Account): boolean =>
+  !accountsDiffer(left, right) &&
+  (["email", "workspace", "endpoint"] as const).some(
+    (part) => left[part] != null && left[part] === right[part],
+  );
 
 /** What two reports of one account say together. */
 const mergeAccounts = (left: Account, right: Account): Account => ({
@@ -161,7 +161,7 @@ const mergeAccounts = (left: Account, right: Account): Account => ({
 
 interface Match {
   readonly cells: ProviderCell[];
-  account: Account | null;
+  readonly account: Account | null;
 }
 
 const cellKey = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
@@ -171,58 +171,85 @@ const hasEnvironment = (match: Match, cell: ProviderCell) =>
   match.cells.some(
     ({ environment }) => environment.environmentId === cell.environment.environmentId,
   );
-const hasName = (match: Match, cell: ProviderCell) =>
-  match.cells.some(({ name }) => name.toLowerCase() === cell.name.toLowerCase());
+const sameName = (left: ProviderCell, right: ProviderCell) =>
+  left.name.toLowerCase() === right.name.toLowerCase();
+
+/** Two default instances may be called anything; any other pair needs one name. */
+const namesFit = (left: ProviderCell, right: ProviderCell) =>
+  (left.instance.isDefault && right.instance.isDefault) || sameName(left, right);
+
+/** Joins rows of one account until no more fit, since joining two can show what a third belongs to. */
+function joinMatches(matches: ReadonlyArray<Match>): ReadonlyArray<Match> {
+  for (const [index, left] of matches.entries()) {
+    const right = matches
+      .slice(index + 1)
+      .find(
+        (candidate) =>
+          left.account !== null &&
+          candidate.account !== null &&
+          accountsAgree(left.account, candidate.account) &&
+          candidate.cells.every(
+            (cell) =>
+              !hasEnvironment(left, cell) && left.cells.every((other) => namesFit(other, cell)),
+          ),
+      );
+    if (right === undefined) continue;
+    const joined = {
+      cells: [...left.cells, ...right.cells],
+      account: mergeAccounts(left.account!, right.account!),
+    };
+    return joinMatches(
+      matches.flatMap((match) => (match === left ? [joined] : match === right ? [] : [match])),
+    );
+  }
+  return matches;
+}
 
 /**
- * Matches one provider's instances across environments. Instances signed in to different accounts
- * never share a row. Default ones match when their accounts agree; any other pair also needs the
- * same name. One whose account isn't known goes by name, and only when a single row fits.
+ * Matches one provider's instances across environments, whatever order they come in. Instances
+ * signed in to different accounts never share a row, and every pair in a row has fitting names. One
+ * that would fit two different accounts, because part of its own isn't known, gets its own row. One
+ * whose account isn't known at all goes by name, and only when a single signed-in row has it.
  */
 function matchAccounts(cells: ReadonlyArray<ProviderCell>): ReadonlyArray<Match> {
-  const matches: Match[] = [];
   const known = cells.flatMap((cell) => {
     const account = accountOf(cell.provider);
     return account === null ? [] : [{ cell, account }];
   });
-  const detail = ({ email, workspace, endpoint }: Account) =>
-    (workspace === undefined ? 0 : 4) +
-    (email === undefined ? 0 : 2) +
-    (endpoint === undefined ? 0 : 1);
-  // The fullest accounts first, so one that names only an email, or whose endpoint couldn't be
-  // read, can tell when two rows would fit.
-  for (const { cell, account } of [...known].sort(
-    (left, right) => detail(right.account) - detail(left.account),
-  )) {
-    const fits = matches.filter(
-      (match) =>
-        match.account !== null &&
-        accountsAgree(match.account, account) &&
-        !hasEnvironment(match, cell) &&
-        (hasName(match, cell) ||
-          (cell.instance.isDefault && match.cells.some(({ instance }) => instance.isDefault))),
+  const alone: Match[] = [];
+  const defaults: Match[] = [];
+  const others: Match[] = [];
+  for (const { cell, account } of known) {
+    const partners = known.filter(
+      (other) =>
+        other.cell.environment.environmentId !== cell.environment.environmentId &&
+        namesFit(other.cell, cell) &&
+        accountsAgree(other.account, account),
     );
-    const named = fits.filter((match) => hasName(match, cell));
-    const candidates = named.length > 0 ? named : fits;
-    const match = candidates.length === 1 ? candidates[0]! : null;
-    if (match === null) {
-      matches.push({ cells: [cell], account });
-      continue;
-    }
-    match.cells.push(cell);
-    match.account = mergeAccounts(match.account!, account);
+    const ambiguous = partners.some((left) =>
+      partners.some((right) => accountsDiffer(left.account, right.account)),
+    );
+    (ambiguous ? alone : cell.instance.isDefault ? defaults : others).push({
+      cells: [cell],
+      account,
+    });
   }
+  // Default ones share a row whatever their names, so they go first: another one can then tell
+  // whether its name fits all of them.
+  const matches: Match[] = [...joinMatches([...joinMatches(defaults), ...others]), ...alone];
   const signedIn = new Set(known.map(({ cell }) => cell));
   const signedInMatches = [...matches];
   for (const cell of cells) {
     if (signedIn.has(cell)) continue;
-    const named = (match: Match) => hasName(match, cell) && !hasEnvironment(match, cell);
-    // Rows by name, before any instance without an account joined them, so its order can't matter.
-    const accounts = signedInMatches.filter((match) => hasName(match, cell));
+    const named = (match: Match) => match.cells.some((other) => sameName(other, cell));
+    const accounts = signedInMatches.filter(named);
     const match =
-      accounts.length === 1 && named(accounts[0]!)
+      accounts.length === 1 && !hasEnvironment(accounts[0]!, cell)
         ? accounts[0]
-        : matches.find((candidate) => candidate.account === null && named(candidate));
+        : matches.find(
+            (candidate) =>
+              candidate.account === null && named(candidate) && !hasEnvironment(candidate, cell),
+          );
     if (match === undefined) matches.push({ cells: [cell], account: null });
     else match.cells.push(cell);
   }
@@ -366,6 +393,9 @@ function accountRows(
   const names = matches.map((match) => accountName(match, matches.length === 1));
   return matches.map((match, index) => {
     const first = match.cells[0]!;
+    const keys = match.cells.map(({ environment, instance }) =>
+      cellKey(environment.environmentId, instance.instanceId),
+    );
     const { name, account, provider } = names[index]!;
     // Two accounts with one name, such as each machine's own Claude, are told apart by place.
     const detail =
@@ -384,7 +414,8 @@ function accountRows(
       );
     }
     return {
-      key: cellKey(first.environment.environmentId, first.instance.instanceId),
+      key: keys[0]!,
+      keys,
       name,
       detail,
       grid:
@@ -406,14 +437,14 @@ function accountRows(
 
 /** What an open account page remembers, to find its account again as environments come and go. */
 export interface ProviderPage {
-  /** Its instances, the one it was opened from first. */
+  /** Its instances. */
   readonly keys: ReadonlyArray<string>;
   /** Who it is signed in as, once known. */
   readonly account: Account | null;
 }
 
-export const openProviderPage = (accountKey: string): ProviderPage => ({
-  keys: [accountKey],
+export const openProviderPage = (keys: ReadonlyArray<string>): ProviderPage => ({
+  keys,
   account: null,
 });
 
@@ -427,14 +458,7 @@ export function findProviderRow(
   rows: ReadonlyArray<ProviderAccountRow>,
   page: ProviderPage,
 ): { readonly row: ProviderAccountRow; readonly page: ProviderPage } | null {
-  const rowOf = new Map(
-    rows.flatMap((row) =>
-      row.cells.map(({ environment, instance }) => [
-        cellKey(environment.environmentId, instance.instanceId),
-        row,
-      ]),
-    ),
-  );
+  const rowOf = new Map(rows.flatMap((row) => row.keys.map((key) => [key, row])));
   for (const key of page.keys) {
     const row = rowOf.get(key);
     if (row === undefined) continue;

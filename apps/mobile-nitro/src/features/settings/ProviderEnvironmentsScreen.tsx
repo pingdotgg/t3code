@@ -27,9 +27,9 @@ import { useProviderAccounts } from "./providers.ts";
 /** apps/mobile's account page: how it is doing on each environment, and its settings there. */
 export function ProviderEnvironmentsScreen() {
   const m = useMessages();
-  const { accountKey } = useRoute().params as SettingsRoutes["ProviderEnvironments"];
+  const { accountKeys } = useRoute().params as SettingsRoutes["ProviderEnvironments"];
   const { environments, online, rows } = useProviderAccounts();
-  const [page, setPage] = useState(() => openProviderPage(accountKey));
+  const [page, setPage] = useState(() => openProviderPage(accountKeys));
   const found = findProviderRow(rows, page);
   if (found !== null && found.page !== page) setPage(found.page);
   // Keeps the title when the account goes away.

@@ -16,6 +16,8 @@ interface Claude {
   readonly auth: Auth;
   /** A custom instance; the default one without it. */
   readonly name?: string;
+  /** The default one, renamed. */
+  readonly isDefault?: boolean;
 }
 
 const environment = (
@@ -23,8 +25,8 @@ const environment = (
   claudes: ReadonlyArray<Claude>,
   loaded = true,
 ): ProvidersEnvironment => {
-  const instances = claudes.map(({ auth, name }) => ({
-    instanceId: name === undefined ? "claudeAgent" : `claude_${name}`,
+  const instances = claudes.map(({ auth, name, isDefault = name === undefined }) => ({
+    instanceId: isDefault ? "claudeAgent" : `claude_${name}`,
     name,
     auth,
   }));
@@ -109,17 +111,24 @@ describe("provider accounts across environments", () => {
         environment("mini", [{ auth: proxied }]),
       ]),
     ).toEqual(["Claude | on | on"]);
-    expect(
-      claudeRows([
-        environment("mac", [{ auth: unread }]),
-        environment("mini", [{ auth: proxied }]),
-        environment("box", [{ auth: maya }]),
-      ]),
-    ).toEqual([
-      "Claude (mini) | none | on | none",
-      "Claude (box) | none | none | on",
-      "Claude (mac) | on | none | none",
-    ]);
+    // Fuller in another part than the accounts it could be, in either order.
+    const byEmail = (endpoint: string) => ({ auth: { email: maya.email, endpoint } });
+    for (const [left, right] of [
+      ["https://p.example.com", "https://q.example.com"],
+      ["https://q.example.com", "https://p.example.com"],
+    ] as const) {
+      expect(
+        claudeRows([
+          environment("mac", [{ auth: unread }]),
+          environment("mini", [byEmail(left)]),
+          environment("box", [byEmail(right)]),
+        ]).toSorted(),
+      ).toEqual([
+        "Claude (box) | none | none | on",
+        "Claude (mac) | on | none | none",
+        "Claude (mini) | none | on | none",
+      ]);
+    }
   });
 
   it("matches added accounts by name and account", () => {
@@ -135,6 +144,21 @@ describe("provider accounts across environments", () => {
       "Claude · Work (mac, mini) | on | on | none | unknown",
       "Claude · Work (box) | none | none | on | unknown",
     ]);
+    // Default ones share a row under any name; an added one only when all of them have its name.
+    const instances = [
+      environment("mac", [{ auth: maya, name: "Alpha", isDefault: true }]),
+      environment("mini", [{ auth: maya, name: "Beta", isDefault: true }]),
+      environment("box", [{ auth: maya, name: "Alpha" }]),
+    ];
+    for (const environments of [instances, instances.toReversed()]) {
+      const rows = buildProviderRows(environments, [], null);
+      expect(
+        rows
+          .filter(({ driver }) => driver === "claudeAgent")
+          .map(({ added }) => [...added].toSorted())
+          .toSorted(),
+      ).toContainEqual(["mac", "mini"]);
+    }
   });
 
   it("keeps an open page on its account while environments drop out in turn", () => {
@@ -143,15 +167,16 @@ describe("provider accounts across environments", () => {
     const mini = environment("mini", [{ auth: maya }]);
     const rowsOf = (...environments: ProvidersEnvironment[]) =>
       buildProviderRows(environments, [], null).filter(({ driver }) => driver === "claudeAgent");
-    let page = openProviderPage(rowsOf(mac, mini)[0]!.key);
+    let page = openProviderPage(rowsOf(mac, mini)[0]!.keys);
     const visit = (...environments: ProvidersEnvironment[]) => {
       const found = findProviderRow(rowsOf(...environments), page);
       page = found?.page ?? page;
       return found?.row.cells.map((cell) => cell.environment.label) ?? null;
     };
 
-    expect(visit(mac, mini)).toEqual(["mac", "mini"]);
+    // Its first environment can be gone before the page first shows.
     expect(visit(offline("mac"), mini)).toEqual(["mini"]);
+    expect(visit(mac, mini)).toEqual(["mac", "mini"]);
     expect(visit(offline("mac"), offline("mini"))).toBeNull();
     expect(visit(mac, offline("mini"))).toEqual(["mac"]);
     // Signed in to another account there meanwhile, it is no longer this page's.
@@ -161,7 +186,7 @@ describe("provider accounts across environments", () => {
     // Opened while the endpoint couldn't be read, it learns it and then holds on to it.
     const endpoint = "https://proxy.example.com";
     const unread = environment("mac", [{ auth: { ...maya, endpointUnknown: true } }]);
-    page = openProviderPage(rowsOf(unread)[0]!.key);
+    page = openProviderPage(rowsOf(unread)[0]!.keys);
     expect(visit(unread)).toEqual(["mac"]);
     expect(visit(environment("mac", [{ auth: { ...maya, endpoint } }]))).toEqual(["mac"]);
     expect(visit(unread)).toEqual(["mac"]);
