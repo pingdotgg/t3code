@@ -1508,7 +1508,17 @@ export const layer: Layer.Layer<
                   cause,
                 }).pipe(Effect.as(row)),
               ),
-              Effect.flatMap((turn) => Deferred.succeed(stop, turn)),
+              // The provider can end the turn itself while the stop runs. Its last update may omit
+              // counters the row already has.
+              Effect.flatMap((turn) =>
+                Deferred.succeed(
+                  stop,
+                  announcedTurn?.id === providerTurnId &&
+                    isTerminalProviderTurnStatus(announcedTurn.status)
+                    ? { ...turn, ...announcedTurn }
+                    : turn,
+                ),
+              ),
               Effect.forkIn(scope),
             );
           }
@@ -2910,6 +2920,8 @@ export const layer: Layer.Layer<
             ),
           ),
         );
+        const turnAnnounced = Deferred.makeUnsafe<void>();
+        let startEntered = false;
         // The run's own subscription closes with its ingestion, which a failure ends.
         yield* Effect.acquireUseRelease(
           input.session.subscribeEvents?.((event) => {
@@ -2920,15 +2932,20 @@ export const layer: Layer.Layer<
             )
               return false;
             announcedTurn = event.providerTurn;
-            return true;
+            Deferred.doneUnsafe(turnAnnounced, Effect.void);
+            return false;
           }) ?? Effect.succeed({ events: Stream.empty, close: Effect.void }),
-          () => start,
+          () =>
+            Effect.suspend(() => {
+              startEntered = true;
+              return start;
+            }),
           (turnWatch) =>
             // The session can publish the turn after the start returned, or after its run failed.
-            // The watch ends early with the session, which takes its turn along.
-            Exit.isFailure(shouldStart)
-              ? turnWatch.close
-              : Stream.runHead(turnWatch.events).pipe(
+            // Without a start, such as one interrupted before it began, ingestion has nothing to read.
+            !startEntered || Exit.isFailure(shouldStart)
+              ? Effect.andThen(turnWatch.close, Fiber.interrupt(providerEventFiber))
+              : Deferred.await(turnAnnounced).pipe(
                   Effect.timeoutOption(LATE_TURN_WATCH),
                   Effect.flatMap(() => {
                     const turn = announcedTurn;
@@ -2941,11 +2958,27 @@ export const layer: Layer.Layer<
                       return Effect.void;
                     // Stored at once, so a message sent meanwhile finds the turn.
                     return Effect.all(
-                      [stopFailedTurn(turn.id, turn), Effect.ignoreCause(storeTurn(turn))],
+                      [
+                        stopFailedTurn(turn.id, turn),
+                        storeTurn(turn).pipe(
+                          // Storage failures can be defects; retry both failure channels.
+                          Effect.sandbox,
+                          Effect.retry({ times: 5, schedule: Schedule.exponential("1 second") }),
+                          Effect.ignoreCause,
+                        ),
+                      ],
                       { concurrency: "unbounded" },
                     ).pipe(Effect.andThen(Effect.suspend(() => storeLateStop(turn))));
                   }),
                   Effect.ignoreCause,
+                  // Keep listening while a stop runs: the turn can still end by itself.
+                  Effect.andThen(
+                    Effect.suspend(() =>
+                      turnStop === undefined
+                        ? Effect.void
+                        : Effect.asVoid(Deferred.await(turnStop)),
+                    ),
+                  ),
                   Effect.ensuring(turnWatch.close),
                   Effect.forkIn(scope),
                 ),
