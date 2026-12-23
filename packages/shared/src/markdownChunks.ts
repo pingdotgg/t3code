@@ -1893,10 +1893,16 @@ function splitMarkdownBlocks(
           const quoted = quoteLine ? QUOTE_MARKERS.exec(line)![0] : undefined;
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
+          // Indent a quoted line by columns: the optional space after `>` takes one from a tab.
+          const quotedLine = quotedContent.replace(/^ *\t[ \t]*/, (indent) =>
+            " ".repeat(
+              indentationColumn(indent, quoted!.length) - quoted!.replace(/>$/, "> ").length,
+            ),
+          );
           // Deeper `>` markers inside a quoted fence are code, not a nested quote.
           const inQuotedFence = quotedFence !== undefined && depth >= quotedFence.depth;
           if (quotedFence && inQuotedFence) {
-            const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
+            const closer = QUOTED_FENCE_CLOSE.exec(quotedLine)?.[1];
             if (
               closer !== undefined &&
               depth === quotedFence.depth &&
@@ -1910,10 +1916,9 @@ function splitMarkdownBlocks(
             quotedMath = false;
             quotedMathDepth = 0;
           } else {
-            const marker = FENCE_OPEN.exec(quotedContent)?.[1];
+            const marker = FENCE_OPEN.exec(quotedLine)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
-            quotedFenceUnsure ||=
-              LIST_ITEM.test(quotedContent) || QUOTED_RAW_OPEN.test(quotedContent);
+            quotedFenceUnsure ||= LIST_ITEM.test(quotedLine) || QUOTED_RAW_OPEN.test(quotedLine);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
