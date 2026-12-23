@@ -112,23 +112,41 @@ it.layer(layerTest)("early worktree", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is deleted at startup when the server that made it is gone", () =>
+  it.effect("is not used by another checkout of the repository, which can be sparse", () =>
     Effect.gen(function* () {
-      const { repo, folders, worktrees, driver } = yield* setup;
+      const { root, repo, worktrees, driver, create } = yield* setup;
+      const sparse = NodePath.join(root, "sparse");
+      git(repo, "worktree", "add", "-q", "--detach", sparse);
+      git(sparse, "sparse-checkout", "set", "--no-cone", "/a.txt");
+      yield* driver.prepareWorktree(
+        { cwd: sparse, refName: "main" },
+        { worktreesDirectory: worktrees },
+      );
+      const created = yield* create(null);
+      assert.isTrue(NodeFS.existsSync(NodePath.join(created, "same.txt")));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is deleted by the next server when its own crashed", () =>
+    Effect.gen(function* () {
+      const { root, repo } = yield* setup;
+      const recordsDir = NodePath.join(root, "records");
+      NodeFS.mkdirSync(recordsDir);
       const stopped = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
-      for (const pid of [stopped, process.pid, process.ppid]) {
-        git(
-          repo,
-          "worktree",
-          "add",
-          "-q",
-          "--detach",
-          NodePath.join(worktrees, `.t3-early-${pid}-x`),
+      const folder = (server: number) => NodePath.join(root, `early-${server}`);
+      for (const server of [stopped, process.ppid]) {
+        git(repo, "worktree", "add", "-q", "--detach", folder(server));
+        NodeFS.writeFileSync(
+          NodePath.join(recordsDir, `${server}-x`),
+          `${NodePath.join(repo, ".git")}\0${folder(server)}`,
         );
       }
-      yield* driver.discardAbandonedWorktrees({ worktreesDirectory: worktrees });
-      assert.deepStrictEqual(folders(), [`.t3-early-${process.ppid}-x`]);
-      assert.notInclude(git(repo, "worktree", "list"), `early-${stopped}-`);
+      const { execute } = yield* makeGitVcsDriverCore();
+      const early = yield* makeEarlyWorktrees({ execute, recordsDir });
+      yield* early.discardAbandoned;
+      assert.isFalse(NodeFS.existsSync(folder(stopped)));
+      assert.isTrue(NodeFS.existsSync(folder(process.ppid)));
+      assert.notInclude(git(repo, "worktree", "list"), folder(stopped));
     }).pipe(Effect.scoped),
   );
 
@@ -136,11 +154,12 @@ it.layer(layerTest)("early worktree", (it) => {
     Effect.gen(function* () {
       const commands: Array<string> = [];
       const early = yield* makeEarlyWorktrees({
+        recordsDir: "records",
         execute: ({ args }) =>
           Effect.sync(() => {
             commands.push(args.join(" "));
             return {
-              exitCode: ChildProcessSpawner.ExitCode(0),
+              exitCode: ChildProcessSpawner.ExitCode(args.includes("-h") ? 129 : 0),
               stdout: "",
               stderr: "",
               stdoutTruncated: false,
@@ -158,11 +177,21 @@ it.layer(layerTest)("early worktree", (it) => {
       const count = (command: string) => commands.filter((line) => line.includes(command)).length;
       yield* prepare;
       yield* TestClock.adjust("4 minutes");
-      yield* prepare;
+      yield* early.extend("repo");
       yield* TestClock.adjust("4 minutes");
       assert.deepStrictEqual([count("worktree add"), count("worktree remove")], [1, 0]);
       yield* TestClock.adjust("2 minutes");
       assert.deepStrictEqual([count("worktree add"), count("worktree remove")], [1, 1]);
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        FileSystem.layerNoop({
+          makeDirectory: () => Effect.void,
+          readFileString: () => Effect.succeed(""),
+          writeFileString: () => Effect.void,
+          remove: () => Effect.void,
+        }),
+      ),
+    ),
   );
 });

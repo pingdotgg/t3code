@@ -555,10 +555,6 @@ export class GitVcsDriver extends Context.Service<
       input: VcsPrepareWorktreeInput,
       options: Pick<CreateWorktreeOptions, "worktreesDirectory">,
     ) => Effect.Effect<void, GitCommandError>;
-    /** Deletes worktrees prepared by servers that stopped before deleting them. */
-    readonly discardAbandonedWorktrees: (
-      options: Pick<CreateWorktreeOptions, "worktreesDirectory">,
-    ) => Effect.Effect<void>;
     /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.

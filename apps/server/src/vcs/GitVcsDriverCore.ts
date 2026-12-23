@@ -2152,7 +2152,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cacheDir: worktreeCheckoutCacheDir,
     execute,
   });
-  const earlyWorktrees = yield* makeEarlyWorktrees({ execute });
+  const earlyWorktrees = yield* makeEarlyWorktrees({
+    execute,
+    recordsDir: path.join(stateDir, "early-worktrees"),
+  });
+  yield* earlyWorktrees.discardAbandoned.pipe(Effect.forkIn(serviceScope));
 
   const executeGit = (
     operation: string,
@@ -10868,7 +10872,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* refuseOptionLikeRefName("GitVcsDriver.prepareWorktree", input.cwd, input.refName);
     yield* refuseUntrackedFolder(input.cwd);
     const repository = yield* readGitCommonDir(input.cwd);
-    if (repository === null) return;
+    if (repository === null || (yield* earlyWorktrees.extend(repository))) return;
     // Neither a sparse checkout nor a project's own layout command can use one.
     const projectFile = yield* readWorktreeProjectFile(input.cwd, input.refName);
     if (projectFile?.worktreeSparsePatternsPath || projectFile?.worktreeLayout) return;
@@ -12346,14 +12350,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }),
     prepareWorktree,
-    discardAbandonedWorktrees: Effect.fn("GitVcsDriver.discardAbandonedWorktrees")(
-      function* (options) {
-        yield* earlyWorktrees.discardAbandoned(
-          yield* resolveWorktreesParent("", options.worktreesDirectory),
-        );
-      },
-      (effect) => Effect.ignore(effect),
-    ),
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: Effect.andThen(
       checkoutCache?.clear ?? Effect.void,
