@@ -1,4 +1,4 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import { releaseChannelOf } from "@t3tools/shared/releaseResource";
 import {
   formatAppDisplayName,

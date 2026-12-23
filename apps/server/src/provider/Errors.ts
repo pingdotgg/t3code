@@ -1,4 +1,4 @@
-import { missingWorkspaceMessage } from "@t3tools/contracts";
+import { missingWorkspaceMessage } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderInstanceNotFoundError>()(
