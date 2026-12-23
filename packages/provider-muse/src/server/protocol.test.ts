@@ -13,4 +13,17 @@ describe("Muse approval choices", () => {
     expect(choices.get("decline")?.choiceId).toBe("deny");
     expect(choices.get("cancel")?.choiceId).toBe("abort");
   });
+
+  it("offers only one-time choices for the T3 tool proxy, whatever Muse calls it", () => {
+    const once = { choiceId: "once", label: "Once", decision: "approved", scope: "once" };
+    const session = {
+      choiceId: "all",
+      label: "All",
+      decision: "approvedForSession",
+      scope: "session",
+    };
+    const offered = (toolName: string) =>
+      museApprovalChoices({ toolName, availableChoices: [once, session] }).size;
+    expect(["tool_call", "t3-code.tool_call", "Bash"].map(offered)).toEqual([1, 1, 2]);
+  });
 });

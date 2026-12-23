@@ -237,8 +237,9 @@ export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoic
   const rank = (choice: MuseApproval["availableChoices"][number]) =>
     (choice.scope === "once" ? 0 : choice.scope === "session" ? 2 : 4) +
     (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);
-  // Muse remembers the outer tool_call, which would authorize every proxied tool.
-  const onceOnly = isT3ToolCallProxy(approval.toolName);
+  // Muse remembers the outer tool_call, which would authorize every proxied tool. Its name format
+  // is undocumented, so a bare name counts too.
+  const onceOnly = approval.toolName === "tool_call" || isT3ToolCallProxy(approval.toolName);
   for (const choice of approval.availableChoices) {
     if (onceOnly && choice.scope !== "once") continue;
     const decision = museApprovalDecision(choice);
