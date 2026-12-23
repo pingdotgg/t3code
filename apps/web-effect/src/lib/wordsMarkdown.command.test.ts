@@ -13,10 +13,12 @@ import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../i18n/I18n.ts";
+import { Toast } from "../ui/index.ts";
 import {
   ChatMarkdown,
   ChatMarkdownEvents,
   ChatMarkdownMessage,
+  CopyFile,
   extractFenceTitle,
   ResolveMarkdownImages,
 } from "./wordsMarkdown.ts";
@@ -208,4 +210,48 @@ it("Preview media on a relative link asks its owner to find the file first, as a
     }),
   );
   assert.isNull(s.model.fileMenu);
+});
+
+it("Copy file hands the file to desktop and says how it went, as apps/web (#63576)", () => {
+  const s = Story.start(ChatMarkdown, {
+    markdown: "[Shot](shot.png)",
+    theme: "dark",
+    className: "t3-words-markdown t3-chat-markdown",
+    findText: false,
+    cwd: "/repo",
+    actions: true,
+    threadId: ThreadId.make("t"),
+  }).shared(I18n, { locale: "en" });
+  const copy = () =>
+    s
+      .send(
+        ChatMarkdownMessage.PressedFileChip({ target: previewTarget, gesture: "menu", x: 0, y: 0 }),
+      )
+      .send(ChatMarkdownMessage.PickedFileAction({ value: "copy-file" }))
+      .sent(
+        Toast.Owner,
+        Toast.add({ id: "markdown-file-copy", variant: "loading", title: "Copying file…" }),
+      );
+  copy()
+    .resolve(CopyFile, ChatMarkdownMessage.CopiedFile({ name: "shot.png" }))
+    .sent(
+      Toast.Owner,
+      Toast.add({
+        id: "markdown-file-copy",
+        variant: "success",
+        title: "File copied",
+        description: "shot.png",
+      }),
+    );
+  copy()
+    .resolve(CopyFile, ChatMarkdownMessage.FailedCopyFile({ message: "write-failed" }))
+    .sent(
+      Toast.Owner,
+      Toast.add({
+        id: "markdown-file-copy",
+        variant: "error",
+        title: "Could not copy file",
+        description: "The file could not be saved on this computer. Check its free disk space.",
+      }),
+    );
 });
