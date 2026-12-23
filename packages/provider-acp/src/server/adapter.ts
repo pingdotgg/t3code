@@ -132,7 +132,7 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpChangedPathsOfToolCall,
-  acpAutoWorktreeRefuses,
+  acpAutoWorktreeDisposition,
   acpPermissionDisposition,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
@@ -9011,9 +9011,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
               ) =>
-                acpAutoWorktreeRefuses(policy, request)
-                  ? "deny"
-                  : (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+                acpAutoWorktreeDisposition(
+                  policy,
+                  request,
+                  (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request),
+                );
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so

@@ -228,6 +228,7 @@ import {
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
+  findRepositoryRoot,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
   compileClaudeModelSelection,
@@ -2905,10 +2906,12 @@ const editTarget = (toolInput: unknown) =>
 /**
  * Whether an edit's path is in the checkout, by filesystem identity, so a symlinked spelling of
  * the checkout or of a path in it counts. A new file resolves through its nearest existing folder.
+ * The checkout is the whole repository around `checkout`, and the project's other folders.
  */
 export const claudeEditInCheckout = Effect.fnUntraced(function* (
   checkout: string | null,
   filePath: string,
+  extraRoots: ReadonlyArray<string> = [],
 ) {
   if (checkout === null) return true;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -2934,10 +2937,15 @@ export const claudeEditInCheckout = Effect.fnUntraced(function* (
       existing = parent;
     }
   });
-  const root = path.resolve(checkout);
-  const target = path.resolve(root, filePath);
-  if (isWithinRoot(path, target, root)) return true;
-  return isWithinRoot(path, yield* realPathOf(target), yield* realPathOf(root));
+  const cwd = path.resolve(checkout);
+  const target = path.resolve(cwd, filePath);
+  if (isWithinRoot(path, target, cwd)) return true;
+  const roots = [(yield* findRepositoryRoot(cwd)) ?? cwd, ...extraRoots];
+  if (roots.some((root) => isWithinRoot(path, target, root))) return true;
+  const realTarget = yield* realPathOf(target);
+  for (const root of [cwd, ...roots])
+    if (isWithinRoot(path, realTarget, yield* realPathOf(root))) return true;
+  return false;
 });
 
 /**
@@ -16562,7 +16570,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   autoWorktree: {
                     inCheckout: (filePath: string) =>
                       runPromise(
-                        claudeEditInCheckout(turnInput.runtimePolicy.cwd, filePath).pipe(
+                        claudeEditInCheckout(
+                          turnInput.runtimePolicy.cwd,
+                          filePath,
+                          turnInput.runtimePolicy.workspace?.extraRoots,
+                        ).pipe(
                           Effect.provideService(FileSystem.FileSystem, fileSystem),
                           Effect.provideService(Path.Path, path),
                         ),

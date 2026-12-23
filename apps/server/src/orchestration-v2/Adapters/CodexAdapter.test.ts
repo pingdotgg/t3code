@@ -1380,6 +1380,46 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "a command in Auto permissions",
+      runtimeMode: "auto",
+      network: {},
+    },
+    {
+      name: "network access in full access",
+      runtimeMode: "full-access",
+      network: { networkApprovalContext: { host: "api.github.com", protocol: "https" } },
+    },
+  ] as const)("asks the user for a local Auto thread's $name", ({ runtimeMode, network }) =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCodexHarness({
+        scenario: `auto-worktree-asks-${runtimeMode}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                threadId,
+                turnId,
+                itemId: "exec-gh",
+                command: "gh pr view 123",
+                startedAtMs: 0,
+                ...network,
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Review the PR.", {
+        runtimePolicy: { runtimeMode, autoWorktree: true },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "command");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("declines a local Auto thread's write permission requests in Supervised too", () =>
     Effect.gen(function* () {
       const replies: Array<unknown> = [];

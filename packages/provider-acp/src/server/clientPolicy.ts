@@ -311,16 +311,19 @@ function isAcpMutationKind(toolKind: string): boolean {
  * An Auto thread still in the project checkout edits only after it moves to its own worktree.
  * The agent's runtime instructions say how, since a refusal here carries no message.
  */
-export function acpAutoWorktreeRefuses(
+export function acpAutoWorktreeDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
-): boolean {
-  return (
-    runtimePolicy.autoWorktree === true &&
-    request.subject?.type !== "command" &&
-    request.toolCall.kind != null &&
-    isAcpMutationKind(request.toolCall.kind)
-  );
+  disposition: AcpPermissionDisposition,
+): AcpPermissionDisposition {
+  if (runtimePolicy.autoWorktree !== true || request.subject?.type === "command")
+    return disposition;
+  const { kind } = request.toolCall;
+  if (kind != null) return isAcpMutationKind(kind) ? "deny" : disposition;
+  // Without a kind, a request that names files counts as an edit; the user settles any other.
+  const changedPaths = acpChangedPathsOfToolCall(request.toolCall);
+  if (changedPaths !== "unknown" && changedPaths.length > 0) return "deny";
+  return disposition === "allow" ? "ask" : disposition;
 }
 
 export function acpPermissionDisposition(

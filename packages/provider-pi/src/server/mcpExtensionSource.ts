@@ -20,7 +20,10 @@ export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
-/** "1" while an Auto thread is still in the project checkout: edits there are refused. */
+/**
+ * Set while an Auto thread is still in the project checkout, where edits are refused: a JSON array
+ * of the project's folders outside cwd.
+ */
 export const T3_PI_AUTO_WORKTREE_ENV = "T3_PI_AUTO_WORKTREE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";

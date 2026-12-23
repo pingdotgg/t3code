@@ -266,7 +266,7 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   /** An Auto thread still in the project checkout. */
-  readonly autoWorktree?: boolean;
+  readonly autoWorktree?: { readonly extraRoots: ReadonlyArray<string> } | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -321,7 +321,9 @@ export function buildPiRpcLaunch(input: {
               input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
           }
         : {}),
-      ...(hasT3Extension && input.autoWorktree === true ? { [T3_PI_AUTO_WORKTREE_ENV]: "1" } : {}),
+      ...(hasT3Extension && input.autoWorktree !== undefined
+        ? { [T3_PI_AUTO_WORKTREE_ENV]: JSON.stringify(input.autoWorktree.extraRoots) }
+        : {}),
       ...(hasT3Mcp && input.mcpSession !== undefined
         ? {
             [T3_MCP_URL_ENV]: input.mcpSession.endpoint,

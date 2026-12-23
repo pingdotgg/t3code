@@ -1238,6 +1238,31 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("counts the whole repository and the project's other folders as the checkout", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-subfolder-" });
+      const repo = path.join(base, "repo");
+      const project = path.join(repo, "apps", "web");
+      const docs = path.join(base, "docs");
+      yield* fileSystem.makeDirectory(project, { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(repo, ".git"));
+      yield* fileSystem.makeDirectory(docs);
+      for (const [target, inside] of [
+        [path.join(repo, "packages", "ui", "button.tsx"), true],
+        [path.join(docs, "guide.md"), true],
+        [path.join(base, "memory", "note.md"), false],
+      ] as const) {
+        assert.equal(
+          yield* ClaudeAdapter.claudeEditInCheckout(project, target, [docs]),
+          inside,
+          target,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("refuses file edits in an Auto thread until it moves to a worktree, and lets reads through", async () => {
     const preToolUse = (input: { readonly autoWorktree: boolean; readonly mcp: boolean }) =>
       ClaudeAdapter.makeClaudeQueryOptions({

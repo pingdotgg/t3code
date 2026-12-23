@@ -8,7 +8,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
-  acpAutoWorktreeRefuses,
+  acpAutoWorktreeDisposition,
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
@@ -368,20 +368,19 @@ describe("acpPermissionDisposition", () => {
   );
 });
 
-describe("acpAutoWorktreeRefuses", () => {
+describe("acpAutoWorktreeDisposition", () => {
   it("refuses a local Auto thread's file changes and nothing else", () => {
-    const request = (kind: "edit" | "move" | "read" | "execute") =>
-      ({
-        sessionId: "session-1",
-        toolCall: { toolCallId: "tool-1", kind },
-        options: [],
-      }) satisfies EffectAcpSchema.RequestPermissionRequest;
     const auto: AcpRuntimePolicy = { runtimeMode: "full-access", cwd: "/work", autoWorktree: true };
-    assert.isTrue(acpAutoWorktreeRefuses(auto, request("edit")));
-    assert.isTrue(acpAutoWorktreeRefuses(auto, request("move")));
-    assert.isFalse(acpAutoWorktreeRefuses(auto, request("read")));
-    assert.isFalse(acpAutoWorktreeRefuses(auto, request("execute")));
-    assert.isFalse(acpAutoWorktreeRefuses({ ...auto, autoWorktree: false }, request("edit")));
+    const settle = (request: EffectAcpSchema.RequestPermissionRequest, policy = auto) =>
+      acpAutoWorktreeDisposition(policy, request, "allow");
+    assert.equal(settle(permissionRequest("edit")), "deny");
+    assert.equal(settle(permissionRequest("move")), "deny");
+    assert.equal(settle(permissionRequest("read")), "allow");
+    assert.equal(settle(permissionRequest("execute")), "allow");
+    assert.equal(settle(permissionRequest("edit"), { ...auto, autoWorktree: false }), "allow");
+    // A subagent's request can leave the kind off.
+    assert.equal(settle(permissionRequest(undefined, [{ path: "/work/a.ts" }])), "deny");
+    assert.equal(settle(permissionRequest(undefined)), "ask");
   });
 });
 

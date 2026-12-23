@@ -62,8 +62,26 @@ function isInside(root: string, target: string): boolean {
 }
 
 // A path through an alias of the checkout, such as a symlink to it, is still in the checkout.
-async function isCheckoutPath(cwd: string, target: string): Promise<boolean> {
+// The checkout is the whole repository around cwd, and the project's other folders.
+async function isCheckoutPath(
+  cwd: string,
+  target: string,
+  extraRoots: ReadonlyArray<string>,
+): Promise<boolean> {
   if (target === cwd || isInside(cwd, target)) return true;
+  const roots = [cwd, ...extraRoots];
+  for (let folder = cwd; ; folder = NodePath.dirname(folder)) {
+    const isRepository = await NodeFSP.stat(NodePath.join(folder, ".git")).then(
+      () => true,
+      () => false,
+    );
+    if (isRepository) {
+      roots.push(folder);
+      break;
+    }
+    if (NodePath.dirname(folder) === folder) break;
+  }
+  if (roots.some((root) => target === root || isInside(root, target))) return true;
   // A file that does not exist yet resolves through its nearest existing folder, and a
   // dangling symlink through its target, which a write would create.
   const realPathOf = async (path: string): Promise<string> => {
@@ -84,9 +102,12 @@ async function isCheckoutPath(cwd: string, target: string): Promise<boolean> {
       current = parent;
     }
   };
-  const root = await realPathOf(cwd);
   const real = await realPathOf(target);
-  return real === root || isInside(root, real);
+  for (const root of roots) {
+    const realRoot = await realPathOf(root);
+    if (real === realRoot || isInside(realRoot, real)) return true;
+  }
+  return false;
 }
 
 // Pi's built-in edit/write normalize these forms before resolving against cwd.
@@ -650,7 +671,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     const { toolName, input } = event;
     // Before the full-access return: an Auto thread's edits in the checkout wait for the move.
-    if (env(piMcpConfig.AUTO_WORKTREE_ENV) === "1" && FILE_CHANGE_TOOLS.has(toolName)) {
+    const autoWorktreeRoots = env(piMcpConfig.AUTO_WORKTREE_ENV);
+    if (autoWorktreeRoots !== undefined && FILE_CHANGE_TOOLS.has(toolName)) {
       const target =
         typeof input === "object" &&
         input !== null &&
@@ -658,7 +680,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         typeof input.path === "string"
           ? resolveEditPath(input.path, ctx.cwd)
           : undefined;
-      if (target === undefined || (await isCheckoutPath(ctx.cwd, target))) {
+      if (
+        target === undefined ||
+        (await isCheckoutPath(ctx.cwd, target, JSON.parse(autoWorktreeRoots)))
+      ) {
         const handoff =
           env(piMcpConfig.URL_ENV) !== undefined && env(piMcpConfig.TOKEN_ENV) !== undefined;
         return {
@@ -898,7 +923,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1"
         ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS
         : "") +
-      (env(piMcpConfig.AUTO_WORKTREE_ENV) === "1"
+      (env(piMcpConfig.AUTO_WORKTREE_ENV) !== undefined
         ? "\n\n" + piMcpConfig.AUTO_WORKTREE_INSTRUCTIONS
         : "");
     const sections = event.systemPromptOptions?.sections;

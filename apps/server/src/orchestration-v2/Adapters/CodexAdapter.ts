@@ -907,11 +907,6 @@ const codexAutoWorktreePermissions = (runtimeMode: RuntimeMode) => {
 const codexSingleApproval = (decision: ProviderApprovalDecision): ProviderApprovalDecision =>
   decision === "acceptForSession" || decision === "acceptAlways" ? "accept" : decision;
 
-/** An Auto thread's approval Codex asks for while the thread is in the checkout and the user is not. */
-const codexAutoWorktreeDeclines = (runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
-  runtimePolicy.autoWorktree === true &&
-  (runtimePolicy.runtimeMode === "full-access" || runtimePolicy.runtimeMode === "auto");
-
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ) {
@@ -7327,8 +7322,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
-            // An Auto thread in the checkout asks only to write there, which waits for the move.
-            if (codexAutoWorktreeDeclines(context.input.runtimePolicy)) {
+            const asksForNetwork =
+              payload.networkApprovalContext != null ||
+              (payload.proposedNetworkPolicyAmendments ?? []).length > 0;
+            // Full access has the network in the checkout too, so any other ask there is to write,
+            // which waits for the move. The other modes also ask for the network: the user decides.
+            if (
+              context.input.runtimePolicy.autoWorktree === true &&
+              context.input.runtimePolicy.runtimeMode === "full-access" &&
+              !asksForNetwork
+            ) {
               return {
                 decision: "decline",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -7339,8 +7342,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               context.input.runtimePolicy.runtimeMode === "full-access" &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
-              payload.networkApprovalContext == null &&
-              (payload.proposedNetworkPolicyAmendments ?? []).length === 0
+              !asksForNetwork
             ) {
               return {
                 decision: "accept",

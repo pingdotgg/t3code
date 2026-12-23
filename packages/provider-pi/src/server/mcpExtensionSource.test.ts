@@ -642,17 +642,22 @@ describe("Pi tool discovery permissions", () => {
   });
 
   it("refuses an Auto thread's edits in the checkout, in full access too", async () => {
-    const bridge = await loadMcpBridge({ runtimeMode: "full-access", autoWorktree: true });
-    const hook = bridge.handlers.get("tool_call") as unknown as (
-      event: { toolName: string; input: unknown },
-      ctx: { cwd: string },
-    ) => Promise<{ block: true; reason: string } | undefined>;
     const base = await NodeFSP.realpath(
       await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pi-auto-")),
     );
     try {
-      const checkout = NodePath.join(base, "app");
-      await NodeFSP.mkdir(checkout);
+      // The project is a folder of a larger repository, and tracks another folder beside it.
+      const repository = NodePath.join(base, "repo");
+      const checkout = NodePath.join(repository, "app");
+      const docs = NodePath.join(base, "docs");
+      await NodeFSP.mkdir(checkout, { recursive: true });
+      await NodeFSP.mkdir(NodePath.join(repository, ".git"));
+      await NodeFSP.mkdir(docs);
+      const bridge = await loadMcpBridge({ runtimeMode: "full-access", autoWorktree: [docs] });
+      const hook = bridge.handlers.get("tool_call") as unknown as (
+        event: { toolName: string; input: unknown },
+        ctx: { cwd: string },
+      ) => Promise<{ block: true; reason: string } | undefined>;
       // Another spelling of the checkout must not get around the gate. The type matters on Windows only.
       const alias = NodePath.join(base, "alias");
       await NodeFSP.symlink(checkout, alias, "junction");
@@ -665,6 +670,8 @@ describe("Pi tool discovery permissions", () => {
         "src/a.ts",
         NodePath.join(alias, "src", "a.ts"),
         NodePath.join(pending, "a.ts"),
+        NodePath.join(repository, "packages", "ui.ts"),
+        NodePath.join(docs, "guide.md"),
       ]) {
         const refused = await hook({ toolName: "edit", input: { path } }, ctx);
         assert.equal(refused?.block, true);

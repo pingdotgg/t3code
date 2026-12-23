@@ -110,9 +110,9 @@ describe("pi T3 MCP injection", () => {
         environment: {},
         mcpSession: undefined,
         extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
-        autoWorktree: true,
+        autoWorktree: { extraRoots: ["/repos/docs"] },
       }).env[T3_PI_AUTO_WORKTREE_ENV],
-      "1",
+      '["/repos/docs"]',
     );
     assert.equal(
       permissionOnly.env[T3_PI_MCP_EXTENSION_PATH_ENV],
