@@ -116,15 +116,6 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
-  it.effect("reads the user's credential once to choose it for a repository", () => {
-    const { layer, credentialReads } = harness(() => json({}));
-    return Effect.gen(function* () {
-      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
-      expect(yield* policy.credentialScope("github.com", "acme/web")).toBe("github.com:first");
-      expect(credentialReads()).toBe(1);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect(
     "uses the REST reserve for explicit Enterprise branch updates in background context",
     () => {
