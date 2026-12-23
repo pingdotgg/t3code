@@ -355,6 +355,7 @@ patchedDependencies:
   # dynamic linker instead of SoLoader parsing their ELF dependencies in Java at launch.
   "@react-native/gradle-plugin@0.88.2": patches/@react-native__gradle-plugin@0.88.2.patch
   # Build release Hermes for speed, not size, with the launch profiles in apps/mobile/profiles.
+  # Android: read the config of one view manager when it is used, not of all of them at launch.
   react-native@0.88.2: patches/react-native@0.88.2.patch
   # Apply Expo's module Gradle plugin, whose compiler plugin keeps Android module setup off
   # kotlin-reflect at launch.

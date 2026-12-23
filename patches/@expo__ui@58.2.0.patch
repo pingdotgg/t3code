@@ -23,3 +23,67 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/android/src/main/java/expo/modules/ui/graphics/ImageLoader.kt b/android/src/main/java/expo/modules/ui/graphics/ImageLoader.kt
+index d5c97592bc7b52a35b240e5df199b7b9d9b4b6b2..8f3d6c56e57fd5a1814a545c591450fb710dfb18 100644
+--- a/android/src/main/java/expo/modules/ui/graphics/ImageLoader.kt
++++ b/android/src/main/java/expo/modules/ui/graphics/ImageLoader.kt
+@@ -147,6 +147,21 @@ class ImageLoader(
+     }
+   }
+ 
++  /** The vector drawable a `res:` URI points at, or null for any other image. */
++  fun loadBundledVector(uriString: String?): ImageVector? {
++    val uri = uriString?.toUri()?.takeIf { it.scheme == "res" } ?: return null
++    val request = ImageRequest(uri, IntSize.Zero, ContentScale.Fit)
++    imageCache.get(request)?.let { return it.imageVector }
++    val resourceId = uri.lastPathSegment?.toIntOrNull()?.takeIf { it > 0 } ?: return null
++    val vector = try {
++      ImageVector.vectorResource(context.theme, context.resources, resourceId)
++    } catch (_: Exception) {
++      return null
++    }
++    imageCache.put(request, ImageResult(imageVector = vector))
++    return vector
++  }
++
+   private suspend fun loadUncached(request: ImageRequest): ImageResult {
+     val uri = request.uri
+     return try {
+diff --git a/android/src/main/java/expo/modules/ui/icon/IconView.kt b/android/src/main/java/expo/modules/ui/icon/IconView.kt
+index 271eacef24356f0b4010e81cb666b9344546ffb3..b7fd6684963ea27bfd4271ded4ebad3a7020d3cd 100644
+--- a/android/src/main/java/expo/modules/ui/icon/IconView.kt
++++ b/android/src/main/java/expo/modules/ui/icon/IconView.kt
+@@ -59,23 +59,30 @@ class IconView(context: Context, appContext: AppContext) :
+     val (contentDescription) = props.contentDescription
+     val (modifiers) = props.modifiers
+ 
+-    var imageVector by remember { mutableStateOf<ImageVector?>(null) }
++    // Inflating a bundled vector takes no I/O, so the first frame already shows it.
++    val bundledVector = remember(source) {
++      iconLoader.loadBundledVector(source?.resolveUri(context))
++    }
++    var loadedVector by remember { mutableStateOf<ImageVector?>(null) }
+     var drawable by remember { mutableStateOf<Drawable?>(null) }
+ 
+     // Load icon from URI asynchronously
+     LaunchedEffect(source) {
+-      imageVector = null
++      loadedVector = null
+       drawable = null
++      if (bundledVector != null) return@LaunchedEffect
+ 
+       val uriString = source?.resolveUri(context)
+       if (uriString != null) {
+         // loadFromUri is already a suspend function that handles dispatchers
+         val result = iconLoader.loadFromUri(uriString)
+-        imageVector = result.imageVector
++        loadedVector = result.imageVector
+         drawable = result.drawable
+       }
+     }
+ 
++    val imageVector = bundledVector ?: loadedVector
++
+     // Convert to Painter (prioritize ImageVector over Drawable)
+     val painter = imageVector?.let { rememberVectorPainter(it) }
+       ?: rememberDrawablePainter(drawable)

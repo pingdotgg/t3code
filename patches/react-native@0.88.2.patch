@@ -1,3 +1,88 @@
+diff --git a/Libraries/ReactNative/BridgelessUIManager.js b/Libraries/ReactNative/BridgelessUIManager.js
+index 0db6d341549661c2a6cb92deeff92a990f34b0cf..365c86bcb757564ec87eefd869a09a10f96317cf 100644
+--- a/Libraries/ReactNative/BridgelessUIManager.js
++++ b/Libraries/ReactNative/BridgelessUIManager.js
+@@ -34,13 +34,23 @@ const getUIManagerConstantsCached = (function () {
+   let result: {[viewManagerName: string]: Object} = {};
+   return (): {[viewManagerName: string]: Object} => {
+     if (!wasCalledOnce) {
+-      result = nullthrows(getUIManagerConstants)();
++      // Configs that were read one at a time keep their identity.
++      result = {...nullthrows(getUIManagerConstants)(), ...viewManagerConfigs};
+       wasCalledOnce = true;
+     }
+     return result;
+   };
+ })();
+ 
++// Android can read the config of one view manager. Reading the constants builds the configs of
++// every eager view manager, so do that only for a caller that needs all of them.
++const canReadViewManagerConfig: boolean =
++  Platform.OS === 'android' &&
++  global.RN$LegacyInterop_UIManager_getConstantsForViewManager != null &&
++  global.RN$LegacyInterop_UIManager_getDefaultEventTypes != null;
++
++const viewManagerConfigs: {[viewManagerName: string]: Object} = {};
++
+ const getConstantsForViewManager: ?(viewManagerName: string) => ?Object =
+   global.RN$LegacyInterop_UIManager_getConstantsForViewManager;
+ 
+@@ -267,7 +277,9 @@ const UIManagerJS: UIManagerJSInterface & {[string]: any} = {
+   ...UIManagerJSUnusedInNewArchAPIs,
+   getViewManagerConfig: (viewManagerName: string): unknown => {
+     if (getUIManagerConstants) {
+-      const constants = getUIManagerConstantsCached();
++      const constants = canReadViewManagerConfig
++        ? viewManagerConfigs
++        : getUIManagerConstantsCached();
+       if (
+         !constants[viewManagerName] &&
+         UIManagerJS.getConstantsForViewManager
+@@ -396,7 +408,19 @@ const UIManagerJS: UIManagerJSInterface & {[string]: any} = {
+   },
+ };
+ 
+-if (getUIManagerConstants) {
++if (getUIManagerConstants && canReadViewManagerConfig) {
++  // Properties that are not UIManager methods are constants, such as view configs. Look them up in
++  // the prototype, so they are read when a caller first asks for one.
++  Object.setPrototypeOf(
++    UIManagerJS,
++    new Proxy(Object.prototype, {
++      get: (target, name, receiver) =>
++        typeof name !== 'string' || name in target
++          ? Reflect.get(target, name, receiver)
++          : getUIManagerConstantsCached()[name],
++    }),
++  );
++} else if (getUIManagerConstants) {
+   Object.keys(getUIManagerConstantsCached()).forEach(viewConfigName => {
+     UIManagerJS[viewConfigName] = getUIManagerConstantsCached()[viewConfigName];
+   });
+diff --git a/Libraries/ReactNative/getNativeComponentAttributes.js b/Libraries/ReactNative/getNativeComponentAttributes.js
+index 8bd3c74483e311238c299b49bfea582b74a7814d..92348dede3b5fe618ee4f6080a0e8c568457441b 100644
+--- a/Libraries/ReactNative/getNativeComponentAttributes.js
++++ b/Libraries/ReactNative/getNativeComponentAttributes.js
+@@ -115,6 +115,19 @@ function attachDefaultEventTypes(viewConfig: any) {
+   // This is supported on UIManager platforms (ex: Android),
+   // as lazy view managers are not implemented for all platforms.
+   // See [UIManager] for details on constants and implementations.
++  if (global.RN$Bridgeless === true && UIManager.getDefaultEventTypes) {
++    // The constants hold the config of every view manager. The default event types are enough here.
++    const eventTypes = UIManager.getDefaultEventTypes();
++    viewConfig.bubblingEventTypes = merge(
++      viewConfig.bubblingEventTypes,
++      eventTypes.bubblingEventTypes,
++    );
++    viewConfig.directEventTypes = merge(
++      viewConfig.directEventTypes,
++      eventTypes.directEventTypes,
++    );
++    return;
++  }
+   const constants = UIManager.getConstants();
+   if (constants.ViewManagerNames || constants.LazyViewManagersEnabled) {
+     // Lazy view managers enabled.
 diff --git a/ReactAndroid/hermes-engine/build.gradle.kts b/ReactAndroid/hermes-engine/build.gradle.kts
 index 76806c1cb930785467b0e89db0af352edbd09fbe..ab98e668fcddc4d1fab8f10142b97a3f8d819158 100644
 --- a/ReactAndroid/hermes-engine/build.gradle.kts
