@@ -301,7 +301,6 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
-  readonly disabled?: boolean;
   readonly environmentUnavailable?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
@@ -312,7 +311,6 @@ function Probe(props: {
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
-    disabled: props.disabled,
     environmentUnavailable: props.environmentUnavailable,
     persistentDraft: props.persistent
       ? {
@@ -462,16 +460,6 @@ it("abandons a take when the transcription environment denies dictation", async 
   await act(() => mocks.voice.stop());
   expect(mocks.transcribeCalls).toEqual([]);
   expect(mocks.committed).not.toHaveBeenCalled();
-});
-
-it("abandons a take when its editor becomes disabled", async () => {
-  setup({ destination: "env-a" });
-  await using screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("recording");
-  await screen.rerender(<Probe disabled />);
-  expect(mocks.voice.state.phase).toBe("idle");
-  expect(mocks.transcribeCalls).toEqual([]);
 });
 
 it.each([true])(
