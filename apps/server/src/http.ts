@@ -959,7 +959,8 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       });
     }
 
-    // The request stream stays in the route scope until the response is sent.
+    // The store reads the body only after it accepts the upload, so a refused upload keeps its time
+    // limit. The request stream stays in the route scope until the response is sent.
     const scope = yield* Effect.scope;
     const body = Stream.fromPull(
       Effect.suspend(() => {
@@ -969,10 +970,11 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     );
     const stored = yield* storeAttachmentUpload(claims, body);
     if (stored.ok) return HttpServerResponse.empty({ status: 204 });
-    // A browser reads the answer only after it has sent the whole body. The server closes the
-    // connection when much of the body is unread, and the client then never sees the reason.
-    // Without a Content-Length the rest of the body has no known end.
-    if (contentLengthHeader !== undefined) yield* Stream.runDrain(body).pipe(Effect.ignore);
+    // Closing the connection with much of the body unread can lose the answer, so a full disk is
+    // reported after the rest is read. A large or unsized body could hold the request open.
+    if (stored.status === 507 && !large && contentLengthHeader !== undefined) {
+      yield* Stream.runDrain(body).pipe(Effect.ignore);
+    }
     return HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
