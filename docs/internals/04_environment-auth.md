@@ -30,7 +30,9 @@ model.
   example after a write on a full disk, so the desktop main process keeps the key in its state
   directory beside the connection catalog, encrypted by the same OS key, and signs over IPC. A key
   an older desktop version left in IndexedDB cannot be exported and stays in use until it is lost.
-  Browsers have only IndexedDB, so a running client writes its key back when it finds it missing.
+  Browsers have only IndexedDB, so a running client holds a connection to it, which the browser
+  closes when it deletes the storage, and puts its key back then. A signature waits for that write,
+  because the sign-in it creates or renews can be saved elsewhere.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares

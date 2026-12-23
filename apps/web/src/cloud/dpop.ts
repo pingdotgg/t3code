@@ -7,6 +7,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -58,64 +59,125 @@ function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
   });
 }
 
-function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.succeed(null);
-  }
-  return Effect.acquireUseRelease(
-    openDpopDatabase(),
-    (database) =>
-      Effect.callback<BrowserDpopKey | null, BrowserDpopError>((resume) => {
-        const request = database
-          .transaction(DPOP_KEY_STORE_NAME, "readonly")
-          .objectStore(DPOP_KEY_STORE_NAME)
-          .get(DPOP_KEY_ID);
-        request.addEventListener("error", () =>
-          resume(
-            Effect.fail(dpopError(msg("Could not read DPoP key."), request.error ?? undefined)),
-          ),
-        );
-        request.addEventListener("success", () =>
-          resume(Effect.succeed((request.result as BrowserDpopKey | undefined) ?? null)),
-        );
-      }),
-    (database) => Effect.sync(() => database.close()),
-  );
+function readStoredBrowserDpopKey(
+  database: IDBDatabase,
+): Effect.Effect<BrowserDpopKey | null, BrowserDpopError> {
+  return Effect.callback((resume) => {
+    const request = database
+      .transaction(DPOP_KEY_STORE_NAME, "readonly")
+      .objectStore(DPOP_KEY_STORE_NAME)
+      .get(DPOP_KEY_ID);
+    request.addEventListener("error", () =>
+      resume(Effect.fail(dpopError(msg("Could not read DPoP key."), request.error ?? undefined))),
+    );
+    request.addEventListener("success", () =>
+      resume(Effect.succeed((request.result as BrowserDpopKey | undefined) ?? null)),
+    );
+  });
 }
 
 /** Saves `key` unless another tab already saved one, and returns the key that is stored. */
 function storeBrowserDpopKeyIfMissing(
+  database: IDBDatabase,
   key: BrowserDpopKey,
 ): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.succeed(key);
-  }
-  return Effect.acquireUseRelease(
-    openDpopDatabase(),
-    (database) =>
-      Effect.callback<BrowserDpopKey, BrowserDpopError>((resume) => {
-        // One transaction, so no other tab can write between the read and the write.
-        const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-        const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
-        let stored = key;
-        const fail = () =>
-          resume(
-            Effect.fail(
-              dpopError(msg("Could not write DPoP key."), transaction.error ?? undefined),
-            ),
-          );
-        transaction.addEventListener("error", fail);
-        transaction.addEventListener("abort", fail);
-        transaction.addEventListener("complete", () => resume(Effect.succeed(stored)));
-        const existing = store.get(DPOP_KEY_ID);
-        existing.addEventListener("success", () => {
-          if (existing.result === undefined) store.put(key, DPOP_KEY_ID);
-          else stored = existing.result as BrowserDpopKey;
-        });
-      }),
-    (database) => Effect.sync(() => database.close()),
-  );
+  return Effect.callback((resume) => {
+    // One transaction, so no other tab can write between the read and the write.
+    const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+    let stored = key;
+    const fail = () =>
+      resume(
+        Effect.fail(dpopError(msg("Could not write DPoP key."), transaction.error ?? undefined)),
+      );
+    transaction.addEventListener("error", fail);
+    transaction.addEventListener("abort", fail);
+    transaction.addEventListener("complete", () => resume(Effect.succeed(stored)));
+    const existing = store.get(DPOP_KEY_ID);
+    existing.addEventListener("success", () => {
+      if (existing.result === undefined) store.put(key, DPOP_KEY_ID);
+      else stored = existing.result as BrowserDpopKey;
+    });
+  });
 }
+
+/**
+ * The stored key, over a connection that stays open. The browser closes it when it deletes this
+ * storage, so the key is put back then, and a healthy signature has nothing to check or wait for.
+ */
+const makeBrowserKeyStorage = Effect.fn("dpop.makeBrowserKeyStorage")(function* () {
+  const lock = yield* Semaphore.make(1);
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  let connection: IDBDatabase | null = null;
+  let kept: BrowserDpopKey | null = null;
+
+  const isConnected = () => {
+    try {
+      // Browsers can omit the close event, but a closed connection always refuses a transaction.
+      connection?.transaction(DPOP_KEY_STORE_NAME, "readonly");
+      return connection !== null;
+    } catch {
+      return false;
+    }
+  };
+  const lose = (database: IDBDatabase) => {
+    // Another tab deleting the storage waits for this connection.
+    database.close();
+    if (connection === database) runFork(restore);
+  };
+  const withConnection = Effect.fn("dpop.withBrowserKeyConnection")(function* <A>(
+    use: (database: IDBDatabase) => Effect.Effect<A, BrowserDpopError>,
+  ) {
+    if (connection !== null && isConnected()) return yield* use(connection);
+    connection = null;
+    const database = yield* openDpopDatabase();
+    database.addEventListener("close", () => lose(database));
+    database.addEventListener("versionchange", () => lose(database));
+    const result = yield* use(database).pipe(
+      Effect.onError(() => Effect.sync(() => database.close())),
+    );
+    connection = database;
+    return result;
+  });
+  const restore: Effect.Effect<void> = lock.withPermits(1)(
+    Effect.suspend(() => {
+      const key = kept;
+      if (key === null || isConnected()) return Effect.void;
+      return withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)).pipe(
+        // Chromium closes the connection before it is done deleting, and refuses to open until then.
+        Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 3 }),
+        Effect.ignore({ log: true }),
+      );
+    }),
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      kept = null;
+      connection?.close();
+    }),
+  );
+
+  return {
+    read:
+      typeof indexedDB === "undefined"
+        ? Effect.succeed(null)
+        : lock.withPermits(1)(withConnection(readStoredBrowserDpopKey)),
+    storeIfMissing: (key: BrowserDpopKey) =>
+      typeof indexedDB === "undefined"
+        ? Effect.succeed(key)
+        : lock.withPermits(1)(
+            withConnection((database) => storeBrowserDpopKeyIfMissing(database, key)),
+          ),
+    /** Puts `key` back whenever the browser deletes it, for as long as the app runs. */
+    keep: (key: BrowserDpopKey) =>
+      Effect.sync(() => {
+        if (typeof indexedDB !== "undefined") kept = key;
+      }),
+    /** Waits only while the key is missing from storage. */
+    ensureStored: Effect.suspend(() => (isConnected() ? Effect.void : restore)),
+  };
+});
+type BrowserKeyStorage = Effect.Success<ReturnType<typeof makeBrowserKeyStorage>>;
 
 const generateBrowserDpopKey = Effect.gen(function* () {
   const generated = yield* Effect.tryPromise({
@@ -181,6 +243,7 @@ const loadDesktopProofKey = Effect.fn("dpop.loadDesktopProofKey")(function* (cre
 });
 
 const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
+  storage: BrowserKeyStorage,
   browserKey: BrowserDpopKey,
 ) {
   const signature = yield* Signature.Signature;
@@ -188,13 +251,7 @@ const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
     Signature.ecdsaP256,
     browserKey.privateKey,
   ).pipe(Effect.mapError((cause) => dpopError(msg("Could not load DPoP proof key."), cause)));
-  // The browser can delete this storage while the app runs. Saved sign-ins still need this key
-  // after a restart, so put it back while it is still in memory. A burst of requests shares one check.
-  const restoring = yield* Semaphore.make(1);
-  const restoreStoredKey = storeBrowserDpopKeyIfMissing(browserKey).pipe(
-    restoring.withPermitsIfAvailable(1),
-    Effect.ignore({ log: true }),
-  );
+  yield* storage.keep(browserKey);
   return {
     publicJwk: browserKey.publicJwk,
     sign: (signingInput) =>
@@ -206,7 +263,8 @@ const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
               cause,
             }),
         ),
-        Effect.tap(() => Effect.forkDetach(restoreStoredKey)),
+        // A sign-in made or renewed with this proof must not outlive the key it is bound to.
+        Effect.tap(() => storage.ensureStored),
       ),
   } satisfies DpopProof.DpopProofKey;
 });
@@ -217,12 +275,17 @@ const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
  * and it cannot be exported.
  */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
-  const savedDesktopKey = yield* loadDesktopProofKey(false);
+  const storage = yield* makeBrowserKeyStorage();
+  // Read together, so an install that still uses its stored key does not wait for both in turn.
+  const [savedDesktopKey, storedResult] = yield* Effect.all(
+    [loadDesktopProofKey(false), Effect.result(storage.read)],
+    { concurrency: "unbounded" },
+  );
   if (savedDesktopKey !== null) return savedDesktopKey;
-  const stored = yield* readStoredBrowserDpopKey();
-  if (stored !== null) return yield* loadBrowserProofKey(stored);
+  const stored = yield* Effect.fromResult(storedResult);
+  if (stored !== null) return yield* loadBrowserProofKey(storage, stored);
   const desktopKey = yield* loadDesktopProofKey(true);
   if (desktopKey !== null) return desktopKey;
   const generated = yield* generateBrowserDpopKey;
-  return yield* loadBrowserProofKey(yield* storeBrowserDpopKeyIfMissing(generated));
+  return yield* loadBrowserProofKey(storage, yield* storage.storeIfMissing(generated));
 });
