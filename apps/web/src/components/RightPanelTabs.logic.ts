@@ -5,6 +5,7 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 
 export const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "dialog-popup",
+  "media-dialog-popup",
   "alert-dialog-popup",
   "command-dialog-popup",
   "menu-popup",
