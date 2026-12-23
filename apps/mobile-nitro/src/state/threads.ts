@@ -29,6 +29,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   type RuntimeMode,
   type ThreadId,
@@ -296,7 +297,11 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   const pick = { ...modelSelection };
   updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (thread?.modelSelection.instanceId !== pick.instanceId) {
+    // Another client can move the thread to this pick first.
+    if (thread) reconcileModelPick(ref, pick, 0, () => "pending");
+    return;
+  }
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
@@ -318,9 +323,16 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
-// A successful answer may have steered a running turn instead of consuming the pick.
-// Wait for its commit in the live shell, even if the user has left the thread.
-export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+/**
+ * Drops the composer's pick once the live shell shows the thread on it, even if the user has left
+ * the thread. `otherwise` decides for a thread on another model after `sequence`.
+ */
+export function reconcileModelPick(
+  ref: ThreadRef,
+  pick: ModelSelection,
+  sequence: number,
+  otherwise: (thread: OrchestrationV2ThreadShell | undefined) => "pending" | "saved" | "unused",
+) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
@@ -332,8 +344,10 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";
-    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    const thread = snapshot.threads.find((candidate) => candidate.id === ref.threadId);
+    return thread && draftModelPickMatchesThread(pick, thread.modelSelection)
+      ? "saved"
+      : otherwise(thread);
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
@@ -451,8 +465,12 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+      // A queued message moves the thread to its pick when its run starts. With no run left, the
+      // pick was used or its message cancelled, even if this app slept through it.
+      reconcileModelPick(input, pick, result.value.sequence ?? 0, (thread) =>
+        thread === undefined || thread.handoffBlocked || BUSY_THREAD_STATUSES.has(thread.status)
+          ? "pending"
+          : "saved",
       );
     }
     return result;
