@@ -57,7 +57,10 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  contextsOutsideEnvironment,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   composerContextSendBlockReason,
@@ -577,6 +580,27 @@ export function useThreadComposerState(input: {
     removeQueuedRunEditAttachment(selectedThreadKey, attachmentId);
   };
 
+  // A thread's draft follows it to another machine, but its browser tabs do not.
+  const alertStrandedBrowserTab = (
+    environmentId: EnvironmentId,
+    draft: ReturnType<typeof getComposerDraftSnapshot>,
+  ) => {
+    const stranded = contextsOutsideEnvironment({
+      text: draft.text,
+      records: draft.context?.records ?? [],
+      environmentId,
+      linkedEnvironments: new Map(),
+    }).find((record) => record.kind === "browser-tab");
+    if (!stranded) return false;
+    Dialog.alert(
+      resolve(msg("Attached browser tab unavailable")),
+      resolve(
+        msg`"${{ title: stranded.label }}" is on another machine. Switch back to its machine or remove it from the draft.`,
+      ),
+    );
+    return true;
+  };
+
   const saveQueuedRunEdit = async () => {
     const thread = selectedThreadShell;
     if (!thread || savingQueuedEditRef.current) return;
@@ -620,6 +644,7 @@ export function useThreadComposerState(input: {
       );
       return;
     }
+    if (alertStrandedBrowserTab(thread.environmentId, draft)) return;
     const finishSave = startQueuedRunEditSave(threadKey);
     if (finishSave === null) return;
     savingQueuedEditRef.current = true;
@@ -779,6 +804,7 @@ export function useThreadComposerState(input: {
       Dialog.alert(resolve(msg("Too much context")), contextBlockReason);
       return null;
     }
+    if (alertStrandedBrowserTab(thread.environmentId, draft)) return null;
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;

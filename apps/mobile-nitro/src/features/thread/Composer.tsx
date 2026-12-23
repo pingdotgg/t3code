@@ -45,6 +45,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  contextsOutsideEnvironment,
   formatComposerContextReference,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
@@ -1223,6 +1224,22 @@ export const Composer = memo(function Composer(props: {
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
   ) => {
     setError(null);
+    // A thread's draft follows it to another machine, but its browser tabs do not.
+    const strandedTab = contextsOutsideEnvironment({
+      text,
+      records,
+      environmentId,
+      linkedEnvironments: new Map(),
+    }).find((record) => record.kind === "browser-tab");
+    if (strandedTab) {
+      void showAlert(
+        m(msg("Attached browser tab unavailable")),
+        m(
+          msg`"${{ title: strandedTab.label }}" is on another machine. Switch back to its machine or remove it from the draft.`,
+        ),
+      );
+      return;
+    }
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
