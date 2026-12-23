@@ -489,7 +489,8 @@ jobs:
             /apps/docs/package.json
             !/assets/dev/
             !/assets/nightly/
-            !/docs/
+            !/docs/*
+            /docs/README.md
             !/evals/*
             /evals/package.json
             !/infra/relay/*
