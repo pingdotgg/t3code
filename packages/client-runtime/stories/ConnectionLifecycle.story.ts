@@ -154,12 +154,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
+    "probes on foreground wakeups, reconnects on failed probe, seamlessly swaps on slow mobile resume, and connects early once when a lost host answers",
     () => {
       const box = Story.Host.define("env-wakeups", {
         label: "Workstation",
         httpBaseUrl: "http://192.168.1.20:3773",
       });
+
+      const loseHost = [
+        Story.advance("100 millis"),
+        Story.Client.awaitConnected(box),
+        Story.advance("31 seconds"),
+        Connection.setEndpoint(box, { descriptorStatus: 503 }),
+        Auth.rememberCounts(box),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.advance("250 millis"),
+        Story.Client.awaitPhase(box, "backoff", (state) => state.attempt === 2),
+      ];
 
       return Story.make({ name: "foreground-wakeups-and-mobile-resume-swap", hosts: [box] })(
         Story.Client.registerBearer(box),
@@ -194,6 +206,27 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        ...loseHost,
+        Auth.setHostFault(box, { wsTicket: { status: 429, once: true } }),
+        Auth.setIdentity(box, "env-other"),
+        Connection.setEndpoint(box, { descriptorStatus: null }),
+        Story.advance("1250 millis"),
+        Auth.setIdentity(box, null),
+        Story.advance("1 second"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+        Story.advance("7900 millis"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+        ...loseHost,
+        Connection.setEndpoint(box, { descriptorStatus: 429 }),
+        Story.advance("3900 millis"),
+        Auth.expectCounts(box, { descriptorFetchesDelta: 2 }),
+        Connection.setEndpoint(box, { descriptorStatus: null }),
+        ...loseHost,
+        Story.Client.setEnabled(box, false),
+        Story.Client.setEnabled(box, true),
+        Story.advance("1900 millis"),
+        Auth.expectCounts(box, { descriptorFetchesDelta: 2 }),
       );
     },
   );

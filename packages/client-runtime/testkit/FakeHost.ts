@@ -349,7 +349,7 @@ export interface FakeHost {
   setWebSocketTicketFault: (
     fault:
       | null
-      | { readonly status: 503; readonly once?: boolean }
+      | { readonly status: 429 | 503; readonly once?: boolean }
       | {
           readonly status: 401;
           readonly reason?: string;
@@ -588,7 +588,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
   let wsTicketFault:
     | null
-    | { readonly status: 503; readonly once?: boolean }
+    | { readonly status: 429 | 503; readonly once?: boolean }
     | {
         readonly status: 401;
         readonly reason?: string;
@@ -691,8 +691,8 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         if (wsTicketFault !== null) {
           const fault = wsTicketFault;
           if (fault.once) wsTicketFault = null;
-          if (fault.status === 503) {
-            return new Response("unavailable", { status: 503 });
+          if (fault.status !== 401) {
+            return new Response("unavailable", { status: fault.status });
           }
           return Response.json(
             {

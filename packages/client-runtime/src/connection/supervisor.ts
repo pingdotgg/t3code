@@ -83,7 +83,7 @@ const RESUME_REPLACEMENT_AFTER = "150 millis";
 // stalled ones, so the connect's own requests open fresh connections.
 const RESUME_HOST_CHECK_EVERY = Duration.millis(300);
 const RESUME_HOST_CHECKS = 3;
-const RESUME_HOST_CHECK_LIMIT = "1 second";
+const HOST_CHECK_LIMIT = "1 second";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
@@ -95,6 +95,11 @@ const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 // instead of timing out.
 const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
 const BACKOFF_RESET_AFTER_MS = 30_000;
+const HOST_RETURN_WATCH_MS = 300_000;
+const HOST_RETURN_QUICK_CHECKS_MS = 30_000;
+const HOST_RETURN_QUICK_CHECK_EVERY_MS = 1_000;
+const HOST_RETURN_CHECK_EVERY_MS = 3_000;
+const HOST_RETURN_CONNECT_SPREAD_MS = 250;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
@@ -196,6 +201,11 @@ type AttemptOutcome =
       readonly failure: TracedAttemptFailure;
     };
 
+interface LostHost {
+  readonly prepared: PreparedConnection;
+  readonly lostAt: bigint;
+}
+
 interface EstablishedLease {
   readonly attemptSpan: Option.Option<Tracer.Span>;
   readonly lease: ConnectionDriver.EnvironmentConnectionLease;
@@ -240,6 +250,14 @@ export interface EnvironmentSupervisorOptions {
 function retryDelayMs(failureCount: number, random: number): number {
   const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
+}
+
+function hostMayReturn(error: ConnectionAttemptError): boolean {
+  return (
+    error.reason !== "approval-pending" &&
+    error.reason !== "session-pending" &&
+    error.failureCause !== "relay_error"
+  );
 }
 
 interface SilentRoute {
@@ -821,7 +839,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
 
   const logUnexpectedFailure = (
-    failed: "attempt" | "release" | "loop",
+    failed: "attempt" | "release" | "loop" | "host check",
     cause: Cause.Cause<TracedAttemptFailure>,
   ) => {
     const died = cause.reasons.find(Cause.isDieReason);
@@ -1028,7 +1046,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Effect.filterOrFail((check) => check !== "silent"),
         ),
       ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+    ).pipe(Effect.ignore, Effect.timeoutOption(HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
       progress.stage === "synchronizing"
@@ -1511,6 +1529,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   // Advanced as a session goes live and kept across loop restarts, so no two sessions share one.
   let generation = 0;
+  let lastPrepared: PreparedConnection | undefined;
+  let lostHost: LostHost | undefined;
   const runAttempt = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -1657,6 +1677,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
+    lastPrepared = connectedLease.prepared;
     yield* Ref.set(activeLease, Option.some(connectedLease));
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
@@ -1733,11 +1754,48 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 
-  const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
+  const awayMs = (lost: LostHost) =>
+    Clock.monotonicTimeNanos.pipe(Effect.map((now) => Number(now - lost.lostAt) / 1_000_000));
+
+  const checkUntilHostReturns = Effect.fnUntraced(function* (lost: LostHost) {
+    const lostRouteId = connectionRouteId(lost.prepared.target);
+    for (;;) {
+      const every =
+        (yield* awayMs(lost)) < HOST_RETURN_QUICK_CHECKS_MS
+          ? HOST_RETURN_QUICK_CHECK_EVERY_MS
+          : HOST_RETURN_CHECK_EVERY_MS;
+      yield* Effect.sleep(every * (0.5 + (yield* Random.next) / 2));
+      const routes = usableRoutes(yield* Ref.get(currentEntry));
+      if (!routes.some((route) => connectionRouteId(route.target) === lostRouteId)) return false;
+      const check = yield* driver
+        .checkHostReturn(lost.prepared)
+        .pipe(Effect.timeoutOption(HOST_CHECK_LIMIT));
+      if (Option.contains(check, "rate-limited")) return false;
+      if (Option.contains(check, "answered")) return true;
+    }
+  });
+
+  const watchHostReturn = Effect.fnUntraced(function* (lost: LostHost) {
+    const returned = yield* checkUntilHostReturns(lost).pipe(
+      Effect.timeoutOption(Math.max(0, HOST_RETURN_WATCH_MS - (yield* awayMs(lost)))),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          logUnexpectedFailure("host check", cause).pipe(Effect.as(Option.none<boolean>())),
+      ),
+    );
+    lostHost = undefined;
+    if (!Option.contains(returned, true)) return yield* Effect.never;
+    yield* Effect.sleep(HOST_RETURN_CONNECT_SPREAD_MS * (yield* Random.next));
+  });
+
+  const waitForRetrySignal = Effect.fnUntraced(function* (
+    delayMs: number,
+    hostReturn: Effect.Effect<void> = Effect.never,
+  ) {
     yield* dropReplacement;
-    // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- the sleep is the retry delay (false), not a timeout around the signal loop
     return yield* Effect.raceFirst(
-      Effect.sleep(delayMs).pipe(Effect.as(false)),
+      hostReturn.pipe(Effect.timeoutOption(delayMs), Effect.as(false)),
       Effect.gen(function* () {
         for (;;) {
           const next = yield* Queue.take(signals);
@@ -1846,6 +1904,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (outcome.stable) {
           resetRetryLadder();
         }
+        lostHost =
+          outcome.stable && lastPrepared !== undefined
+            ? {
+                prepared: lastPrepared,
+                lostAt: yield* Clock.monotonicTimeNanos,
+              }
+            : undefined;
       }
       if (outcome._tag === "Interrupted") {
         if (outcome.resetRetry) {
@@ -1931,7 +1996,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         retryAt: (yield* Clock.currentTimeMillis) + delayMs,
         refusedRouteIds: NO_REFUSED_ROUTES,
       });
-      const applicationActivated = yield* waitForRetrySignal(delayMs);
+      const applicationActivated = yield* waitForRetrySignal(
+        delayMs,
+        lostHost === undefined || !hostMayReturn(error) ? undefined : watchHostReturn(lostHost),
+      );
       if (applicationActivated) {
         resetRetryLadder();
       }
@@ -2056,6 +2124,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ...current,
     desired: false,
   })).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        lastPrepared = undefined;
+        lostHost = undefined;
+      }),
+    ),
     Effect.andThen(signal({ _tag: "DisconnectRequested" })),
     Effect.withSpan("EnvironmentSupervisor.disconnect"),
   );
