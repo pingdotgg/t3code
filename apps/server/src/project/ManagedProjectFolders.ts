@@ -244,23 +244,32 @@ const make = Effect.gen(function* () {
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
-    isOwned: (folder: string) => Effect.Effect<boolean> = () => Effect.succeed(false),
+    isOwned: (folder: string) => Effect.Effect<boolean, E> = () => Effect.succeed(false),
   ) {
     for (let attempt = 1; ; attempt++) {
       const folder = yield* folderFor(attempt);
       if (Option.isNone(folder)) return folder;
-      const claimed = yield* fileSystem.makeDirectory(folder.value).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.reason._tag === "AlreadyExists",
-          () => Effect.succeed(false),
+      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const claimed = yield* Effect.uninterruptibleMask((restore) =>
+        fileSystem.makeDirectory(folder.value).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.succeed(false),
+          ),
+          Effect.mapError((cause) => onError(folder.value, cause)),
+          Effect.flatMap((didClaim) => {
+            if (!didClaim) return Effect.succeed(false);
+            return restore(isOwned(folder.value)).pipe(
+              Effect.onError(() => release),
+              Effect.flatMap((owned) =>
+                owned ? release.pipe(Effect.as(false)) : Effect.succeed(true),
+              ),
+            );
+          }),
         ),
-        Effect.mapError((cause) => onError(folder.value, cause)),
       );
-      if (!claimed) continue;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignore);
-      if (!(yield* isOwned(folder.value).pipe(Effect.onInterrupt(() => release)))) return folder;
-      yield* release;
+      if (claimed) return folder;
     }
   });
 
@@ -439,7 +448,7 @@ const make = Effect.gen(function* () {
       (folder) =>
         projects.getByWorkspaceRoot(folder).pipe(
           Effect.map(Option.isSome),
-          Effect.orElseSucceed(() => false),
+          Effect.mapError((cause) => new NamedProjectFolderError({ folder, cause })),
         ),
     );
     if (Option.isSome(claimed)) return claimed.value;
