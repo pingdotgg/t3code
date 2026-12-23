@@ -1,10 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -20,6 +24,8 @@ const layerTest = Layer.empty.pipe(
   ),
   Layer.provideMerge(NodeServices.layer),
 );
+
+const ICON_SOURCES = ["index.html", "public/index.html", "src/index.html", "web/index.html"];
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -86,6 +92,81 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
   });
 
   describe("resolvePath", () => {
+    // regression: #64179. While a macOS privacy prompt is unanswered, `stat` answers but `open` waits,
+    // and each wait holds one of libuv's 4 threads, which every other fs call queues behind.
+    it.effect.each([
+      { name: "one project's icon sources", projects: 1, files: ICON_SOURCES },
+      { name: "the t3.json of several projects", projects: 6, files: ["t3.json"] },
+    ])("does not hold every libuv thread on $name", ({ projects, files }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const roots = yield* Effect.replicateEffect(makeTempDir, projects);
+        yield* writeTextFile(roots[0]!, "file", "{}");
+        const folderInfo = yield* fs.stat(roots[0]!);
+        const fileInfo = yield* fs.stat(path.join(roots[0]!, "file"));
+        const stalledFiles = new Set(
+          roots.flatMap((root) => files.map((file) => path.join(root, file))),
+        );
+        const missing = (method: string, target: string) =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "FileSystem",
+              method,
+              pathOrDescriptor: target,
+            }),
+          );
+        const firstStall = yield* Deferred.make<void>();
+        let inFlight = 0;
+        let peak = 0;
+        const stalled = (method: string) => (target: string) =>
+          stalledFiles.has(target)
+            ? Effect.gen(function* () {
+                inFlight += 1;
+                peak = Math.max(peak, inFlight);
+                yield* Deferred.succeed(firstStall, undefined);
+                yield* Effect.sleep("5 seconds");
+                inFlight -= 1;
+                return yield* missing(method, target);
+              })
+            : missing(method, target);
+        const layerStalledFiles = Layer.succeed(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) =>
+            roots.includes(target)
+              ? Effect.succeed(folderInfo)
+              : stalledFiles.has(target)
+                ? Effect.succeed(fileInfo)
+                : missing("stat", target),
+          open: stalled("open"),
+          readFile: stalled("readFile"),
+          readFileString: stalled("readFileString"),
+        });
+
+        const lookups = yield* Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          yield* Effect.forEach(roots, (root) => resolver.resolvePath(root), {
+            concurrency: "unbounded",
+          });
+        }).pipe(
+          Effect.provide(
+            ProjectFaviconResolver.layer.pipe(
+              Layer.provide([WorkspacePaths.layer, T3ProjectFileLoader.layer]),
+              Layer.provide(layerStalledFiles),
+            ),
+            { local: true },
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(firstStall);
+        yield* TestClock.adjust("1 minute");
+        yield* Fiber.join(lookups);
+
+        expect(peak).toBeLessThan(4);
+      }),
+    );
+
     it.effect("prefers a t3.json iconPath over well-known files", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
