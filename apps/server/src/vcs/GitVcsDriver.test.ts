@@ -13,17 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 
-import {
-  CheckpointRef,
-  GitCommandError,
-  type VcsError,
-  VcsProcessExitError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";

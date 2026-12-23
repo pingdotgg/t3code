@@ -1,4 +1,5 @@
-import type { PullRequestReferenceSigil, RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import {
