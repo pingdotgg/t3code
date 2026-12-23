@@ -43,6 +43,7 @@ import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   nextScheduledRunAt,
+  rezonedFixedTimeSlot,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
@@ -463,6 +464,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         let intervalDueAt: DateTime.DateTime | undefined;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
+          const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
+          if (rezoned !== null) {
+            yield* store.triggerSet(id, DateTime.formatIso(rezoned));
+            continue;
+          }
           if (DateTime.isLessThan(now, dueAt)) continue;
           const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
