@@ -12,7 +12,7 @@ import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useImageAssetUrlState } from "../../state/assets.ts";
-import { type StoredImage, storedImage } from "../../ui/assetImages.ts";
+import { type ConfirmedImage, confirmStoredImage } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -530,38 +530,55 @@ export function MediaMenu(props: {
 }
 
 // By signed URL, as the gallery keeps its decoded pictures, so an image opened again shows at once.
-const viewedImages = new Map<string, StoredImage>();
+const viewedImages = new Map<string, ConfirmedImage>();
 const MAX_VIEWED_IMAGES = 256;
 
-/** `source` is what the viewer draws: the stored file, or `url`. Null until that is known. */
+function rememberViewedImage(image: ConfirmedImage): ConfirmedImage {
+  const viewed = viewedImages.get(image.url);
+  // Each answer signs a new URL, which would load an unchanged image again.
+  if (
+    viewed !== undefined &&
+    viewed.fileRevision === image.fileRevision &&
+    (viewed.expiresAt ?? Infinity) > Date.now()
+  ) {
+    return viewed;
+  }
+  viewedImages.delete(image.url);
+  if (image.source === null) return image;
+  if (viewedImages.size >= MAX_VIEWED_IMAGES)
+    viewedImages.delete(viewedImages.keys().next().value!);
+  viewedImages.set(image.url, image);
+  return image;
+}
+
+/** `source` is what the viewer draws: the stored file, or a URL. Null until that is known. */
 function useViewerImage(environmentId: EnvironmentId, resource: AssetResource) {
   const state = useImageAssetUrlState(environmentId, resource);
   const asset = state._tag === "Success" ? state : null;
-  const [stored, setStored] = useState<StoredImage | null | undefined>(() =>
+  const [confirmed, setConfirmed] = useState<ConfirmedImage | null | undefined>(() =>
     asset === null ? undefined : viewedImages.get(asset.url),
   );
+  const hasUrl = asset !== null;
   useEffect(() => {
-    let current = true;
-    void storedImage(environmentId, resource).then((image) => {
-      if (image) {
-        if (viewedImages.size >= MAX_VIEWED_IMAGES)
-          viewedImages.delete(viewedImages.keys().next().value!);
-        viewedImages.set(image.url, image);
-      }
-      if (current) setStored((viewed) => (image === undefined ? (viewed ?? null) : image));
+    if (!hasUrl) return;
+    const controller = new AbortController();
+    void confirmStoredImage(environmentId, resource, controller.signal).then((image) => {
+      if (controller.signal.aborted) return;
+      const next = image && rememberViewedImage(image);
+      setConfirmed((viewed) => (next === undefined ? (viewed ?? null) : next));
     });
-    return () => {
-      current = false;
-    };
-  }, [environmentId, resource]);
+    return () => controller.abort();
+  }, [environmentId, resource, hasUrl]);
   if (asset === null) return { url: null, source: null };
   const { url, fileRevision } = asset;
-  if (stored === undefined) return { url, source: null };
-  // A file that changes while it is open is downloaded once its new URL arrives.
-  return {
-    url,
-    source: stored !== null && stored.fileRevision === fileRevision ? stored.file : url,
-  };
+  if (confirmed === undefined) return { url, source: null };
+  // Once the shared URL has renewed it is newer than the answer, except for the same stored file.
+  const holds =
+    confirmed !== null &&
+    (confirmed.url === url ||
+      (confirmed.expiresAt === undefined && confirmed.fileRevision === fileRevision));
+  if (!holds) return { url, source: url };
+  return { url: confirmed.source === null ? null : url, source: confirmed.source };
 }
 
 function ImagePreview(params: {

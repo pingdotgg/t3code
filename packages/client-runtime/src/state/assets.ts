@@ -35,6 +35,7 @@ import {
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
+const ASSET_URL_ANSWER_TIMEOUT_MS = 3_000;
 
 // Family keys are built here from typed values. Re-decoding them against the wire schema would
 // throw in render on a resource the server is the one to reject, such as an over-long path.
@@ -329,7 +330,9 @@ export function createAssetEnvironmentAtoms<R, E>(
   const mintUrl = createEnvironmentCommand(runtime, {
     label: "environment-data:assets:mint-url",
     execute: (input: AssetCreateUrlInput) =>
-      Effect.flatMap(AssetUrlMinter.AssetUrlMinter, (minter) => minter.mint(input)),
+      Effect.flatMap(AssetUrlMinter.AssetUrlMinter, (minter) => minter.mint(input)).pipe(
+        Effect.timeoutOption(ASSET_URL_ANSWER_TIMEOUT_MS),
+      ),
   });
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
@@ -352,7 +355,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     createUrl,
     /**
      * Mints once for the caller, on this environment only. Readers of `createUrl` keep what they
-     * show, even if it fails.
+     * show, even if it fails. None when the server takes longer than a few seconds.
      */
     mintUrl,
     createUrls: (target: {

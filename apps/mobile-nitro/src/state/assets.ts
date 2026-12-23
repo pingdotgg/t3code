@@ -175,8 +175,11 @@ export function useNewSession(environmentId: EnvironmentId, onSession: () => voi
   useAtomSubscribe(sessionGeneration, onSession);
 }
 
-/** Mints `resource`'s URL again; null when it cannot. */
-async function refreshAssetUrlSuccess(environmentId: EnvironmentId, resource: AssetResource) {
+/** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */
+export async function refreshAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -185,18 +188,23 @@ async function refreshAssetUrlSuccess(environmentId: EnvironmentId, resource: As
     refresh: true,
     reportFailure: false,
   });
-  return result._tag === "Failure" ? null : signedAsset(environmentId, resource);
+  if (result._tag === "Failure") return null;
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return state._tag === "Success" ? state.url : null;
 }
 
 /**
- * Asks the server about an asset that is already shown: the asset as it is now, null when it cannot
- * be had, or undefined without an answer. The shared URL is minted again only when the answer
- * differs, as a connection lost on the way would fail it for every image that shows it.
+ * Asks the server about an asset that is already shown: a new URL and the current revision, null
+ * when it refuses, or undefined without an answer in time. The shared URL stays as it is, because a
+ * connection lost on the way would fail it for every image that shows it.
  */
 export async function confirmAsset(
   environmentId: EnvironmentId,
   resource: AssetResource,
-  shown: NonNullable<ReturnType<typeof signedAsset>>,
+  shownUrl: string,
+  signal: AbortSignal,
 ) {
   const phase = appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId));
   if (phase !== "connected") return undefined;
@@ -204,22 +212,15 @@ export async function confirmAsset(
     appAtomRegistry,
     assetEnvironment.mintUrl,
     { environmentId, input: { resource } },
-    { reportFailure: false },
+    { reportFailure: false, signal },
   );
-  if (
-    isAtomCommandOutcomeUnknown(result) ||
-    (result._tag === "Failure" && isEnvironmentRpcUnavailable(squashAtomCommandFailure(result)))
-  ) {
-    return undefined;
+  if (result._tag === "Success") {
+    if (Option.isNone(result.value)) return undefined;
+    const { relativeUrl, fileRevision, expiresAt } = result.value.value;
+    return { url: new URL(relativeUrl, shownUrl).href, fileRevision, expiresAt };
   }
-  if (result._tag === "Success" && result.value.fileRevision === shown.fileRevision) return shown;
-  return refreshAssetUrlSuccess(environmentId, resource);
-}
-
-/** {@link refreshAssetUrlSuccess}'s URL, as apps/mobile's refreshAssetUrl. */
-export async function refreshAssetUrl(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-): Promise<string | null> {
-  return (await refreshAssetUrlSuccess(environmentId, resource))?.url ?? null;
+  return isAtomCommandOutcomeUnknown(result) ||
+    isEnvironmentRpcUnavailable(squashAtomCommandFailure(result))
+    ? undefined
+    : null;
 }

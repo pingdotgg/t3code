@@ -138,29 +138,40 @@ export function useAssetImageLoader(
   return image === null ? imageLoaderFor(asset.url) : image.loader;
 }
 
-/** An image's file on the phone, with the URL and the revision it was found under. */
-export interface StoredImage {
-  readonly file: string;
+/** What the server's answer lets a viewer draw in place of the shared URL `url`. */
+export interface ConfirmedImage {
+  /** The file on the phone, a new URL when the image has changed, or null when it was refused. */
+  readonly source: string | null;
   readonly url: string;
-  readonly fileRevision: string | undefined;
+  /** Null when it was refused. */
+  readonly fileRevision: string | null | undefined;
+  /** Only when `source` is a URL. */
+  readonly expiresAt?: number;
 }
 
 /**
- * An image that is already on the phone, or null when it has to be downloaded. The URL it was shown
- * from can be half an hour old, so the server first confirms that the file may be read and names
- * its revision. Undefined when it cannot answer, as a download may still work then.
+ * Confirms an image that is already on the phone, or null when it has to be downloaded. The URL it
+ * was shown from can be half an hour old, so the server first says whether the file may be read and
+ * names its revision. Undefined when it cannot answer, as a download may still work then.
  */
-export async function storedImage(
+export async function confirmStoredImage(
   environmentId: EnvironmentId,
   resource: AssetResource,
-): Promise<StoredImage | null | undefined> {
-  const find = async (asset: { readonly url: string; readonly fileRevision?: string }) => {
-    const key = assetImageCacheKey(environmentId, resource, asset.fileRevision);
-    const file = key === undefined ? null : await imageStore.fileUrl(environmentId, key);
-    return file === null ? null : { file, url: asset.url, fileRevision: asset.fileRevision };
+  signal: AbortSignal,
+): Promise<ConfirmedImage | null | undefined> {
+  const storedFile = async (fileRevision: string | undefined) => {
+    const key = assetImageCacheKey(environmentId, resource, fileRevision);
+    return key === undefined ? null : imageStore.fileUrl(environmentId, key);
   };
   const shown = signedAsset(environmentId, resource);
-  if (shown === null || (await find(shown)) === null) return null;
-  const current = await confirmAsset(environmentId, resource, shown);
-  return current ? find(current) : current;
+  if (shown === null || (await storedFile(shown.fileRevision)) === null) return null;
+  const { url } = shown;
+  const current = await confirmAsset(environmentId, resource, url, signal);
+  if (current === undefined) return undefined;
+  if (current === null) return { source: null, url, fileRevision: null };
+  const { fileRevision, expiresAt } = current;
+  const file = await storedFile(fileRevision);
+  return file === null
+    ? { source: current.url, url, fileRevision, expiresAt }
+    : { source: file, url, fileRevision };
 }
