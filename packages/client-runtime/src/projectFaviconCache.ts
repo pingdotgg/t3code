@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import {
   getProjectFaviconCacheKey,
