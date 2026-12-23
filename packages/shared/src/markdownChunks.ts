@@ -1835,7 +1835,7 @@ function splitMarkdownBlocks(
             !listCloser &&
             itemContent.startsWith("<") &&
             (HTML_BLOCK_TAG.test(itemContent) || HTML_STANDALONE_TAG.test(itemContent));
-          const markerMathKind =
+          const markerMathKind: "dollar" | "bracket" | null =
             !indentedCode && !listCloser && !htmlOnMarkerLine && itemFenceIndent > 0 && math
               ? itemContent[0] === "$" && DISPLAY_MATH_OPEN.test(itemContent)
                 ? "dollar"
@@ -1843,16 +1843,16 @@ function splitMarkdownBlocks(
                   ? "bracket"
                   : null
               : null;
-          const rawMarkerMathCloser =
+          const rawMarkerMathCloser: ReturnType<typeof blockCloser> =
             markerMathKind !== null ? blockCloser(itemContent, true) : undefined;
-          const markerMathCloser =
+          const markerMathCloser: ((line: string) => boolean) | undefined =
             typeof rawMarkerMathCloser === "function" &&
             (markerMathKind === "dollar"
               ? hasDollarMathCloserAfter(lineIndex)
               : hasBracketMathCloserAfter(lineIndex))
               ? (next: string) => rawMarkerMathCloser(next.slice(itemFenceIndent))
               : undefined;
-          const lineMathKind =
+          const lineMathKind: "dollar" | "bracket" | null =
             !indentedCode && !listCloser && !htmlOnMarkerLine && markerMathKind === null && math
               ? lineMarker === "$" && DISPLAY_MATH_OPEN.test(line)
                 ? "dollar"
@@ -1869,7 +1869,7 @@ function splitMarkdownBlocks(
                 : markerMathCloser !== undefined
                   ? markerMathCloser
                   : blockCloser(line, math);
-          const unclosedDisplayMath =
+          const unclosedDisplayMath: boolean =
             (typeof rawMarkerMathCloser === "function" && markerMathCloser === undefined) ||
             (lineMathKind !== null &&
               typeof rawCloser === "function" &&
@@ -1879,9 +1879,10 @@ function splitMarkdownBlocks(
           const closer: ReturnType<typeof blockCloser> = unclosedDisplayMath
             ? undefined
             : rawCloser;
-          const mathKind = typeof closer === "function" ? (markerMathKind ?? lineMathKind) : null;
+          const mathKind: "dollar" | "bracket" | null =
+            typeof closer === "function" ? (markerMathKind ?? lineMathKind) : null;
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
-          const opensDisplayMath = mathKind !== null && mathHtmlBlocks;
+          const opensDisplayMath: boolean = mathKind !== null && mathHtmlBlocks;
           openedDollarMath = opensDisplayMath && mathKind === "dollar";
           mathListIndent =
             mathKind !== null
