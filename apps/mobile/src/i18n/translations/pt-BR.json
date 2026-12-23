@@ -7542,5 +7542,7 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "117a43fce988a601": "Este tipo de arquivo não pode ser exibido no celular. Salve ou compartilhe para abri-lo em outro aplicativo.",
+  "194297f5a3784c22": "Preparando arquivo…"
 }
