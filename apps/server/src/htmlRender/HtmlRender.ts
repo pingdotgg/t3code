@@ -32,8 +32,8 @@ import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
-import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId } from "../attachmentStore.ts";
+import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -295,6 +295,8 @@ const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$
 const CODE_ELEMENT = /^(?:script|style)$/;
 const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
 const FOREIGN_ELEMENT = /^(?:svg|math)$/;
+// Elements inside SVG/MathML whose children browsers parse as HTML again.
+const HTML_INTEGRATION_POINT = /^(?:svg (?:foreignobject|desc)|math (?:mi|mo|mn|ms|mtext))$/;
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
@@ -317,29 +319,38 @@ const findLocalImages = (html: string) => {
   };
   // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
   // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
-  let foreignDepth = 0;
+  // One entry per open `<svg>`/`<math>`, with the HTML integration point open in it, if any.
+  const foreignRoots: Array<{ readonly root: string; htmlIn?: string | undefined }> = [];
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
     const [source, closing, rawName] = token;
     const name = rawName?.toLowerCase();
     if (!name) continue;
+    const current = foreignRoots.at(-1);
     if (closing) {
-      if (foreignDepth > 0 && FOREIGN_ELEMENT.test(name)) foreignDepth -= 1;
+      if (FOREIGN_ELEMENT.test(name)) foreignRoots.pop();
+      else if (current?.htmlIn === name) current.htmlIn = undefined;
       continue;
     }
     scan(token.index, blankPlainTextAttrs(source), true);
     // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
     const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
+    const foreign = current !== undefined && current.htmlIn === undefined;
     if (FOREIGN_ELEMENT.test(name)) {
-      if (!selfClosing) foreignDepth += 1;
+      // An `<svg>` directly inside `<math>` stays MathML, and the reverse.
+      if (!selfClosing) foreignRoots.push({ root: foreign ? current.root : name });
       continue;
     }
-    if (foreignDepth === 0 && name === "plaintext") break;
+    if (foreign && !selfClosing && HTML_INTEGRATION_POINT.test(`${current.root} ${name}`)) {
+      current.htmlIn = name;
+      continue;
+    }
+    if (!foreign && name === "plaintext") break;
     const code = CODE_ELEMENT.test(name);
-    if ((!code && !TEXT_ELEMENT.test(name)) || (foreignDepth > 0 && selfClosing)) continue;
+    if ((!code && !TEXT_ELEMENT.test(name)) || (foreign && selfClosing)) continue;
     const bodyStart = token.index + source.length;
     const close = new RegExp(
-      String.raw`</(${name}${foreignDepth > 0 && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      String.raw`</(${name}${foreign && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
       "gi",
     );
     close.lastIndex = bodyStart;
@@ -361,12 +372,13 @@ const filePathFor = (reference: string) => {
   return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
 };
 
-// Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
+// A file: URL means its decoded path; a raw path tries itself before its decoded form.
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
   if (/^file:/i.test(literal)) return [];
   const decoded = safeDecodeURIComponent(literal);
-  return [literal, ...(decoded !== literal ? [decoded] : [])].filter(
+  const candidates = /^file:/i.test(reference) ? [decoded, literal] : [literal, decoded];
+  return [...new Set(candidates)].filter(
     (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
   );
 };
@@ -536,6 +548,12 @@ const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
 
+// Measure the desktop width last so a slow text read cannot delay another page load.
+const MEASURE_WIDTHS = [
+  ...HTML_RENDER_MEASURE_WIDTHS.filter((width) => width !== HTML_RENDER_COLUMN_WIDTH),
+  HTML_RENDER_COLUMN_WIDTH,
+];
+
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
@@ -586,26 +604,31 @@ const make = Effect.gen(function* () {
     function* (html: string) {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
-      const heights = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlHeights({
+      const heights: Array<readonly [number, number]> = [];
+      const text = yield* launching(executable.value, (noSandbox) =>
+        HeadlessChrome.measureHtmlRender({
           executable: executable.value,
           noSandbox,
           html,
-          widths: HTML_RENDER_MEASURE_WIDTHS,
+          widths: MEASURE_WIDTHS,
+          onHeight: (width, height) => heights.push([width, height]),
           urlFragment: MEASURE_FRAGMENT,
         }).pipe(Effect.provideContext(services)),
       ).pipe(
         Effect.timeoutOrElse({
           duration: MEASURE_TIMEOUT,
-          orElse: () =>
-            Effect.fail(
+          orElse: () => {
+            // All widths can be ready while the optional text reply is still in flight.
+            if (heights.length === MEASURE_WIDTHS.length) return Effect.succeed("");
+            return Effect.fail(
               new HeadlessChrome.HtmlRenderBrowserError({
                 reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
               }),
-            ),
+            );
+          },
         }),
       );
-      return heights.toSorted(([left], [right]) => left - right);
+      return { heights: heights.toSorted(([left], [right]) => left - right), text };
     },
     Effect.catch((cause) =>
       Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
@@ -723,10 +746,22 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
       Effect.andThen(measure(html)),
-      Effect.andThen((heights) => {
+      Effect.tap((measured) =>
+        measured?.text
+          ? fileSystem.writeFileString(extractedTextPath(filePath), measured.text).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not save HTML render text for Find.", {
+                  attachmentId,
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.andThen((measured) => {
         const reference: HtmlRenderReference = {
           ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
+          ...(measured === undefined ? {} : { heights: measured.heights }),
         };
         return mcpSessions
           .recordHtmlRender(
@@ -745,7 +780,7 @@ const make = Effect.gen(function* () {
       Effect.onError(() =>
         Effect.all(
           [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+            removeAttachmentFiles(fileSystem, filePath).pipe(Effect.ignore),
             mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
           ],
           { discard: true },
