@@ -424,6 +424,43 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect("a usage-limited follow-up task with its own wake queued reaches its parent", () => {
+    const parent = Thread.ref("limit-follow-up-parent");
+    const child = Thread.ref("limit-follow-up-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "FIRST_RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /FIRST_RESULT/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // The wake joins the open follow-up task, so it is the task's newest run.
+      Story.when(Thread.send(child, "Follow up")),
+      Story.turnStarts(child, "Follow up"),
+      Story.when(
+        Thread.queue(child, "Background work done", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "subagent" }, outcome: "completed", summary: "Done" },
+        }),
+      ),
+      Story.emit(
+        Provider.turnFailed(child, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.runs(child, ["completed", "failed", "queued"]),
+      Story.turnStarts(parent, /Usage limit reached/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");
     const child = Thread.ref("terminal-retry-child");

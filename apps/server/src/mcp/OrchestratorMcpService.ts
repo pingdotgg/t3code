@@ -2250,6 +2250,7 @@ const make = Effect.gen(function* () {
         : delegatedTaskResultRun(
             followupRuns,
             task.cancelledRunId === undefined ? childControls.messages : [],
+            limitedRunIds,
           );
     const taskWorkState =
       followupRuns === undefined
