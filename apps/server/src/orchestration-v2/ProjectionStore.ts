@@ -917,6 +917,13 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /**
+   * The thread's app-owned child threads that Stop may still have work on, or that delegated
+   * tasks of their own. A superset: the caller rechecks each one from its records.
+   */
+  readonly listDelegatedStopCandidates: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** The thread that delegated this app-owned task. */
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
@@ -9943,6 +9950,120 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    // Each clause is at least as wide as its match in ThreadManagementService's childNeedsStop,
+    // except for failed or cancelled children: those are left out when thread.stop would write
+    // nothing, with the last executed run already reached by Stop (or unable to record it), no
+    // usage limit to hold and no restart continuation to mark.
+    const listDelegatedStopCandidates: ProjectionStoreV2Shape["listDelegatedStopCandidates"] = (
+      threadId,
+    ) =>
+      sql<{ readonly child_thread_id: string }>`SELECT DISTINCT task.child_thread_id
+        FROM orchestration_v2_projection_subagents task
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND task.child_thread_id IS NOT NULL
+          AND (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+              WHERE r.thread_id = task.child_thread_id
+                AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+            )
+            OR (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE r.thread_id = task.child_thread_id AND r.status IN ('cancelled', 'failed')
+              )
+              AND (
+                -- Its last executed run can take Stop's record and has none yet.
+                EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs executed
+                  WHERE executed.run_id = (
+                      -- latestExecutedRun, as getLimitRecoveryCandidates selects it.
+                      SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+                      WHERE latest.thread_id = task.child_thread_id
+                        AND latest.status <> 'queued'
+                        AND NOT (
+                          latest.status = 'cancelled'
+                          AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                        )
+                      ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+                        latest.ordinal DESC, latest.run_id DESC
+                      LIMIT 1
+                    )
+                    AND json_extract(executed.payload_json, '$.rootNodeId') IS NOT NULL
+                    AND json_extract(executed.payload_json, '$.providerThreadId') IS NOT NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_turn_items mark
+                        INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+                      WHERE mark.thread_id = executed.thread_id AND mark.run_id = executed.run_id
+                        AND mark.type = 'run_interrupt_request' AND mark.status <> 'cancelled'
+                    )
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items failure
+                  -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+                  WHERE failure.thread_id = task.child_thread_id
+                    AND failure.type = 'error' AND failure.status = 'failed'
+                    AND CASE WHEN json_valid(failure.payload_json) THEN
+                      json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+                      ELSE 0 END
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs r
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  INNER JOIN orchestration_v2_effect_outbox continuation
+                    ON continuation.effect_id = 'effect:restart-continuation:' || r.run_id
+                  WHERE r.thread_id = task.child_thread_id AND r.status IN ('cancelled', 'failed')
+                    AND continuation.status IN ('pending', 'running')
+                )
+              )
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+                INDEXED BY orchestration_v2_projection_runs_delegated_delivery_idx
+              WHERE r.thread_id = task.child_thread_id
+                AND CASE WHEN json_valid(r.payload_json)
+                  THEN json_type(r.payload_json, '$.delegatedCompletion.delivery') = 'object'
+                  ELSE 0 END
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents nested
+              WHERE nested.thread_id = task.child_thread_id
+                AND (nested.origin = 'app_owned'
+                  OR nested.status IN ('pending', 'running', 'waiting'))
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items item
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE item.thread_id = task.child_thread_id
+                AND item.type IN ('command_execution', 'dynamic_tool', 'subagent', 'link_request')
+                AND item.status IN ('pending', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_threads provider_thread
+              WHERE provider_thread.thread_id = task.child_thread_id
+                -- Spelled as in migration 098 so its partial index serves it.
+                AND CASE WHEN json_valid(provider_thread.payload_json)
+                  THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads child
+              WHERE child.thread_id = task.child_thread_id
+                AND (
+                  CASE WHEN json_valid(child.payload_json)
+                    THEN json_extract(child.payload_json, '$.limitRecovery.autoResume') = 1
+                    ELSE 1 END
+                  -- As in PULL_REQUEST_WATCH_CANDIDATE_CONDITION: any payload that can hold a watch.
+                  OR instr(child.payload_json, '"watch"') > 0
+                  OR instr(child.payload_json, char(92) || 'u00') > 0
+                )
+            )
+          )`.pipe(
+        Effect.map((rows) => rows.map((row) => ThreadId.make(row.child_thread_id))),
+        Effect.mapError(controlReadError(threadId)),
+      );
     // Subagents and side chats share their parent's root, so the root index bounds the read.
     const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
       sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
@@ -14790,6 +14911,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
+      listDelegatedStopCandidates: readOnReader(listDelegatedStopCandidates),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

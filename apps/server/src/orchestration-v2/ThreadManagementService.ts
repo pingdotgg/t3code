@@ -2355,8 +2355,20 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
+    const isActiveChild = (task: (typeof subagents)[number]) =>
+      task.childThreadId !== null && activeChildThreadIds.has(task.childThreadId);
+    // A finished child is read only when the store cannot rule out work on it or under it.
+    const candidateChildThreadIds = subagents.some(
+      (task) => task.origin === "app_owned" && task.childThreadId !== null && !isActiveChild(task),
+    )
+      ? new Set(yield* orchestrator.listDelegatedStopCandidates(input.threadId))
+      : new Set<ThreadId>();
     const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of subagents) {
+    // Running children first: they are the ones still doing work.
+    for (const task of [
+      ...subagents.filter(isActiveChild),
+      ...subagents.filter((task) => !isActiveChild(task)),
+    ]) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
@@ -2397,6 +2409,7 @@ const make = Effect.gen(function* () {
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
+      if (!activeChildThreadIds.has(threadId) && !candidateChildThreadIds.has(threadId)) continue;
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;

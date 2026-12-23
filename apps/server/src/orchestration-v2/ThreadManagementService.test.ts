@@ -943,6 +943,110 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("a later Stop skips a failed delegated task that an earlier Stop reached", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parent = makeThread(ThreadId.make("thread:restop-parent"), now);
+    const child = makeThread(ThreadId.make("thread:restop-child"), now);
+    const providerThreadId = ProviderThreadId.make("provider-thread:restop-child");
+    const failed = makeRun(child.id, RunId.make("run:restop-child"), now, {
+      status: "failed",
+      completedAt: now,
+      providerThreadId,
+      rootNodeId: NodeId.make("node:restop-child"),
+    });
+    const taskId = NodeId.make("task:restop-child");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("parent", parent),
+        threadCreatedEvent("child", child),
+        runEvent("run", "run.created", failed),
+        {
+          id: EventId.make("task"),
+          type: "subagent.updated",
+          threadId: parent.id,
+          nodeId: taskId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parent.id,
+            runId: null,
+            parentNodeId: NodeId.make("node:restop-parent"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: codexInstanceId,
+            providerThreadId: null,
+            childThreadId: child.id,
+            nativeTaskRef: null,
+            prompt: "Do the task",
+            title: null,
+            model: null,
+            status: "failed",
+            result: "Failed",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    const stopped: Array<string> = [];
+    const layerThreads = Layer.fresh(ThreadManagementService.layer).pipe(
+      Layer.provide(
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          ...orchestrator,
+          dispatch: (command) => {
+            if (command.type === "thread.stop") stopped.push(command.commandId);
+            return orchestrator.dispatch(command);
+          },
+        }),
+      ),
+    );
+    const stop = (name: string) =>
+      ThreadManagementService.ThreadManagementService.pipe(
+        Effect.flatMap((threads) =>
+          threads.stopDelegatedTasks({ threadId: parent.id, commandId: CommandId.make(name) }),
+        ),
+        Effect.provide(layerThreads),
+      );
+
+    yield* stop("command:restop-1");
+    yield* stop("command:restop-2");
+    expect(stopped).toEqual([`command:restop-1:stop:${child.id}`]);
+
+    // A usage limit can be held again, so that child is still sent Stop.
+    yield* sink.write({
+      events: [
+        turnItemUpdatedEvent(
+          "limit",
+          makeTurnItem(child.id, TurnItemId.make("item:restop-limit"), now, {
+            type: "error",
+            status: "failed",
+            runId: failed.id,
+            nodeId: failed.rootNodeId,
+            providerThreadId,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              resetAt: "2099-01-01T00:00:00.000Z",
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          }),
+        ),
+      ],
+    });
+    yield* stop("command:restop-3");
+    expect(stopped.at(-1)).toBe(`command:restop-3:stop:${child.id}`);
+    const { thread } = yield* orchestrator.getThreadRecords(child.id, []);
+    expect(thread.limitRecovery).toMatchObject({ runId: failed.id, autoResume: false });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");
   const threadId = ThreadId.make("thread:thread-management:force-stop");
