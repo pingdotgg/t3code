@@ -54,6 +54,7 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+const TEXT_READ_TIMEOUT_MS = 500;
 
 const textEncoder = new TextEncoder();
 
@@ -548,7 +549,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       {
         expression: String.raw`(document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 65536)`,
         returnByValue: true,
-        timeout: 500,
+        timeout: TEXT_READ_TIMEOUT_MS,
       },
       Schema.Struct({
         result: Schema.Struct({ value: Schema.String.check(Schema.isMaxLength(65_536)) }),
@@ -556,6 +557,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       sessionId,
     ).pipe(
       Effect.map(({ result }) => result.value),
+      // Chrome's evaluation timeout excludes time waiting for a busy renderer to reply.
+      Effect.timeout(TEXT_READ_TIMEOUT_MS),
       Effect.orElseSucceed(() => ""),
     );
 
