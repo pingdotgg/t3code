@@ -2,7 +2,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -119,6 +118,7 @@ interface QuitState {
    */
   phase: "running" | "asking" | "background" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
+  /** Shown from the choice to finish in the background until the app opens again or exits. */
   tray?: DesktopQuitUi.BackgroundTray;
 }
 
@@ -173,9 +173,13 @@ const readAgentWork = Effect.gen(function* () {
   return yield* Effect.flatten(Ref.get(state.agentWork));
 });
 
-/** Waits until no agent works and returns how many threads wait on a person instead. */
+/**
+ * Waits until no agent works and returns how many threads wait on a person instead. Returns none
+ * once the tray icon is gone, because the app opened again or is exiting.
+ */
 const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
-  setAgents: (agents: number) => void,
+  quit: QuitState,
+  tray: DesktopQuitUi.BackgroundTray,
 ) {
   const state = yield* DesktopState.DesktopState;
   let idleAnswers = 0;
@@ -183,7 +187,8 @@ const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
   while (true) {
     yield* Effect.sleep(AGENT_WORK_INTERVAL);
     const { working, needsInput, complete } = yield* readAgentWork;
-    if (working > 0) setAgents(working);
+    if (quit.tray !== tray) return Option.none<number>();
+    if (working > 0) tray.setAgents(working);
     missedAnswers = complete ? 0 : missedAnswers + 1;
     const idle =
       working === 0 &&
@@ -191,7 +196,7 @@ const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
       // An update stops the backends and owns the exit.
       !(yield* Ref.get(state.quitting));
     idleAnswers = idle ? idleAnswers + 1 : 0;
-    if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) return needsInput;
+    if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) return Option.some(needsInput);
   }
 });
 
@@ -271,6 +276,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         yield* startWaitingForShutdown(quit);
       }
       yield* Ref.set(state.quitting, true);
+      removeTray(quit);
       const shutdown = requestDesktopShutdownAndWait();
       yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
       if (environment.isDevelopment && !channelSwitch) {
@@ -313,15 +319,13 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const state = yield* DesktopState.DesktopState;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
-    const backgroundWait = yield* FiberHandle.make<void>();
 
-    const leaveBackground = Effect.suspend(() => {
-      if (quit.phase !== "background") return Effect.void;
-      quit.phase = "running";
+    const leaveBackground = Effect.sync(() => {
       const { tray } = quit;
+      if (tray === undefined) return;
+      quit.phase = "running";
       removeTray(quit);
-      tray?.restoreWindows();
-      return FiberHandle.clear(backgroundWait);
+      tray.restoreWindows();
     });
     const open = leaveBackground.pipe(
       Effect.andThen(desktopWindow.activate),
@@ -331,22 +335,23 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const finishInBackground = Effect.fn("desktop.lifecycle.finishInBackground")(function* (
       agents: number,
     ) {
-      const tray = yield* quitUi.hideToTray({
+      const tray = yield* quitUi.showTray({
         agents,
         open: () => void runEffect(open),
         stop: () => void runEffect(electronApp.quit),
       });
-      // Another quit request took over while a window left full screen.
-      if (quit.phase !== "asking") return tray.remove();
-      quit.phase = "background";
       quit.tray = tray;
+      yield* tray.hideWindows;
+      if (quit.tray !== tray) return;
+      quit.phase = "background";
       yield* logLifecycleInfo("finishing in the background", { agents });
-      yield* FiberHandle.run(
-        backgroundWait,
-        waitForAgents(tray.setAgents).pipe(
-          Effect.tap(quitUi.notifyFinished),
-          Effect.andThen(electronApp.quit),
-        ),
+      void runEffect(
+        Effect.gen(function* () {
+          const needsInput = yield* waitForAgents(quit, tray);
+          if (Option.isNone(needsInput)) return;
+          yield* quitUi.notifyFinished(needsInput.value);
+          yield* electronApp.quit;
+        }),
       );
     });
 
@@ -429,7 +434,8 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       "browser-window-created",
       (_event: Electron.Event, window: Electron.BrowserWindow) => {
         window.on("show", () => {
-          if (window.isVisible()) void runEffect(leaveBackground);
+          // A window that leaves full screen to be hidden reports being shown, too.
+          if (quit.phase === "background" && window.isVisible()) void runEffect(leaveBackground);
         });
       },
     );

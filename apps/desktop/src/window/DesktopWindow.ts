@@ -1126,27 +1126,33 @@ export const make = Effect.gen(function* () {
     let closeCheck: "none" | "pending" | "passed" = "none";
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
-      if (
-        environment.platform === "darwin" ||
-        closeCheck === "passed" ||
-        Ref.getUnsafe(desktopState.quitting)
-      )
+      if (environment.platform === "darwin" || Ref.getUnsafe(desktopState.quitting)) return;
+      if (closeCheck === "passed") {
+        // The page can still keep the window open over unsaved changes, so the next close asks again.
+        closeCheck = "none";
         return;
+      }
       // Closing the last window quits here. Ask first, while Cancel can still keep the window.
       event.preventDefault();
-      // A second quit request stops the agents. A double-click must not count as one.
-      if (closeCheck === "pending" || Ref.getUnsafe(desktopState.askingToQuit)) return;
+      if (closeCheck === "pending") return;
       closeCheck = "pending";
       void runPromise(
-        Effect.gen(function* () {
-          if ((yield* workingAgents) > 0) {
-            yield* electronApp.quit;
+        workingAgents.pipe(
+          Effect.flatMap((agents) => {
             closeCheck = "none";
-            return;
-          }
-          closeCheck = "passed";
-          if (!window.isDestroyed()) window.close();
-        }),
+            // A second quit request stops the agents, so a close must not add one to a quit that
+            // already asks, or that began during the lookup.
+            if (
+              window.isDestroyed() ||
+              Ref.getUnsafe(desktopState.askingToQuit) ||
+              Ref.getUnsafe(desktopState.quitting)
+            )
+              return Effect.void;
+            if (agents > 0) return electronApp.quit;
+            closeCheck = "passed";
+            return Effect.sync(() => window.close());
+          }),
+        ),
       );
     });
     // While a pop-out holds throttling off, this page reads as visible even when minimized or hidden.

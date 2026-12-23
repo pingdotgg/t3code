@@ -16,7 +16,7 @@ export type PrimaryBackendStartup =
 /** Agents on the backends this app runs, which quitting would stop. */
 export interface AgentWork {
   readonly working: number;
-  /** Threads waiting on a person. They do not keep the app open. */
+  /** Threads waiting on a person, which alone does not keep the app open. */
   readonly needsInput: number;
   /** False while a backend that should be running cannot answer. */
   readonly complete: boolean;

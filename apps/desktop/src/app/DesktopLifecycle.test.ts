@@ -349,7 +349,10 @@ describe("DesktopLifecycle", () => {
   );
 
   describe("quitting while agents work", () => {
-    const setup = Effect.fn(function* (answer: Effect.Effect<DesktopQuitUi.QuitAnswer>) {
+    const setup = Effect.fn(function* (
+      answer: Effect.Effect<DesktopQuitUi.QuitAnswer>,
+      hideWindows: Effect.Effect<void> = Effect.void,
+    ) {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const events: string[] = [];
       const record = (event: string) => Effect.sync(() => void events.push(event));
@@ -362,14 +365,13 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(
           layerQuitServices({
             ask: (agents) => record(`ask ${agents}`).pipe(Effect.andThen(answer)),
-            hideToTray: () =>
-              record("hide").pipe(
-                Effect.as({
-                  setAgents: (agents: number) => void events.push(`tray ${agents}`),
-                  remove: () => void events.push("remove tray"),
-                  restoreWindows: () => void events.push("restore windows"),
-                }),
-              ),
+            showTray: () =>
+              Effect.succeed({
+                setAgents: (agents: number) => void events.push(`tray ${agents}`),
+                remove: () => void events.push("remove tray"),
+                hideWindows: record("hide").pipe(Effect.andThen(hideWindows)),
+                restoreWindows: () => void events.push("restore windows"),
+              }),
             notifyFinished: (needsInput) => record(`notify ${needsInput}`),
           }),
         ),
@@ -435,6 +437,22 @@ describe("DesktopLifecycle", () => {
         yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
         yield* TestClock.adjust("1 minute");
         assert.deepEqual(events, ["ask 2", "hide", "remove tray", "restore windows"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stays open when the app is opened while its windows are still being hidden", () =>
+      Effect.gen(function* () {
+        const leftFullScreen = yield* Deferred.make<void>();
+        const { appListeners, events, agentWork, requestQuit } = yield* setup(
+          Effect.succeed("background"),
+          Deferred.await(leftFullScreen),
+        );
+        requestQuit();
+        appListeners.get("activate")?.();
+        yield* Deferred.succeed(leftFullScreen, undefined);
+        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(events, ["ask 2", "hide", "remove tray", "restore windows", "activate"]);
       }).pipe(Effect.scoped),
     );
 

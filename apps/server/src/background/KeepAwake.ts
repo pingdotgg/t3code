@@ -304,6 +304,108 @@ export const restartBlockers = Effect.gen(function* () {
   return rows[0] ?? { threads: 0, needsInput: 0 };
 });
 
+/**
+ * How many threads have work that goes on without a person. One thread can wait on an approval while
+ * its subagent runs, so this is not `restartBlockers.threads - needsInput`.
+ */
+export const workingThreads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const pending = sql`status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')`;
+  const rows = yield* sql<{ readonly working: number }>`
+    WITH RECURSIVE
+    -- Each pending request with every node above it, up to the run or subagent that asked.
+    asking(request_id, node_id) AS (
+      SELECT runtime_request_id, node_id
+      FROM orchestration_v2_projection_runtime_requests WHERE ${pending}
+      UNION
+      SELECT asking.request_id, node.parent_node_id
+      FROM asking JOIN orchestration_v2_projection_nodes AS node ON node.node_id = asking.node_id
+      WHERE node.parent_node_id IS NOT NULL
+    ),
+    background_task AS MATERIALIZED (
+      SELECT provider_thread.thread_id, task.value AS task,
+        json_extract(task.value, '$.taskId') AS task_id
+      FROM orchestration_v2_projection_provider_threads AS provider_thread
+        INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
+        json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
+      WHERE CASE WHEN json_valid(provider_thread.payload_json)
+        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    ),
+    subagent AS MATERIALIZED (
+      SELECT active.*,
+        (thread_id, task_id) IN (SELECT thread_id, task_id FROM background_task) AS in_background,
+        subagent_id IN (SELECT node_id FROM asking)
+          -- Codex asks in the subagent's own thread.
+          OR child_thread_id IN (
+            SELECT thread_id FROM orchestration_v2_projection_runtime_requests WHERE ${pending}
+          ) AS asks
+      FROM (
+        SELECT thread_id, subagent_id, child_thread_id,
+          CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.nativeTaskRef.nativeId') END AS task_id
+        FROM orchestration_v2_projection_subagents
+          INDEXED BY orchestration_v2_projection_subagents_settled_idx
+        WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
+      ) AS active
+    ),
+    live_run AS MATERIALIZED (
+      SELECT run_id, thread_id, status, payload_json FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+      WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+    ),
+    working AS (
+      SELECT thread_id FROM live_run AS run
+      WHERE status IN ('preparing', 'starting', 'running')
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
+            INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+          WHERE secret.thread_id = run.thread_id AND secret.run_id = run.run_id
+            AND secret.status IN ('pending', 'running', 'waiting')
+            AND secret.type = 'secret_request' AND secret.status = 'waiting'
+        )
+        -- A run waits for its own request and for a foreground subagent's. It goes on beside a
+        -- background subagent that asks.
+        AND NOT EXISTS (
+          SELECT 1 FROM subagent
+          WHERE subagent.thread_id = run.thread_id AND asks AND NOT in_background
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+          WHERE request.thread_id = run.thread_id AND ${pending}
+            AND NOT EXISTS (
+              SELECT 1 FROM asking JOIN subagent ON subagent.subagent_id = asking.node_id
+              WHERE asking.request_id = request.runtime_request_id
+            )
+        )
+      UNION
+      -- Between two runs. A queued message behind a live run changes nothing.
+      SELECT queued.thread_id FROM live_run AS queued
+      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = queued.thread_id
+      WHERE queued.status = 'queued' AND thread.archived_at IS NULL
+        AND CASE WHEN json_valid(queued.payload_json)
+            THEN json_extract(queued.payload_json, '$.queueHeld') END IS NOT 1
+        AND NOT EXISTS (
+          SELECT 1 FROM live_run WHERE thread_id = queued.thread_id AND status != 'queued'
+        )
+      UNION
+      SELECT thread_id FROM subagent WHERE NOT asks
+      UNION
+      SELECT thread_id FROM background_task
+      WHERE (json_extract(task, '$.awaited') = 1
+          OR json_extract(task, '$.kind') IN ('subagent', 'background_task'))
+        AND json_extract(task, '$.needsUserAction') IS NOT 1
+        AND (thread_id, task_id) NOT IN (
+          SELECT thread_id, task_id FROM subagent WHERE asks AND task_id IS NOT NULL
+        )
+    )
+    SELECT COUNT(*) AS working FROM working
+    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = working.thread_id
+    WHERE thread.deleted_at IS NULL
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.working ?? 0;
+});
+
 /** Whether this server has active work, read again on every event that can change it. */
 export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   check: typeof hasActiveWork,

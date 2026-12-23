@@ -764,7 +764,10 @@ export const layerDesktopAgentWorkRoute = HttpRouter.add(
     ) {
       return HttpServerResponse.empty({ status: 404 });
     }
-    return yield* HttpServerResponse.schemaJson(DesktopAgentWork)(yield* KeepAwake.restartBlockers);
+    return yield* HttpServerResponse.schemaJson(DesktopAgentWork)({
+      working: yield* KeepAwake.workingThreads,
+      needsInput: (yield* KeepAwake.restartBlockers).needsInput,
+    });
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not read agent work for the desktop app", { cause }).pipe(

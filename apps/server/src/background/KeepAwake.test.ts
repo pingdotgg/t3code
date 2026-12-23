@@ -319,6 +319,95 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a thread waiting on a person still works while anything else in it goes on", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    const insertThread = Effect.fnUntraced(function* (
+      thread: string,
+      options: {
+        run?: string;
+        asks?: "agent" | "subagent" | "childThread";
+        subagents?: ReadonlyArray<string>;
+        tasks?: ReadonlyArray<object>;
+      },
+    ) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${thread}, 'project-1', ${thread}, 'codex', 'full-access', 'default', ${at}, ${at}, '{}')`;
+      if (options.run !== undefined) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES (${`run-${thread}`}, ${thread}, 1, 'codex', ${options.run}, ${at}, '{}')`;
+      }
+      for (const id of options.subagents ?? []) {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id,
+          updated_at, payload_json
+        ) VALUES (${`${thread}-${id}`}, ${thread}, ${`root-${thread}`}, 'claudeAgent',
+          'provider_native', 'running', ${`${thread}-${id}-thread`}, ${at},
+          ${JSON.stringify({ nativeTaskRef: { nativeId: id } })})`;
+      }
+      if (options.asks !== undefined) {
+        // The request hangs under the tool that asked, which hangs under the run or the subagent.
+        const owner = options.asks === "agent" ? `root-${thread}` : `${thread}-a`;
+        for (const [id, parent] of [
+          [`request-node-${thread}`, `tool-${thread}`],
+          [`tool-${thread}`, owner],
+        ]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_nodes (
+            node_id, thread_id, parent_node_id, root_node_id, kind, status, payload_json
+          ) VALUES (${id}, ${thread}, ${options.asks === "childThread" ? null : parent},
+            ${`root-${thread}`}, 'tool_call', 'waiting', '{}')`;
+        }
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests (
+          runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+        ) VALUES (${`request-${thread}`},
+          ${options.asks === "childThread" ? `${thread}-a-thread` : thread},
+          ${`request-node-${thread}`}, 'command', 'pending', ${at}, '{}')`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, provider, status, updated_at, payload_json
+      ) VALUES (${`provider-${thread}`}, ${thread}, 'claudeAgent', 'idle', ${at},
+        ${JSON.stringify({ pendingBackgroundTasks: options.tasks ?? [] })})`;
+    });
+    const background = (taskId: string) => ({ kind: "subagent", taskId });
+    const signIn = { kind: "command", taskId: "sign-in", awaited: true, needsUserAction: true };
+
+    // Everything in these waits on a person.
+    yield* insertThread("approval", { run: "running", asks: "agent" });
+    yield* insertThread("foreground", { run: "running", asks: "subagent", subagents: ["a"] });
+    yield* insertThread("codex", { run: "running", asks: "childThread", subagents: ["a"] });
+    yield* insertThread("after-run", {
+      asks: "subagent",
+      subagents: ["a"],
+      tasks: [background("a")],
+    });
+    yield* insertThread("sign-in", { tasks: [signIn, { kind: "command", taskId: "dev-server" }] });
+    expect(yield* KeepAwake.workingThreads).toBe(0);
+
+    const working = {
+      plain: { run: "running" },
+      "approval-and-subagent": { run: "running", asks: "agent", subagents: ["a"] },
+      "two-subagents": { run: "running", asks: "subagent", subagents: ["a", "b"] },
+      "background-asks": {
+        run: "running",
+        asks: "subagent",
+        subagents: ["a"],
+        tasks: [background("a")],
+      },
+      "sign-in-and-command": {
+        tasks: [signIn, { kind: "command", taskId: "tests", awaited: true }],
+      },
+    } as const;
+    for (const [index, [thread, options]] of Object.entries(working).entries()) {
+      yield* insertThread(thread, options);
+      expect(yield* KeepAwake.workingThreads, thread).toBe(index + 1);
+    }
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a large unrelated event between work changes does not overflow the work stream", () =>
   Effect.gen(function* () {
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
