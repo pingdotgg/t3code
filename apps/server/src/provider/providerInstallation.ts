@@ -364,6 +364,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+    if (protectedPaths === null) {
+      return yield* new ProviderSetupError({
+        instanceId: input.instanceId,
+        operation: "remove-install",
+        detail:
+          "A provider instance finds its command through a secret PATH. Set its full executable path before removing this runtime.",
+      });
+    }
     const state = yield* route
       .remove(protectedPaths)
       .pipe(Effect.mapError(failure(input.instanceId)));

@@ -36,7 +36,7 @@ import {
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
-import { makeUnusedReleases, selectManagedRelease } from "./managedRelease.ts";
+import { makeDeleteUnusedReleases, selectManagedRelease } from "./managedRelease.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
@@ -178,15 +178,15 @@ export class CodexInstallation extends Context.Service<
       const config = yield* ServerConfig.ServerConfig;
       return yield* makeCodexInstallation({
         baseDir: config.baseDir,
-        unusedReleases: yield* makeUnusedReleases,
+        deleteUnusedReleases: yield* makeDeleteUnusedReleases,
       });
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
-  /** Which superseded releases nothing uses; all of them when absent. */
-  readonly unusedReleases?: Effect.Success<typeof makeUnusedReleases>;
+  /** Checks for other users before deleting superseded releases; without it only leases count. */
+  readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
   readonly validate?: (
     executable: CodexExecutable,
@@ -590,9 +590,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       },
       Effect.mapError(wrapFailure("verify", "The downloaded Codex runtime could not start.")),
     );
-  // Each update lands in its own directory. Best effort: a busy gate means a session is
-  // resolving, so the next start or update finishes the cleanup.
-  const pruneInactiveReleases = Effect.gen(function* () {
+  const supersededReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
     const superseded: Array<string> = [];
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
@@ -604,16 +602,45 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       const directory = path.join(managedDirectory, entry);
       if (!leases.has(directory)) superseded.push(directory);
     }
-    for (const directory of yield* (
-      options.unusedReleases?.(superseded) ?? Effect.succeed(superseded)
-    )) {
-      yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
-    }
-  }).pipe(
-    gate.withPermitsIfAvailable(1),
-    Effect.ignore,
-    Effect.withSpan("CodexInstallation.pruneInactiveReleases"),
-  );
+    return superseded;
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  // The staging prefix lets a later start sweep what an interrupted delete left behind.
+  const removeRelease = (directory: string) => {
+    const doomed = path.join(managedDirectory, `.install-removed-${path.basename(directory)}`);
+    return fs
+      .rename(directory, doomed)
+      .pipe(
+        Effect.andThen(fs.remove(doomed, { recursive: true, force: true })),
+        Effect.ignore,
+        Effect.uninterruptible,
+      );
+  };
+  // Each update lands in its own directory. Best effort: what stays is checked again on the next
+  // start or update. Reading the process list is slow, so startup and activation do not wait.
+  const pruneInactiveReleases = (
+    options.deleteUnusedReleases
+      ? options
+          .deleteUnusedReleases({
+            root: managedDirectory,
+            superseded: supersededReleases,
+            exclusively: (use) =>
+              gate.withPermit(
+                SubscriptionRef.get(state).pipe(
+                  // An install may be verifying a release that is already on disk.
+                  Effect.flatMap((current) =>
+                    isRunning(current) ? Effect.succeed([]) : use(removeRelease),
+                  ),
+                  Effect.orElseSucceed(() => []),
+                ),
+              ),
+          })
+          .pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
+      : supersededReleases.pipe(
+          Effect.flatMap(Effect.forEach(removeRelease, { discard: true })),
+          gate.withPermitsIfAvailable(1),
+          Effect.asVoid,
+        )
+  ).pipe(Effect.withSpan("CodexInstallation.pruneInactiveReleases"));
 
   const install = Effect.fn("CodexInstallation.install")(
     function* (release: CodexReleaseAsset) {
@@ -643,7 +670,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           });
           yield* ensureEligible();
           yield* fs.rename(pointer, activePath);
-          yield* pruneInactiveReleases;
           yield* SubscriptionRef.update(
             state,
             (current) =>
@@ -657,6 +683,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
                 message: null,
               }) satisfies ProviderInstallState,
           );
+          yield* pruneInactiveReleases;
         },
         Effect.scoped,
         Effect.uninterruptible,

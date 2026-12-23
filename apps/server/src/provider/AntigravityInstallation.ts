@@ -45,7 +45,7 @@ import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { makeUnusedReleases } from "./managedRelease.ts";
+import { makeDeleteUnusedReleases } from "./managedRelease.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
@@ -162,7 +162,7 @@ export class AntigravityInstallation extends Context.Service<
       const settings = yield* ServerSettings.ServerSettingsService;
       return yield* makeAntigravityInstallation({
         baseDir: config.baseDir,
-        unusedReleases: yield* makeUnusedReleases,
+        deleteUnusedReleases: yield* makeDeleteUnusedReleases,
         updateChecksEnabled: settings.getSettings.pipe(
           Effect.map((value) => value.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
@@ -174,8 +174,8 @@ export class AntigravityInstallation extends Context.Service<
 
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
-  /** Which superseded releases nothing uses; all of them when absent. */
-  readonly unusedReleases?: Effect.Success<typeof makeUnusedReleases>;
+  /** Checks for other users before deleting superseded releases; without it only leases count. */
+  readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
   readonly validate?: (
@@ -1220,19 +1220,43 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       }),
     );
 
-  // Each update lands in its own directory. Best effort: a busy gate means a session is
-  // resolving, so the next start or update finishes the cleanup.
+  const supersededReleases = Effect.gen(function* () {
+    const active = yield* readRecord(activePath, ActiveRelease);
+    return (yield* fs.readDirectory(versionsDirectory))
+      .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
+      .map((entry) => path.join(versionsDirectory, entry))
+      .filter((directory) => !leases.has(directory));
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  // Each update lands in its own directory. Best effort: what stays is checked again on the next
+  // start or update. Reading the process list is slow, so startup and activation do not wait.
   const pruneInactiveReleasesBody = Effect.fn("AntigravityInstallation.pruneInactiveReleasesBody")(
     function* (ensureLockHeld: LockGuard) {
-      if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
-      const active = yield* readRecord(activePath, ActiveRelease);
-      const superseded = (yield* fs.readDirectory(versionsDirectory))
-        .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
-        .map((entry) => path.join(versionsDirectory, entry))
-        .filter((directory) => !leases.has(directory));
-      for (const directory of yield* (
-        options.unusedReleases?.(superseded) ?? Effect.succeed(superseded)
-      )) {
+      if (options.deleteUnusedReleases) {
+        yield* options
+          .deleteUnusedReleases({
+            root: versionsDirectory,
+            superseded: supersededReleases,
+            exclusively: (use) =>
+              gate.withPermit(
+                withManagedLock("activate", (held) =>
+                  Effect.all([SubscriptionRef.get(state), hasSymlinkedManagedRoot]).pipe(
+                    // An install may be verifying a release that is already on disk.
+                    Effect.flatMap(([current, symlinked]) =>
+                      isRunning(current) || symlinked
+                        ? Effect.succeed([])
+                        : use((directory) =>
+                            removeReleaseDirectory(directory, held).pipe(Effect.ignore),
+                          ),
+                    ),
+                  ),
+                ).pipe(Effect.orElseSucceed(() => [])),
+              ),
+          })
+          .pipe(Effect.interruptible, Effect.forkIn(serviceScope));
+        return;
+      }
+      if (yield* hasSymlinkedManagedRoot) return;
+      for (const directory of yield* supersededReleases) {
         yield* ensureLockHeld;
         yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
       }
