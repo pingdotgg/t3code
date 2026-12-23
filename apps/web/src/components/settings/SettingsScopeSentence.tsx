@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
@@ -13,7 +14,11 @@ import {
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import {
+  useEnvironments,
+  useOfflineEnvironmentIds,
+  type EnvironmentPresentation,
+} from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -619,6 +624,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   const gt = useGT();
   const selected = groups.find((group) => group.projectKey === value.project);
   const filteredGroups = projectScopeMenuGroups(groups, value);
+  const offlineEnvironmentIds = useOfflineEnvironmentIds();
   return (
     <ScopeMenu
       ariaLabel={gt`Project scope`}
@@ -664,6 +670,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
                 defer={filteredGroups.length > 6}
               />
             ),
+            offline: isProjectOffline(group.memberProjects, offlineEnvironmentIds),
           };
         });
       }}

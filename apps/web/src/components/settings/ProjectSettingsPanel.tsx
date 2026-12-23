@@ -14,7 +14,7 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -31,7 +31,11 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironments,
+  useOfflineEnvironmentIds,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
@@ -280,6 +284,12 @@ function ProjectDetail({
   const { environments } = useEnvironments();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
+  );
+  const offlineEnvironmentIds = useOfflineEnvironmentIds();
+  const offlineEnvironment = environments.find(
+    ({ environmentId }) =>
+      offlineEnvironmentIds.has(environmentId) &&
+      group.memberProjects.some((member) => member.environmentId === environmentId),
   );
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canEditGroup = group.memberProjects.every((member) =>
@@ -569,7 +579,16 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup ? (
+          {!canEditGroup && offlineEnvironment ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+              <p className="text-sm text-muted-foreground">
+                {gt`${{ environment: offlineEnvironment.label }} is not connected.`}
+              </p>
+              <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
+                <T>Open Environments</T>
+              </Button>
+            </div>
+          ) : !canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt`Shared settings require permission to change every checkout in this group.`

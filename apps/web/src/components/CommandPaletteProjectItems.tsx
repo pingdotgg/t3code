@@ -22,6 +22,7 @@ export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
+  readonly offline?: boolean;
 }
 
 interface ProjectItemsInput {
@@ -84,6 +85,14 @@ export function buildProjectSearchItems(
               <bdi dir={textDirection(label)}>{label}</bdi>
             </Fragment>
           ))}
+          {members.every(
+            (member) => input.locationByEnvironmentId.get(member.environmentId)?.offline,
+          ) ? (
+            <>
+              {" · "}
+              <T>Offline</T>
+            </>
+          ) : null}
         </span>
       ) : (
         <ProjectLocationDescription
@@ -162,6 +171,14 @@ function ProjectLocationDescription(props: {
           {location.label}
         </span>
       </span>
+      {location.offline ? (
+        <>
+          <CommandPaletteMetaDot />
+          <span className="shrink-0">
+            <T>Offline</T>
+          </span>
+        </>
+      ) : null}
       <CommandPaletteMetaDot />
       <span dir="ltr" className="min-w-0 flex-1 truncate">
         {props.workspaceRoot}

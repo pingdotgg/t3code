@@ -436,11 +436,12 @@ export function SidebarProjectScopeMenu({
                 >
                   {label}
                 </span>
-                {project && showProjectEnvironments ? (
+                {project ? (
                   <ProjectEnvironmentBadge
                     group={project}
                     primaryEnvironmentId={primaryEnvironmentId}
                     machineByEnvironmentId={environmentMachineById}
+                    showMachine={showProjectEnvironments}
                   />
                 ) : null}
                 {project ? (

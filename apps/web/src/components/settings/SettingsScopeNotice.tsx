@@ -1,12 +1,17 @@
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import {
+  useEnvironments,
+  useOfflineEnvironmentIds,
+  type EnvironmentPresentation,
+} from "../../state/environments";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -30,6 +35,7 @@ interface ScopeChoice {
   label: string;
   secondary?: string;
   icon: ReactNode;
+  offline?: boolean;
   search: SettingsScopeSearch;
 }
 
@@ -53,6 +59,7 @@ export function SettingsScopeNotice({
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+  const offlineEnvironmentIds = useOfflineEnvironmentIds();
   const environmentIcon = (environment: EnvironmentPresentation | undefined) =>
     environment ? (
       <EnvironmentMachineIcon
@@ -84,6 +91,7 @@ export function SettingsScopeNotice({
             label: primary,
             secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
             icon: environmentIcon(environment),
+            offline: offlineEnvironmentIds.has(member.environmentId),
             search: {
               project: group.projectKey,
               machine: member.environmentId,
@@ -102,6 +110,7 @@ export function SettingsScopeNotice({
               group.workspaceRoot,
             ].join(" · "),
             icon: <ProjectFavicon project={group} className="size-4 shrink-0" defer />,
+            offline: isProjectOffline(group.memberProjects, offlineEnvironmentIds),
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"
@@ -171,6 +180,11 @@ export function SettingsScopeNotice({
             </SharedTooltipTrigger>
           ) : null}
         </span>
+        {choice.offline ? (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            <T>Offline</T>
+          </span>
+        ) : null}
         <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       </button>
     ));

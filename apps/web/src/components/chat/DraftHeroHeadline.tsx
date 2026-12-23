@@ -508,11 +508,12 @@ function DraftHeroProjectPicker({
                     onToggle={() => toggleProjectGroupPin(entry.group)}
                   />
                 ) : null}
-                {entry && showProjectEnvironments ? (
+                {entry ? (
                   <ProjectEnvironmentBadge
                     group={entry.group}
                     primaryEnvironmentId={primaryEnvironmentId}
                     machineByEnvironmentId={environmentMachineById}
+                    showMachine={showProjectEnvironments}
                   />
                 ) : null}
               </ComboboxItem>

@@ -62,6 +62,7 @@ import {
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import {
   pickableProjectGroups,
   sameProjects,
@@ -130,6 +131,7 @@ import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
+  offlineEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -743,6 +745,7 @@ function ChatsContent() {
     [],
   );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
@@ -765,7 +768,13 @@ function ChatsContent() {
         m(msg({ context: "filter menu heading" })`Project`),
         [
           { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
+          ...projectOptions.map((scope) => ({
+            value: scope.key,
+            // The native menu has no second line.
+            label: isProjectOffline(scope.projects, offlineEnvironmentIds)
+              ? `${scope.title} · ${m(msg({ context: "connection status" })`Offline`)}`
+              : scope.title,
+          })),
         ],
         projectFilter,
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),
@@ -777,6 +786,7 @@ function ChatsContent() {
     filterEnvironments,
     m,
     machineByEnvironmentId,
+    offlineEnvironmentIds,
     projectFilter,
     projectOptions,
     saveFilters,

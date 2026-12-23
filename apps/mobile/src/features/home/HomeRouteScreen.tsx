@@ -8,6 +8,7 @@ import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   enterThreadSelection,
@@ -19,7 +20,7 @@ import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { offlineEnvironmentIdsAtom, threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
@@ -165,6 +166,7 @@ export function HomeRouteScreen() {
       ),
     [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
   );
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const projectFilterOptions = useMemo(
     () =>
       pickableProjectGroups(
@@ -177,8 +179,9 @@ export function HomeRouteScreen() {
       ).map((scope) => ({
         key: scope.key,
         label: scope.title,
+        offline: isProjectOffline(scope.projects, offlineEnvironmentIds),
       })),
-    [projectScopes, threads],
+    [projectScopes, threads, offlineEnvironmentIds],
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;

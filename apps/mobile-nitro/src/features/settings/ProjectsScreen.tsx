@@ -5,6 +5,7 @@ import {
   pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   runAtomCommand,
@@ -25,6 +26,7 @@ import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { offlineEnvironmentIdsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import {
@@ -49,6 +51,7 @@ export function ProjectsScreen() {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const groups = useAtomValue(projectGroupsAtom);
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => (
@@ -56,7 +59,14 @@ export function ProjectsScreen() {
       key={group.key}
       icon={group.pinned ? "pin" : "folder"}
       title={group.label}
-      subtitle={checkoutCount(group.members.length, m)}
+      subtitle={
+        isProjectOffline(
+          group.members.map((member) => member.project),
+          offlineEnvironmentIds,
+        )
+          ? `${m(msg({ context: "connection status" })`Offline`)} · ${checkoutCount(group.members.length, m)}`
+          : checkoutCount(group.members.length, m)
+      }
       chevron
       onPress={() => navigation.push("Project", { groupKey: group.key })}
     />

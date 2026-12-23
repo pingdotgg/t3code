@@ -10,6 +10,7 @@ import {
   isRepositoryRootProject,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -32,7 +33,7 @@ import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom, offlineEnvironmentIdsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -138,6 +139,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const { allProjects, environmentId, targets } = context;
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
@@ -317,6 +319,15 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           <GroupedSection key="projects">
             {visible.map((scope) => {
               const project = selectionTarget(scope, environmentId, connected);
+              const location =
+                scope.projects.length > 1
+                  ? m(
+                      msg`${plural(
+                        { count: scope.projects.length },
+                        { other: part`${{ count: scope.projects.length }} workspaces` },
+                      )}`,
+                    )
+                  : project.workspaceRoot;
               return (
                 <PickerRow
                   key={scope.key}
@@ -332,14 +343,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                   }
                   title={scope.title}
                   subtitle={
-                    scope.projects.length > 1
-                      ? m(
-                          msg`${plural(
-                            { count: scope.projects.length },
-                            { other: part`${{ count: scope.projects.length }} workspaces` },
-                          )}`,
-                        )
-                      : project.workspaceRoot
+                    isProjectOffline(scope.projects, offlineEnvironmentIds)
+                      ? `${m(msg({ context: "connection status" })`Offline`)} · ${location}`
+                      : location
                   }
                   onPress={() => choose(project)}
                 />
