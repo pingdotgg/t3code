@@ -84,14 +84,17 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly outcome: ProviderConsumeResetCreditOutcome;
     /** Read before redeeming: a live update can lower the usage before the redemption returns. */
     readonly before: UsageSnapshot;
+    readonly getSnapshot: Effect.Effect<UsageSnapshot>;
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
-    const before = input.before.usageLimits;
-    const usedBefore = before?.windows.filter((window) => window.usedPercent > 0) ?? [];
+    // A failed read republishes this snapshot, which may already hold a live update.
+    const published = (yield* input.getSnapshot).usageLimits?.checkedAt;
+    const usedBefore =
+      input.before.usageLimits?.windows.filter((window) => window.usedPercent > 0) ?? [];
     const confirmed = ({ usageLimits }: UsageSnapshot) =>
       input.outcome !== "reset" ||
       (usageLimits !== undefined &&
-        usageLimits.checkedAt !== before?.checkedAt &&
+        usageLimits.checkedAt !== published &&
         usageLimits.unavailable?.reason !== "probeFailed" &&
         // Some resets refill a single window, so one drop is enough.
         (usedBefore.length === 0 ||
