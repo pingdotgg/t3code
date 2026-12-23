@@ -6,7 +6,7 @@ import type {
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { previewBridge } from "~/components/preview/previewBridge";
+import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
 import {
   preventThumbButtonFocus,
   takeThumbButtonNavigation,
@@ -95,6 +95,8 @@ export function HostedBrowserWebview(props: {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
+  /** Page of a destroyed guest, until another one registers. */
+  const lostUrlRef = useRef<string | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
@@ -153,8 +155,8 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
-  const remountCrashedWebview = useEffectEvent((url = initialUrl ?? initialSrc) => {
-    setRecoverySrc(url);
+  const remountCrashedWebview = useEffectEvent((url?: string) => {
+    setRecoverySrc(url ?? lostUrlRef.current ?? initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
 
@@ -170,7 +172,6 @@ export function HostedBrowserWebview(props: {
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let registeredWebContentsId: number | null = null;
-    let recoveryExhausted = false;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -183,6 +184,7 @@ export function HostedBrowserWebview(props: {
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
             await bridge.registerWebview(runtimeTabId, webContentsId);
             registeredWebContentsId = webContentsId;
+            lostUrlRef.current = null;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
           }
         } catch {}
@@ -191,10 +193,7 @@ export function HostedBrowserWebview(props: {
     const recoverGuest = () => {
       if (disposed || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
-      if (!recovery) {
-        recoveryExhausted = true;
-        return;
-      }
+      if (!recovery) return;
       crashRecoveryRef.current = recovery.state;
       recoveryTimeout = setTimeout(() => {
         recoveryTimeout = null;
@@ -216,16 +215,17 @@ export function HostedBrowserWebview(props: {
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || state.webContentsId !== null) return;
-      if (registeredWebContentsId !== null) {
-        registeredWebContentsId = null;
-        recoverGuest();
-      } else if (recoveryExhausted && state.navStatus.kind === "Loading") {
-        // Entering an address or reloading retries a tab that automatic recovery gave up on.
-        recoveryExhausted = false;
-        crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
-        remountCrashedWebview(state.navStatus.url);
-      }
+      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
+      if (state.webContentsId !== null) return;
+      registeredWebContentsId = null;
+      lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
+      recoverGuest();
+    });
+    guestRequests.set(runtimeTabId, (url) => {
+      if (lostUrlRef.current === null) return false;
+      crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
+      remountCrashedWebview(url);
+      return true;
     });
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);
@@ -237,6 +237,7 @@ export function HostedBrowserWebview(props: {
       disposed = true;
       if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
       unsubscribeState();
+      guestRequests.delete(runtimeTabId);
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);

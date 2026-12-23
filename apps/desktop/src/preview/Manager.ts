@@ -2185,7 +2185,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               return [Option.none<PreviewTabState>(), tabs] as const;
             }
             const { favicon: _favicon, ...currentWithoutFavicon } = current;
-            const next: PreviewTabState = { ...currentWithoutFavicon, webContentsId: null };
+            const next: PreviewTabState = {
+              ...currentWithoutFavicon,
+              webContentsId: null,
+              // Nothing is left to finish the load, so the toolbar must offer refresh instead of stop.
+              navStatus:
+                current.navStatus.kind === "Loading"
+                  ? { ...current.navStatus, kind: "Success" }
+                  : current.navStatus,
+            };
             return [
               Option.some(next),
               replaceMap(tabs, (copy) => {
@@ -2358,17 +2366,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
       else leavingGuests.delete(wc.id);
     });
-  const refresh = (tabId: string) =>
-    leavePage("refresh", tabId, (wc) => wc.reload()).pipe(
-      Effect.catchTags({
-        PreviewWebviewNotInitializedError: Effect.fnUntraced(function* (error) {
-          const navStatus = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.navStatus;
-          if (!navStatus || navStatus.kind === "Idle") return yield* error;
-          // The renderer mounts a new guest for a tab that navigates without one.
-          yield* navigate(tabId, navStatus.url);
-        }),
-      }),
-    );
+  const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
   const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
   const hardReload = (tabId: string) =>
     leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
