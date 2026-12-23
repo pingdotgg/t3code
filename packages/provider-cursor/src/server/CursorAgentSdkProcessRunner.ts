@@ -88,6 +88,7 @@ function workerExitError(method: string, exitCode: number | undefined, stderr: s
 
 interface SpawnedCursorWorker {
   readonly scope: Scope.Scope;
+  readonly unit: string | undefined;
   /** Routes worker-side protocol logs to the session that produced them. */
   readonly protocolLoggers: Map<string, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
   readonly sessionProtocolLoggers: Map<number, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
@@ -646,6 +647,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
 
         return {
           scope: workerScope,
+          unit: wrapped.unit,
           protocolLoggers,
           sessionProtocolLoggers,
           nextId,
@@ -778,6 +780,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const lease = yield* acquireWorker;
         const { worker } = lease;
         const sessionId = worker.nextId();
+        // One worker environment serves every session, so its shells cannot name their thread.
+        const unshare =
+          worker.unit === undefined ? undefined : agentScope.share(worker.unit, input.threadId);
         if (protocolLogger !== undefined) {
           worker.protocolLoggers.set(input.providerSessionId, protocolLogger);
           worker.sessionProtocolLoggers.set(sessionId, protocolLogger);
@@ -788,6 +793,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         let sessionClosed = false;
         let handedOff = false;
         const forgetLogger = Effect.sync(() => {
+          unshare?.();
           worker.closeBackgroundShellSession(sessionId);
           worker.sessionProtocolLoggers.delete(sessionId);
           if (worker.protocolLoggers.get(input.providerSessionId) === protocolLogger) {

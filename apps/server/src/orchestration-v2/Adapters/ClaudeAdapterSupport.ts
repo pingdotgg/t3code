@@ -255,10 +255,11 @@ export interface ClaudeAgentSdkQuerySession {
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
   /**
-   * Whether a server the thread's agent started, such as a dev server or a database, is listening.
-   * Closing this process ends it. Scans the host's ports, so ask only before closing.
+   * Whether a server the thread's agent started, such as a dev server or a database, is listening,
+   * or a job it detached from its shell still runs. Closing this process ends them. Scans the
+   * host's ports and the agent's processes, so ask only before closing.
    */
-  readonly hasListeningServer: Effect.Effect<boolean>;
+  readonly hasAgentJob: Effect.Effect<boolean>;
   /** User MCP servers left out after Claude never finished registering them. */
   readonly unavailableMcpServers?: ReadonlyArray<string>;
 }

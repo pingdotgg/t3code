@@ -56,6 +56,20 @@ export interface AgentScopeShape {
    */
   readonly kill: (threadId: string) => Effect.Effect<boolean>;
   /**
+   * Whether a job the agent left running outside its process tree, such as `nohup job &` once
+   * its shell exited, would end with the scope. By thread: the scopes those threads own, and
+   * jobs in shared scopes carrying their T3CODE_THREAD_ID. By unit: a shared scope as a whole.
+   * Reads the scope's processes on Linux, so ask only before an optional stop.
+   */
+  readonly hasDetachedJob: (
+    owner: { readonly threadIds: ReadonlySet<string> } | { readonly unit: string },
+  ) => Effect.Effect<boolean>;
+  /**
+   * Counts every detached job in a shared scope as this thread's too, for an agent whose
+   * shells carry no T3CODE_THREAD_ID. Call the returned function when the thread leaves it.
+   */
+  readonly share: (unit: string, threadId: string) => () => void;
+  /**
    * Where agents' memory can be read: the cgroup of the agents slice and of each
    * live agent scope, with the thread that owns it. Undefined without scopes.
    */
@@ -149,6 +163,8 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     stop: () => Effect.void,
     hold: () => Effect.void,
     kill: () => Effect.succeed(false),
+    hasDetachedJob: () => Effect.succeed(false),
+    share: () => () => {},
     controlGroups: Effect.undefined,
     clear: () => Effect.void,
   }),

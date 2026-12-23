@@ -47,6 +47,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -3087,6 +3088,72 @@ it.effect(
             portDiscoveryLayer,
           }),
         ),
+        Effect.scoped,
+      );
+    }),
+);
+
+// regression: #62531 idle release stopped the agent's scope under a detached job with no port
+it.effect(
+  "ProviderSessionManagerV2 defers idle release while a job the agent detached runs, and releases once it exits",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const jobRunning = yield* Ref.make(true);
+      const probes = yield* Queue.unbounded<ReadonlyArray<string>>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-detached-job-pin",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-detached-job-pin",
+          projectId,
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        // Stays alive past maxIdlePinMs: closing the session would end the job.
+        for (let minute = 0; minute < 5; minute += 1) {
+          yield* TestClock.adjust("1 minute");
+          assert.deepEqual(yield* Queue.take(probes), [threadId]);
+        }
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(jobRunning, false);
+        yield* TestClock.adjust("1 minute");
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            maxIdlePinMs: 2 * 60_000,
+            backgroundTasksEndWithProcess: false,
+            eventStreamsEnded,
+          }),
+        ),
+        Effect.provideService(AgentScope, {
+          ...AgentScope.defaultValue(),
+          hasDetachedJob: (owner) =>
+            Queue.offer(probes, "threadIds" in owner ? [...owner.threadIds] : []).pipe(
+              Effect.andThen(Ref.get(jobRunning)),
+            ),
+        }),
         Effect.scoped,
       );
     }),

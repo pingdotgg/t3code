@@ -99,6 +99,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -1986,6 +1987,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
+  const agentScope = yield* AgentScope;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -7057,12 +7059,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy available until idle expiry, just as when releasing the finished task.
+            // copy available until idle expiry, just as when releasing the finished task, and
+            // a job the delegate detached until it exits.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
+              ((yield* backgroundCompactions.forFollowUp(
+                session.id,
+                thread.activeProviderThreadId,
+              )) ||
+                (yield* agentScope.hasDetachedJob({ threadIds: new Set([thread.id]) })))
             )
               return;
             yield* emit(
@@ -17854,6 +17861,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
             )
               continue;
+            // Detaching stops the agent's scope and a job the delegate detached with it. Idle
+            // release takes the session once the job has exited.
+            if (yield* agentScope.hasDetachedJob({ threadIds: new Set([childThreadId]) })) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(

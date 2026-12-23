@@ -21,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { detachedPids, isCrashHandler, parseProcessStat, unreadAncestors } from "./detachedJobs.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -118,6 +119,11 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+// A shell's command line nests a few processes deep; a longer chain outside the scope is not followed.
+const ANCESTOR_READ_ROUNDS = 8;
+const PROC_READ_CONCURRENCY = 16;
+// PortScanner.AGENT_THREAD_ENV, which a shared agent's shells carry for their thread.
+const THREAD_ENV_PREFIX = "T3CODE_THREAD_ID=";
 
 const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
@@ -376,6 +382,9 @@ export const make = Effect.gen(function* () {
     diagnosed: boolean;
   }
   const scopeByThread = new Map<string, TrackedScope>();
+  /** The agent of each running scope no thread owns, until `stop`. */
+  const sharedAgentPids = new Map<string, number>();
+  const sharingThreads = new Map<string, Set<{ readonly threadId: string }>>();
   const findByUnit = (unit: string) =>
     [...scopeByThread].find(([, tracked]) => tracked.unit === unit);
 
@@ -578,7 +587,80 @@ export const make = Effect.gen(function* () {
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
   });
 
+  const readProcFile = (pid: number, file: string) =>
+    fileSystem.readFileString(`/proc/${pid}/${file}`).pipe(Effect.orElseSucceed(() => ""));
+
+  const readStats = (pids: ReadonlyArray<number>) =>
+    Effect.forEach(
+      pids,
+      (pid) =>
+        readProcFile(pid, "stat").pipe(Effect.map((raw) => [pid, parseProcessStat(raw)] as const)),
+      { concurrency: PROC_READ_CONCURRENCY },
+    );
+
+  const detachedJobs = Effect.fn("agentScope.detachedJobs")(function* (
+    unit: string,
+    agentPid: number,
+  ) {
+    // The agent's own cgroup, which also tells a reused pid from the agent.
+    const controlGroup = /^0::(.+)$/m.exec(yield* readProcFile(agentPid, "cgroup"))?.[1];
+    if (controlGroup === undefined || path.basename(controlGroup) !== unit) return undefined;
+    const scopePids = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+      .split("\n")
+      .flatMap((line) => (line.length === 0 ? [] : [Number(line)]));
+    const stats = new Map(yield* readStats(scopePids));
+    for (let round = 0; round < ANCESTOR_READ_ROUNDS; round++) {
+      const unread = unreadAncestors(stats, agentPid);
+      if (unread.length === 0) break;
+      for (const [pid, stat] of yield* readStats(unread)) stats.set(pid, stat);
+    }
+    return yield* Effect.filter(
+      detachedPids(scopePids, stats, agentPid),
+      (pid) =>
+        readProcFile(pid, "cmdline").pipe(
+          Effect.map((commandLine) => !isCrashHandler(commandLine)),
+        ),
+      { concurrency: PROC_READ_CONCURRENCY },
+    );
+  });
+
+  const hasDetachedJob: AgentScopeShape["hasDetachedJob"] = Effect.fn("AgentScope.hasDetachedJob")(
+    function* (owner) {
+      if ("unit" in owner) {
+        const agentPid = sharedAgentPids.get(owner.unit);
+        if (agentPid === undefined) return false;
+        return ((yield* detachedJobs(owner.unit, agentPid)) ?? []).length > 0;
+      }
+      for (const threadId of owner.threadIds) {
+        const tracked = scopeByThread.get(threadId);
+        if (tracked === undefined || tracked.shared || tracked.pid === undefined) continue;
+        if (((yield* detachedJobs(tracked.unit, tracked.pid)) ?? []).length > 0) return true;
+      }
+      for (const [unit, agentPid] of sharedAgentPids) {
+        const jobs = yield* detachedJobs(unit, agentPid);
+        // The agent left without a stop: nothing more can be asked of its scope.
+        if (jobs === undefined) {
+          sharedAgentPids.delete(unit);
+          continue;
+        }
+        if (jobs.length === 0) continue;
+        const sharers = sharingThreads.get(unit) ?? [];
+        if ([...sharers].some(({ threadId }) => owner.threadIds.has(threadId))) return true;
+        for (const pid of jobs) {
+          const threadId = (yield* readProcFile(pid, "environ"))
+            .split("\0")
+            .find((entry) => entry.startsWith(THREAD_ENV_PREFIX))
+            ?.slice(THREAD_ENV_PREFIX.length);
+          if (threadId !== undefined && owner.threadIds.has(threadId)) return true;
+        }
+      }
+      return false;
+    },
+  );
+
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
+    sharedAgentPids.delete(unit);
+    sharingThreads.delete(unit);
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
@@ -727,8 +809,18 @@ export const make = Effect.gen(function* () {
       Effect.sync(() => {
         const owner = findByUnit(unit);
         if (owner !== undefined) owner[1].pid = pid;
+        if (owner === undefined || owner[1].shared) sharedAgentPids.set(unit, pid);
       }),
     kill,
+    hasDetachedJob,
+    share: (unit, threadId) => {
+      const sharer = { threadId };
+      const sharers = sharingThreads.get(unit) ?? new Set();
+      sharingThreads.set(unit, sharers.add(sharer));
+      return () => {
+        sharers.delete(sharer);
+      };
+    },
     controlGroups,
     clear,
   } satisfies AgentScopeShape;

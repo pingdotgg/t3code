@@ -42,6 +42,7 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    readonly procRoot: string;
     readonly memory: { total: number; swapKb: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
@@ -64,6 +65,7 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const procRoot = NodePath.join(bin, "proc");
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const completed: Array<ReadonlyArray<string>> = [];
@@ -130,7 +132,9 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
             }
-            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            const target = path
+              .replace("/sys/fs/cgroup", cgroupRoot)
+              .replace(/^\/proc\//, `${procRoot}/`);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
         readDirectory: (path, options) =>
@@ -150,6 +154,7 @@ const withFakeSystemd = <A, E>(
           oomdKills,
           stateDir,
           cgroupRoot,
+          procRoot,
           memory,
         }),
       ),
@@ -241,7 +246,114 @@ const launchCodex = (
     }),
   );
 
+/** Writes a scope's processes as the kernel lists them; `outside` have left its cgroup. */
+const writeProcesses = (
+  { cgroupRoot, procRoot }: { readonly cgroupRoot: string; readonly procRoot: string },
+  controlGroup: string,
+  processes: ReadonlyArray<{
+    readonly pid: number;
+    readonly parent: number;
+    readonly state?: string;
+    readonly command?: string;
+    readonly environ?: string;
+    readonly outside?: boolean;
+  }>,
+) => {
+  NodeFS.rmSync(procRoot, { recursive: true, force: true });
+  NodeFS.mkdirSync(NodePath.join(cgroupRoot, controlGroup), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(cgroupRoot, controlGroup, "cgroup.procs"),
+    processes.flatMap(({ pid, outside }) => (outside === true ? [] : [`${pid}\n`])).join(""),
+  );
+  for (const { pid, parent, state = "S", command = "sh", environ = "", outside } of processes) {
+    const directory = NodePath.join(procRoot, String(pid));
+    NodeFS.mkdirSync(directory, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(directory, "stat"),
+      `${pid} (a (job) x) ${state} ${parent} ${pid} ${pid} 0 -1\n`,
+    );
+    NodeFS.writeFileSync(NodePath.join(directory, "cmdline"), `${command}\0--flag\0`);
+    NodeFS.writeFileSync(NodePath.join(directory, "environ"), environ);
+    NodeFS.writeFileSync(
+      NodePath.join(directory, "cgroup"),
+      `0::${outside === true ? "/elsewhere.scope" : controlGroup}\n`,
+    );
+  }
+};
+
 describe("AgentScope service", () => {
+  // regression: #62531 idle and delegate release stopped the scope under a job with no port
+  it.effect("finds a job that outlived its shell, and nothing the agent still owns", () =>
+    withFakeSystemd((fake) =>
+      Effect.gen(function* () {
+        const { scope } = fake;
+        const launch = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "claude",
+          threadId: "thread-1",
+        });
+        const unit = unitOf(launch);
+        const controlGroup = `/agents.slice/${unit}`;
+        yield* scope.hold(unit, 100);
+        const own = { threadIds: new Set(["thread-1"]) };
+        const attached = [
+          { pid: 100, parent: 50 },
+          { pid: 101, parent: 100, command: "sleep" },
+          // A browser's main process moves to a scope of its own and leaves its children here.
+          { pid: 110, parent: 100, command: "mcp-server" },
+          { pid: 111, parent: 110, command: "chrome", outside: true },
+          { pid: 112, parent: 111, command: "chrome" },
+          { pid: 113, parent: 1, command: "/opt/google/chrome/chrome_crashpad_handler" },
+          { pid: 114, parent: 1, state: "Z" },
+        ];
+        writeProcesses(fake, controlGroup, attached);
+        assert.isFalse(yield* scope.hasDetachedJob(own));
+
+        writeProcesses(fake, controlGroup, [
+          ...attached,
+          { pid: 200, parent: 1 },
+          { pid: 201, parent: 200, command: "sleep" },
+        ]);
+        assert.isTrue(yield* scope.hasDetachedJob(own));
+        assert.isFalse(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-2"]) }));
+
+        // The agent's pid now names a process of another scope.
+        writeProcesses(fake, controlGroup, [
+          { pid: 100, parent: 50, outside: true },
+          { pid: 200, parent: 1 },
+        ]);
+        assert.isFalse(yield* scope.hasDetachedJob(own));
+      }),
+    ),
+  );
+
+  it.effect("finds a shared scope's job by its unit and by the thread its shell names", () =>
+    withFakeSystemd((fake) =>
+      Effect.gen(function* () {
+        const { scope } = fake;
+        const unit = unitOf(yield* launchCodex(scope, "thread-1"));
+        const controlGroup = `/agents.slice/${unit}`;
+        yield* scope.hold(unit, 100);
+        writeProcesses(fake, controlGroup, [
+          { pid: 100, parent: 50 },
+          { pid: 200, parent: 1, environ: "PATH=/bin\0T3CODE_THREAD_ID=thread-2\0" },
+        ]);
+        assert.isTrue(yield* scope.hasDetachedJob({ unit }));
+        assert.isTrue(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-2"]) }));
+        assert.isFalse(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-1"]) }));
+        // A worker whose shells name no thread counts the job for each thread it serves.
+        const unshare = scope.share(unit, "thread-1");
+        assert.isTrue(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-1"]) }));
+        unshare();
+        assert.isFalse(yield* scope.hasDetachedJob({ threadIds: new Set(["thread-1"]) }));
+
+        yield* scope.stop(unit);
+        assert.isFalse(yield* scope.hasDetachedJob({ unit }));
+      }),
+    ),
+  );
+
   it.effect("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
       Effect.gen(function* () {

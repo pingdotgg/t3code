@@ -3672,7 +3672,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           },
           query: {
             sessionId: sourceSessionId,
-            hasListeningServer: Effect.sync(() => serverListening),
+            hasAgentJob: Effect.sync(() => serverListening),
             onForkSession: realRunner.forkSession,
             onOpen: (input, ctrl, processIndex) =>
               Effect.gen(function* () {
@@ -7074,7 +7074,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       let serverListening = true;
       const h = yield* makeClaudeHarness({
         promptSuggestions: Ref.get(promptSuggestions),
-        query: { hasListeningServer: Effect.sync(() => serverListening) },
+        query: { hasAgentJob: Effect.sync(() => serverListening) },
       });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Start the dev server.", agent);

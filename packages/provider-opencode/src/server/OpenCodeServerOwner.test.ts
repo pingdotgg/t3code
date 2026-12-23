@@ -24,6 +24,7 @@ const makeRuntime = Effect.gen(function* () {
   const failNextStart = yield* Ref.make(false);
   const started = yield* Deferred.make<void>();
   const closed = yield* Deferred.make<void>();
+  const detachedJob = yield* Ref.make(false);
   const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
     startOpenCodeServerProcess: () =>
       Effect.gen(function* () {
@@ -46,6 +47,7 @@ const makeRuntime = Effect.gen(function* () {
           version: "1.14.19",
           isRunning: Effect.succeed(true),
           exitCode: Effect.never,
+          hasDetachedJob: Ref.get(detachedJob),
         };
       }),
     connectToOpenCodeServer: unusedRuntimeMethod,
@@ -54,7 +56,7 @@ const makeRuntime = Effect.gen(function* () {
     loadOpenCodeInventory: unusedRuntimeMethod,
     loadOpenCodeSkills: unusedRuntimeMethod,
   };
-  return { runtime, starts, closes, failNextStart, started, closed };
+  return { runtime, starts, closes, failNextStart, started, closed, detachedJob };
 });
 
 it.effect("shares concurrent borrowers and closes after the idle TTL", () =>
@@ -77,6 +79,30 @@ it.effect("shares concurrent borrowers and closes after the idle TTL", () =>
         expect(yield* Ref.get(testRuntime.starts)).toBe(1);
         yield* Deferred.succeed(release, undefined);
         expect(yield* Fiber.join(fibers)).toEqual(["http://127.0.0.1:1", "http://127.0.0.1:1"]);
+        yield* TestClock.adjust(Duration.seconds(31));
+        yield* Deferred.await(testRuntime.closed);
+        expect(yield* Ref.get(testRuntime.closes)).toBe(1);
+      }),
+    ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
+// regression: #62531 the idle close stopped the server's scope under a job an agent left running
+it.effect("keeps an idle server while a detached job runs in its scope", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    yield* Ref.set(testRuntime.detachedJob, true);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* OpenCodeServerOwner.make({
+          binaryPath: "opencode",
+          directory: "/project",
+        });
+        yield* owner.withServer(() => Effect.void);
+        yield* TestClock.adjust(Duration.minutes(5));
+        expect(yield* Ref.get(testRuntime.closes)).toBe(0);
+
+        yield* Ref.set(testRuntime.detachedJob, false);
         yield* TestClock.adjust(Duration.seconds(31));
         yield* Deferred.await(testRuntime.closed);
         expect(yield* Ref.get(testRuntime.closes)).toBe(1);

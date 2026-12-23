@@ -98,6 +98,8 @@ export interface OpenCodeServerProcess {
   readonly version: string;
   readonly isRunning: Effect.Effect<boolean>;
   readonly exitCode: Effect.Effect<number, never>;
+  /** Whether a job an agent detached from its shell still runs in the server's scope. */
+  readonly hasDetachedJob?: Effect.Effect<boolean>;
 }
 
 export interface OpenCodeServerConnection {
@@ -344,6 +346,8 @@ export class OpenCodeRuntime extends Context.Service<
       readonly port?: number;
       readonly hostname?: string;
       readonly timeoutMs?: number;
+      /** The only thread the server serves; without one its scope counts as shared. */
+      readonly threadId?: string;
       readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntimeError>;
     }) => Effect.Effect<OpenCodeServerProcess, OpenCodeRuntimeError, Scope.Scope>;
     readonly connectToOpenCodeServer: (input: {
@@ -355,6 +359,8 @@ export class OpenCodeRuntime extends Context.Service<
       readonly port?: number;
       readonly hostname?: string;
       readonly timeoutMs?: number;
+      /** Set when a server started for this connection serves only this thread. */
+      readonly threadId?: string;
     }) => Effect.Effect<OpenCodeServerConnection, OpenCodeRuntimeError, Scope.Scope>;
     readonly runOpenCodeCommand: (input: {
       readonly binaryPath: string;
@@ -651,7 +657,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       args,
       name: "opencode",
       env: input.environment,
-      shared: true,
+      threadId: input.threadId,
+      shared: input.threadId === undefined,
     });
     const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment);
     // A server T3 starts always has a password; without a configured one it is generated and
@@ -830,6 +837,9 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       serverPassword,
       version,
       isRunning: child.isRunning.pipe(Effect.orElseSucceed(() => false)),
+      ...(launch.unit === undefined
+        ? {}
+        : { hasDetachedJob: agentScope.hasDetachedJob({ unit: launch.unit }) }),
       exitCode: child.exitCode.pipe(
         Effect.map(Number),
         Effect.orElseSucceed(() => 0),
@@ -890,6 +900,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       ...(input.port !== undefined ? { port: input.port } : {}),
       ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
     }).pipe(
       Effect.map((server) => ({
         url: server.url,

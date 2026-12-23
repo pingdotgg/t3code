@@ -154,7 +154,13 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
           return;
         }
         yield* cancelIdleClose();
-        state.idleCloseFiber = yield* Effect.sleep(OPENCODE_SERVER_IDLE_TTL).pipe(
+        // Closing stops the server's scope and a job an agent left running in it, whose
+        // shell names no thread to pin. Look again each time the server would close.
+        const waitForIdleClose: Effect.Effect<void> = Effect.sleep(OPENCODE_SERVER_IDLE_TTL).pipe(
+          Effect.andThen(server.hasDetachedJob ?? Effect.succeed(false)),
+          Effect.flatMap((hasJob) => (hasJob ? waitForIdleClose : Effect.void)),
+        );
+        state.idleCloseFiber = yield* waitForIdleClose.pipe(
           Effect.andThen(
             mutex.withPermit(
               Effect.gen(function* () {

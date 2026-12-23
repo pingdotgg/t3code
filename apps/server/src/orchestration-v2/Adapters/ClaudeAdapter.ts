@@ -2388,7 +2388,15 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
-        hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
+        hasAgentJob: portDiscovery
+          .hasAgentServerForThreads(new Set([input.threadId]))
+          .pipe(
+            Effect.flatMap((listening) =>
+              listening
+                ? Effect.succeed(true)
+                : agentScope.hasDetachedJob({ threadIds: new Set([input.threadId]) }),
+            ),
+          ),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
@@ -16194,7 +16202,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !sessionCronsByNativeThread.has(nativeThreadId) &&
               goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0 &&
-              !(yield* existing.query.hasListeningServer)
+              !(yield* existing.query.hasAgentJob)
             ) {
               replaceIdleProcess = true;
             } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
@@ -16240,7 +16248,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
             !(yield* liveProcessRunsBackgroundWork(existing)) &&
-            !(yield* existing.query.hasListeningServer);
+            !(yield* existing.query.hasAgentJob);
           const canReuse =
             !startsUpdatedProgram &&
             !turnInput.resume &&
@@ -17984,7 +17992,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               )) ||
               adoptedCompactions.has(sourceNativeThreadId) ||
               // The copy could not be applied while it runs, so do not pay for the summary.
-              (yield* live.query.hasListeningServer) ||
+              (yield* live.query.hasAgentJob) ||
               live.lastTurn !== turn ||
               live.stopping ||
               (yield* Ref.get(queryContext)) !== live
@@ -18142,7 +18150,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const sourceProcess = yield* Ref.get(queryContext);
             if (
               sourceProcess?.nativeThreadId === source &&
-              (yield* sourceProcess.query.hasListeningServer)
+              (yield* sourceProcess.query.hasAgentJob)
             ) {
               return null;
             }
