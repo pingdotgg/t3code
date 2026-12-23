@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";

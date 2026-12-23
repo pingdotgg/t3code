@@ -11,22 +11,24 @@ import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { ServerClientSessionRecord, ServerPairingLinkRecord } from "~/environments/primary";
 import {
-  type AdvertisedEndpoint,
   type AuthClientMetadata,
   type AuthClientSession,
   type AuthGrantScope,
   type AuthPairingLink,
+  type ServerAuthPolicy,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  type DesktopBridge,
-  type DesktopServerExposureState,
-  type DesktopSshEnvironmentTarget,
-  type DesktopUpdateState,
-  type DesktopWslState,
-  type EnvironmentId,
-  type ServerAuthPolicy,
-  type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopServerExposureState,
+  DesktopSshEnvironmentTarget,
+  DesktopUpdateState,
+  DesktopWslState,
+} from "@t3tools/contracts/ipc";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
@@ -64,15 +66,12 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
 }
 
-/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
- * means unchecked. */
-export function missingTailscaleEndpointDescription(
+/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; a missing
+ * endpoint then means unchecked, not unavailable. */
+export function isTailscaleDetectionSkipped(
   state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
-  resolve: MessageResolver = mSource,
-): string {
-  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
-    ? resolve(msg("Turn on Network access to detect Tailscale."))
-    : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
+): boolean {
+  return state !== null && state.mode !== "network-accessible" && !state.tailscaleServeEnabled;
 }
 
 export function resolveTailscaleServeBaseUrl(

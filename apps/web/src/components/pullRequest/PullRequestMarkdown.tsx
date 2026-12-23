@@ -4,12 +4,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 
@@ -33,6 +30,7 @@ export const PullRequestMarkdownContext = createContext<{
   threadRef: ScopedThreadRef | null;
   /** The change request's `owner/name`, which can differ from the checkout the body renders in. */
   repository: string | null;
+  projectId?: ProjectId | undefined;
 } | null>(null);
 
 /** The list page panel that links in thread-less markdown open in; the Issues page provides its own. */
@@ -161,6 +159,7 @@ function PullRequestBodySegmentView({
         cwd={cwd}
         threadRef={threadRef}
         pullRequestPanelRef={threadRef ?? listPanelRef}
+        projectId={context?.projectId}
         environmentId={environmentId}
         {...(segment.kind === "markdown" && segment.footnotes
           ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
@@ -168,7 +167,7 @@ function PullRequestBodySegmentView({
             ? { extensions: context.extensions }
             : {})}
         lineBreaks={lineBreaks}
-        sourceControlMedia
+        sourceControlContent
         sourceControlMediaRepository={repository}
         onTaskListChange={
           onTaskListChange && segment.kind === "markdown"

@@ -8,11 +8,13 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  type OrchestrationV2CheckpointScope,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
+import {
   VcsProcessExitError,
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

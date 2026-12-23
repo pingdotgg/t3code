@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { pullRequestAgentThreadActions } from "./pullRequestAgentTasks";
-import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 describe("PR agent tasks", () => {
   it("lists a new thread, active threads, then settled ones in their own submenu", () => {

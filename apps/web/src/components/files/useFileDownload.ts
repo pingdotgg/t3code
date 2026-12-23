@@ -1,26 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages, useGT } from "gt-react";
-
-import { resolveAssetUrl } from "~/assets/assetUrls";
-
-import { assetEnvironment } from "~/state/assets";
-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
+import { useFileUrl } from "./useFileUrl";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const gt = useGT();
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    reportFailure: false,
-    refresh: true,
-  });
-  if (!canReadFiles || environmentId === null) return null;
+  const fileUrl = useFileUrl(environmentId);
+  if (fileUrl === null) return null;
   return (cwd: string, filePath: string | Promise<string>) => {
     let progressToast: string | undefined;
     const timer = setTimeout(() => {
@@ -31,16 +21,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
     }, 300);
     void (async () => {
       const path = await filePath;
-      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-      if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
-      const result = await createUrl({
-        environmentId,
-        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-      if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
-      await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
+      await downloadMedia(await fileUrl(cwd, path), path.split(/[\\/]/).at(-1) || path);
       if (progressToast !== undefined) toastManager.close(progressToast);
     })()
       .finally(() => clearTimeout(timer))
