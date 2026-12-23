@@ -360,7 +360,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
-  it.effect("looks up a finished turn's branch once when its checkpoint lands later", () =>
+  it.effect.each([
+    {
+      name: "looks up a finished turn's branch once when its checkpoint lands later",
+      settlesFirst: true,
+    },
+    // A run left waiting by an older server settles in the commit that captures its checkpoint.
+    { name: "looks up the branch of a run first settled by its checkpoint", settlesFirst: false },
+  ])("$name", ({ settlesFirst }) =>
     Effect.gen(function* () {
       const thread = makeThread("finished-turn-thread", { branch: "feature/finished" });
       const project = defaultProject({ id: thread.projectId });
@@ -371,8 +378,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
-        // The run completes in its own commit; checkpoint capture commits afterwards.
-        domainEvents: Stream.make(runCompletedEvent(thread)).pipe(
+        // Normally the run completes in its own commit and checkpoint capture commits afterwards.
+        domainEvents: Stream.fromIterable(settlesFirst ? [runCompletedEvent(thread)] : []).pipe(
           Stream.concat(
             Stream.fromEffectDrain(
               Deferred.succeed(completionHandled, undefined).pipe(

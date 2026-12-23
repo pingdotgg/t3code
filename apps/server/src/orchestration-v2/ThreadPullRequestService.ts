@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -580,6 +580,9 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) =>
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
+  // The settled run each thread was refreshed for, until its checkpoint repeats the update.
+  const refreshedRuns = new Map<ThreadId, RunId>();
+
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "thread.created":
@@ -588,6 +591,9 @@ export const make = Effect.gen(function* () {
         return enqueueThread(event.threadId, false);
       case "thread.unsettled":
         return enqueueThread(event.threadId, true);
+      case "thread.deleted":
+        refreshedRuns.delete(event.threadId);
+        break;
       case "checkpoint-scope.created":
         // Capture records a tracked repository after the run's own lookup could have read it.
         if (typeof event.payload.repositoryPath === "string") {
@@ -595,14 +601,23 @@ export const make = Effect.gen(function* () {
         }
         break;
       case "run.updated":
-        // A run settles before its checkpoint; the capture's repeat of the update is not a new turn end.
         if (
-          event.payload.checkpointId === null &&
-          (event.payload.status === "completed" ||
-            event.payload.status === "failed" ||
-            event.payload.status === "cancelled" ||
-            event.payload.status === "interrupted")
+          event.payload.status === "completed" ||
+          event.payload.status === "failed" ||
+          event.payload.status === "cancelled" ||
+          event.payload.status === "interrupted"
         ) {
+          // A capture replayed after a restart can be the first settlement seen here, so only a
+          // run already refreshed is skipped.
+          if (event.payload.checkpointId !== null) {
+            if (refreshedRuns.get(event.threadId) === event.payload.id) {
+              refreshedRuns.delete(event.threadId);
+              return Effect.void;
+            }
+          } else if (event.payload.status !== "cancelled") {
+            // Cancelled queued messages have no checkpoint and must not displace the stopped run.
+            refreshedRuns.set(event.threadId, event.payload.id);
+          }
           return enqueueThread(event.threadId, true);
         }
         break;
