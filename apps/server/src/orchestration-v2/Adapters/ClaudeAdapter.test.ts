@@ -10685,6 +10685,87 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63692 nested launches waited for the next wake and took the root's identity
+  it.effect("shows a nested subagent launched while the root is idle as its owner's", () =>
+    Effect.gen(function* () {
+      const OUTER_TASK = "task-owned-outer";
+      const OUTER_TOOL = "toolu-owned-outer";
+      const NESTED_TASK = "task-owned-nested";
+      const NESTED_TOOL = "toolu-owned-nested";
+      const h = yield* makeClaudeHarness();
+      const latest = (taskId: string) =>
+        h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === taskId)?.subagent;
+
+      yield* h.startTurn("Audit in the background.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: OUTER_TOOL,
+          name: "Agent",
+          input: { description: "Outer", prompt: "Audit", model: "claude-haiku-5-5" },
+        }),
+        subagentStarted({ taskId: OUTER_TASK, toolUseId: OUTER_TOOL }),
+        F.result({ result: "Auditing in the background." }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      yield* h.claude.emitAll([
+        F.assistantToolUse(
+          {
+            id: NESTED_TOOL,
+            name: "Agent",
+            input: { description: "Nested check", prompt: "Reply with NESTED_OK" },
+          },
+          { parentToolUseId: OUTER_TOOL },
+        ),
+        subagentStarted({
+          taskId: NESTED_TASK,
+          toolUseId: NESTED_TOOL,
+          description: "Nested check",
+          spawnDepth: 2,
+          prompt: "Reply with NESTED_OK",
+        }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.taskProgress({ taskId: OUTER_TASK, description: "Waiting on the nested check" }),
+      );
+      const whileIdle = latest(NESTED_TASK)?.status;
+
+      yield* h.startTurn("Any news?");
+      yield* h.claude.emitAndWait(
+        F.taskProgress({
+          taskId: NESTED_TASK,
+          toolUseId: NESTED_TOOL,
+          description: "Running the check",
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.taskNotification({ taskId: NESTED_TASK, toolUseId: NESTED_TOOL, summary: "NESTED_OK" }),
+      );
+      yield* h.finishTurn("Still waiting.");
+
+      const outer = latest(OUTER_TASK);
+      const nested = latest(NESTED_TASK);
+      assert.deepEqual(
+        {
+          whileIdle,
+          title: nested?.title,
+          model: nested?.model,
+          parentNodeId: nested?.parentNodeId,
+          status: nested?.status,
+        },
+        {
+          whileIdle: "running",
+          title: "Nested check",
+          model: "claude-haiku-5-5",
+          parentNodeId: outer?.id,
+          status: "completed",
+        },
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["exit", "Stop"] as const)(
     "settles a plain background subagent and its open call on %s after the root turn completes",
     (reason) =>
