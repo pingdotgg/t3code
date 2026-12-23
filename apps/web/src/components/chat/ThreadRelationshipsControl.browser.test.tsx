@@ -1,6 +1,7 @@
 import "~/index.css";
 import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -437,4 +438,66 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   await screen.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
+});
+
+it("gives same-initials accounts the model picker's badges in Lineage", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const account = (instanceId: string, displayName: string): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver,
+    displayName,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  state.providers = new Map([
+    [environmentId, [account("claudeAgent", "Claude"), account("claude_lab", "Claude/Lab")]],
+  ]);
+  const running = (id: string, title: string, providerInstanceId: string) => ({
+    id: NodeId.make(id),
+    threadId: projection.thread.id,
+    runId: null,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver,
+    providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+    providerThreadId: null,
+    childThreadId: ThreadId.make(id),
+    nativeTaskRef: null,
+    prompt: title,
+    title,
+    model: null,
+    status: "running",
+    result: null,
+    startedAt: projection.thread.updatedAt,
+    completedAt: null,
+    updatedAt: projection.thread.updatedAt,
+  });
+  state.projection = {
+    ...projection,
+    subagents: [
+      running("default-child", "Default task", "claudeAgent"),
+      running("lab-child", "Other task", "claude_lab"),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  const row = (name: RegExp) => screen.getByRole("button", { name });
+  await expect.element(row(/Default task/).getByText("CL", { exact: true })).toBeVisible();
+  await expect.element(row(/Other task/).getByText("LA", { exact: true })).toBeVisible();
 });
