@@ -3127,6 +3127,7 @@
   "8eacea665a81477b": "Não configurado",
   "8f4575b4e6baa835": ["Precisa de atenção em ", ["count"], " ambientes"],
   "fe670bac1732e300": ["Esta sessão pode ver os provedores, mas não pode alterar as configurações deles em: ", ["environments"]],
+  "c050363dd88bb75d": "O ambiente que você escolheu não está mais disponível. Escolha outro.",
   "59f4536684883ae6": ["Nenhum projeto neste ambiente consegue ler ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Cole a URL completa do pull request; esta thread não tem repositório para resolver o número.",
   "5bff70a6466d1937": ["Cole uma URL completa; o host deste projeto não tem uma URL de ", ["changeRequest"], " conhecida."],

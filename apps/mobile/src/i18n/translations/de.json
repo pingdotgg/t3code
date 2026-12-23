@@ -3155,6 +3155,7 @@
   "8eacea665a81477b": "Nicht eingerichtet",
   "8f4575b4e6baa835": ["Handlungsbedarf auf ", ["count"], " Umgebungen"],
   "fe670bac1732e300": ["Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen hier nicht ändern: ", ["environments"]],
+  "c050363dd88bb75d": "Die ausgewählte Umgebung ist nicht mehr verfügbar. Wähle eine andere.",
   "59f4536684883ae6": ["Kein Projekt in dieser Umgebung kann ", ["host"], "/", ["repository"], " lesen."],
   "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
   "5bff70a6466d1937": ["Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ", ["changeRequest"], "-URL-Format bekannt."],

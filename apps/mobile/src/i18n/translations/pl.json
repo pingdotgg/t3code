@@ -3140,6 +3140,7 @@
   "8eacea665a81477b": "Nieskonfigurowany",
   "8f4575b4e6baa835": ["Wymaga uwagi w ", ["count"], " środowiskach"],
   "fe670bac1732e300": ["Ta sesja może wyświetlać dostawców, ale nie może zmieniać ich ustawień w: ", ["environments"]],
+  "c050363dd88bb75d": "Wybrane środowisko nie jest już dostępne. Wybierz inne.",
   "59f4536684883ae6": ["Żaden projekt w tym środowisku nie może odczytać ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Wklej pełny URL pull requesta; ten wątek nie ma repozytorium, względem którego rozwiązać numer.",
   "5bff70a6466d1937": ["Wklej pełny URL; host tego projektu nie ma znanego URL-a ", ["changeRequest"], "."],

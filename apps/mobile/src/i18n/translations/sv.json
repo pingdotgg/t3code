@@ -3121,6 +3121,7 @@
   "8eacea665a81477b": "Inte konfigurerad",
   "8f4575b4e6baa835": ["Kräver åtgärd på ", ["count"], " miljöer"],
   "fe670bac1732e300": ["Den här sessionen kan visa leverantörer men inte ändra deras inställningar på: ", ["environments"]],
+  "c050363dd88bb75d": "Miljön du valde är inte längre tillgänglig. Välj en annan.",
   "59f4536684883ae6": ["Inget projekt i den här miljön kan läsa ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Klistra in hela pull request-URL:en; den här tråden har inget repo att slå upp numret i.",
   "5bff70a6466d1937": ["Klistra in en fullständig URL; det här projektets värd har ingen känd URL för ", ["changeRequest"], "."],

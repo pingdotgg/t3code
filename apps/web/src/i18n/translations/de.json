@@ -9877,6 +9877,8 @@
   "70637b2572ccdabd": "Eingeschränkte Berechtigungen",
   "edfb4e1dda239c75": ["Diese Sitzung kann die Anbieter von ", ["environment"], " anzeigen, aber ihre Einstellungen nicht ändern."],
   "fe670bac1732e300": ["Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen hier nicht ändern: ", ["environments"]],
+  "9527db5e298403cc": "Die Umgebung ist nicht verbunden. Verbinde sie erneut und versuche es noch einmal.",
+  "c050363dd88bb75d": "Die ausgewählte Umgebung ist nicht mehr verfügbar. Wähle eine andere.",
   "9445febcf106dd58": "Diese Anbieterinstanz ist auf diesem Gerät nicht mehr verfügbar.",
   "414fa5c5df73621c": "Keine Anbieter konfiguriert.",
   "caba0d2991f8a230": "Erweitert",

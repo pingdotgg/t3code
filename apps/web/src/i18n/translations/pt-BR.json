@@ -9591,6 +9591,8 @@
   "70637b2572ccdabd": "Permissões limitadas",
   "edfb4e1dda239c75": ["Esta sessão pode ver os provedores de ", ["environment"], ", mas não pode alterar as configurações deles."],
   "fe670bac1732e300": ["Esta sessão pode ver os provedores, mas não pode alterar as configurações deles em: ", ["environments"]],
+  "9527db5e298403cc": "O ambiente não está conectado. Reconecte-o e tente novamente.",
+  "c050363dd88bb75d": "O ambiente que você escolheu não está mais disponível. Escolha outro.",
   "9445febcf106dd58": "Esta instância do provedor não está mais disponível neste dispositivo.",
   "414fa5c5df73621c": "Nenhum provedor configurado.",
   "caba0d2991f8a230": "Avançado",

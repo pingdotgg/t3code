@@ -9371,6 +9371,8 @@
   "70637b2572ccdabd": "Begränsade behörigheter",
   "edfb4e1dda239c75": ["Den här sessionen kan visa leverantörerna för ", ["environment"], " men inte ändra deras inställningar."],
   "fe670bac1732e300": ["Den här sessionen kan visa leverantörer men inte ändra deras inställningar på: ", ["environments"]],
+  "9527db5e298403cc": "Miljön är inte ansluten. Anslut den igen och försök på nytt.",
+  "c050363dd88bb75d": "Miljön du valde är inte längre tillgänglig. Välj en annan.",
   "9445febcf106dd58": "Leverantörsinstansen är inte längre tillgänglig på den här enheten.",
   "414fa5c5df73621c": "Inga leverantörer konfigurerade.",
   "caba0d2991f8a230": "Avancerat",

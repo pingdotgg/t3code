@@ -9099,6 +9099,8 @@
   "70637b2572ccdabd": "Limited permissions",
   "edfb4e1dda239c75": ["This session can view ", ["environment"], "'s providers but can't change their settings."],
   "fe670bac1732e300": ["This session can view providers but can't change their settings on: ", ["environments"]],
+  "9527db5e298403cc": "The environment is not connected. Reconnect it and try again.",
+  "c050363dd88bb75d": "The environment you chose is no longer available. Choose another one.",
   "9445febcf106dd58": "This provider instance is no longer available on this device.",
   "414fa5c5df73621c": "No providers configured.",
   "caba0d2991f8a230": "Advanced",

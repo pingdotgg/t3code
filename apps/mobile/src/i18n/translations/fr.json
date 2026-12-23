@@ -3127,6 +3127,7 @@
   "8eacea665a81477b": "Non configuré",
   "8f4575b4e6baa835": ["Attention requise sur ", ["count"], " environnements"],
   "fe670bac1732e300": ["Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres sur : ", ["environments"]],
+  "c050363dd88bb75d": "L’environnement que vous avez choisi n’est plus disponible. Choisissez-en un autre.",
   "59f4536684883ae6": ["Aucun projet de cet environnement ne peut lire ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Collez l’URL complète de la pull request ; ce fil n’a pas de dépôt auquel rattacher le numéro.",
   "5bff70a6466d1937": ["Collez une URL complète ; l’hôte de ce projet n’a pas de format d’URL connu pour ", ["changeRequest"], "."],

@@ -3121,6 +3121,7 @@
   "8eacea665a81477b": "Not set up",
   "8f4575b4e6baa835": ["Needs attention on ", ["count"], " environments"],
   "fe670bac1732e300": ["This session can view providers but can't change their settings on: ", ["environments"]],
+  "c050363dd88bb75d": "The environment you chose is no longer available. Choose another one.",
   "59f4536684883ae6": ["No project in this environment can read ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Paste the full pull request URL; this thread has no repository to resolve the number against.",
   "5bff70a6466d1937": ["Paste a full URL; this project's host has no known ", ["changeRequest"], " URL."],

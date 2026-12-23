@@ -9686,6 +9686,8 @@
   "70637b2572ccdabd": "Autorisations limitées",
   "edfb4e1dda239c75": ["Cette session peut afficher les fournisseurs de ", ["environment"], " mais pas modifier leurs paramètres."],
   "fe670bac1732e300": ["Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres sur : ", ["environments"]],
+  "9527db5e298403cc": "L’environnement n’est pas connecté. Reconnectez-le et réessayez.",
+  "c050363dd88bb75d": "L’environnement que vous avez choisi n’est plus disponible. Choisissez-en un autre.",
   "9445febcf106dd58": "Cette instance de fournisseur n’est plus disponible sur cet appareil.",
   "414fa5c5df73621c": "Aucun fournisseur configuré.",
   "caba0d2991f8a230": "Avancé",
