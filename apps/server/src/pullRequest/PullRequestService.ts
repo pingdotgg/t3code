@@ -188,6 +188,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -441,6 +442,8 @@ interface RepositoryBatch {
   readonly entries: ReadonlyArray<PullRequestListEntry>;
   readonly errors: ReadonlyArray<PullRequestListProjectError>;
   readonly truncated: boolean;
+  readonly thinned?: boolean | undefined;
+  readonly refillFailed?: boolean;
   readonly nextCursor: string | null;
 }
 
@@ -487,10 +490,11 @@ function nextListCursor(
   /** A provider may consume malformed offset-paged rows that never appear in `delivered`. */
   cursorAdvance = delivered.length,
   resumeAfter?: string,
+  thinned = false,
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
-    if (resumeAfter === undefined) return null;
+    if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
     return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
@@ -1871,6 +1875,7 @@ export const make = Effect.gen(function* () {
                   .map((item) => toEntry({ project, item, viewer, observedAt })),
                 errors: [],
                 truncated: page.truncated,
+                thinned: page.thinned,
                 nextCursor:
                   page.continues && page.truncated
                     ? nextListCursor(
@@ -1879,6 +1884,7 @@ export const make = Effect.gen(function* () {
                         items,
                         page.cursorAdvance,
                         page.resumeAfter,
+                        page.thinned,
                       )
                     : null,
               };
@@ -1912,7 +1918,7 @@ export const make = Effect.gen(function* () {
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
-          input.filters === undefined ||
+          (input.filters === undefined && batch.thinned !== true) ||
           cursor === null ||
           batch.entries.length >= limit ||
           reads >= FILTERED_LIST_READS
@@ -1923,7 +1929,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
-              ? Effect.succeed(batch)
+              ? Effect.succeed({ ...batch, errors: next.errors, refillFailed: true })
               : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
           ),
         );
@@ -2195,6 +2201,7 @@ export const make = Effect.gen(function* () {
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated),
       nextCursors,
+      ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
     };
   });
 
@@ -3927,7 +3934,9 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      // A failed refill is retried with the same key, so it must read again.
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && !(refillFailed in exit.value) ? LIST_CACHE_TTL : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {

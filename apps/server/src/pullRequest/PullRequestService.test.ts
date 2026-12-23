@@ -4843,6 +4843,70 @@ it.effect("keeps reading a host's thinned-out slices until a filtered page is fu
   }),
 );
 
+it.effect("refills a page its host thinned, and reads again after a refill failed", () =>
+  Effect.gen(function* () {
+    const reads: Array<number> = [];
+    let refillFails = true;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "on gitlab",
+          workspaceRoot: "/a",
+          repository: "group/project",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          listChangeRequests: (input) => {
+            const delivered = input.cursor?.delivered ?? 0;
+            reads.push(delivered);
+            if (delivered > 0) {
+              return refillFails
+                ? Effect.fail(requestFailed)
+                : Effect.succeed({
+                    items: [changeRequest(3, "2026-07-01T00:00:00Z")],
+                    truncated: false,
+                    continues: true,
+                  });
+            }
+            return Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              cursorAdvance: 2,
+              truncated: true,
+              thinned: true,
+              continues: true,
+            });
+          },
+        }),
+      ],
+    });
+    const list = service.list({ state: "open", limit: 2 });
+
+    const short = yield* list;
+    assert.deepStrictEqual(
+      short.entries.map((entry) => entry.number),
+      [1],
+    );
+    assert.deepStrictEqual(
+      short.errors.map((error) => error.projectTitle),
+      ["on gitlab"],
+    );
+    assert.strictEqual(Object.keys(short.nextCursors).length, 1);
+
+    refillFails = false;
+    const full = yield* list;
+    assert.deepStrictEqual(
+      full.entries.map((entry) => entry.number),
+      [1, 3],
+    );
+    assert.deepStrictEqual(full.errors, []);
+    yield* list;
+    assert.deepStrictEqual(reads, [0, 2, 0, 2]);
+  }),
+);
+
 it.effect("hands a host's resume position back, even after a slice it emptied", () =>
   Effect.gen(function* () {
     const resumed: Array<string | undefined> = [];
