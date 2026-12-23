@@ -201,9 +201,7 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
-      # Browser tests run source modules; the built web boot check below boots the
-      # production chunk graph from apps/web/dist. Restore Chromium before fanning out
-      # the post-build checks so all of them run concurrently on the 8-vCPU runner.
+      # Chromium for the built web client's boot check, from the cache Test Web shares.
       - name: Resolve Playwright version
         id: playwright_version
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
@@ -230,10 +228,8 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
-      # All post-build checks only read build outputs and write to disjoint targets
-      # (apps/server/dist-exe, $RUNNER_TEMP/desktop-launch-check, ephemeral Chromium),
-      # so running them concurrently overlaps CLI packaging (~8s), Electron smoke (~35s),
-      # and web boot (~17s) on this 8-vCPU runner.
+      # These only read the build output and write to separate places, so they run at once.
+      # A check added here must not write to a dist directory another one reads.
       - name: Verify build outputs
         id: verify_build
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -242,93 +238,68 @@ jobs:
           RUN_DESKTOP_LAUNCH: ${{ needs.changes.outputs.desktop_launch }}
           RUN_WEB_BOOT: ${{ needs.changes.outputs.test_web }}
         run: |
-          set -uo pipefail
-          log_dir="$RUNNER_TEMP/build-verify"
-          mkdir -p "$log_dir"
+          log_dir=$(mktemp -d)
+          declare -A names logs
+          # Names the check just started in the background, which logs to $log_dir/$1.
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
 
-          names=()
-          pids=()
-
-          names+=("Verify preload bundle output")
+          # A check that can hang stops before the step timeout so its log still prints. These
+          # first two only read a built file, and knip does not see a script behind `timeout`.
           (
             node apps/desktop/scripts/verify-preload-bundle.mjs
-          ) > "$log_dir/preload.log" 2>&1 &
-          pids+=("$!")
+          ) > "$log_dir/preload" 2>&1 &
+          started preload "Verify preload bundle output"
 
-          names+=("Check the web app's startup chunk budget")
           (
             node apps/web/scripts/verify-eager-chunks.ts
-          ) > "$log_dir/eager-chunks.log" 2>&1 &
-          pids+=("$!")
+          ) > "$log_dir/eager-chunks" 2>&1 &
+          started eager-chunks "Check the web app's startup chunk budget"
 
           # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
-          names+=("Build CLI single-executable")
           (
-            set -e
-            node apps/server/scripts/cli.ts build-exe
-            apps/server/dist-exe/t3 --version
-          ) > "$log_dir/build-exe.log" 2>&1 &
-          pids+=("$!")
+            timeout -k 10 3m node apps/server/scripts/cli.ts build-exe
+            timeout -k 10 30 apps/server/dist-exe/t3 --version
+          ) > "$log_dir/build-exe" 2>&1 &
+          started build-exe "Build CLI single-executable"
 
           # The release launch check, run unpackaged against the same old-state fixture, for
           # startup and sidebar changes. Packaging and signing stay release-only.
           if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
-            names+=("Open the seeded thread in the built desktop app")
             (
-              set -e
               electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-              xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-                --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-            ) > "$log_dir/desktop-launch.log" 2>&1 &
-            pids+=("$!")
+              timeout -k 10 4m xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" \
+                --app apps/desktop --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+            ) > "$log_dir/desktop-launch" 2>&1 &
+            started desktop-launch "Open the seeded thread in the built desktop app"
           fi
 
+          # Browser tests run source modules; this boots the production chunk graph. The desktop
+          # build already produced apps/web/dist, so it runs here instead of in Test Web, which
+          # gates the whole run.
           if [ "$RUN_WEB_BOOT" != "false" ]; then
-            names+=("Boot the built web client")
             (
-              node apps/web/scripts/verify-built-boot.ts
-            ) > "$log_dir/web-boot.log" 2>&1 &
-            pids+=("$!")
-          fi
-
-          logs=(
-            "$log_dir/preload.log"
-            "$log_dir/eager-chunks.log"
-            "$log_dir/build-exe.log"
-          )
-          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
-            logs+=("$log_dir/desktop-launch.log")
-          fi
-          if [ "$RUN_WEB_BOOT" != "false" ]; then
-            logs+=("$log_dir/web-boot.log")
+              timeout -k 10 3m node apps/web/scripts/verify-built-boot.ts
+            ) > "$log_dir/web-boot" 2>&1 &
+            started web-boot "Boot the built web client"
           fi
 
           failed=0
-          for i in "${!pids[@]}"; do
-            name="${names[$i]}"
-            pid="${pids[$i]}"
-            log_file="${logs[$i]}"
-            if wait "$pid"; then
-              status=0
-            else
-              status=$?
-            fi
-            echo "::group::$name (exit $status)"
-            cat "$log_file"
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
             echo "::endgroup::"
             if [ "$status" -ne 0 ]; then
-              echo "::error::$name failed with exit code $status"
+              echo "::error::${names[$pid]} failed with exit code $status"
               failed=1
-              if [ "$name" = "Open the seeded thread in the built desktop app" ]; then
-                echo "desktop_launch_failed=true" >> "$GITHUB_OUTPUT"
-              fi
             fi
           done
-
           exit "$failed"
 
+      # The launch check writes this directory only when it fails.
       - name: Upload desktop launch check
-        if: ${{ failure() && steps.verify_build.outputs.desktop_launch_failed == 'true' }}
+        if: ${{ failure() && steps.verify_build.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-launch-check
