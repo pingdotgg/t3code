@@ -54,7 +54,6 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -7719,6 +7718,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // regression: #63378 the background index named a running repack's temporary pack
+    it.effect("indexes a partial clone's packs without a running repack's temporary pack", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41) || gitAtLeast(53))
+          return ctx.skip("Only Git 2.41 to 2.52 indexes a partial clone's packs.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
+
+        // `git repack` names its output this way until every pack is written.
+        const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+        const finished = NodeFS.readdirSync(packDir).find((name) => name.endsWith(".pack"))!;
+        const temporary = [".pack", ".idx"].map((extension) => {
+          const target = NodePath.join(packDir, `.tmp-1-${finished.replace(".pack", extension)}`);
+          NodeFS.copyFileSync(NodePath.join(packDir, finished.replace(".pack", extension)), target);
+          return target;
+        });
+
+        const maintained = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name !== "GitVcsDriver.repackFetchedObjects") return span;
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              Deferred.doneUnsafe(maintained, Effect.void);
+            };
+            return span;
+          },
+        });
+        const driver = yield* makeGitVcsDriverCore();
+        yield* driver.statusDetailsRemote(cwd).pipe(Effect.withTracer(tracer));
+        yield* Deferred.await(maintained);
+
+        // The repack fails, and Git deletes its temporary pack.
+        for (const file of temporary) NodeFS.rmSync(file);
+        yield* git(cwd, ["multi-pack-index", "verify"]);
+      }),
+    );
+
     // regression: #56907 a server protected at a low OOM score handed it to its background repack
     it.effect(
       "runs the background repack no more protected from the OOM killer than an agent",
@@ -9975,6 +10025,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(context?.stagedPatch ?? "", "lib");
           yield* driver.commit(cwd, "Update lib", "", { stage: {} });
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD:lib"]), updated);
+
+          yield* git(cwd, ["config", "diff.submodule", "log"]);
+          const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+          assert.include(range.diffSummary, "lib");
+          assert.include(range.diffPatch, `+Subproject commit ${updated}`);
         }),
       ),
     );
@@ -10485,7 +10540,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
           assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+
+          // Git unlocks the index for this hook, so another process can stage c.txt meanwhile.
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            "#!/bin/sh\necho concurrent > c.txt\ngit add c.txt\nexit 1\n",
+          );
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+          assert.equal(yield* git(cwd, ["show", ":b.txt"]), "committed");
+          assert.equal(yield* git(cwd, ["show", ":c.txt"]), "concurrent");
         }),
+    );
+
+    it.effect("commits without listing every tracked file", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawnedArgs: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) spawnedArgs.push(command.args.map(String));
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* writeTextFile(cwd, "README.md", "edited\n");
+
+        yield* driver.commit(cwd, "Edit README", "", { stage: {} });
+
+        assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "edited");
+        assert.equal(
+          spawnedArgs.filter((args) => args.includes("ls-files")).length,
+          0,
+          "full index listings in a successful commit",
+        );
+      }),
     );
 
     it.effect(
@@ -10509,24 +10603,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    const commitWithHooks = (
-      hooks: Record<string, string>,
-      options: {
-        concurrent?: "add" | "commit";
-        splitIndex?: boolean;
-        truncate?: "committed" | "staged";
-      } = {},
-    ) =>
+    const commitWithHooks = (hooks: Record<string, string>) =>
       Effect.gen(function* () {
-        const { concurrent, splitIndex, truncate } = options;
         const cwd = yield* makeTmpDir();
         yield* writeTextFile(cwd, "format[1].txt", "original\n");
         yield* initRepoWithCommit(cwd);
-        if (splitIndex) {
-          yield* git(cwd, ["config", "core.splitIndex", "true"]);
-          yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
-          yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
-        }
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -10539,66 +10620,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "README.md"]);
         yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
-        const concurrentExit = yield* Ref.make<number | null>(null);
-        const platform = yield* HostProcess.Platform;
-        const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command)) return handle;
-            if (
-              truncate &&
-              command.args.includes("--name-only") &&
-              command.args.includes("-z") &&
-              command.args.includes("--cached") === (truncate === "staged")
-            ) {
-              const padding = new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20);
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                stdout: Stream.concat(Stream.make(padding), handle.stdout),
-              });
-            }
-            if (!concurrent) return handle;
-            const after =
-              concurrent === "add"
-                ? ["--cached", "--name-only", head]
-                : ["rev-list", "--parents", "-1"];
-            if (!after.every((arg) => command.args.includes(arg))) return handle;
-            return ChildProcessSpawner.makeHandle({
-              ...handle,
-              exitCode: handle.exitCode.pipe(
-                Effect.tap(() =>
-                  Effect.gen(function* () {
-                    const file = concurrent === "add" ? "format[1].txt" : "a.txt";
-                    yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
-                    const args =
-                      concurrent === "add"
-                        ? ["--literal-pathspecs", "add", "--", file]
-                        : [
-                            "-c",
-                            "core.hooksPath=.git/no-hooks",
-                            "commit",
-                            "--only",
-                            "-m",
-                            "Concurrent commit",
-                            "--",
-                            file,
-                          ];
-                    yield* Ref.set(
-                      concurrentExit,
-                      NodeChildProcess.spawnSync("git", args, { cwd, env }).status,
-                    );
-                  }).pipe(Effect.orDie),
-                ),
-              ),
-            });
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
+        const driver = yield* GitVcsDriver.GitVcsDriver;
         const result = yield* driver
           .commit(cwd, "Add a", "", {
             stage: { filePaths: ["a.txt"] },
@@ -10609,14 +10631,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           })
           .pipe(Effect.result);
-        return {
-          cwd,
-          head,
-          events,
-          committed: Result.isSuccess(result),
-          indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
-          concurrentExit: yield* Ref.get(concurrentExit),
-        };
+        return { cwd, head, events, committed: Result.isSuccess(result) };
       });
 
     const formatExcludedFiles =
