@@ -820,6 +820,13 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   );
 
   expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  // Chips are buttons, which the rich text copy drops as controls.
+  const pasted = new DOMParser().parseFromString(
+    userClipboardData.getData("text/html"),
+    "text/html",
+  );
+  expect(pasted.body.textContent).toBe(`Check ${terminalRecord.label} please`);
+  expect(pasted.querySelector("button, svg")).toBeNull();
   expect(
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
@@ -1479,4 +1486,30 @@ it("keeps Codex while it is still being checked", async () => {
   });
 
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+});
+
+it("folds large logs containing thread links in both focused and redirected pastes", async () => {
+  const thread = threadWithHistory("paste-thread-link", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const log = "retrying build job\n".repeat(2_000);
+  const pasteLog = (target: Element, environment: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/plain",
+      `see https://app.t3.codes/threads/${environment}/${thread.id}\n${log}`,
+    );
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+  pasteLog(editor.element(), ENVIRONMENT_ID);
+  await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+  (editor.element() as HTMLElement).blur();
+  pasteLog(document.body, "unavailable");
+  await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
+  expect(editor.element().textContent).not.toContain("retrying build job");
 });
