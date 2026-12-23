@@ -10128,6 +10128,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       cause,
                     }),
                   ),
+                  withAppServerDeadline("thread/settings/update"),
                 );
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
