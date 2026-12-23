@@ -888,16 +888,19 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
               syncDerivedMaps();
               const latest = latestRequestsById.get(request.id);
               if ((latest?.status ?? request.status) !== "pending") return false;
+              if (respondedRequestIds.has(request.id)) return false;
               return predicate === undefined || predicate(request);
             }),
           respond: (response) =>
-            session.respondToRuntimeRequest(response).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  respondedRequestIds.add(response.requestId);
-                }),
-              ),
-            ),
+            Effect.gen(function* () {
+              const covered = yield* session.respondToRuntimeRequest(response);
+              respondedRequestIds.add(response.requestId);
+              // The server answers the requests this one covers.
+              for (const { requestId } of covered ?? []) {
+                yield* session.respondToRuntimeRequest({ requestId, decision: "accept" });
+                respondedRequestIds.add(requestId);
+              }
+            }),
         };
       };
 

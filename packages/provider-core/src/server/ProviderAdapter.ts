@@ -716,6 +716,12 @@ export interface ProviderAdapterRuntimeRequestResponseInput {
   readonly answers?: ProviderUserInputAnswers;
 }
 
+/** Another open request that the answer also covers; the caller answers it if it is still pending. */
+export interface ProviderAdapterCoveredRuntimeRequest {
+  readonly threadId: ThreadId;
+  readonly requestId: RuntimeRequestId;
+}
+
 export interface ProviderAdapterThreadSnapshot {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
@@ -1044,7 +1050,10 @@ export interface ProviderAdapterSessionRuntime {
   readonly isThreadArchived?: (providerThread: OrchestrationV2ProviderThread) => boolean;
   readonly respondToRuntimeRequest: (
     input: ProviderAdapterRuntimeRequestResponseInput,
-  ) => Effect.Effect<void, ProviderAdapterError>;
+  ) => Effect.Effect<
+    void | ReadonlyArray<ProviderAdapterCoveredRuntimeRequest>,
+    ProviderAdapterError
+  >;
   readonly readThreadSnapshot: (
     input: ProviderAdapterReadThreadSnapshotInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;

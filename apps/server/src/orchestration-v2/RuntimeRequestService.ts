@@ -5,6 +5,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -56,7 +57,10 @@ export interface RuntimeRequestServiceV2Shape {
     readonly decision?: ProviderApprovalDecision;
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
-  }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
+  }) => Effect.Effect<
+    void | ReadonlyArray<ProviderAdapter.ProviderAdapterCoveredRuntimeRequest>,
+    RuntimeRequestResponseExecutionError
+  >;
 }
 
 export class RuntimeRequestServiceV2 extends Context.Service<
@@ -115,7 +119,7 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
-          yield* session.value.respondToRuntimeRequest({
+          return yield* session.value.respondToRuntimeRequest({
             requestId: input.requestId,
             ...(input.decision === undefined ? {} : { decision: input.decision }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),

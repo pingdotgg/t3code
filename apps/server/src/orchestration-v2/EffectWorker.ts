@@ -575,6 +575,33 @@ export const layerExecutor: Layer.Layer<
                       cause,
                     }),
                 ),
+                // The command refuses a request a person already answered, even while that
+                // answer is still on its way to the provider.
+                Effect.flatMap((covered) =>
+                  Effect.forEach(
+                    covered ?? [],
+                    (sibling) =>
+                      threads
+                        .dispatch({
+                          type: "runtime-request.respond",
+                          commandId: CommandId.make(
+                            `${effect.commandId}:covers:${sibling.requestId}`,
+                          ),
+                          threadId: sibling.threadId,
+                          requestId: sibling.requestId,
+                          decision: "accept",
+                        })
+                        .pipe(
+                          Effect.catchCause((cause) =>
+                            Effect.logDebug("Left a covered request to its own answer", {
+                              requestId: sibling.requestId,
+                              cause,
+                            }),
+                          ),
+                        ),
+                    { discard: true },
+                  ),
+                ),
               );
           }
           case "provider-thread.rollback":

@@ -123,7 +123,7 @@ export interface ProviderOpSpec {
   readonly interruptTurn: { readonly view: InterruptTurnCallView; readonly reply: never };
   readonly respondToRuntimeRequest: {
     readonly view: RespondToRuntimeRequestCallView;
-    readonly reply: never;
+    readonly reply: ReadonlyArray<ProviderAdapter.ProviderAdapterCoveredRuntimeRequest>;
   };
   readonly rollbackThread: {
     readonly view: RollbackThreadCallView;

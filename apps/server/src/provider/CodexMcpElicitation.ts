@@ -210,6 +210,25 @@ export function rememberableCodexMcpToolKey(
     : undefined;
 }
 
+/** Whether Codex's current config, not the copy a running thread loaded, always allows the tool. */
+export function codexMcpToolApprovalSaved(
+  config: unknown,
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): boolean {
+  const metadata = payload._meta;
+  if (!isCodexRememberableToolMetadata(metadata)) return false;
+  const owner =
+    metadata.connector_id == null
+      ? ["mcp_servers", payload.serverName]
+      : ["apps", metadata.connector_id];
+  let value: unknown = config;
+  for (const key of [...owner, "tools", metadata.tool_name, "approval_mode"]) {
+    if (typeof value !== "object" || value === null || !Object.hasOwn(value, key)) return false;
+    value = Reflect.get(value, key);
+  }
+  return value === "approve";
+}
+
 export function persistableCodexMcpTool(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): string | undefined {

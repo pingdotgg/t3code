@@ -4,6 +4,8 @@ import {
   ChatFileAttachment,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  RuntimeRequestId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
@@ -365,6 +367,48 @@ describe("Spec: Run Execution", () => {
 
 describe("Spec: Turn Lifecycle & Runtime Requests", () => {
   const story = Story.make({ name: "turn-lifecycle" });
+
+  it.effect("answers requests an approval covers, except one already declined", () => {
+    const t1 = Thread.ref("covering");
+    const declined = Thread.ref("covered-declined");
+    const open = Thread.ref("covered-open");
+    const covered = (threadId: ThreadId, id: string) => ({
+      threadId,
+      requestId: RuntimeRequestId.make(id),
+    });
+    return story(
+      Story.runningTurn(t1, "one"),
+      Story.runningTurn(declined, "two"),
+      Story.runningTurn(open, "three"),
+      Story.emit(Provider.approvalRequest(t1, { id: "req-covering" })),
+      Story.emit(Provider.approvalRequest(declined, { id: "req-declined" })),
+      Story.emit(Provider.approvalRequest(open, { id: "req-open" })),
+
+      // The decline is recorded but has not reached the provider yet.
+      Story.when(Thread.respond(declined, "req-declined", { decision: "decline" })),
+      Story.call(Story.tag("decline", Provider.respondToRuntimeRequest), { decision: "decline" }),
+      Story.when(Thread.respond(t1, "req-covering", { decision: "acceptForSession" })),
+      Story.call(Story.tag("covering", Provider.respondToRuntimeRequest), {
+        decision: "acceptForSession",
+      }),
+      Story.succeed(Story.tag("covering", Provider.respondToRuntimeRequest), [
+        covered(declined, "req-declined"),
+        covered(open, "req-open"),
+      ]),
+      Story.call(Story.tag("covered", Provider.respondToRuntimeRequest), {
+        requestId: RuntimeRequestId.make("req-open"),
+        decision: "accept",
+      }),
+      Story.succeed(Story.tag("covered", Provider.respondToRuntimeRequest)),
+      Story.succeed(Story.tag("decline", Provider.respondToRuntimeRequest)),
+      Story.projection(declined, (p) => {
+        assert.equal(p.runtimeRequests[0]?.decision, "decline");
+      }),
+      Story.projection(open, (p) => {
+        assert.equal(p.runtimeRequests[0]?.decision, "accept");
+      }),
+    );
+  });
 
   it.effect("completes a turn with an approval request round-trip", () => {
     const t1 = Thread.ref("approval-round-trip");

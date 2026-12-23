@@ -274,16 +274,14 @@ export const make = (input: {
             })
             .pipe(Effect.asVoid),
         respondToRuntimeRequest: (response) =>
-          calls
-            .suspend("respondToRuntimeRequest", {
-              ...base,
-              threadId: session.threadId,
-              requestId: response.requestId,
-              decision: response.decision,
-              feedback: response.feedback,
-              answers: response.answers,
-            })
-            .pipe(Effect.asVoid),
+          calls.suspend("respondToRuntimeRequest", {
+            ...base,
+            threadId: session.threadId,
+            requestId: response.requestId,
+            decision: response.decision,
+            feedback: response.feedback,
+            answers: response.answers,
+          }),
         applyModelSelection: ({ providerThread, modelSelection }) =>
           calls
             .suspend("applyModelSelection", {

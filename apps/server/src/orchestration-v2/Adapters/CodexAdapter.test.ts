@@ -1073,15 +1073,37 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       decision: "acceptForSession" as const,
       siblingStartsLater: true,
       otherParent: true,
+      asks: true,
+    },
+    {
+      name: "a later request while Codex still has the approval saved",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
+      saved: true,
+    },
+    {
+      name: "no later request once the saved approval is removed",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
+      asks: true,
     },
   ])("an MCP tool approval on one subagent covers $name", (row) =>
     Effect.gen(function* () {
-      const { decision, siblingStartsLater, otherParent = false } = row;
+      const { decision, siblingStartsLater, otherParent, saved, asks = false } = row;
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
-        scenario: `shared-mcp-approval-${decision}-${otherParent}`,
+        scenario: `shared-mcp-approval-${row.name}`,
         ensureThread: false,
         client: {
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "config/read" && saved
+              ? Effect.succeed({
+                  config: {
+                    mcp_servers: { wiki: { tools: { page_read: { approval_mode: "approve" } } } },
+                  },
+                  origins: {},
+                })
+              : fallback(),
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
               const reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
@@ -1138,9 +1160,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }
       yield* laterTurn.awaitTerminal();
 
-      assert.equal(Option.isSome(stillAsking), otherParent, "the sibling subagent shows a card");
+      assert.equal(Option.isSome(stillAsking), asks, "the sibling subagent shows a card");
       assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
-        action: otherParent ? "decline" : "accept",
+        action: asks ? "decline" : "accept",
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
