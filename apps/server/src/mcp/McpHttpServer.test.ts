@@ -616,6 +616,32 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
+it.effect.each([
+  {
+    name: "model",
+    key: "modelName",
+    target: { providerInstanceId: "antigravity", modelName: "claude-opus-5-5" },
+  },
+  {
+    name: "provider",
+    key: "providerInstance",
+    target: { providerInstance: "antigravity", model: "gemini-4-neon" },
+  },
+  {
+    name: "model in JSON text",
+    key: "modelName",
+    target: JSON.stringify({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" }),
+  },
+])("rejects a misspelled delegate_task target key: $name", ({ key, target }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const result = yield* Effect.exit(callTool("delegate_task", { task: "Inspect", target }));
+
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(result)).toContain(key);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
 it.effect(
   "clamps t3_thread_read page sizes above their maximum instead of rejecting the call",
   () => {
