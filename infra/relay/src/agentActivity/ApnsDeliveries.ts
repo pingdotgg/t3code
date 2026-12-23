@@ -431,6 +431,7 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
+  readonly jobCreatedAt: string;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -665,8 +666,8 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    // Each claim costs two writes, and silent updates are most deliveries. A repeated one only
-    // repaints the same card, so comparing with the last delivered content is enough.
+    // Claims cost several writes, and silent updates are most deliveries. They need none: one that
+    // is not newer than the content on the card is skipped below.
     const isSilentUpdate = input.kind === "live_activity_update" && alert === null;
     yield* Effect.annotateCurrentSpan({ "relay.delivery.silent": isSilentUpdate });
     const claim = isSilentUpdate ? "claimed" : yield* attempts.claimSourceJob(input.sourceJobId);
@@ -690,7 +691,9 @@ const make = Effect.gen(function* () {
     }
     if (
       isSilentUpdate &&
-      Equal.equals(parseAggregate(currentTarget.last_aggregate_json), aggregate)
+      ((currentTarget.last_delivery_job_created_at !== null &&
+        input.jobCreatedAt < currentTarget.last_delivery_job_created_at) ||
+        Equal.equals(parseAggregate(currentTarget.last_aggregate_json), aggregate))
     ) {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
@@ -775,6 +778,7 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         aggregate,
         deliveredAt: iso,
+        jobCreatedAt: input.jobCreatedAt,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
@@ -962,6 +966,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            jobCreatedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -976,6 +981,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            jobCreatedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,

@@ -134,6 +134,7 @@ export interface LiveActivityRow {
   readonly ended_at: string | null;
   readonly last_aggregate_json: string | null;
   readonly last_live_activity_delivery_at: string | null;
+  readonly last_delivery_job_created_at: string | null;
 }
 
 export type TargetRow = DeviceRow & LiveActivityRow;
@@ -176,6 +177,8 @@ export class LiveActivities extends Context.Service<
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly deliveredAt: string;
+      /** Null for Android, whose jobs read the current rows and so are never out of date. */
+      readonly jobCreatedAt: string | null;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
       readonly userId: string;
@@ -214,6 +217,7 @@ const targetColumns = {
   ended_at: relayLiveActivities.endedAt,
   last_aggregate_json: relayLiveActivities.lastAggregateJson,
   last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
+  last_delivery_job_created_at: relayLiveActivities.lastDeliveryJobCreatedAt,
 };
 
 const liveActivityJoin = and(
@@ -469,6 +473,7 @@ const make = Effect.gen(function* () {
             endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
             lastAggregateJson: aggregateJson,
             lastLiveActivityDeliveryAt: input.deliveredAt,
+            lastDeliveryJobCreatedAt: input.jobCreatedAt,
             createdAt: input.deliveredAt,
             updatedAt: input.deliveredAt,
           })
@@ -490,6 +495,7 @@ const make = Effect.gen(function* () {
                   : relayLiveActivities.endedAt,
               lastAggregateJson: aggregateJson,
               lastLiveActivityDeliveryAt: input.deliveredAt,
+              lastDeliveryJobCreatedAt: input.jobCreatedAt,
               updatedAt: input.deliveredAt,
             },
           });

@@ -57,6 +57,8 @@ export const relayLiveActivities = pgTable(
     endedAt: varchar("ended_at", { length: 64 }),
     lastAggregateJson: jsonb("last_aggregate_json").$type<RelayAgentActivityAggregateState>(),
     lastLiveActivityDeliveryAt: varchar("last_live_activity_delivery_at", { length: 64 }),
+    // When the job behind the delivered content was queued, so an older redelivered one is skipped.
+    lastDeliveryJobCreatedAt: varchar("last_delivery_job_created_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
   },
@@ -182,8 +184,8 @@ export const relayDeliveryClaims = pgTable("relay_delivery_claims", {
   completedAt: varchar("completed_at", { length: 64 }),
 });
 
-// Replaced by `relay_delivery_claims` and no longer written. Drop it once every job claimed
-// here has expired.
+// Being replaced by `relay_delivery_claims`. Claims go to both tables for one release, so Workers
+// from before and after the switch cannot both send a job.
 export const relayDeliveryAttempts = pgTable(
   "relay_delivery_attempts",
   {

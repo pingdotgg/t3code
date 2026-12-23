@@ -2,7 +2,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
@@ -44,40 +44,54 @@ const DELIVERY_CLAIM_RETENTION_HOURS = 2;
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
 
-  // Jobs claimed before the switch to `relay_delivery_claims` can still be redelivered.
-  // Delete this together with the `relay_delivery_attempts` table.
-  const legacyClaim = Effect.fnUntraced(function* (sourceJobId: string) {
-    const [row] = yield* db
-      .select({
-        apnsStatus: relayDeliveryAttempts.apnsStatus,
-        apnsReason: relayDeliveryAttempts.apnsReason,
-        apnsId: relayDeliveryAttempts.apnsId,
-        transportError: relayDeliveryAttempts.transportError,
+  // Workers from before `relay_delivery_claims` only see this table, so a claim must win here too.
+  // Delete it, and the matching completion below, once no such Worker can come back.
+  const claimLegacy = Effect.fnUntraced(function* (input: {
+    readonly sourceJobId: string;
+    readonly now: string;
+    readonly leaseExpiredBefore: string;
+  }) {
+    const noOutcome = sql`${relayDeliveryAttempts.apnsStatus} is null and ${relayDeliveryAttempts.apnsReason} is null and ${relayDeliveryAttempts.apnsId} is null and ${relayDeliveryAttempts.transportError} is null`;
+    const claimed = yield* db
+      .insert(relayDeliveryAttempts)
+      .values({
+        id: input.sourceJobId,
+        createdAt: input.now,
+        kind: "claim",
+        sourceJobId: input.sourceJobId,
       })
+      .onConflictDoUpdate({
+        target: relayDeliveryAttempts.sourceJobId,
+        set: { createdAt: input.now },
+        setWhere: sql`${noOutcome} and ${relayDeliveryAttempts.createdAt} <= ${input.leaseExpiredBefore}`,
+      })
+      .returning({ id: relayDeliveryAttempts.id });
+    if (claimed.length > 0) return "claimed";
+    const pending = yield* db
+      .select({ id: relayDeliveryAttempts.id })
       .from(relayDeliveryAttempts)
-      .where(eq(relayDeliveryAttempts.sourceJobId, sourceJobId))
-      .limit(1);
-    if (!row) return null;
-    return Object.values(row).some((value) => value !== null) ? "completed" : "in_flight";
+      .where(and(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId), noOutcome));
+    return pending.length > 0 ? "in_flight" : "completed";
   });
 
   return DeliveryAttempts.of({
     claimSourceJob: Effect.fn("relay.delivery_attempts.claim_source_job")(
       function* (sourceJobId) {
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": sourceJobId });
-        const legacy = yield* legacyClaim(sourceJobId);
-        if (legacy !== null) return legacy;
-
-        const now = yield* DateTime.now;
+        const startedAt = yield* DateTime.now;
+        const now = DateTime.formatIso(startedAt);
         const leaseExpiredBefore = DateTime.formatIso(
-          DateTime.subtract(now, { minutes: SOURCE_JOB_CLAIM_LEASE_MINUTES }),
+          DateTime.subtract(startedAt, { minutes: SOURCE_JOB_CLAIM_LEASE_MINUTES }),
         );
+        const legacy = yield* claimLegacy({ sourceJobId, now, leaseExpiredBefore });
+        if (legacy !== "claimed") return legacy;
+
         const claimed = yield* db
           .insert(relayDeliveryClaims)
-          .values({ sourceJobId, claimedAt: DateTime.formatIso(now) })
+          .values({ sourceJobId, claimedAt: now })
           .onConflictDoUpdate({
             target: relayDeliveryClaims.sourceJobId,
-            set: { claimedAt: DateTime.formatIso(now) },
+            set: { claimedAt: now },
             setWhere: sql`${relayDeliveryClaims.completedAt} is null and ${relayDeliveryClaims.claimedAt} <= ${leaseExpiredBefore}`,
           })
           .returning({ sourceJobId: relayDeliveryClaims.sourceJobId });
@@ -107,6 +121,10 @@ const make = Effect.gen(function* () {
           .update(relayDeliveryClaims)
           .set({ completedAt: DateTime.formatIso(yield* DateTime.now) })
           .where(eq(relayDeliveryClaims.sourceJobId, sourceJobId));
+        yield* db
+          .update(relayDeliveryAttempts)
+          .set({ apnsReason: "completed" })
+          .where(eq(relayDeliveryAttempts.sourceJobId, sourceJobId));
       },
       (effect, sourceJobId) =>
         Effect.mapError(

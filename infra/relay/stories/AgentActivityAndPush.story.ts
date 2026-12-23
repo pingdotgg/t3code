@@ -309,6 +309,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ).toEqual(expected);
       });
     const finishedAt = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME));
+    const olderJobs: Array<unknown> = [];
 
     return story(
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -345,13 +346,42 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
-      Story.expect("only the alerting delivery stored a claim", ({ ctx }) =>
-        Effect.promise(() => ctx.db.select().from(RelaySchema.relayDeliveryClaims)).pipe(
-          Effect.map((rows) => {
-            expect(rows).toHaveLength(1);
+      Story.expect("only the alerting delivery stored a claim, in both tables", ({ ctx }) =>
+        Effect.promise(() =>
+          Promise.all([
+            ctx.db.select().from(RelaySchema.relayDeliveryClaims),
+            ctx.db.select().from(RelaySchema.relayDeliveryAttempts),
+          ]),
+        ).pipe(
+          Effect.map(([claims, legacyClaims]) => {
+            expect(claims).toHaveLength(1);
+            expect(legacyClaims.map((row) => row.sourceJobId)).toEqual([claims[0]?.sourceJobId]);
           }),
         ),
       ),
+
+      // A redelivered silent update is still "current", but must not repaint over newer content.
+      Story.advance("1 second"),
+      Story.Host.publishActivity(box, "older"),
+      Story.ok(),
+      Story.do("keep the older job", (state) => {
+        olderJobs.push(...state.ctx.queues.apnsJobs);
+        expect(olderJobs).toHaveLength(1);
+      }),
+      Story.drainApns(),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "newer", { phase: "waiting_for_input" }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.advance("30 seconds"),
+      Story.do("the queue redelivers the older job", (state) => {
+        state.ctx.queues.apnsJobs.push(...olderJobs);
+      }),
+      Story.drainApns(),
+      Story.expect("the newer content stays on the card", ({ ctx }) => {
+        expect(ctx.http.apnsRequests).toHaveLength(0);
+      }),
     );
   });
 
