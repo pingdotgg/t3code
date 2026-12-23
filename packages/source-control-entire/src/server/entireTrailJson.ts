@@ -1,18 +1,16 @@
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Schema from "effect/Schema";
-import {
-  IsoDateTime,
-  PositiveInt,
-  TrimmedString,
-  type PullRequestActor,
-  type PullRequestCheck,
-  type PullRequestChecksState,
-  type PullRequestComment,
-  type PullRequestMergeability,
-  type PullRequestReviewDecision,
-  type PullRequestReviewThread,
-  type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+import { IsoDateTime, PositiveInt, TrimmedString } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestMergeability,
+  PullRequestReviewDecision,
+  PullRequestReviewThread,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
 import type {
   ProviderChangeRequest,
   ProviderChangeRequestActivity,

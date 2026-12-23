@@ -1,15 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_CLIENT_SETTINGS,
-  SourceControlProviderKind,
-  type ClientSettings,
-} from "@t3tools/contracts";
-import {
-  EnvironmentId,
-  ProjectId,
   PullRequestOperationError,
   type PullRequestDetailView,
-} from "@t3tools/contracts";
-import { Cause } from "effect";
+} from "@t3tools/contracts/pullRequest";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -4,8 +4,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { PullRequestOperationError, type PullRequestComment } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { PullRequestOperationError, type PullRequestComment } from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useMessages, useGT, select } from "gt-react-native";
 import { use, useRef, useState } from "react";

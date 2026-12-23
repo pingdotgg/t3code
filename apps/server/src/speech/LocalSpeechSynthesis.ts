@@ -5,7 +5,7 @@ import {
   type SpeechSynthesisCatalog,
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import {
   AUDIO_CPP_ESPEAK_DATA,
   AUDIO_CPP_VERSION,

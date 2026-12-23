@@ -2,7 +2,7 @@ import {
   SourceControlProviderError,
   SourceControlProviderKind,
   type ChangeRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import type { PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 
 import * as EntirePullRequestProvider from "./EntirePullRequestProvider.ts";

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
