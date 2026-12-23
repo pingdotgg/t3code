@@ -103,7 +103,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import {
+  isAliasOfUpstreamHead,
+  isNonRepositoryGitStderr,
+  parseRemoteFetchUrls,
+} from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -4372,39 +4376,86 @@ export const make = Effect.gen(function* () {
     return { pullRequest };
   }, asUserAction);
 
+  const readConfiguredRemotes = (cwd: string) =>
+    gitCore
+      .execute({
+        operation: "GitManager.preparePullRequestThread.remoteUrls",
+        cwd,
+        args: ["config", "-z", "--get-regexp", "^remote\\..*\\.url$"],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.stdout.split("\0").flatMap((entry) => {
+            const [key = "", url = ""] = entry.split(/\n([^]*)/, 2);
+            return url ? [{ name: key.slice("remote.".length, -".url".length), url }] : [];
+          }),
+        ),
+      );
+
   // Reads can borrow any checkout on the host, but a checkout writes the PR's history into `cwd`.
   const ensureCheckoutOfPullRequestRepository = Effect.fn(
     "GitManager.ensureCheckoutOfPullRequestRepository",
-  )(function* (cwd: string, url: string) {
-    const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-    const key = pullRequestRepositoryKey(url);
-    if (link === undefined || key === null) return;
-    const canonical = (value: string) =>
-      sourceControlDefinitions.canonicalRepositoryKey(value.toLowerCase());
-    const wanted = canonical(key);
-    const remotes = yield* gitCore.execute({
-      operation: "GitManager.preparePullRequestThread.remoteUrls",
-      cwd,
-      args: ["config", "-z", "--get-regexp", "^remote\\..*\\.url$"],
-      allowNonZeroExit: true,
-    });
-    const isRemote = remotes.stdout
-      .split("\u0000")
-      .some(
-        (entry) =>
-          canonical(
-            sourceControlDefinitions.repositoryKeyFromRemote(entry.slice(entry.indexOf("\n") + 1)),
-          ) === wanted,
-      );
-    if (isRemote) return;
+  )(function* (
+    cwd: string,
+    pullRequest: { readonly url: string } & PullRequestHeadRemoteInfo,
+    configured: Effect.Success<ReturnType<typeof readConfiguredRemotes>>,
+  ) {
+    const link = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
+    const baseKey = pullRequestRepositoryKey(pullRequest.url);
+    if (link === undefined || baseKey === null) return;
+    const canonical = (key: string) =>
+      sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
+    // The key of `to` on the server that serves `from` under `key`.
+    const siblingKey = (key: string, from: string, to: string) =>
+      key.toLowerCase().endsWith(`/${from.toLowerCase()}`)
+        ? [canonical(`${key.slice(0, -from.length)}${to}`)]
+        : [];
+    const base = canonical(baseKey);
+    const head = resolveHeadRepositoryNameWithOwner(pullRequest);
+    const wanted = new Set([
+      base,
+      ...(head === null ? [] : siblingKey(baseKey, link.repository, head)),
+    ]);
+    const names = (url: string) =>
+      wanted.has(canonical(sourceControlDefinitions.repositoryKeyFromRemote(url)));
 
-    // Only the primary remote: an earlier misplaced checkout can have added the PR's fork as another.
-    const { repositoryNameWithOwner: repository } = yield* resolveRemoteRepositoryContext(
-      cwd,
-      yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null)),
-    );
+    // Checking out a PR adds its head repository as a remote named after the owner, so another
+    // remote can be left from a misplaced checkout and does not show what this folder is.
+    const primary = configured.some((remote) => remote.name === "origin")
+      ? "origin"
+      : yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    const isOwn = (remote: { readonly name: string }) =>
+      remote.name === primary || remote.name === "upstream";
+    if (configured.some((remote) => isOwn(remote) && names(remote.url))) return;
+    // `insteadOf` can hide the repository behind a shorthand, or a forge behind a mirror's URL.
+    const expanded = yield* gitCore
+      .execute({
+        operation: "GitManager.preparePullRequestThread.expandedRemoteUrls",
+        cwd,
+        args: ["remote", "-v"],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          Array.from(parseRemoteFetchUrls(result.stdout), ([name, url]) => ({
+            name,
+            url,
+          })),
+        ),
+      );
+    if (expanded.some((remote) => isOwn(remote) && names(remote.url))) return;
+
     const provider = yield* sourceControlProvider(cwd);
-    const owner = yield* changeRequestProvider(cwd, url);
+    const owner = yield* changeRequestProvider(cwd, pullRequest.url);
+    const configuredUrl = configured.find((remote) => remote.name === primary)?.url ?? null;
+    const expandedUrl = expanded.find((remote) => remote.name === primary)?.url ?? null;
+    const isKnownHost =
+      configuredUrl !== null &&
+      (sourceControlDefinitions.recognizeRemote(configuredUrl)?.kind ?? "unknown") !== "unknown";
+    const repository =
+      (isKnownHost ? null : parseRepositoryNameWithOwnerFromRemoteUrl(expandedUrl, provider)) ??
+      parseRepositoryNameWithOwnerFromRemoteUrl(configuredUrl, provider);
     // Another forge's pull request belongs here only when this checkout is that repository's mirror.
     if (
       owner.kind !== provider.kind &&
@@ -4418,14 +4469,11 @@ export const make = Effect.gen(function* () {
         ? Result.succeed(null)
         : yield* provider.getRepositoryCloneUrls({ cwd, repository }).pipe(Effect.result);
     if (Result.isSuccess(found) && found.success !== null) {
-      const { nameWithOwner, forkedFrom, url: webUrl } = found.success;
-      const own = sourceControlDefinitions.repositoryKeyFromRemote(webUrl).toLowerCase();
-      if (canonical(own) === wanted) return;
+      const { nameWithOwner, forkedFrom, url } = found.success;
+      const own = sourceControlDefinitions.repositoryKeyFromRemote(url);
       if (
-        own.endsWith(`/${nameWithOwner.toLowerCase()}`) &&
-        forkedFrom?.some(
-          (from) => canonical(`${own.slice(0, -nameWithOwner.length)}${from}`) === wanted,
-        )
+        wanted.has(canonical(own)) ||
+        forkedFrom?.some((from) => siblingKey(own, nameWithOwner, from).includes(base))
       ) {
         return;
       }
@@ -4494,14 +4542,20 @@ export const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       const normalizedReference = normalizePullRequestReference(input.reference);
       const provider = yield* changeRequestProvider(input.cwd, normalizedReference);
-      const pullRequestSummary = yield* provider.getChangeRequest({
-        cwd: input.cwd,
-        reference: normalizedReference,
-      });
-      const pullRequest = toResolvedPullRequest(pullRequestSummary);
       // Any other reference is looked up in this checkout's own repository.
-      if (sourceControlDefinitions.parseChangeRequestUrl(normalizedReference) !== null) {
-        yield* ensureCheckoutOfPullRequestRepository(input.cwd, pullRequest.url);
+      const namesRepository =
+        sourceControlDefinitions.parseChangeRequestUrl(normalizedReference) !== null;
+      // Read during the host request, so a checkout does not wait for it.
+      const [pullRequestSummary, remotes] = yield* Effect.all(
+        [
+          provider.getChangeRequest({ cwd: input.cwd, reference: normalizedReference }),
+          namesRepository ? readConfiguredRemotes(input.cwd) : Effect.succeed(null),
+        ],
+        { concurrency: 2 },
+      );
+      const pullRequest = toResolvedPullRequest(pullRequestSummary);
+      if (remotes !== null) {
+        yield* ensureCheckoutOfPullRequestRepository(input.cwd, pullRequestSummary, remotes);
       }
 
       if (input.mode === "local") {

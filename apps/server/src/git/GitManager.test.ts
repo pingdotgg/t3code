@@ -6333,6 +6333,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "https://github.com/acme/unrelated.git",
         originDir,
       );
+      // An earlier misplaced checkout leaves the pull request's repository as a second remote.
+      yield* runGit(repoDir, ["remote", "add", "acme", "https://github.com/acme/app.git"]);
+      yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
+      yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
 
       const providerScenario = {
         pullRequest: {
@@ -6357,26 +6361,64 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }).pipe(Effect.result);
 
       expect(outcome._tag).toBe("Failure");
-      expect((yield* runGit(repoDir, ["remote"])).stdout.trim()).toBe("origin");
-
-      // The same checkout is accepted once the host says it is a renamed fork of acme/app.
-      const url = "https://github.com/acme/unrelated";
-      const { manager: forkManager } = yield* makeManager({
-        providerScenario: {
-          ...providerScenario,
-          repositoryCloneUrls: {
-            ...providerScenario.repositoryCloneUrls,
-            "acme/unrelated": { url, sshUrl: url, forkedFrom: ["acme/app"] },
-          },
-        },
-      });
-      const prepared = yield* preparePullRequestThread(forkManager, {
-        cwd: repoDir,
-        reference: "https://github.com/acme/app/pull/123",
-        mode: "worktree",
-      });
-      expect(prepared.worktreePath).not.toBeNull();
+      expect((yield* runGit(repoDir, ["remote"])).stdout.trim().split("\n")).toEqual([
+        "acme",
+        "origin",
+      ]);
     }),
+  );
+
+  it.effect.each(["renamed fork", "pull request head", "insteadOf shorthand"] as const)(
+    "checks out a pull request in a checkout known by its %s",
+    (known) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const headDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["push", headDir, "main:feature/pr-fork"]);
+        yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
+        yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
+        const shorthand = known === "insteadOf shorthand";
+        yield* runGit(repoDir, [
+          "remote",
+          "add",
+          "origin",
+          shorthand ? "work:app" : "https://github.com/me/renamed-fork.git",
+        ]);
+        if (shorthand) {
+          yield* runGit(repoDir, ["config", "url.git@github.com:acme/.insteadOf", "work:"]);
+        }
+
+        const head = known === "pull request head" ? "me/renamed-fork" : "octocat/app";
+        const url = "https://github.com/me/renamed-fork";
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 123,
+              title: "App PR",
+              url: "https://github.com/acme/app/pull/123",
+              baseRefName: "main",
+              headRefName: "feature/pr-fork",
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: head,
+              headRepositoryOwnerLogin: head.split("/")[0]!,
+            },
+            repositoryCloneUrls: {
+              ...(known === "renamed fork"
+                ? { "me/renamed-fork": { url, sshUrl: url, forkedFrom: ["acme/app"] } }
+                : {}),
+              [head]: { url: headDir, sshUrl: headDir },
+            },
+          },
+        });
+        const prepared = yield* preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "https://github.com/acme/app/pull/123",
+          mode: "worktree",
+        });
+        expect(prepared.worktreePath).not.toBeNull();
+      }),
   );
 
   it.effect("rejects worktree prep when the PR head branch is checked out in the main repo", () =>

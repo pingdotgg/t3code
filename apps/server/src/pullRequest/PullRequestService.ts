@@ -403,8 +403,11 @@ export interface SupportedProject {
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
-  /** Set when the project only lends its host access and is not a checkout of `repository`. */
-  readonly borrowed?: true;
+  /**
+   * Set when the project only lends its host access and is not a checkout of `repository`: every
+   * project on the host, so a renamed repository's checkout is found without reading them again.
+   */
+  readonly borrowedFrom?: ReadonlyArray<SupportedProject>;
   /**
    * Which credential the repository is read with (the provider's `credentialScope`), empty for a
    * provider with one account per host. Repositories with one share a viewer and batched reads.
@@ -1498,7 +1501,7 @@ const make = Effect.gen(function* () {
               ? Effect.succeed(route)
               : withCredentialScope({
                   ...route,
-                  borrowed: true,
+                  borrowedFrom: onHost,
                   repository,
                   remote: sourceControlDefinitions.repositoryKeyFromRemote(
                     `https://${host}/${repository}`,
@@ -2425,28 +2428,16 @@ const make = Effect.gen(function* () {
   });
 
   // A renamed repository matches its checkout only under the name in the URL the host answers with.
-  const checkoutProject = Effect.fn("PullRequestService.checkoutProject")(function* (
-    project: SupportedProject,
-    ref: PullRequestRef,
-    url: string,
-  ) {
-    const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-    if (
-      project.borrowed !== true ||
-      link === undefined ||
-      link.repository.toLowerCase() === project.repository.toLowerCase()
-    ) {
-      return project.project;
-    }
-    return yield* requireProject({
-      ...ref,
-      host: project.host,
-      repository: link.repository,
-    }).pipe(
-      Effect.map((found) => (found.borrowed === true ? project.project : found.project)),
-      Effect.orElseSucceed(() => project.project),
-    );
-  });
+  const checkoutProject = (project: SupportedProject, url: string) => {
+    const repository = sourceControlDefinitions
+      .parseChangeRequestUrl(url)
+      ?.link.repository.toLowerCase();
+    return (
+      project.borrowedFrom?.find(
+        (candidate) => candidate.repository.toLowerCase() === repository,
+      ) ?? project
+    ).project;
+  };
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
@@ -2545,16 +2536,15 @@ const make = Effect.gen(function* () {
               ? {}
               : { visibility: changeRequest.visibility }),
           })),
-          Effect.flatMap((detail) =>
-            checkoutProject(project, input, detail.url).pipe(
-              Effect.map((checkout) => ({
-                ...detail,
-                projectId: checkout.id,
-                projectTitle: checkout.title,
-                workspaceRoot: checkout.workspaceRoot,
-              })),
-            ),
-          ),
+          Effect.map((detail): PullRequestDetail => {
+            const checkout = checkoutProject(project, detail.url);
+            return {
+              ...detail,
+              projectId: checkout.id,
+              projectTitle: checkout.title,
+              workspaceRoot: checkout.workspaceRoot,
+            };
+          }),
         ),
       ),
     );
