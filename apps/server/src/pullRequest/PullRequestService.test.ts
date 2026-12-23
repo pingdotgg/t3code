@@ -1,6 +1,7 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
+  type PullRequestListInput,
   type PullRequestReviewCapabilities,
   type PullRequestReviewerCapabilities,
   PullRequestOperationError,
@@ -618,6 +619,71 @@ it.effect(
       assert.isFalse(page.truncated);
       assert.deepStrictEqual(page.nextCursors, {});
     }),
+);
+
+it.effect("cuts a merged page to its limit and still sends every row once", () =>
+  Effect.gen(function* () {
+    const at = (day: number) => `2026-07-${String(day).padStart(2, "0")}T00:00:00Z`;
+    const rows: Record<string, Array<ProviderChangeRequest>> = {
+      "acme/web": [9, 7, 6, 5, 4].map((day) => changeRequest(day, at(day))),
+      "acme/api": [changeRequest(1, at(8))],
+      "acme/docs": [changeRequest(3, at(3)), changeRequest(2, at(1))],
+    };
+    let docsFails = false;
+    const service = yield* makeService({
+      projects: Object.keys(rows).map((repository) =>
+        project({ id: repository, title: repository, workspaceRoot: `/${repository}`, repository }),
+      ),
+      providers: [
+        // Pages by an opaque token, which cannot name a place inside a page.
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository, cursor, limit }) =>
+            Effect.suspend(() => {
+              if (repository === "acme/docs" && docsFails) return Effect.fail(requestFailed);
+              const held = rows[repository]!;
+              const token = cursor?.resumeAfter;
+              const start =
+                token === undefined
+                  ? 0
+                  : held.findIndex((row) => `after-${row.number}` === token) + 1;
+              const items = held.slice(start, start + limit);
+              const truncated = held.length > start + limit;
+              return Effect.succeed({
+                items,
+                truncated,
+                continues: true,
+                ...(truncated ? { resumeAfter: `after-${items.at(-1)!.number}` } : {}),
+              });
+            }),
+        }),
+      ],
+    });
+    const pages: Array<ReadonlyArray<string>> = [];
+    let cursors: PullRequestListInput["cursors"];
+    do {
+      const page = yield* service.list({
+        state: "open",
+        limit: 2,
+        cutToLimit: true,
+        ...(cursors === undefined ? {} : { cursors }),
+      });
+      pages.push(page.entries.map((entry) => `${entry.repository}#${entry.number}`));
+      cursors = page.nextCursors;
+      docsFails = pages.length === 1;
+      if (pages.length === 1) {
+        // Pushes a row already sent out of the slice that is read again.
+        rows["acme/web"]!.unshift(changeRequest(11, at(11)), changeRequest(10, at(10)));
+      }
+    } while (Object.keys(cursors).length > 0 && pages.length < 12);
+    assert.deepStrictEqual(pages[0], ["acme/web#9", "acme/api#1"]);
+    assert.isTrue(pages.every((page) => page.length <= 2));
+    assert.deepStrictEqual(
+      pages.flat().toSorted(),
+      Object.entries(rows)
+        .flatMap(([repository, held]) => held.map((row) => `${repository}#${row.number}`))
+        .toSorted(),
+    );
+  }),
 );
 
 it.effect("keeps a row already sent at the boundary instant from arriving twice", () =>
