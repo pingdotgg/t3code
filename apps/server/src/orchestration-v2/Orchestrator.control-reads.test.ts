@@ -45,6 +45,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -93,7 +94,7 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
-const layerLiveSessionTest = makeTestLayer(undefined, {
+const liveSessionAdapter: typeof adapter = {
   ...adapter,
   openSession: ({ providerSessionId, runtimePolicy }) =>
     Effect.map(
@@ -118,7 +119,8 @@ const layerLiveSessionTest = makeTestLayer(undefined, {
           events: Stream.never,
         }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
     ),
-});
+};
+const layerLiveSessionTest = makeTestLayer(undefined, liveSessionAdapter);
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
@@ -4202,7 +4204,7 @@ const forkSourceThread = Effect.fn(function* () {
       nodeId: attempt.rootNodeId,
       runAttemptId: attempt.id,
       nativeTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
-      ordinal: 1,
+      ordinal: 3,
       status: "completed",
       startedAt: now,
       completedAt: now,
@@ -4246,26 +4248,73 @@ it.effect.each<{
   readonly sideChat?: boolean;
 }>([{ from: "run" }, { from: "checkpoint" }, { from: "latest_stable", sideChat: true }])(
   "forks a long thread from its source run: %j",
-  (scenario) =>
-    Effect.gen(function* () {
+  (scenario) => {
+    const providerCalls: Array<unknown> = [];
+    const layer = makeTestLayer(undefined, {
+      ...liveSessionAdapter,
+      openSession: (input) =>
+        liveSessionAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            forkThread: (fork) =>
+              Effect.sync(() => {
+                providerCalls.push({
+                  forkedFromTurnId: fork.providerTurnId,
+                  sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
+                });
+                return {
+                  ...fork.sourceProviderThread,
+                  id: ProviderThreadId.make("provider-thread:forked"),
+                  appThreadId: fork.targetThreadId,
+                  providerSessionId: input.providerSessionId,
+                  nativeThreadRef: {
+                    driver: adapter.driver,
+                    nativeId: "native:forked",
+                    strength: "strong" as const,
+                  },
+                };
+              }),
+            startTurn: (turn) =>
+              Effect.sync(() => {
+                providerCalls.push({
+                  startedText: turn.message.text.split("\n").at(-1),
+                  nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId,
+                });
+              }),
+          })),
+        ),
+    });
+    return Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
       const { threadId, run } = yield* forkSourceThread();
-      // Older than every run a fork needs; reading any of these fails.
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+      SELECT 'before-source', thread_id, provider_thread_id, node_id, 1, status,
+        json_set(payload_json, '$.id', 'before-source', '$.ordinal', 1, '$.runAttemptId', NULL)
+      FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId}`;
+      // Older than every run a fork needs, or rolled back; reading any of these fails.
       yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
       VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"obsolete":true}'),
+        ('rolled-back-run', ${threadId}, -1, 'codex', 'rolled_back', '1969-01-01T00:00:00.000Z',
         '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
       (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
         provider_thread_id, status, payload_json)
       VALUES ('obsolete-attempt', ${threadId}, 'obsolete-run', 1, 'old-node', 'codex',
-        'old-provider-thread', 'completed', '{"obsolete":true}')`;
+        'old-provider-thread', 'completed', '{"obsolete":true}'),
+        ('rolled-back-attempt', ${threadId}, 'rolled-back-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'rolled_back', '{"obsolete":true}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
-      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
-      VALUES ('obsolete-turn', ${threadId}, ${run.providerThreadId}, 'old-node', 0, 'completed',
-        '{"obsolete":true}')`;
+      (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status,
+        payload_json)
+      VALUES ('obsolete-turn', ${threadId}, ${run.providerThreadId}, 'old-node',
+        'obsolete-attempt', 0, 'completed', '{"obsolete":true}'),
+        ('rolled-back-turn', ${threadId}, ${run.providerThreadId}, 'old-node',
+        'rolled-back-attempt', 2, 'completed', '{"obsolete":true}')`;
       const targetThreadId = ThreadId.make("thread:fork-target");
       yield* orchestrator.dispatch({
         type: "thread.fork",
@@ -4309,14 +4358,18 @@ it.effect.each<{
         createdBy: "user",
         creationSource: "web",
       });
-      const { providerThreads } = yield* projections.getThreadRecords(targetThreadId, [
-        "providerThreads",
+      // The source's own start is still queued; only the fork's first turn is under test.
+      yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(providerCalls, [
+        {
+          forkedFromTurnId: "provider-turn:fork-source",
+          sourceTurnIds: ["before-source", "provider-turn:fork-source"],
+        },
+        { startedText: "What changed?", nativeThreadId: "native:forked" },
       ]);
-      assert.deepEqual(providerThreads[0]?.forkedFrom, {
-        providerThreadId: run.providerThreadId!,
-        providerTurnId: ProviderTurnId.make("provider-turn:fork-source"),
-      });
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
