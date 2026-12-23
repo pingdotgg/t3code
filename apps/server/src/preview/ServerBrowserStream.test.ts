@@ -91,6 +91,7 @@ const mutations = [
   { type: "mouse", action: "down", x: 10, y: 10, button: "left", buttons: 1 },
   { type: "key", action: "down", key: "Enter" },
   { type: "text", text: "reader must not type" },
+  { type: "compose", text: "reader must not compose" },
   { type: "wheel", deltaY: 100 },
   { type: "navigate", url: "https://example.com" },
   { type: "history", delta: -1 },

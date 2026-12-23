@@ -2208,11 +2208,17 @@ it.effect(
         );
         const operator = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* operator.input({ type: "takeControl" });
+        // The composing word reaches the page as a composition, so the commit replaces it.
+        yield* operator.input({ type: "compose", text: "ty" });
         yield* operator.input({ type: "text", text: "typed" });
         yield* operator.input({ type: "resize", width: 390, height: 844 });
-        expect(contexts[0]!.sessions.at(-1)!.send).toHaveBeenCalledWith("Input.insertText", {
-          text: "typed",
-        });
+        const typing = contexts[0]!.sessions
+          .at(-1)!
+          .send.mock.calls.filter(([method]) => /^Input\.(ime|insert)/.test(method));
+        expect(typing).toEqual([
+          ["Input.imeSetComposition", { text: "ty", selectionStart: 2, selectionEnd: 2 }],
+          ["Input.insertText", { text: "typed" }],
+        ]);
         expect(page.setViewportSize).toHaveBeenCalledWith({ width: 390, height: 844 });
         yield* operator.input({ type: "releaseControl" });
       }),

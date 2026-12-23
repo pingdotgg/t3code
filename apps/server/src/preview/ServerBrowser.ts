@@ -612,6 +612,8 @@ const titleChange = (reported: string) =>
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
+// Shares the clipboard's world: a second one would cost every frame another context.
+const COMPOSITION_SCRIPT = rawAsset("preview/keepComposition.raw.js");
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1381,7 +1383,7 @@ const make = Effect.gen(function* () {
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
-    if (!desktop) await recordCopies(cdp);
+    await watchTyping(cdp, Boolean(desktop));
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
     });
@@ -1490,10 +1492,10 @@ const make = Effect.gen(function* () {
       }
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
-      if (!desktop) void recordFrameCopies(tab, frame);
+      void watchFrameTyping(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    if (adopted) for (const frame of page.frames()) void watchFrameTyping(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
@@ -1846,18 +1848,25 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const recordCopies = async (cdp: CDPSession) => {
+  /** The desktop's page has the device's own clipboard, so only streamed pages record copies. */
+  const watchTyping = async (cdp: CDPSession, desktop: boolean) => {
     // Scripts for new documents run only while this session's Page domain is on.
     await cdp.send("Page.enable");
+    if (!desktop)
+      await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: CLIPBOARD_SCRIPT,
+        worldName: CLIPBOARD_WORLD,
+        runImmediately: true,
+      });
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: CLIPBOARD_SCRIPT,
+      source: COMPOSITION_SCRIPT,
       worldName: CLIPBOARD_WORLD,
       runImmediately: true,
     });
   };
 
-  /** Out-of-process frames need their own copy-recording session until target closure. */
-  const recordFrameCopies = async (tab: ServerTab, frame: Frame) => {
+  /** Out-of-process frames need their own session for the page scripts until target closure. */
+  const watchFrameTyping = async (tab: ServerTab, frame: Frame) => {
     if (frame === tab.page.mainFrame() || tab.frameSessions.has(frame)) return;
 
     const cdp = await tab.page
@@ -1874,12 +1883,13 @@ const make = Effect.gen(function* () {
       if (tab.frameSessions.get(frame) !== cdp) return;
       tab.frameSessions.delete(frame);
 
-      if (!frame.isDetached()) void recordFrameCopies(tab, frame);
+      if (!frame.isDetached()) void watchFrameTyping(tab, frame);
     });
-    await recordCopies(cdp).catch(constVoid);
+    await watchTyping(cdp, tab.desktop !== null).catch(constVoid);
   };
 
-  const takeSessionCopies = async (cdp: CDPSession, since: number, until: number) => {
+  /** Runs an expression in the clipboard world of every frame the session owns. */
+  const evaluateInFrames = async (cdp: CDPSession, expression: string) => {
     const tree = await cdp.send("Page.getFrameTree").catch(() => null);
     if (!tree) return [];
     const frameIds = (node: typeof tree.frameTree): Array<string> => [
@@ -1893,7 +1903,7 @@ const make = Effect.gen(function* () {
           .then(({ executionContextId }) =>
             cdp.send("Runtime.evaluate", {
               contextId: executionContextId,
-              expression: `globalThis.takeCopy?.(${since}, ${until})`,
+              expression,
               returnByValue: true,
             }),
           )
@@ -1904,6 +1914,17 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  const takeSessionCopies = (cdp: CDPSession, since: number, until: number) =>
+    evaluateInFrames(cdp, `globalThis.takeCopy?.(${since}, ${until})`);
+
+  // An emptied composition deletes itself unless the page dropped it; only its frame knows.
+  const cancelDroppedComposition = (tab: ServerTab) =>
+    Promise.all(
+      [tab.cdp, ...tab.frameSessions.values()].map((cdp) =>
+        evaluateInFrames(cdp, "globalThis.cancelDroppedComposition?.()"),
+      ),
+    );
 
   const takeCopiedText = async (tab: ServerTab, since: number, until: number) => {
     const copies = await Promise.all(
@@ -3596,6 +3617,19 @@ const make = Effect.gen(function* () {
           await session.send("Input.insertText", { text: graphemePrefix(message.text, 10_000) });
         }
         return;
+      case "compose": {
+        // Chromium owns the composing word, so a correction never reads the page or deletes
+        // by count.
+        if (typeof message.text !== "string") return;
+        const text = graphemePrefix(message.text, 1_000);
+        await session.send("Input.imeSetComposition", {
+          text,
+          selectionStart: text.length,
+          selectionEnd: text.length,
+        });
+        if (text.length === 0) await cancelDroppedComposition(tab);
+        return;
+      }
       case "resize": {
         const width = Math.min(Math.round(num(message.width)), 3840);
         const height = Math.min(Math.round(num(message.height)), 2160);

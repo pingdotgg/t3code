@@ -103,6 +103,8 @@ export type PreviewStreamInput =
       readonly modifiers: number;
     }
   | { readonly type: "text"; readonly text: string }
+  /** The word a keyboard is still composing; empty cancels it. "text" commits it. */
+  | { readonly type: "compose"; readonly text: string }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
   | { readonly type: "navigate"; readonly url: string }
   | { readonly type: "history"; readonly delta: -1 | 1 }
@@ -199,6 +201,38 @@ export interface PreviewStreamPointer {
   readonly y: number;
   readonly sequence: number;
 }
+
+/**
+ * Relays the word a keyboard is composing, so the page shows letters as they are typed. Android
+ * keyboards compose every word; waiting for the commit left the field empty until a space.
+ */
+export const createPreviewStreamComposer = () => {
+  // null once a press committed the word, so the keyboard's own end does not commit it again.
+  let word: string | null = "";
+  return {
+    start: () => {
+      word = "";
+    },
+    update: (text: string): PreviewStreamInput => {
+      word = text;
+      return { type: "compose", text };
+    },
+    end: (text: string): PreviewStreamInput | null => {
+      const composed = word;
+      if (composed === null) return null;
+      word = "";
+      if (text) return { type: "text", text };
+      return composed ? { type: "compose", text: "" } : null;
+    },
+    /** A press may move the page's focus: commit the word where it was typed. */
+    finish: (): PreviewStreamInput | null => {
+      if (!word) return null;
+      const text = word;
+      word = null;
+      return { type: "text", text };
+    },
+  };
+};
 
 export const previewStreamModifiers = (event: {
   readonly altKey: boolean;

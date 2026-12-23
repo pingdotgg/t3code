@@ -1,5 +1,6 @@
 import {
   createPreviewFramePainter,
+  createPreviewStreamComposer,
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
@@ -230,6 +231,7 @@ export function ServerBrowserSurface(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
+  const [composer] = useState(createPreviewStreamComposer);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -703,6 +705,20 @@ export function ServerBrowserSurface(props: {
     [],
   );
 
+  const resetInput = (textarea: HTMLTextAreaElement) => {
+    keySentRef.current = false;
+    textarea.value = INPUT_SENTINEL;
+    textarea.setSelectionRange(INPUT_SENTINEL.length, INPUT_SENTINEL.length);
+  };
+
+  const finishComposition = () => {
+    const commit = composer.finish();
+    if (!commit) return;
+    send(commit);
+    // Emptying the field makes the keyboard start its next word from nothing.
+    if (inputRef.current) resetInput(inputRef.current);
+  };
+
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
@@ -776,6 +792,7 @@ export function ServerBrowserSurface(props: {
       if (probe && !probe.answered) probe.tapped = true;
       else probeRef.current = null;
       flushInput();
+      finishComposition();
       const clickCount = countClick("left", clientX, clientY, event.timeStamp);
       const at = { x: point.x, y: point.y, modifiers: 0 };
       send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
@@ -812,6 +829,7 @@ export function ServerBrowserSurface(props: {
       focusInput();
       event.currentTarget.setPointerCapture(pointerId);
       flushInput();
+      finishComposition();
       mouseButtonsRef.current = event.buttons & 7;
       mouse("down", buttonOf(event.button), event.buttons);
     } else if (type === "pointerup") {
@@ -852,12 +870,6 @@ export function ServerBrowserSurface(props: {
     if (delta === null) return;
     event.preventDefault();
     send({ type: "history", delta });
-  };
-
-  const resetInput = (textarea: HTMLTextAreaElement) => {
-    keySentRef.current = false;
-    textarea.value = INPUT_SENTINEL;
-    textarea.setSelectionRange(INPUT_SENTINEL.length, INPUT_SENTINEL.length);
   };
 
   const sendKeyPress = (
@@ -1029,9 +1041,11 @@ export function ServerBrowserSurface(props: {
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
+          onCompositionStart={composer.start}
+          onCompositionUpdate={(event) => send(composer.update(event.data.replace(/^\u200b/, "")))}
           onCompositionEnd={(event) => {
-            const text = event.data.replace(/^\u200b/, "");
-            if (text) send({ type: "text", text });
+            const ended = composer.end(event.data.replace(/^\u200b/, ""));
+            if (ended) send(ended);
             resetInput(event.currentTarget);
           }}
           onCopy={(event) => handleClipboard(COPY, event)}

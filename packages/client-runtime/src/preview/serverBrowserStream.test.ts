@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  createPreviewStreamComposer,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -42,6 +46,25 @@ const target = {
   maxWidth: 800,
   maxHeight: 600,
 };
+
+describe("preview stream composer", () => {
+  it("relays the composing word, cancels an emptied one and commits once across a press", () => {
+    const composer = createPreviewStreamComposer();
+    composer.start();
+    expect(composer.update("he")).toEqual({ type: "compose", text: "he" });
+    expect(composer.end("")).toEqual({ type: "compose", text: "" });
+    // A keyboard that ends without composing still types, as before.
+    expect(composer.end("日本")).toEqual({ type: "text", text: "日本" });
+
+    composer.start();
+    composer.update("hel");
+    expect(composer.finish()).toEqual({ type: "text", text: "hel" });
+    expect(composer.finish()).toBeNull();
+    expect(composer.end("hel")).toBeNull();
+    composer.start();
+    expect(composer.end("lo")).toEqual({ type: "text", text: "lo" });
+  });
+});
 
 describe("preview stream control", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));

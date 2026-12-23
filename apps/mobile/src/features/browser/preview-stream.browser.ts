@@ -1,5 +1,6 @@
 import {
   createPreviewFramePainter,
+  createPreviewStreamComposer,
   createPreviewStreamClient,
   previewStreamModifiers,
   type PreviewStreamClient,
@@ -119,6 +120,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     readonly time: number;
   } | null = null;
   let keySent = false;
+  const composer = createPreviewStreamComposer();
   let touch: {
     start: PointerEvent;
     last: PointerEvent;
@@ -389,6 +391,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       mouseButtons = event.buttons & 7;
       const button = mouseButton(event.button);
       mouseClicks[button] = countClick(event, button);
+      finishComposition();
       send(mouseInput(event, point, "down", button));
       return;
     }
@@ -498,6 +501,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     else if (answered?.editable === false) input.blur();
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
     flushWheel();
+    finishComposition();
     const clickCount = countClick(event, "left");
     const at = { x: point.x, y: point.y, modifiers: 0 };
     send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
@@ -577,11 +581,20 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     resetInput();
   };
+  const composed = (event: CompositionEvent) =>
+    event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
   const onCompositionEnd = (event: CompositionEvent) => {
-    const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
-    if (text) send({ type: "text", text });
+    const ended = composer.end(composed(event));
+    if (ended) send(ended);
     resetInput();
   };
+  function finishComposition() {
+    const commit = composer.finish();
+    if (!commit) return;
+    send(commit);
+    // Emptying the field makes the keyboard start its next word from nothing.
+    resetInput();
+  }
   const onBlur = () => {
     probe = null;
   };
@@ -598,6 +611,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
+    input.addEventListener("compositionstart", composer.start);
+    input.addEventListener("compositionupdate", (event) => send(composer.update(composed(event))));
     input.addEventListener("compositionend", onCompositionEnd);
     input.addEventListener("focus", resetInput);
     // Copying the input would put its sentinel on this device's clipboard.
