@@ -1,7 +1,7 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -329,11 +329,19 @@ export function FieldRow(props: {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** Puts the cursor here as the row appears. */
+  readonly autoFocus?: boolean;
+  /** Adds a remove button at the end of a row without a label, for one of a list of values. */
+  readonly onRemove?: () => void;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const focus = useRef<(() => void) | null>(null);
+  const autoFocus = props.autoFocus === true;
+  useLayoutEffect(() => {
+    if (autoFocus) focus.current?.();
+  }, [autoFocus]);
   const { label } = props;
   const multiline = props.multiline === true;
   const disabled = props.disabled === true;
@@ -371,8 +379,26 @@ export function FieldRow(props: {
     );
   if (label === undefined) {
     return (
-      <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
-        {input}
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <View layout={{ flex: 1 }}>{input}</View>
+        {props.onRemove === undefined ? null : (
+          <Pressable
+            disabled={disabled}
+            onPress={props.onRemove}
+            layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "flex-end" }}
+          >
+            <Icon name="xmark" size={15} color={theme.muted} />
+          </Pressable>
+        )}
       </View>
     );
   }
@@ -470,5 +496,56 @@ export function TextBlock(props: {
         </Text>
       )}
     </View>
+  );
+}
+
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
+export function ValueRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly chevron: "down" | "right";
+  readonly onPress?: () => void;
+  readonly menu?: ReactNode;
+  readonly disabled?: boolean;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text fontSize={17} color={theme.foreground}>
+        {props.label}
+      </Text>
+      <Text
+        fontSize={15}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        textAlign="end"
+        layout={{ flex: 1 }}
+      >
+        {props.value}
+      </Text>
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
+      {disabled ? null : props.menu}
+    </View>
+  );
+  return props.onPress === undefined || disabled ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
