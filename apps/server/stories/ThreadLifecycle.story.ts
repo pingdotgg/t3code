@@ -262,7 +262,12 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(Thread.archive(parent)),
       Story.call(Provider.unloadThread, { threadId: parent }),
       Story.succeed(Provider.unloadThread),
+      Story.call(Provider.unloadThread, { threadId: child }),
+      Story.succeed(Provider.unloadThread),
       Story.projection(parent, (p) => {
+        assert.isNotNull(p.thread.archivedAt);
+      }),
+      Story.projection(child, (p) => {
         assert.isNotNull(p.thread.archivedAt);
       }),
     );

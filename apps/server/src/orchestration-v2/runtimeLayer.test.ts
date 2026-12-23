@@ -3197,6 +3197,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const parentId = ThreadId.make("runtime-archive-nested-parent");
       const childId = ThreadId.make("runtime-archive-nested-child");
       const grandchildId = ThreadId.make("runtime-archive-nested-grandchild");
+      const earlierId = ThreadId.make("runtime-archive-nested-earlier");
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("runtime-archive-nested-create"),
@@ -3212,7 +3213,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         worktreePath: null,
       });
       const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
-      const subagentOf = (id: ThreadId, parentThreadId: ThreadId) => ({
+      const subagentOf = (
+        id: ThreadId,
+        parentThreadId: ThreadId,
+        archivedAt: DateTime.Utc | null = null,
+      ) => ({
         id: EventId.make(`${id}-created`),
         type: "thread.created" as const,
         threadId: id,
@@ -3221,6 +3226,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...parent,
           id,
           creationSource: "provider" as const,
+          archivedAt,
           lineage: {
             parentThreadId,
             rootThreadId: parentId,
@@ -3229,7 +3235,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         },
       });
       yield* eventSink.write({
-        events: [subagentOf(childId, parentId), subagentOf(grandchildId, childId)],
+        events: [
+          subagentOf(childId, parentId),
+          subagentOf(grandchildId, childId),
+          subagentOf(earlierId, parentId, DateTime.subtract(now, { seconds: 1 })),
+        ],
       });
 
       yield* orchestrator.dispatch({
@@ -3241,6 +3251,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.archivedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.archivedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.archivedAt);
+
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("runtime-archive-nested-unarchive"),
+        threadId: parentId,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.archivedAt);
+      assert.isNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.archivedAt);
+      // The user archived this one before its parent.
+      assert.isNotNull((yield* orchestrator.getThreadProjection(earlierId)).thread.archivedAt);
     }),
   );
 

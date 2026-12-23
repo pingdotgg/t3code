@@ -2399,13 +2399,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Deleting a thread also takes its side chats and the subagents working for it, nested ones too.
-   * Found by lineage, not the parent's subagent records, which a provider can report after the
-   * child. Parents come before their children.
+   * Deleting or archiving a thread also takes its side chats and the subagents working for it,
+   * nested ones too. Found by lineage, not the parent's subagent records, which a provider can
+   * report after the child. Parents come before their children.
    */
-  const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
-    threadId: ThreadId,
-  ) {
+  const liveCascadeIds = Effect.fn("Orchestrator.liveCascadeIds")(function* (threadId: ThreadId) {
     const sideChatIds = yield* liveSideChatIds(threadId);
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
@@ -5448,7 +5446,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "cascade" | "auto-settle" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5611,7 +5609,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : undefined;
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
-      if (origin === "side-chat") return;
+      if (origin === "cascade") return "busy" as const;
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -19186,28 +19184,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
+        const busy = new Set<ThreadId>();
+        // Unarchive restores the threads this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const thread = yield* findThread(threadId);
+          // A busy thread still waits on the subagents below it.
+          if (thread?.lineage.parentThreadId != null && busy.has(thread.lineage.parentThreadId)) {
+            busy.add(threadId);
+            continue;
+          }
+          const archivedAt = thread?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
+              ? archivedAt === null
+              : archivedAt !== null &&
                 parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
+                DateTime.toEpochMillis(archivedAt) >= DateTime.toEpochMillis(parentArchivedAt);
           if (!follows) continue;
-          yield* dispatchThreadMutation(
+          const outcome = yield* dispatchThreadMutation(
             {
               ...command,
-              commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
+              // Effects run in id order: this sorts after the parent's own session detach.
+              commandId: CommandId.make(`${command.commandId}:subthread:${threadId}`),
               threadId,
             },
             events,
             effects,
-            // A busy side chat stays active without blocking its parent's archive.
-            "side-chat",
+            // A thread with running delegated tasks stays active without blocking its parent's archive.
+            "cascade",
           );
+          if (outcome === "busy") busy.add(threadId);
         }
         break;
       }
@@ -19704,8 +19710,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive.
+   * `cascadeIds` are the live side chats and subagents a delete, archive or unarchive cascades to,
+   * read under their locks, parents first.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
@@ -20150,10 +20156,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
     >,
   ) =>
-    (command.type === "thread.delete"
-      ? liveDeletionCascadeIds(command.threadId)
-      : liveSideChatIds(command.threadId)
-    ).pipe(
+    liveCascadeIds(command.threadId).pipe(
       Effect.flatMap((cascadeIds) =>
         // reduceRight takes the first id's lock first, so ancestors lock before descendants.
         cascadeIds.reduceRight(

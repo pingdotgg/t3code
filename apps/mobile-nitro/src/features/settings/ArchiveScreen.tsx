@@ -13,6 +13,7 @@ import {
 import {
   type ArchivedSnapshotEntry,
   createArchivedThreadSnapshotsAtomFamily,
+  listedArchivedThreads,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
@@ -96,7 +97,7 @@ function archivedGroups(input: {
   for (const entry of input.snapshots) {
     if (input.environmentId !== null && input.environmentId !== entry.environmentId) continue;
     const byProject = new Map<string, EnvironmentThreadShell[]>();
-    for (const thread of entry.snapshot.threads) {
+    for (const thread of listedArchivedThreads(entry.snapshot.threads)) {
       if (thread.archivedAt === null) continue;
       const threads = byProject.get(thread.projectId) ?? [];
       threads.push(scopeThreadShell(entry.environmentId, thread));

@@ -217,6 +217,33 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect("archiving a parent leaves a side chat's running delegated task alone", () => {
+    const parent = Thread.ref("archive-busy-parent");
+    const side = Thread.ref("archive-busy-side");
+    const task = Thread.ref("archive-busy-task");
+    return story(
+      Story.runningTurn(parent, "parent work"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "side work")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(side, /side work/),
+      Story.when(Thread.delegate(side, "keep working", { as: task })),
+      Story.turnStarts(task, /keep working/),
+
+      Story.when(Thread.archive(parent)),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.projection(parent, (p) => assert.isNotNull(p.thread.archivedAt)),
+      Story.projection(side, (p) => assert.isNull(p.thread.archivedAt)),
+      Story.projection(task, (p) => {
+        assert.isNull(p.thread.archivedAt);
+        assert.equal(p.runs[0]?.status, "running");
+      }),
+    );
+  });
+
   it.effect(
     "merges a fork's delta back into the parent's next turn and refuses conflicting pending merges",
     () => {

@@ -648,7 +648,7 @@ export function useThreadActions() {
       family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
     const removedIds = new Set<ThreadId>(deletedIds);
     const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
-    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    // Mirror Orchestrator.liveCascadeIds: side chats and subagents cascade.
     for (const parentId of visited) {
       for (const { id, lineage } of entries) {
         if (lineage.parentThreadId !== parentId) continue;
