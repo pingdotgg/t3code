@@ -244,7 +244,7 @@ export interface PastedContextImport {
  * machine its agent cannot read stays a link. Images and files are listed to read again.
  */
 export function importPastedContext(input: {
-  readonly paste: PastedComposerClipboard;
+  readonly paste: Pick<PastedComposerClipboard, "text" | "context">;
   readonly environmentId: EnvironmentId;
   readonly linked: ReadonlySet<EnvironmentId>;
   /** The records the draft holds now, by chip id. */
@@ -455,7 +455,7 @@ export function importPastedContext(input: {
 
 /** The pasted threads on other machines, which need the machines this one links to. */
 export const pastedForeignThreads = (
-  paste: PastedComposerClipboard,
+  paste: Pick<PastedComposerClipboard, "text" | "context">,
   environmentId: EnvironmentId,
 ) =>
   paste.context?.records.some(
