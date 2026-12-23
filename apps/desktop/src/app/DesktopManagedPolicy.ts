@@ -44,27 +44,23 @@ const layerSystemHttpClient = FetchHttpClient.layer.pipe(
   ),
 );
 
-class RemoteEnvironmentsDenied extends Schema.TaggedError<RemoteEnvironmentsDenied>()(
-  "RemoteEnvironmentsDenied",
-  { message: Schema.String },
-) {}
+export class RemoteEnvironmentsDeniedError extends Schema.TaggedError<RemoteEnvironmentsDeniedError>()(
+  "RemoteEnvironmentsDeniedError",
+  { organization: Schema.String },
+) {
+  override get message(): string {
+    return managedPolicyDeniedMessage(this.organization, "connecting to T3 Code on other machines");
+  }
+}
 
-export const remoteEnvironmentsDenial = Effect.gen(function* () {
-  const policy = yield* DesktopManagedPolicy;
-  return yield* policy.read.pipe(
-    Effect.match({
-      onFailure: (error) => error,
-      onSuccess: (found) =>
-        found?.document.limits?.remoteEnvironments === false
-          ? new RemoteEnvironmentsDenied({
-              message: managedPolicyDeniedMessage(
-                found.document.organization,
-                "connecting to T3 Code on other machines",
-              ),
-            })
-          : undefined,
-    }),
-  );
+/** Fails when the policy keeps this app off other machines, or cannot be used. */
+export const requireRemoteEnvironments = Effect.fn(
+  "DesktopManagedPolicy.requireRemoteEnvironments",
+)(function* () {
+  const found = yield* (yield* DesktopManagedPolicy).read;
+  if (found?.document.limits?.remoteEnvironments === false) {
+    return yield* new RemoteEnvironmentsDeniedError({ organization: found.document.organization });
+  }
 });
 
 export const layer = Layer.effect(

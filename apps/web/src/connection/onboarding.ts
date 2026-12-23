@@ -1,4 +1,9 @@
-import { ConnectionBlockedError, ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import {
+  ConnectionBlockedError,
+  ConnectionOnboarding,
+  EnvironmentRegistry,
+  type RelayConnectionRegistration,
+} from "@t3tools/client-runtime/connection";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -14,11 +19,16 @@ const onboardingScheduler = createAtomCommandScheduler();
 export const getRemoteEnvironmentsDenial = async () =>
   (await window.desktopBridge?.getRemoteEnvironmentsDenial?.()) ?? null;
 
-const pairingOnboarding = Effect.gen(function* () {
+// The desktop main process enforces the policy; asking first keeps a one-time code unspent.
+const requireRemoteEnvironments = Effect.gen(function* () {
   const detail = yield* Effect.promise(getRemoteEnvironmentsDenial);
   if (detail !== null) return yield* new ConnectionBlockedError({ reason: "permission", detail });
-  return yield* ConnectionOnboarding.ConnectionOnboarding;
 });
+
+const remoteOnboarding = Effect.andThen(
+  requireRemoteEnvironments,
+  ConnectionOnboarding.ConnectionOnboarding,
+);
 
 export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:connect-pairing",
@@ -28,7 +38,7 @@ export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
     key: (input: ConnectionOnboarding.PairingConnectionInput) => JSON.stringify(input),
   },
   execute: (input: ConnectionOnboarding.PairingConnectionInput) =>
-    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.registerPairing(input))),
+    remoteOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.registerPairing(input))),
 });
 
 export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime, {
@@ -39,15 +49,27 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     key: (input: { readonly target: DesktopSshEnvironmentTarget }) => JSON.stringify(input.target),
   },
   execute: (input: ConnectionOnboarding.SshConnectionInput) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerSsh(input)),
+    remoteOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.registerSsh(input))),
+});
+
+export const connectRelayEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:connect-relay",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "serial",
+    key: (input: RelayConnectionRegistration) => input.target.environmentId,
+  },
+  execute: (input: RelayConnectionRegistration) =>
+    requireRemoteEnvironments.pipe(
+      Effect.andThen(EnvironmentRegistry.EnvironmentRegistry),
+      Effect.flatMap((registry) => registry.register(input)),
     ),
 });
 
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.reaches(input))),
+    remoteOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.reaches(input))),
 });
 
 export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
@@ -58,5 +80,5 @@ export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
     key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
   },
   execute: (input: ConnectionOnboarding.DirectPairingInput) =>
-    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.pairDirectly(input))),
+    remoteOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.pairDirectly(input))),
 });

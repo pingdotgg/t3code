@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts/ipc";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -17,7 +18,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
-import { getConnectionCatalog, setConnectionCatalog } from "../ipc/methods/connectionCatalog.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
@@ -64,6 +64,7 @@ function layerFor(
   encryptionAvailable = true,
   key: Ref.Ref<string> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
+  policy?: ManagedPolicyDocument,
 ) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -87,6 +88,7 @@ function layerFor(
     NodeServices.layer,
     NodeCrypto.layer,
     fileSystemLayer,
+    DesktopManagedPolicy.layerTest(policy),
   );
   const layerSavedEnvironments = DesktopSavedEnvironments.layer.pipe(
     Layer.provideMerge(layerDependencies),
@@ -114,35 +116,58 @@ describe("DesktopConnectionCatalogStore", () => {
   const emptyCatalog =
     '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}';
 
-  it.effect(
-    "hides saved machines and preserves the catalog while policy blocks remote access",
-    () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-          const catalog = JSON.stringify({
-            ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
-            targets: [{ _tag: "RelayConnectionTarget", environmentId: "remote", label: "Remote" }],
-          });
-          assert.isTrue(yield* store.set(catalog));
-          assert.isNull(yield* getConnectionCatalog.handler(undefined));
-          const error = yield* Effect.flip(Effect.asVoid(setConnectionCatalog.handler(catalog)));
-          assert.equal(
-            error.message,
-            "Example's policy does not allow connecting to T3 Code on other machines.",
-          );
-          assert.isTrue(yield* setConnectionCatalog.handler(emptyCatalog));
-          assert.deepStrictEqual(yield* store.get, Option.some(catalog));
-        }).pipe(
-          Effect.provide(
-            DesktopManagedPolicy.layerTest({
-              schemaVersion: 1,
-              organization: "Example",
-              limits: { remoteEnvironments: false },
-            }),
-          ),
+  it.effect("keeps saved machines on disk and out of reach while policy blocks them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-connection-catalog-test-",
+      });
+      const store = DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+      const managed = layerFor(baseDir, true, null, NodeServices.layer, {
+        schemaVersion: 1,
+        organization: "Example",
+        limits: { remoteEnvironments: false },
+      });
+      const saved = JSON.stringify({
+        ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+        targets: [{ _tag: "RelayConnectionTarget", environmentId: "remote", label: "Remote" }],
+      });
+      // A local WSL backend stores its bearer here without a target.
+      const local = JSON.stringify({
+        ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+        credentials: [
+          {
+            connectionId: "local:wsl",
+            credential: { _tag: "BearerConnectionCredential", token: "local" },
+          },
+        ],
+      });
+      const unmanaged = layerFor(baseDir);
+      assert.isTrue(
+        yield* store.pipe(
+          Effect.flatMap((catalog) => catalog.set(saved)),
+          Effect.provide(unmanaged),
         ),
-      ),
+      );
+
+      yield* Effect.gen(function* () {
+        const catalog = yield* store;
+        assert.isTrue(Option.isNone(yield* catalog.get));
+        const error = yield* Effect.flip(catalog.set(saved));
+        assert.equal(
+          error.message,
+          "Example's policy does not allow connecting to T3 Code on other machines.",
+        );
+        assert.isTrue(yield* catalog.set(local));
+        assert.deepStrictEqual(yield* catalog.get, Option.some(local));
+      }).pipe(Effect.provide(managed));
+
+      const restored = yield* store.pipe(
+        Effect.flatMap((catalog) => catalog.get),
+        Effect.provide(unmanaged),
+      );
+      assert.deepStrictEqual(restored, Option.some(saved));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("persists and reads an encrypted connection catalog", () =>

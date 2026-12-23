@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
 import * as DesktopConnectionCatalogStore from "../../app/DesktopConnectionCatalogStore.ts";
-import { remoteEnvironmentsDenial } from "../../app/DesktopManagedPolicy.ts";
+import { requireRemoteEnvironments } from "../../app/DesktopManagedPolicy.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
@@ -14,7 +14,9 @@ export const getRemoteEnvironmentsDenial = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.NullOr(Schema.String),
   handler: Effect.fn("desktop.ipc.connectionCatalog.getRemoteEnvironmentsDenial")(function* () {
-    return (yield* remoteEnvironmentsDenial)?.message ?? null;
+    return yield* requireRemoteEnvironments().pipe(
+      Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }),
+    );
   }),
 });
 
@@ -23,7 +25,6 @@ export const getConnectionCatalog = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.NullOr(Schema.String),
   handler: Effect.fn("desktop.ipc.connectionCatalog.get")(function* () {
-    if ((yield* remoteEnvironmentsDenial) !== undefined) return null;
     const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
     return Option.getOrNull(yield* store.get);
   }),
@@ -37,16 +38,6 @@ export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   ]),
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.connectionCatalog.set")(function* (input, event) {
-    const denial = yield* remoteEnvironmentsDenial;
-    if (denial !== undefined) {
-      const catalog =
-        yield* DesktopConnectionCatalogStore.decodeRuntimeConnectionCatalogDocumentJson(
-          typeof input === "string" ? input : input.catalog,
-        );
-      if (catalog.targets.length > 0) return yield* denial;
-      // An empty catalog reflects the policy. Keep the user's saved machines intact.
-      return true;
-    }
     const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
     if (typeof input === "string") return yield* store.set(input);
     const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
