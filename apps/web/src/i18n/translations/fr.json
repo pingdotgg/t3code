@@ -12902,7 +12902,6 @@
   "64de83dfff7365ff": "Ses paramètres enregistrés, y compris un éventuel chemin de binaire personnalisé, seront supprimés. Il sera aussi désactivé.",
   "9b48dee535176302": ["Le projet sélectionné n’a aucun checkout sur ", ["environment"], "."],
   "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres.",
-  "bf60cc833b8ad1a8": "Utilisé ou révoqué",
   "a23b92692940232f": "Il est déconnecté immédiatement et aura besoin d’un nouveau lien d’appairage pour se reconnecter.",
   "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
   "d94faa282a751961": "Ce client peut créer ou révoquer l’accès d’autres appareils.",

@@ -13097,7 +13097,6 @@
   "64de83dfff7365ff": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt. Er wird außerdem ausgeschaltet.",
   "9b48dee535176302": ["Das ausgewählte Projekt hat keinen Checkout auf ", ["environment"], "."],
   "80fc2800a419891f": "In einigen Checkouts dieses Projekts an, in anderen aus.",
-  "bf60cc833b8ad1a8": "Verwendet oder widerrufen",
   "a23b92692940232f": "Er wird jetzt getrennt und braucht einen neuen Kopplungslink, um sich wieder zu verbinden.",
   "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
   "d94faa282a751961": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",

@@ -12309,7 +12309,6 @@
   "64de83dfff7365ff": "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
   "9b48dee535176302": ["The selected project has no checkout on ", ["environment"], "."],
   "80fc2800a419891f": "On in some of this project's checkouts, off in others.",
-  "bf60cc833b8ad1a8": "Used or revoked",
   "a23b92692940232f": "It disconnects now and needs a new pairing link to connect again.",
   "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
   "d94faa282a751961": "This client can create or revoke access for other devices.",

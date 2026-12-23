@@ -12583,7 +12583,6 @@
   "64de83dfff7365ff": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort. Den stängs också av.",
   "9b48dee535176302": ["Det valda projektet har ingen utcheckning på ", ["environment"], "."],
   "80fc2800a419891f": "På i vissa av projektets utcheckningar, av i andra.",
-  "bf60cc833b8ad1a8": "Använd eller återkallad",
   "a23b92692940232f": "Den kopplas från nu och behöver en ny parkopplingslänk för att ansluta igen.",
   "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
   "d94faa282a751961": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",

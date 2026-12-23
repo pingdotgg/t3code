@@ -12843,7 +12843,6 @@
   "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
   "9b48dee535176302": ["El proyecto seleccionado no tiene ningún checkout en ", ["environment"], "."],
   "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
-  "bf60cc833b8ad1a8": "Usado o revocado",
   "a23b92692940232f": "Se desconecta ahora y necesitará un enlace de emparejamiento nuevo para volver a conectarse.",
   "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
   "d94faa282a751961": "Este cliente puede crear o revocar el acceso de otros dispositivos.",

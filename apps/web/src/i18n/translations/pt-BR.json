@@ -12803,7 +12803,6 @@
   "64de83dfff7365ff": "As configurações salvas dele, incluindo qualquer caminho de binário personalizado, serão removidas. Ele também será desativado.",
   "9b48dee535176302": ["O projeto selecionado não tem checkout em ", ["environment"], "."],
   "80fc2800a419891f": "Ativado em alguns checkouts deste projeto e desativado em outros.",
-  "bf60cc833b8ad1a8": "Usado ou revogado",
   "a23b92692940232f": "Ele é desconectado agora e vai precisar de um novo link de pareamento para se conectar de novo.",
   "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente.",
   "d94faa282a751961": "Este cliente pode criar ou revogar o acesso de outros dispositivos.",

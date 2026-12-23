@@ -7327,7 +7327,6 @@
   "c1899370994a56c8": "Provider",
   "dff23614ef9faa84": "Could not revoke pairing link",
   "b7015c38581f686e": "Could not revoke client access",
-  "bf60cc833b8ad1a8": "Used or revoked",
   "9cadf972da80c2d7": ["Revoke ", ["name"], "?"],
   "327d060c2cf9c51c": "Pairing link",
   "a880d93d21f26093": "Nobody can pair with this link anymore.",

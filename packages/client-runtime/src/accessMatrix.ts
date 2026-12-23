@@ -598,7 +598,7 @@ const waitingRequests = (requests: ReadonlyArray<AccessPairingLink>, serverNowMs
 const openLinks = (environment: AccessEnvironment, nowMs: number) =>
   waitingRequests(environment.lists?.pairingLinks ?? [], serverNow(environment, nowMs));
 
-export const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
+const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
   `link:${environmentId}:${linkId}`;
 
 /**
@@ -620,24 +620,6 @@ function openLinkLeft(leftMs: number): string | Msg {
         context: "a pairing link's remaining time, short",
       })`${{ count: Math.floor(hours / 24) }}d left`;
 }
-
-/** The devices an environment holds back, each with the code its own screen shows. */
-export const waitingConnectDevices = (
-  requests: ReadonlyArray<AccessPairingLink>,
-  serverNowMs: number,
-  resolve: M,
-): ReadonlyArray<{ readonly id: string; readonly name: string; readonly code: string }> =>
-  waitingRequests(requests, serverNowMs).flatMap(({ id, connectDeviceRequest }) =>
-    connectDeviceRequest === undefined
-      ? []
-      : [
-          {
-            id,
-            name: deviceName(connectDeviceRequest, resolve),
-            code: connectDeviceRequest.verificationCode,
-          },
-        ],
-  );
 
 /** Why a waiting device can't be answered from here, or null when it can. */
 export function waitingDevicesNote(access: {
