@@ -5984,6 +5984,30 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63641 Claude can think for a long time before its first thinking text
+  it.effect("shows Claude as thinking as soon as its thinking block opens", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Think it through");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "thought-message" } }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      );
+      yield* TestClock.adjust("50 millis");
+      const reasoning = h.harness.turnItems().filter((i) => i.type === "reasoning");
+      assert.deepEqual(
+        reasoning.map((i) => i.status),
+        ["running"],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17270 root text_delta frames stream into one item before the completed snapshot
   it.effect("streams Claude assistant text deltas before the completed snapshot", () =>
     Effect.gen(function* () {
