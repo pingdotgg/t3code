@@ -1928,6 +1928,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
+    /** The prompt sets this as agy's native goal. */
+    readonly goal?: string;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
@@ -2108,6 +2110,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       },
     ]),
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
+    ...(options?.goal === undefined ? {} : { supportsNativeGoals: Effect.succeed(true) }),
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
@@ -2272,7 +2275,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           ? { createdBy: "agent" as const, creationSource: "provider" as const }
           : { createdBy: "user" as const, creationSource: "web" as const }),
         messageId: MessageId.make(`message-antigravity-wake-${ordinal}`),
-        text: "chart the throughput",
+        text:
+          options?.goal === undefined || continuation
+            ? "chart the throughput"
+            : `/goal ${options.goal}`,
         attachments: [],
       },
       modelSelection,
@@ -8008,6 +8014,42 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       });
       assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
     }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps the goal until the background command it waits for is done", () =>
+    Effect.gen(function* () {
+      const { profile, databasePath } = yield* makeProfile("t3-agy-goal-");
+      const { allEvents, command, offers, send, startTurn, until, usage } =
+        yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          { profileDirectory: profile, skipInitialUsage: true, goal: "Chart the throughput" },
+        );
+      const latestThread = () => {
+        const last = allEvents.findLast((event) => event.type === "provider_thread.updated");
+        return last?.type === "provider_thread.updated" ? last : undefined;
+      };
+      const goal = { objective: "Chart the throughput", status: "active" };
+      yield* startTurn(1, false);
+      yield* until(isAssistantMessage);
+      writePlannerStep(databasePath, 0, { status: 3 });
+      yield* send(usage);
+      yield* TestClock.adjust("11 seconds");
+      yield* until((event) => event.type === "turn.terminal");
+      assert.deepEqual(latestThread()?.providerThread.goal, goal);
+      assert.isTrue(latestThread()?.pendingBackgroundWork);
+
+      yield* send(commandDone(command));
+      yield* until(isCommandCompleted(command));
+      assert.deepEqual(latestThread()?.providerThread.goal, goal);
+
+      yield* offers[0]!.onRunEndedWithoutStarting!();
+      yield* until(
+        (event) => event.type === "provider_thread.updated" && event.providerThread.goal === null,
+      );
+      assert.deepEqual(latestThread()?.providerThread.pendingBackgroundTasks, []);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("clears a finished detached command when its wake ends without starting", () =>

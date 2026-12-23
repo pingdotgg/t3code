@@ -167,6 +167,107 @@ it.effect("rejects a planned fork or merge-back whose source was deleted before 
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps the goal the agent last stored when Stop settles from an older snapshot", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const settledAt = yield* DateTime.now;
+    const threadId = ThreadId.make("stored-goal-thread");
+    const providerInstanceId = ProviderInstanceId.make("acp");
+    const driver = ProviderDriverKind.make("acp");
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make("stored-goal-provider-thread"),
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      nativeMetadata: null,
+      createdAt: settledAt,
+      updatedAt: settledAt,
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("stored-goal-thread-created"),
+          type: "thread.created",
+          threadId,
+          occurredAt: settledAt,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project"),
+            title: "Stored goal",
+            createdBy: "user",
+            creationSource: "web",
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "kimi" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdAt: settledAt,
+            updatedAt: settledAt,
+            archivedAt: null,
+            deletedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastVisitedAt: null,
+          },
+        },
+      ],
+    });
+    const goal = { objective: "Ship it", status: "active" as const };
+    const write = (
+      id: string,
+      stored: OrchestrationV2ProviderThread["goal"],
+      commandType = "thread.goal",
+    ) =>
+      sink.commitCommand({
+        commandId: CommandId.make(id),
+        commandType,
+        threadId,
+        acceptedAt: settledAt,
+        effects: [],
+        events: [
+          {
+            id: EventId.make(id),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            providerInstanceId,
+            occurredAt: settledAt,
+            payload: { ...providerThread, goal: stored },
+          },
+        ],
+      });
+    const storedGoal = projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.map(({ providerThreads }) => providerThreads[0]?.goal));
+
+    yield* write("set", goal);
+    yield* write("cleared", null);
+    yield* write("stopped", goal, "thread.background-work.settle");
+    assert.isNull(yield* storedGoal);
+
+    yield* write("set-again", goal);
+    yield* write("checked", { ...goal, checks: 2 });
+    yield* write("stopped-again", goal, "thread.background-work.settle");
+    assert.deepEqual(yield* storedGoal, { ...goal, checks: 2 });
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
