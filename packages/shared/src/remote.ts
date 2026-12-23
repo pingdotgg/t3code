@@ -78,16 +78,20 @@ const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
 // Bounded on purpose: the address is matched in place so a long pasted value is never scanned.
-const BARE_IP_LITERAL =
-  /^(\[[\da-fA-F:.]{2,45}\]|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?:[/?#]|$)/;
+const BARE_LAN_ADDRESS =
+  /^(?:(\[[\da-f:.]{2,45}\]|(?:\d{1,3}\.){3}\d{1,3})|localhost|(?:[a-z\d-]{1,63}\.){1,4}local):(\d{1,5})(?:[/?#]|$)/i;
 
 /**
- * Prefixes an address typed without a scheme. A server reached directly on a private network
- * address serves plain HTTP unless it listens on 443; every other address defaults to HTTPS.
+ * Prefixes an address typed without a scheme. A private network IP address, `localhost` or a
+ * `.local` name with a port other than 443 is a server reached directly, which serves plain HTTP.
+ * Everything else defaults to HTTPS, including an address with no port, which means port 443.
  */
 export const withDefaultRemoteScheme = (schemelessAddress: string): string => {
-  const [, host, port] = BARE_IP_LITERAL.exec(schemelessAddress) ?? [];
-  const plainHttp = host !== undefined && Number(port) !== 443 && isPrivateNetworkHost(host);
+  const match = BARE_LAN_ADDRESS.exec(schemelessAddress);
+  const plainHttp =
+    match !== null &&
+    Number(match[2]) !== 443 &&
+    (match[1] === undefined || isPrivateNetworkHost(match[1]));
   return `${plainHttp ? "http" : "https"}://${schemelessAddress}`;
 };
 

@@ -10,6 +10,13 @@ describe("buildPairingUrl", () => {
     );
   });
 
+  it.each(["studio.local:3773", "localhost:3773"])(
+    "uses HTTP for the schemeless LAN name %s",
+    (host) => {
+      expect(buildPairingUrl(host, "pairing-token")).toBe(`http://${host}/#token=pairing-token`);
+    },
+  );
+
   it("keeps HTTPS as the default for a schemeless hostname", () => {
     expect(buildPairingUrl("remote.example.com", "pairing-token")).toBe(
       "https://remote.example.com/#token=pairing-token",
