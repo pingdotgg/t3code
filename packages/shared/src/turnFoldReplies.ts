@@ -21,6 +21,8 @@ export type TurnFoldReplyEntry =
       readonly delivery?: AssistantMessageDelivery;
     }
   | { readonly kind: "steer" }
+  /** A settled subagent wake run folded into this turn starts here. */
+  | { readonly kind: "wake" }
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
@@ -50,9 +52,12 @@ const INTERACTIVE_PAUSE_TOOL_RE =
 const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
+// A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
+const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
+// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
+// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
 function isShortInterimNarration(text: string): boolean {
@@ -174,10 +179,17 @@ function replyBefore(
   return null;
 }
 
+/** A reply long enough to be an answer rather than narration between tool calls. */
+export function isSubstantiveReply(reply: { readonly text: string }): boolean {
+  const text = reply.text.trim();
+  return text.length >= 120 && !isShortInterimNarration(text);
+}
+
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, the answer a subagent wake followed, and the answer a short
+ * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -210,8 +222,11 @@ export function selectRetainedTurnFoldAssistantIds(
         return pause;
       });
       if (reply === null || reply.phase === "commentary") continue;
-      const text = reply.text.trim();
-      if (crossedPause || (text.length >= 120 && !isShortInterimNarration(text))) {
+      if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
+    }
+    if (entry.kind === "wake") {
+      const reply = replyBefore(entries, index, isAsyncAssistantReply);
+      if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
         retained.add(reply.id);
       }
     }
@@ -223,16 +238,23 @@ export function selectRetainedTurnFoldAssistantIds(
   const terminalText = terminal.text.trim();
   if (!isThinReply(terminalText)) return retained;
   let housekeepingTools = 0;
+  let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
+    if (skipped.kind === "wake") return true;
     if (skipped.kind === "assistant") {
       return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }
-    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) return false;
-    housekeepingTools += 1;
-    return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) {
+      housekeepingTools += 1;
+      return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    }
+    if (skipped.kind !== "work") return false;
+    workItems += 1;
+    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
   });
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
+  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }

@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   type OrchestrationV2Run,
@@ -19,22 +21,34 @@ import {
   type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+
+type SecretRequestRecord = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "secret_request.record" }
+>;
 
 const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
@@ -181,7 +195,10 @@ function makeTimelineRow(input: {
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
   readonly title: string | null;
-  readonly content: string | { readonly input: string; readonly output: string };
+  readonly content:
+    | string
+    | { readonly input: string; readonly output: string }
+    | { readonly messageId: MessageId; readonly text: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
     position: input.position,
@@ -200,7 +217,16 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : { type: "command_execution" as const, ...input.content }),
+        : "input" in input.content
+          ? { type: "command_execution" as const, ...input.content }
+          : {
+              type: "user_message" as const,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "turn_start" as const,
+              attachments: [],
+              ...input.content,
+            }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -569,8 +595,24 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
-  it.effect("readThread keeps pages compact without splitting an emoji across pages", () =>
+  it.effect("readThread preserves emoji and pages the user reply before quoted excerpts", () =>
     Effect.gen(function* () {
+      const replyId = TurnItemId.make("reply");
+      const quotes = ["春", "夏", "秋"].map((season) => {
+        const text = season.repeat(200);
+        return serializeAssistantCitation({
+          version: 1,
+          environmentId,
+          threadId: parentThreadId,
+          messageId: MessageId.make(`answer-${season}`),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        });
+      });
+      const reply = `読む順番は${quotes.join("、")}です。冬も追加してください。`;
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
@@ -633,6 +675,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
             encoded: "/api/hooks/task-3/%41bc%44?test=1",
           },
+        }),
+        makeTimelineRow({
+          position: 13,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: replyId,
+          runId: activeRunId,
+          title: null,
+          content: { messageId: MessageId.make("reply"), text: reply },
         }),
       ];
 
@@ -739,6 +790,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           runLimit: 4,
         });
         expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
+        const read = { threadId: parentThreadId, itemId: replyId, maxCharsPerItem: 1_500 };
+        const page = (yield* service.readThread(makeScope(), read)).items[0]!;
+        expect(page.text).toContain("冬も追加してください。\n\n<assistant_citations>");
+        expect(page.text).not.toContain("t3-citation://");
+        expect(page.textTruncated).toBe(true);
+        const rest = yield* service.readThread(makeScope(), {
+          ...read,
+          textOffset: page.nextTextOffset!,
+        });
+        expect(rest.items[0]?.textTruncated).toBe(false);
+        expect([page.text, rest.items[0]?.text].join("")).toBe(
+          expandAssistantCitationsForProvider(reply),
+        );
 
         const webhookTool = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,
@@ -957,6 +1022,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect("readThread names where a moved thread continues", () => {
+    const movedTo = {
+      environmentId: EnvironmentId.make("environment-destination"),
+      label: "Destination",
+      threadId: ThreadId.make("thread:import:moved"),
+    };
+    const shell: OrchestrationV2ThreadShell = {
+      ...makeShell({ threadId: childThreadId, title: "Moved", status: "completed" }),
+      handoff: { state: "departed", handoffId: "handoff:moved", ...movedTo },
+    };
+    const projection = makeProjection(shell);
+    const moved = { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* service.readThread(
+        { ...makeScope(), thread: undefined },
+        { threadId: childThreadId },
+      );
+      const encoded = yield* encodeThreadRead(read);
+      expect(encoded.thread.movedTo).toEqual(movedTo);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(moved),
+          getProjectThreadRecords: () => Effect.succeed(moved),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(0),
+        }),
+      ),
+    );
+  });
 
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
@@ -1398,6 +1497,85 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("requestSecret waits for its card without reading the thread's finished runs", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-mcp-secret-wait");
+      const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
+      const run = {
+        ...makeRun({ id: RunId.make("run-mcp-secret-wait"), ordinal: 1, status: "running" }),
+        threadId,
+        rootNodeId: taskId,
+      };
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-wait-thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: idleThreadProjection(makeShell({ threadId, title: "Parent" })).thread,
+      });
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-wait-run"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: run,
+      });
+      // A finished run that can't be decoded, so reading it fails the wait.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run-mcp-secret-old', ${threadId}, 0, 'codex', 'completed', '1969-01-01', '{}')`;
+
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const cards = yield* Queue.unbounded<SecretRequestRecord>();
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const ask = (clientRequestId: string) =>
+          service
+            .requestSecret(scope, { label: "Secret", reason: "Test", clientRequestId })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+
+        const answered = yield* ask("answered");
+        const card = yield* Queue.take(cards);
+        yield* threads.dispatch({
+          ...card,
+          commandId: CommandId.make("command-mcp-secret-wait-decline"),
+          secretStatus: "declined",
+        });
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(answered)).toMatchObject({ status: "declined" });
+
+        const stopped = yield* ask("stopped");
+        yield* Queue.take(cards);
+        yield* store.apply({
+          id: EventId.make("event-mcp-secret-wait-run-done"),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...run, status: "completed", completedAt: now },
+        });
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(stopped)).toMatchObject({ status: "cancelled" });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            dispatch: (command) =>
+              threads
+                .dispatch(command)
+                .pipe(
+                  Effect.tap(() =>
+                    command.type === "secret_request.record" && command.secretStatus === "pending"
+                      ? Queue.offer(cards, command)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("provider-run subagents are read-only to sends; delegate_task children are not", () =>
     Effect.gen(function* () {
       const otherParentId = ThreadId.make("thread-mcp-other-parent");
@@ -1450,7 +1628,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getTimelinePage: () =>
           Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
         getRunCount: () => Effect.succeed(1),
-        listProjectThreads: () => Effect.succeed([...threads.values()]),
+        listActiveThreadPage: () =>
+          Effect.succeed({ threads: [...threads.values()], total: threads.size }),
         getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
         sendToThread: (input) => {
           sends.push(input.threadId);
