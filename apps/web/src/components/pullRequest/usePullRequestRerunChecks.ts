@@ -6,12 +6,12 @@ import {
   rerunPullRequestChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestCheck,
   PullRequestDetail,
   PullRequestRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { msg, part, plural, useMessages } from "gt-react";
 import { useContext } from "react";
 

@@ -1,23 +1,26 @@
 import {
   CommandId,
+  MessageId,
+  TurnItemId,
   type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isMovedThreadId,
   linkOriginIsFenced,
-  MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  OrchestratorMcpFailure,
-  ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
-  type OrchestratorMcpImportedMessage,
-  type ProjectId,
-  type RuntimeMode,
   type ThreadGroup,
-  type ThreadHandoffOption,
-  type ThreadHandoffProjectChoice,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpImportedMessage,
+} from "@t3tools/contracts/orchestratorMcp";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -128,8 +131,10 @@ export class ThreadHandoff extends Context.Service<
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
 
-const STILL_FENCED =
-  "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
+const stillFenced = (threadId: ThreadId) =>
+  isMovedThreadId(threadId)
+    ? "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on."
+    : "This thread was started over a limited link, so it cannot move to another machine.";
 
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
@@ -1238,7 +1243,10 @@ const make = Effect.gen(function* () {
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: stillFenced(thread.id),
+        });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
@@ -1306,7 +1314,10 @@ const make = Effect.gen(function* () {
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: stillFenced(thread.id),
+        });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {

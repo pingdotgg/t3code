@@ -7,9 +7,10 @@ import {
   selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts";
+import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts/pullRequest";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useCallback, useMemo } from "react";
 import { useRoute } from "nitro-ui-navigation";

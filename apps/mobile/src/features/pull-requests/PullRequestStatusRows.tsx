@@ -8,7 +8,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestRerun } from "./usePullRequestRerun";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";

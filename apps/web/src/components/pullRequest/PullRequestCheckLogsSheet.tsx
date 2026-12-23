@@ -4,14 +4,14 @@ import {
   selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
-  type EnvironmentId,
   type PullRequestCheck,
   type PullRequestRef,
-  type ScopedThreadRef,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";

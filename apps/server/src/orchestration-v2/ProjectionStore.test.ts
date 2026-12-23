@@ -12,16 +12,9 @@ import {
   CheckpointScopeId,
   ContextHandoffId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -30,9 +23,17 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadShellSnapshot,
   isLiveSubagentShell,
   isListedThreadLineage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";

@@ -1,13 +1,12 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestCheck,
-  type PullRequestCheckLog,
-  type PullRequestDetail,
-  type PullRequestRerunChecksResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestCheck,
+  PullRequestCheckLog,
+  PullRequestDetail,
+  PullRequestRerunChecksResult,
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

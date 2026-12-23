@@ -10,7 +10,7 @@ import {
 import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
   type PullRequestCheckStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";

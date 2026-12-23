@@ -1,6 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
-  ExecutionEnvironmentCapabilities,
   PullRequestCheck,
   PullRequestCheckLog,
   PullRequestCheckRerun,
@@ -9,9 +9,10 @@ import type {
   PullRequestRef,
   PullRequestRerunChecksInput,
   PullRequestRerunChecksResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
 
