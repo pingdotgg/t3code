@@ -3,6 +3,7 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   RuntimeRequestId,
   OrchestratorMcpCapabilitiesInput,
@@ -108,6 +109,10 @@ export class RemoteDelegation extends Context.Service<
           readonly environmentId: EnvironmentId;
         };
       },
+      selectionToInherit: (
+        selection: ModelSelection,
+        projectId: ProjectId,
+      ) => Effect.Effect<ModelSelection, OrchestratorMcpFailure>,
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
@@ -280,7 +285,7 @@ const make = Effect.gen(function* () {
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
-    function* (scope, input) {
+    function* (scope, input, selectionToInherit) {
       const parent = yield* threads
         .getThreadRecords(scope.thread.threadId, ["runs"], {
           runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
@@ -312,7 +317,10 @@ const make = Effect.gen(function* () {
       const { target } = input;
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
-      const inherited = parent.thread.modelSelection;
+      const inherited = yield* selectionToInherit(
+        parent.thread.modelSelection,
+        parent.thread.projectId,
+      );
       const instanceId =
         target.driverKind === undefined
           ? (target.providerInstanceId ?? inherited.instanceId)

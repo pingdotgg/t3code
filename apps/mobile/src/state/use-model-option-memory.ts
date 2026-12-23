@@ -1,4 +1,5 @@
-import type { ProviderOptionSelection } from "@t3tools/contracts";
+import type { ModelSelection, ProviderOptionSelection } from "@t3tools/contracts";
+import { inheritedModelSelection } from "@t3tools/shared/model";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -59,14 +60,10 @@ function rememberedModelOptions(
   );
 }
 
-export function withRememberedModelOptions<
-  T extends {
-    readonly instanceId: string;
-    readonly model: string;
-    readonly options?: ReadonlyArray<ProviderOptionSelection>;
-  },
->(selection: T): T {
-  const remembered = rememberedModelOptions(selection.instanceId, selection.model);
+export function withRememberedModelOptions(selection: ModelSelection): ModelSelection {
+  const saved = rememberedModelOptions(selection.instanceId, selection.model);
+  const remembered =
+    saved && (inheritedModelSelection({ ...selection, options: saved }, selection).options ?? []);
   if (
     remembered === undefined ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])

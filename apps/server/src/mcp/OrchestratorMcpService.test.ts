@@ -4145,7 +4145,28 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ],
         } as const;
         const override = [{ id: "reasoningEffort", value: "max" }] as const;
+        const effort = { id: "effort", value: "high" } as const;
+        const ultracodeOn = {
+          instanceId: codexInstanceId,
+          model: "ultracode-model",
+          options: [effort, { id: "ultracode", value: true }],
+        } as const;
         const cases = [
+          {
+            name: "Ultracode stays with the thread that turned it on",
+            parent: ultracodeOn,
+            target: {},
+            expected: { ...ultracodeOn, options: [effort] },
+            inheritedOptions: [effort],
+          },
+          {
+            name: "Ultracode in the saved default reaches the child",
+            parent: ultracodeOn,
+            settings: { defaultModelSelection: ultracodeOn },
+            target: {},
+            expected: ultracodeOn,
+            inheritedOptions: ultracodeOn.options,
+          },
           {
             name: "partial override",
             target: { options: override },
@@ -4359,7 +4380,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
-            assert.deepEqual(capabilities.inheritedOptions, inherited.options);
+            assert.deepEqual(
+              capabilities.inheritedOptions,
+              "inheritedOptions" in testCase ? testCase.inheritedOptions : inherited.options,
+            );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
               target: yield* decodeTarget(testCase.target),

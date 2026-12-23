@@ -547,6 +547,40 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
+function turnsOnUltracode(selection: ModelSelection): boolean {
+  return (
+    (getRawSelectionValueById(selection.options, "ultracode") ??
+      getRawSelectionValueById(selection.options, "effort") === "ultracode") === true
+  );
+}
+
+// Ultracode is opted into per thread. A selection seeding another thread keeps it only when
+// `chosen`, such as the person's saved default, turns it on for the same model.
+export function inheritedModelSelection(
+  selection: ModelSelection,
+  chosen?: ModelSelection | null,
+): ModelSelection {
+  if (
+    !turnsOnUltracode(selection) ||
+    (chosen?.instanceId === selection.instanceId &&
+      chosen.model === selection.model &&
+      turnsOnUltracode(chosen))
+  ) {
+    return selection;
+  }
+  return createModelSelection(
+    selection.instanceId,
+    selection.model,
+    selection.options
+      ?.filter(({ id }) => id !== "ultracode")
+      .map((option) =>
+        option.id === "effort" && option.value === "ultracode"
+          ? { id: "effort", value: "xhigh" }
+          : option,
+      ),
+  );
+}
+
 // A queued turn keeps its other explicit choices even if the catalog changed while offline.
 export function normalizeQueuedCodexEffort(
   selection: ModelSelection,

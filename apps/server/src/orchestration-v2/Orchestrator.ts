@@ -101,8 +101,9 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { inheritedModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -7466,9 +7467,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
+    const { modelSelection, projectId } = sourceProjection.thread;
+    const savedDefault =
+      inheritedModelSelection(modelSelection) === modelSelection
+        ? null
+        : resolveProjectSettings(
+            yield* serverSettings.getSettings.pipe(Effect.orDie),
+            projectId,
+            Option.getOrNull(yield* projects.get(projectId).pipe(mapDispatchError(command))),
+          ).settings.defaultModelSelection;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
+        savedDefault,
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:

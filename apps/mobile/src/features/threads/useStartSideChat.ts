@@ -24,6 +24,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { inheritedModelSelection } from "@t3tools/shared/model";
 import * as SecureStore from "expo-secure-store";
 import { useMessages, msg, useGT } from "gt-react-native";
 
@@ -209,7 +210,7 @@ export function useStartSideChat() {
         commandId: turnId,
         threadId: targetThreadId,
         message: { messageId, role: "user", ...content },
-        modelSelection: settings.modelSelection,
+        modelSelection: inheritedModelSelection(settings.modelSelection, sideChat.modelSelection),
         titleSeed,
         runtimeMode,
         interactionMode: "default",

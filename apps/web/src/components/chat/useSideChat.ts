@@ -24,6 +24,7 @@ import {
   sideChatHasStarted,
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { inheritedModelSelection } from "@t3tools/shared/model";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -90,7 +91,7 @@ export function useSideChat(input: {
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { message, draft } = content;
-    const { runtimeMode, modelSelection } = input.readSettings();
+    const { runtimeMode, modelSelection: composerSelection } = input.readSettings();
     const readShell = (targetThreadId: ThreadId) =>
       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
     const turnKey = message === undefined ? undefined : sideChatTurnKey(message);
@@ -162,6 +163,8 @@ export function useSideChat(input: {
     if (reused !== null && sideChatHasStarted(sideChat)) {
       return start(threadRef, content, false);
     }
+    const modelSelection =
+      composerSelection && inheritedModelSelection(composerSelection, sideChat.modelSelection);
     // A recovered fork may belong to another client even if it still has no messages.
     const discard = () => {
       if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;

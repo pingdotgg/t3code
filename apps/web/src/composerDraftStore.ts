@@ -61,6 +61,7 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
+  inheritedModelSelection,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -3522,7 +3523,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const stickyActiveProvider = state.stickyActiveProvider;
             const existing = state.draftsByThreadKey[threadKey];
             const base = existing ?? createEmptyThreadDraft();
-            const nextMap = compactModelSelectionByProvider(stickyMap);
+            const nextMap = compactModelSelectionByProvider(
+              Object.fromEntries(
+                Object.entries(stickyMap).map(([instanceId, selection]) => [
+                  instanceId,
+                  selection && inheritedModelSelection(selection),
+                ]),
+              ),
+            );
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&

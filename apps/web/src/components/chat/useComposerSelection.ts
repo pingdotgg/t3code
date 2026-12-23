@@ -1,6 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
-import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  inheritedModelSelection,
+  normalizeSelectionOptions,
+} from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -208,7 +212,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =
       rememberedOptions !== undefined && rememberedOptions.length > 0
-        ? rememberedOptions
+        ? inheritedModelSelection(
+            createModelSelection(instanceId, resolvedModel, rememberedOptions),
+          ).options
         : threadSelection.instanceId === instanceId &&
             entry !== undefined &&
             isSameModel(

@@ -40,7 +40,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, inheritedModelSelection } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -2542,5 +2542,5 @@ export function useStickyComposerModelSelection(): ModelSelection | null {
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  return selection;
+  return selection && inheritedModelSelection(selection);
 }
