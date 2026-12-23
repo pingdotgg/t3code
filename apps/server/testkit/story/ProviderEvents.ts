@@ -322,7 +322,12 @@ export const ProviderEvents = {
 
   approvalRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly supportsFeedback?: boolean },
+    input: {
+      readonly id: string;
+      readonly supportsFeedback?: boolean;
+      /** Asked by background work, so it belongs to the session and not to the latest turn. */
+      readonly background?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -336,9 +341,62 @@ export const ProviderEvents = {
             ? {}
             : { supportsFeedback: input.supportsFeedback }),
         };
+        const now = yield* DateTime.now;
+        const request = runtimeRequest(turn, requestId, "command", capability, now);
+        if (input.background !== true || request.type !== "runtime_request.updated") {
+          return { events: [request], ingested: runtimeRequestIs(turn, requestId) };
+        }
+        const nodeId = NodeId.make(`node:${input.id}`);
+        const itemId = TurnItemId.make(`item:${input.id}`);
+        const shared = {
+          threadId: turn.threadId,
+          runId: null,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          status: "waiting" as const,
+          startedAt: now,
+          completedAt: null,
+        };
         return {
-          events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
-          ingested: runtimeRequestIs(turn, requestId),
+          events: [
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                ...shared,
+                id: nodeId,
+                parentNodeId: turn.rootNodeId,
+                rootNodeId: turn.rootNodeId,
+                kind: "approval_request",
+                countsForRun: false,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+              },
+            },
+            {
+              ...request,
+              runtimeRequest: { ...request.runtimeRequest, nodeId, providerTurnId: null },
+            },
+            {
+              type: "turn_item.updated",
+              driver: turn.driver,
+              turnItem: {
+                ...shared,
+                id: itemId,
+                nodeId,
+                parentItemId: null,
+                ordinal: 1,
+                title: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+                prompt: "rm -rf build",
+              },
+            },
+          ],
+          ingested: turnItemIs(turn, itemId),
         };
       }),
     ),
@@ -528,6 +586,7 @@ export const ProviderEvents = {
       readonly code?: string;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
+      readonly promptDropped?: true;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
     },
@@ -560,6 +619,7 @@ export const ProviderEvents = {
                       ),
                     }),
               },
+              ...(input.promptDropped === true ? { promptDropped: true } : {}),
               ...(input.retry === undefined
                 ? {}
                 : {

@@ -282,8 +282,8 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
     const h2 = /^[0-9]{1,2},$/.test(second) ? smallInt(second.slice(0, -1)) : undefined;
     const minute = trimEndChars(rawWords[i + 3]!, ",.?!;:");
     const mm = smallInt(minute);
-    const lead = rawWords[i - 1] ?? "";
-    const before = sentenceWord(rawWords[i - 2]);
+    const lead = sentenceWord(rawWords[i - 1]);
+    const before = lead === "" ? "" : sentenceWord(rawWords[i - 2]);
     if (
       ["to", "until", "through"].includes(rawWords[i + 1]!) &&
       /^[0-9]{1,2}$/.test(first) &&
@@ -296,7 +296,6 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
       mm <= 55 &&
       mm % 5 === 0 &&
       !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
-      !endsSentence(lead) &&
       splitTimeContext(before, lead, clockLookahead(rawWords, i + 3))
     ) {
       words[i] = `${first}:00`;
