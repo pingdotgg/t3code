@@ -5,7 +5,6 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
-import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -116,7 +115,7 @@ const mocks = vi.hoisted(() => ({
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
-  checkboxRenders: 0,
+  conversationRenders: 0,
 }));
 
 function deliverViewedPaths(paths: ReadonlySet<string> | null) {
@@ -132,20 +131,16 @@ vi.mock(import("~/lib/observeIntersection"), async (original) => {
       mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
-}));
-vi.mock(import("../ui/checkbox"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    Checkbox: (props: ComponentProps<typeof actual.Checkbox>) => {
-      mocks.checkboxRenders += 1;
-      return <actual.Checkbox {...props} />;
-    },
-  };
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const command = vi.fn();
+  return { ...(await original()), useAtomCommand: (() => command) as never };
 });
+vi.mock(import("~/components/RelativeTime"), () => ({
+  RelativeTime: () => {
+    mocks.conversationRenders += 1;
+    return null;
+  },
+}));
 vi.mock(import("./usePullRequestFilesViewed"), async () => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
@@ -258,7 +253,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.refreshed = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
-  mocks.checkboxRenders = 0;
+  mocks.conversationRenders = 0;
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
@@ -362,15 +357,40 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
     .toHaveAttribute("aria-expanded", "true");
 });
 
-it("redraws only the reviewed file's Viewed control and still marks Shift ranges", async () => {
+it("leaves another file's conversation alone during a review and still marks Shift ranges", async () => {
   const { tab } = setup({ paged: true });
   mocks.shortPages = true;
   mocks.viewedPaths = new Set();
   const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
-  await using screen = await render(tab(0), { container });
+  container.className = "flex h-[1000px] w-[900px]";
+  const reviewThreads = [
+    {
+      id: "thread",
+      path: "early-0.ts",
+      line: 3,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "c1",
+          author: { login: "r", name: null, avatarUrl: null },
+          body: "Hi",
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+    },
+  ];
+  await using screen = await render(tab(0, null, undefined, undefined, reviewThreads), {
+    container,
+  });
   const checkboxes = screen.getByRole("checkbox", { name: "Viewed" });
+  const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+  const lines = screen.getByText("three()", { exact: true });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  await expand.first().click();
+  await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
   const click = (index: number, shiftKey = false) =>
     checkboxes
@@ -378,18 +398,19 @@ it("redraws only the reviewed file's Viewed control and still marks Shift ranges
       .element()
       .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
 
-  mocks.checkboxRenders = 0;
-  await screen.getByRole("button", { name: "Expand diff", exact: true }).first().click();
-  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  click(0);
-  await expect.element(checkboxes.nth(0)).toBeChecked();
-  await expect.element(screen.getByText("three()", { exact: true })).not.toBeInTheDocument();
-  expect(mocks.checkboxRenders).toBe(1);
-
-  click(2, true);
+  mocks.conversationRenders = 0;
+  // The first file is open, so this opens the second.
+  await expand.first().click();
+  await expect.element(lines.nth(1)).toBeVisible();
+  click(1);
   await expect.element(checkboxes.nth(1)).toBeChecked();
+  await expect.element(lines.nth(1)).not.toBeInTheDocument();
+  expect(mocks.conversationRenders).toBe(0);
+
+  click(3, true);
   await expect.element(checkboxes.nth(2)).toBeChecked();
-  await expect.element(checkboxes.nth(3)).not.toBeChecked();
+  await expect.element(checkboxes.nth(3)).toBeChecked();
+  await expect.element(checkboxes.nth(0)).not.toBeChecked();
 });
 
 function pagedContainer() {
