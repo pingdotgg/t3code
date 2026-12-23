@@ -236,7 +236,7 @@ function Passed({
     let frame = 0;
     let start = 0;
     const tick = (now: number) => {
-      start ||= now;
+      if (start === 0) start = now;
       const at = (now - start - delay) / duration;
       const shown =
         at >= 1 ? total : format.count(places.filter((place) => place <= at).length, locale);
@@ -723,7 +723,7 @@ export function StartSlide(props: SlideProps) {
 const FAMILIES = ["claude", "codex", "gemini", "other"] as const;
 
 /** Who led each period, and how often that changed. Null when an unnamed lab led. */
-export function familyStory(families: NonNullable<WrappedReport["families"]>) {
+function familyStory(families: NonNullable<WrappedReport["families"]>) {
   const led = families.flatMap(({ start, shares }) =>
     shares ? [{ start, family: FAMILIES.reduce((a, b) => (shares[b] > shares[a] ? b : a)) }] : [],
   );
@@ -1186,7 +1186,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
 
 /* ───────────────────────── Hours ───────────────────────── */
 
-export const SUNSET = [
+const SUNSET = [
   ["0%", "#4C1D95"],
   ["25%", "#6D28D9"],
   ["45%", "#BE123C"],
@@ -1533,7 +1533,7 @@ const periodName = (start: string, report: WrappedReport, locale: string) =>
 /* ───────────────────────── Ranking ───────────────────────── */
 
 /** The rarest place besides agents at once, which has its own slide. */
-export const bestRanking = (report: WrappedReport) =>
+const bestRanking = (report: WrappedReport) =>
   report.rankings.find(({ stat }) => stat !== "agentsAtOnce");
 
 export function RankingSlide({ report, vp }: SlideProps) {

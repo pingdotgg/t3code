@@ -118,7 +118,7 @@ export function smoothPath(pts: readonly (readonly [number, number])[]): string 
   return out;
 }
 
-export function SceneSvg({
+function SceneSvg({
   scene,
   id,
   label,
