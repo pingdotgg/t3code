@@ -155,6 +155,8 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   useEnvironmentIdentities,
@@ -532,6 +534,46 @@ function routeThreadOnly(
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
 }
 
+const WORKING_ENTRY_HOLD_MS = 2_000;
+
+// After Send, the open row keeps its place in Active briefly so a click already on its way to
+// the next row still lands there. Opening another thread releases it at once, and a turn that
+// ends meanwhile never enters Working.
+function useHeldWorkingEntry(
+  partition: ReturnType<typeof partitionSidebarThreads>,
+  routeKey: string | null,
+) {
+  const { activeThreads, workingThreads } = partition;
+  const index =
+    routeKey === null ? -1 : activeThreads.findIndex((row) => threadShellKey(row) === routeKey);
+  const [place, setPlace] = useState<{
+    routeKey: string | null;
+    index: number;
+    deadline: number | null;
+  }>({ routeKey, index, deadline: null });
+  const elapsed = useDeadlinePassed(place.deadline);
+  const held =
+    index === -1 && place.index !== -1 && place.routeKey === routeKey
+      ? workingThreads.find(
+          (row) => threadShellKey(row) === routeKey && (!elapsed || !isThreadWorking(row)),
+        )
+      : undefined;
+  if (held === undefined) {
+    if (place.routeKey !== routeKey || place.index !== index || place.deadline !== null) {
+      setPlace({ routeKey, index, deadline: null });
+    }
+    return partition;
+  }
+  if (place.deadline === null) {
+    setPlace({ ...place, deadline: deadlineAfter(WORKING_ENTRY_HOLD_MS) });
+  }
+  return {
+    ...partition,
+    activeThreads: activeThreads.toSpliced(place.index, 0, held),
+    workingThreads: workingThreads.filter((row) => row !== held),
+  };
+}
+
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
@@ -602,7 +644,7 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const partition = partitionSidebarThreads({
+  const livePartition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -613,6 +655,10 @@ function useSidebarThreads(input: {
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
+  const partition = useHeldWorkingEntry(
+    livePartition,
+    workingShelfEnabled && optimisticDrop === null ? routeRowThreadKey : null,
+  );
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
