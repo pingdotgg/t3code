@@ -1764,6 +1764,23 @@ describe("environment shell cold start", () => {
     }),
   );
 
+  it.effect("resumes with the event log id the server accepted the cursor under", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(RECENT_ORIGIN);
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.input).not.toHaveProperty("eventLogId");
+      yield* Queue.offer(first.events, { kind: "synchronized", eventLogId: "log-1" });
+      yield* h.liveAt(CACHED_SEQUENCE);
+
+      yield* h.reconnect;
+      const resumed = yield* Queue.take(h.subscriptions);
+      expect(resumed.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, eventLogId: "log-1" });
+      yield* Queue.offer(resumed.events, { kind: "snapshot-required" });
+      yield* Queue.take(h.subscriptions);
+      expect(yield* Ref.get(h.httpLoads)).toBe(1);
+    }),
+  );
+
   it.effect("reloads over HTTP when the server answers a resume with snapshot-required", () =>
     Effect.gen(function* () {
       const h = yield* makeColdStart(RECENT_ORIGIN);

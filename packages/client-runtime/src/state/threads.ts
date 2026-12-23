@@ -139,22 +139,24 @@ function historyMetaFromCachedSnapshot(
 
 function snapshotToPersist(
   snapshotSequence: number,
+  eventLogId: string | undefined,
   projection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
 ): OrchestrationV2ThreadDetailSnapshot {
+  const cursor = { snapshotSequence, ...(eventLogId === undefined ? {} : { eventLogId }) };
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
     return {
-      snapshotSequence,
+      ...cursor,
       projection,
       historyCursor: history.historyCursor,
       hasMoreHistory: history.hasMoreHistory,
       latestLocalTurnOrdinal: history.latestLocalTurnOrdinal,
     };
   }
-  return { snapshotSequence, projection };
+  return { ...cursor, projection };
 }
 
 function shouldPersistThread(
@@ -197,6 +199,7 @@ function settleTurnItems(
 interface ThreadResumeSnapshot {
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
+  readonly eventLogId?: string | undefined;
   readonly persisted: boolean;
   readonly acceptsBoundedSnapshots?: boolean;
 }
@@ -354,9 +357,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  // Read and written with `lastSequence`: the server checks the two together on a resume.
+  let eventLogId = retained ? retained.eventLogId : Option.getOrUndefined(cached)?.eventLogId;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
+    eventLogId,
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
@@ -383,6 +389,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     committed = {
       state: current,
       sequence,
+      eventLogId,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
       persisted:
         committed.persisted &&
@@ -457,7 +464,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         clearResumeCache();
         return;
       }
-      const { state: current, sequence: snapshotSequence } = committed;
+      const { state: current, sequence: snapshotSequence, eventLogId } = committed;
       yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
@@ -465,6 +472,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? persist(
                 snapshotToPersist(
                   snapshotSequence,
+                  eventLogId,
                   projection,
                   current.history,
                   committed.acceptsBoundedSnapshots === true,
@@ -573,6 +581,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* queuePersist(
         snapshotToPersist(
           snapshotSequence,
+          eventLogId,
           thread,
           next.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
@@ -1006,6 +1015,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* queuePersist(
         snapshotToPersist(
           snapshotSequence,
+          eventLogId,
           result.projection,
           result.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
@@ -1080,7 +1090,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         for (const [input, item] of received) {
           if (input !== attempt) continue;
           catchUp.push(item);
-          if (item.kind === "synchronized") completes = true;
+          if (item.kind === "synchronized") {
+            completes = true;
+            // Set before the held items apply, so a save of them carries the id they came with.
+            eventLogId = item.eventLogId ?? eventLogId;
+          }
         }
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
@@ -1341,6 +1355,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                         lastSequence,
                         reloadResult.snapshot.snapshotSequence,
                       );
+                      eventLogId = reloadResult.snapshot.eventLogId;
                       const history: ThreadHistoryMeta =
                         reloadResult.history !== undefined
                           ? historyMetaFromCachedSnapshot({
@@ -1716,6 +1731,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
+                  eventLogId = httpResult.snapshot.eventLogId;
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
                       ? {
@@ -1766,6 +1782,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const input = {
               threadId,
               ...(canResume ? { afterSequence: sequence } : {}),
+              ...(canResume && eventLogId !== undefined ? { eventLogId } : {}),
               requestCompletionMarker: true as const,
               ...(acceptBoundedSnapshot
                 ? {

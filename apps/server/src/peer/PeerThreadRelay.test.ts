@@ -98,7 +98,13 @@ const serveBoxWith = <E, R>(extraRoutes: Layer.Layer<never, E, R>) =>
       Layer.merge(LinkThreadHttp.layer, extraRoutes),
     ).pipe(
       Effect.provide(
-        Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+        Layer.merge(
+          threads,
+          Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+            eventLogId: "test-log",
+            holdsCursor: () => true,
+          }),
+        ),
       ),
     );
     const publish = (event: OrchestrationV2DomainEvent) =>
@@ -419,7 +425,13 @@ it.effect(
           Layer.mergeAll(LinkThreadHttp.layer, ServerHttp.layerHttpCompression, recordUrls),
         ).pipe(
           Effect.provide(
-            Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+            Layer.merge(
+              threads,
+              Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+                eventLogId: "test-log",
+                holdsCursor: () => true,
+              }),
+            ),
           ),
         );
         const a = yield* makeLaptop;

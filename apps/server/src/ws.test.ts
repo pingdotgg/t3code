@@ -986,7 +986,9 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(firstResume, [{ kind: "synchronized", throughSequence: 10_900 }]);
+      assert.deepEqual(firstResume, [
+        { kind: "synchronized", throughSequence: 10_900, eventLogId: store.eventLogId },
+      ]);
 
       // Idle resume at highWater omits throughSequence.
       const idleResume = Array.from(
@@ -996,7 +998,7 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(idleResume, [{ kind: "synchronized" }]);
+      assert.deepEqual(idleResume, [{ kind: "synchronized", eventLogId: store.eventLogId }]);
 
       // Full snapshot omits throughSequence on synchronized (snapshot already carries snapshotSequence).
       const fullSnapshot = Array.from(
@@ -1006,7 +1008,7 @@ it.effect(
       );
       assert.deepEqual(
         fullSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
-        [{ kind: "snapshot" }, { kind: "synchronized" }],
+        [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
       );
 
       // Old client omitting requestCompletionMarker receives no synchronized marker.
@@ -1037,7 +1039,7 @@ it.effect(
         ),
         [
           { kind: "project.updated", sequence: visible },
-          { kind: "synchronized", throughSequence: 11_001 },
+          { kind: "synchronized", throughSequence: 11_001, eventLogId: store.eventLogId },
         ],
       );
 
@@ -1569,7 +1571,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
+  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+    eventLogId: "test-log",
+    holdsCursor: () => true,
+  }),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
