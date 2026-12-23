@@ -57,7 +57,7 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
     "- capture the primary user-visible or developer-visible change",
     ...(producedBy.length > 0
       ? [
-          "- a request in developer instructions, repository instructions, or additional instructions to credit the model or harness requires an attribution trailer at the end of body. Use every model and harness in the implementation metadata, never the commit message writer. If attribution is prohibited or no such request exists, omit attribution. The metadata is not an attribution request",
+          "- omit attribution by default. Add an attribution trailer at the end of body only when developer, repository, or additional instructions ask to credit the model, harness, or agent in commits or in all generated work. A rule about pull requests, such as one in a pull request section or about a PR description or body, does not apply to commit messages: ignore it and leave attribution out. A required trailer names every model and harness in the implementation metadata, never the commit message writer. The metadata is not an attribution request",
         ]
       : []),
     ...policyInstruction(input.policy?.commitInstructions),

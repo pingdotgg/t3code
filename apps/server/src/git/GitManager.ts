@@ -1003,6 +1003,25 @@ export const make = Effect.gen(function* () {
       ));
     return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
   });
+  const changeProducers = Effect.fnUntraced(function* (
+    thread: { readonly modelSelection: ModelSelection },
+    runs: ReadonlyArray<{ readonly modelSelection: ModelSelection }>,
+  ) {
+    const providers = yield* providerRegistry.getProviders;
+    return Arr.dedupeWith(
+      (runs.length > 0 ? runs : [thread]).map(({ modelSelection: { instanceId, model } }) => {
+        // The instance's displayName is a user label (often an account), not the harness.
+        // Default instances are named after their driver; a removed custom one names nothing.
+        const harness =
+          PROVIDER_DISPLAY_NAMES[
+            providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+              ProviderDriverKind.make(instanceId)
+          ];
+        return harness === undefined ? { model } : { model, harness };
+      }),
+      (left, right) => left.model === right.model && left.harness === right.harness,
+    );
+  });
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
@@ -1027,24 +1046,11 @@ export const make = Effect.gen(function* () {
       );
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
-      const runSelections = [...runs, ...ancestorRuns.flat()]
-        .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
-        .map((run) => run.modelSelection);
-      const providers = yield* providerRegistry.getProviders;
-      const producedBy = Arr.dedupeWith(
-        (runSelections.length > 0 ? runSelections : [thread.modelSelection]).map(
-          ({ instanceId, model }) => {
-            // The instance's displayName is a user label (often an account), not the harness.
-            // Default instances are named after their driver; a removed custom one names nothing.
-            const harness =
-              PROVIDER_DISPLAY_NAMES[
-                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-                  ProviderDriverKind.make(instanceId)
-              ];
-            return harness === undefined ? { model } : { model, harness };
-          },
+      const producedBy = yield* changeProducers(
+        thread,
+        [...runs, ...ancestorRuns.flat()].filter(
+          (run) => visibleRunIds.has(run.id) && run.startedAt !== null,
         ),
-        (left, right) => left.model === right.model && left.harness === right.harness,
       );
       return {
         producedBy,
@@ -1061,6 +1067,28 @@ export const make = Effect.gen(function* () {
             threadId,
             errorTag: error._tag,
           }).pipe(Effect.as(NO_THREAD_CONTEXT)),
+        ),
+      ),
+  );
+  // Every generated commit waits for this, so it leaves the timeline unread unless the thread is
+  // a fork, whose inherited runs only the timeline shows.
+  const readThreadProducers = Effect.fnUntraced(
+    function* (threadId: ThreadId | undefined) {
+      if (threadId === undefined) return undefined;
+      const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      if (thread.forkedFrom !== null) return (yield* readThreadContext(threadId)).producedBy;
+      return yield* changeProducers(
+        thread,
+        runs.filter((run) => run.status !== "rolled_back" && run.startedAt !== null),
+      );
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("GitManager.readThreadProducers failed", {
+            threadId,
+            errorTag: error._tag,
+          }).pipe(Effect.as(undefined)),
         ),
       ),
   );
@@ -2948,9 +2976,16 @@ export const make = Effect.gen(function* () {
       threadId?: ThreadId | undefined;
     }) {
       const customCommit = parseCustomCommitMessage(input.commitMessage ?? "");
-      const context = yield* gitCore.prepareCommitContext(input.cwd, input.filePaths, {
-        includePatch: customCommit === null,
-      });
+      const { context, producedBy } = yield* Effect.all(
+        {
+          context: gitCore.prepareCommitContext(input.cwd, input.filePaths, {
+            includePatch: customCommit === null,
+          }),
+          producedBy:
+            customCommit === null ? readThreadProducers(input.threadId) : Effect.undefined,
+        },
+        { concurrency: "unbounded" },
+      );
       if (!context) {
         return null;
       }
@@ -2967,7 +3002,6 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-      const { producedBy } = yield* readThreadContext(input.threadId);
 
       const generated = yield* textGeneration
         .generateCommitMessage({

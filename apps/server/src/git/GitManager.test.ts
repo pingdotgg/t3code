@@ -3748,6 +3748,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               },
               text: "Add the thread model file",
             },
+            {
+              modelSelection: {
+                instanceId: claudeWorkProvider.instanceId,
+                model: "claude-haiku-5-5",
+              },
+              text: "Undo that",
+              status: "rolled_back",
+            },
           ],
         }),
       });
@@ -3760,6 +3768,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(commitPrompt).not.toBe("");
       expect(commitPrompt).toContain('- model "claude-opus-5-5", harness Claude\n');
+      expect(commitPrompt).not.toContain("claude-haiku-5-5");
     }),
   );
 
