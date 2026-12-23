@@ -396,7 +396,8 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string;
     ownerKey: string;
-    transcription: PreparedVoiceTranscription;
+    /** Null for a raw recording its draft can no longer take and nothing could transcribe yet. */
+    transcription: PreparedVoiceTranscription | null;
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -443,7 +444,8 @@ export class VoiceInputController {
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
       if (
         this.retryRecording &&
-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
+        ((this.recordingHandler && this.retryRecording.transcription) ||
+          this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
       ) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
@@ -670,15 +672,31 @@ export class VoiceInputController {
           return;
         }
         this.recordingHandler = null;
+      }
+      const draft = this.capturedDraft;
+      if (!transcription && recordingUri && draft && this.transcriptionAbortController) {
+        const signal = this.transcriptionAbortController.signal;
+        // Keep the clip so the next start on this draft attaches or transcribes it.
+        const keep = () => {
+          this.retryRecording = {
+            uri: recordingUri,
+            ownerKey: draft.ownerKey,
+            transcription: null,
+          };
+        };
         const transcriber = this.dependencies.getTranscriber();
         if (!transcriber) {
-          this.setError(msg("Voice transcription is not available."), null, "unavailable");
+          keep();
+          this.setError(msg("Voice transcription is not available."), "retry", "unavailable");
           return;
         }
         try {
           transcription = await runTranscriptionOperation(() => transcriber.prepare({ signal }));
         } catch (error) {
-          if (this.isCurrent(operationToken)) this.setFailure(preparationFailure(error), "retry");
+          if (this.isCurrent(operationToken)) {
+            keep();
+            this.setFailure(preparationFailure(error), "retry");
+          }
           return;
         }
         if (!this.isCurrent(operationToken)) return;
