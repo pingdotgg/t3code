@@ -781,6 +781,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   /** When a spent reading, and when only a refusal, may start each account's next wait. */
   const nextReset = new Map<string, { readonly spent: number; readonly refused: number }>();
 
+  const resetWaitOver = (nowMs: number) =>
+    [...pendingResets.values()].some((pending) => nowMs >= pending.until);
+
   /** Whether the thread's account is about to come back by a banked reset, so it stays there. */
   const waitsForBankedReset = (
     thread: OrchestrationV2ThreadShell,
@@ -813,6 +816,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     nowMs: number,
   ) {
     let providers = loadedProviders;
+    for (const account of pendingResets.keys()) {
+      if (!selections.some((selection) => placementAccountKey(selection) === account)) {
+        pendingResets.delete(account);
+      }
+    }
     for (const selection of selections) {
       const account = placementAccountKey(selection);
       if (settings.placementRules[account]?.useBankedResets !== true) {
@@ -914,7 +922,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (settled(nowMs)) continue;
       const expired = nowMs >= pending.until;
       if (expired || nowMs >= pending.nextReadAt) yield* readAndUse;
-      if (expired && pendingResets.get(account) === pending) finish(nowMs, pending.used);
+      if (expired && pendingResets.get(account) === pending) {
+        finish(yield* currentTime, pending.used);
+      }
     }
     return providers;
   });
@@ -1104,7 +1114,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       rules: settings.placementRules,
       policy: settings.placementPolicy,
     })}`;
-    if (fingerprint === lastProfileFingerprint && nowMs - lastSweepMs < SWEEP_EVERY_MS) {
+    if (
+      fingerprint === lastProfileFingerprint &&
+      nowMs - lastSweepMs < SWEEP_EVERY_MS &&
+      !resetWaitOver(nowMs)
+    ) {
       yield* settleQueuedMoves(shell.threads, settings, nowMs);
       return;
     }
@@ -1113,6 +1127,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 
     if (Object.keys(settings.placementProfiles).length === 0) {
       queuedMoves.clear();
+      pendingResets.clear();
       return;
     }
     const entries = new Map<string, ModelSelection>();
@@ -1502,7 +1517,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     heartbeat: lock.withPermits(1)(
       Effect.gen(function* () {
         const now = options?.nowMs?.() ?? DateTime.toEpochMillis(yield* DateTime.now);
-        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS) yield* sweepOnce();
+        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS || resetWaitOver(now)) {
+          yield* sweepOnce();
+        }
       }),
     ),
   };
