@@ -27,7 +27,7 @@ type TransitionInput = {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
 
-function rowKey(row: RelayAgentActivityAggregateRow | RelayAgentActivityState): string {
+export function rowKey(row: RelayAgentActivityAggregateRow | RelayAgentActivityState): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 

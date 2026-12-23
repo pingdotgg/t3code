@@ -1,4 +1,5 @@
 import type {
+  RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
@@ -51,6 +52,7 @@ import {
   alertForLiveActivity,
   alertForTerminalAggregate,
   alertForTransitions,
+  rowKey,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -439,6 +441,86 @@ export type SendLiveActivityDeliveryInput =
       readonly alert?: ApnsLiveActivityAlert | null;
     });
 
+function currentLiveActivity(input: {
+  readonly queued: RelayAgentActivityAggregateState;
+  readonly job: SendLiveActivityDeliveryInput;
+  readonly target: LiveActivities.TargetRow;
+  readonly states: ReadonlyArray<
+    RelayAgentActivityState & { readonly notificationsEnabled: boolean }
+  >;
+  readonly nowMs: number;
+}) {
+  const { queued, job, states, nowMs } = input;
+  const queuedAlert = job.alert;
+  const current = new Map(states.map((state) => [rowKey(state), state]));
+  const isCurrent = (row: RelayAgentActivityAggregateRow) => {
+    const state = current.get(rowKey(row));
+    return state?.phase === row.phase && state.updatedAt === row.updatedAt;
+  };
+  const stale = !queued.activities.every(isCurrent);
+  const preferences = parsePreferences(input.target.preferences_json);
+  if (!queuedAlert || !preferences?.notificationsEnabled) {
+    return stale ? null : { aggregate: queued, alert: null };
+  }
+  if (stale && (job.kind !== "live_activity_update" || !preferences.liveActivitiesEnabled)) {
+    return null;
+  }
+
+  const previous = parseAggregate(input.target.last_aggregate_json);
+  // A later job for just the last result must not erase other results already delivered together.
+  if (
+    !stale &&
+    previous?.activeCount === queued.activeCount &&
+    previous.activities.every(isCurrent) &&
+    queued.activities.every((row) =>
+      previous.activities.some((prior) => rowKey(prior) === rowKey(row)),
+    )
+  ) {
+    return null;
+  }
+
+  const aggregate = stale
+    ? makeAggregateState({ activeStates: states, terminalState: null, nowMs })
+    : queued;
+  if (!aggregate) return null;
+
+  const contributors = queued.activities.filter((row, index) => {
+    if (queuedAlert.rowIndexes) return queuedAlert.rowIndexes.includes(index);
+    // Pre-upgrade jobs only identified a first result by its text.
+    if (row.phase !== "completed" && row.phase !== "failed") return false;
+    const rendered = alertForActivityRows([row]);
+    return rendered?.title === queuedAlert.title && rendered.body === queuedAlert.body;
+  });
+  // Muted links can still appear on the card.
+  const activities = aggregate.activities.filter(
+    (row) =>
+      current.get(rowKey(row))?.notificationsEnabled &&
+      (previous || queued.activities.some((prior) => rowKey(prior) === rowKey(row))),
+  );
+  // Registration can clear the baseline. Keep the queued phases for non-contributors
+  // so a newer approval can join the result without replaying old completions.
+  const transitions = alertForTransitions({
+    previousAggregate: previous ?? {
+      activities: queued.activities.filter((row) => !contributors.includes(row)),
+    },
+    nextAggregate: { ...aggregate, activities },
+    preferences,
+    nowMs,
+  });
+  // Only a still-current, eligible queued result can justify replacing a stale card.
+  if (
+    stale &&
+    !transitions.activities.some(
+      (row) =>
+        (row.phase === "completed" || row.phase === "failed") &&
+        contributors.some((prior) => rowKey(prior) === rowKey(row) && isCurrent(prior)),
+    )
+  ) {
+    return null;
+  }
+  return { aggregate, alert: transitions.alert };
+}
+
 function makeLiveActivityDeliveryRequest(
   apns: Apns.ApnsClient["Service"],
   input: SendLiveActivityDeliveryInput,
@@ -565,32 +647,6 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const currentAlertRows = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly aggregate: RelayAgentActivityAggregateState;
-  }) {
-    return yield* activityRows.listForUser({ userId: input.userId }).pipe(
-      Effect.map((currentStates) => {
-        const currentByThread = new Map(
-          currentStates.map((current) => [
-            `${current.environmentId}\u0000${current.threadId}`,
-            current,
-          ]),
-        );
-        const alertRows = [];
-        for (const row of input.aggregate.activities) {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          if (!current || current.phase !== row.phase || current.updatedAt !== row.updatedAt) {
-            return null;
-          }
-          // A link can show a row on the card without allowing it in a grouped alert.
-          if (current.notificationsEnabled) alertRows.push(row);
-        }
-        return alertRows;
-      }),
-    );
-  });
-
   const notificationStateIsCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly notification: ApnsNotificationPayload;
@@ -643,7 +699,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    const queued =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
@@ -655,9 +711,7 @@ const make = Effect.gen(function* () {
         cause,
       );
     // A claim lasts as long as the job, so a failed row read must happen before the claim.
-    const alertRows = aggregate
-      ? yield* currentAlertRows({ userId: input.target.user_id, aggregate })
-      : null;
+    const states = queued ? yield* activityRows.listForUser({ userId: input.target.user_id }) : [];
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: null,
@@ -686,40 +740,23 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    if (aggregate && !alertRows) {
+    const delivery = queued
+      ? currentLiveActivity({
+          queued,
+          job: input,
+          target: currentTarget,
+          states,
+          nowMs: now.epochMilliseconds,
+        })
+      : { aggregate: null, alert: null };
+    if (!delivery) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
       });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
-    const queuedAlert = input.alert;
-    let alert: ApnsLiveActivityAlert | null = null;
-    if (queuedAlert && aggregate && alertRows) {
-      const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      // Registration can erase the baseline between enqueue and delivery. Recheck only the
-      // contributing rows, so a replay cannot announce other results already on the card.
-      const activities = previousAggregate
-        ? alertRows
-        : alertRows.filter((row) => {
-            if (queuedAlert.rowIndexes) {
-              return queuedAlert.rowIndexes.includes(aggregate.activities.indexOf(row));
-            }
-            // Pre-upgrade jobs only identified a first result by its text.
-            if (row.phase !== "completed" && row.phase !== "failed") return false;
-            const rendered = alertForActivityRows([row]);
-            return rendered?.title === queuedAlert.title && rendered.body === queuedAlert.body;
-          });
-      alert = preferences?.notificationsEnabled
-        ? alertForTransitions({
-            previousAggregate: previousAggregate ?? { activities: [] },
-            nextAggregate: { ...aggregate, activities },
-            preferences,
-            nowMs: now.epochMilliseconds,
-          }).alert
-        : null;
-    }
+    const { aggregate, alert } = delivery;
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
     if (
