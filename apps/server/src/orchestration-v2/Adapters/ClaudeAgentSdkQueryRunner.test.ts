@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
-import type * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
@@ -1167,4 +1167,334 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.equal(runningAgents, 0);
     }).pipe(Effect.provide(runner));
   });
+
+  it.effect(
+    "keeps exit listeners within Node's default limit and runs all exit cleanup with stdio active",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli("cat >/dev/null");
+        const dir = NodePath.dirname(cli);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+
+        const warnings: Array<Error> = [];
+        const onWarning = (warning: Error) => {
+          if (warning.name === "MaxListenersExceededWarning") {
+            warnings.push(warning);
+          }
+        };
+        process.on("warning", onWarning);
+        yield* Effect.addFinalizer(() => Effect.sync(() => process.off("warning", onWarning)));
+
+        const threadId = ThreadId.make("thread-exit-listeners");
+        const config = ServerConfig.layerTest(dir, dir);
+        const gateway = yield* Gateway.McpGateway.pipe(
+          Effect.provide(
+            Gateway.layer.pipe(
+              Layer.provide(McpClientOAuth.layer),
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(config),
+              Layer.provide(FetchHttpClient.layer),
+            ),
+          ),
+        );
+        const instance = ProviderInstanceId.make("claude");
+        const endpoint = "http://localhost/mcp";
+        const authorizationHeader = "Bearer test-token";
+        yield* gateway.route({
+          enabled: true,
+          threadId,
+          credentialId: "credential",
+          providerInstanceId: instance,
+          endpoint,
+          authorizationHeader,
+          tools: { servers: [], disabledSkills: [], fingerprint: "test" },
+        });
+        const routes = yield* gateway.stdio(threadId, "credential");
+        assert.isDefined(routes);
+
+        let spawnedChild: ClaudeSdk.SpawnedProcess | undefined;
+        let spawnedEmitter: NodeEvents.EventEmitter | undefined;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              spawnedChild?.kill("SIGKILL");
+            } catch {}
+          }),
+        );
+        let peakExitListeners = 0;
+        let exitListenersAfterSpawn = 0;
+        let agentReleased = false;
+        let scopeUnregistered = false;
+
+        const env = { HOME: dir, PATH: (yield* HostProcess.Environment).PATH };
+        const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            makeLayerQueryRunner({
+              query: (params) => {
+                const realQuery = ClaudeSdk.query({
+                  ...params,
+                  options: {
+                    ...params.options,
+                    spawnClaudeCodeProcess: (spawnOptions) => {
+                      const child = params.options!.spawnClaudeCodeProcess!(spawnOptions);
+                      const emitter = child as unknown as NodeEvents.EventEmitter;
+                      spawnedChild = child;
+                      spawnedEmitter = emitter;
+                      exitListenersAfterSpawn = emitter.listenerCount("exit");
+                      peakExitListeners = Math.max(peakExitListeners, exitListenersAfterSpawn);
+                      emitter.on("newListener", (event) => {
+                        if (event === "exit") {
+                          peakExitListeners = Math.max(
+                            peakExitListeners,
+                            emitter.listenerCount("exit") + 1,
+                          );
+                        }
+                      });
+                      return child;
+                    },
+                  },
+                });
+                return Object.assign(realQuery, {
+                  initializationResult: async () => ({}),
+                  setMcpServers: async () => ({ errors: {} }),
+                }) as unknown as ClaudeSdk.Query;
+              },
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(Gateway.McpGateway, gateway),
+                  Layer.succeed(AgentScope, {
+                    ...AgentScope.defaultValue(),
+                    processes: {
+                      roots: new Map(),
+                      register: () => () => {
+                        scopeUnregistered = true;
+                      },
+                    },
+                  }),
+                  Layer.effect(
+                    PortScanner.PortDiscovery,
+                    Effect.gen(function* () {
+                      const base = yield* PortScanner.PortDiscovery;
+                      return {
+                        ...base,
+                        trackAgent: () => () => {
+                          agentReleased = true;
+                        },
+                      };
+                    }),
+                  ).pipe(Layer.provide(PortScanner.layerTest)),
+                  Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+                  ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
+                  config,
+                ),
+              ),
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        );
+
+        const command = "/bin/sh";
+        const args = ["-c", "cat >/dev/null"];
+        const session = yield* runner.open({
+          threadId,
+          providerSessionId: ProviderSessionId.make("session-exit-listeners"),
+          mcpSession: {
+            threadId,
+            environmentId: EnvironmentId.make("env"),
+            providerInstanceId: instance,
+            providerSessionId: "credential",
+            endpoint,
+            authorizationHeader,
+            browserToolsAvailable: false,
+            tools: {
+              servers: [{ name: "files", transport: { type: "stdio", command, args, env: [] } }],
+              disabledSkills: [],
+              fingerprint: "test",
+            },
+          },
+          options: {
+            cwd: dir,
+            pathToClaudeCodeExecutable: cli,
+            env,
+            sessionId: "test-exit-listeners",
+            model: "test",
+            tools: [],
+            permissionMode: "default",
+            mcpServers: { files: { command, args } },
+          },
+        });
+
+        assert.isDefined(spawnedChild);
+        assert.isDefined(spawnedEmitter);
+        if (!("pid" in spawnedChild && typeof spawnedChild.pid === "number")) {
+          yield* Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                spawnedEmitter!.once("spawn", () => resolve());
+              }),
+          );
+        }
+        assert.isAtLeast(routes.size, 1);
+        yield* session.close;
+        assert.isDefined(session.exited);
+        yield* session.exited;
+        yield* Effect.promise(() => new Promise<void>((resolve) => process.nextTick(resolve)));
+
+        const maxAfterSpawn = HostProcess.Platform.defaultValue() === "linux" ? 2 : 4;
+        assert.isAtMost(exitListenersAfterSpawn, maxAfterSpawn);
+        assert.isAtMost(peakExitListeners, 10);
+        assert.deepEqual(warnings, []);
+        assert.isTrue(agentReleased);
+        assert.isTrue(scopeUnregistered);
+        assert.equal(routes.size, 0);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "runs remaining exit cleanup steps even if an earlier consolidated cleanup step throws",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli("cat >/dev/null");
+        const dir = NodePath.dirname(cli);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+
+        const threadId = ThreadId.make("thread-exit-cleanup-isolation");
+        const config = ServerConfig.layerTest(dir, dir);
+        const gateway = yield* Gateway.McpGateway.pipe(
+          Effect.provide(
+            Gateway.layer.pipe(
+              Layer.provide(McpClientOAuth.layer),
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(config),
+              Layer.provide(FetchHttpClient.layer),
+            ),
+          ),
+        );
+        const instance = ProviderInstanceId.make("claude");
+        const endpoint = "http://localhost/mcp";
+        const authorizationHeader = "Bearer test-token";
+        yield* gateway.route({
+          enabled: true,
+          threadId,
+          credentialId: "credential",
+          providerInstanceId: instance,
+          endpoint,
+          authorizationHeader,
+          tools: { servers: [], disabledSkills: [], fingerprint: "test" },
+        });
+        const realRoutes = yield* gateway.stdio(threadId, "credential");
+        assert.isDefined(realRoutes);
+        let stdioCloseAttempted = false;
+        const originalDelete = realRoutes.delete.bind(realRoutes);
+        realRoutes.delete = (key: string) => {
+          stdioCloseAttempted = true;
+          originalDelete(key);
+          throw new Error("simulated stdio close failure");
+        };
+
+        let spawnedChild: ClaudeSdk.SpawnedProcess | undefined;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              spawnedChild?.kill("SIGKILL");
+            } catch {}
+          }),
+        );
+        let releaseAttempted = false;
+        let downstreamExitRan = false;
+        const env = { HOME: dir, PATH: (yield* HostProcess.Environment).PATH };
+        const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            makeLayerQueryRunner({
+              query: ({ options }) => {
+                const child = options!.spawnClaudeCodeProcess!({
+                  command: cli,
+                  args: [],
+                  cwd: dir,
+                  env,
+                  signal: new AbortController().signal,
+                });
+                spawnedChild = child;
+                child.once("exit", () => {
+                  downstreamExitRan = true;
+                });
+                return {
+                  initializationResult: async () => ({}),
+                  setMcpServers: async () => ({ errors: {} }),
+                  close: () => child.stdin.end(),
+                } as unknown as ClaudeSdk.Query;
+              },
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(Gateway.McpGateway, gateway),
+                  Layer.effect(
+                    PortScanner.PortDiscovery,
+                    Effect.gen(function* () {
+                      const base = yield* PortScanner.PortDiscovery;
+                      return {
+                        ...base,
+                        trackAgent: () => () => {
+                          releaseAttempted = true;
+                          throw new Error("simulated trackAgent release failure");
+                        },
+                      };
+                    }),
+                  ).pipe(Layer.provide(PortScanner.layerTest)),
+                  Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+                  ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
+                  config,
+                ),
+              ),
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        );
+
+        const command = "/bin/sh";
+        const args = ["-c", "cat >/dev/null"];
+        const session = yield* runner.open({
+          threadId,
+          providerSessionId: ProviderSessionId.make("session-exit-cleanup-isolation"),
+          mcpSession: {
+            threadId,
+            environmentId: EnvironmentId.make("env"),
+            providerInstanceId: instance,
+            providerSessionId: "credential",
+            endpoint,
+            authorizationHeader,
+            browserToolsAvailable: false,
+            tools: {
+              servers: [{ name: "files", transport: { type: "stdio", command, args, env: [] } }],
+              disabledSkills: [],
+              fingerprint: "test",
+            },
+          },
+          options: {
+            cwd: dir,
+            pathToClaudeCodeExecutable: cli,
+            env,
+            sessionId: "test-exit-cleanup-isolation",
+            model: "test",
+            tools: [],
+            permissionMode: "default",
+            mcpServers: { files: { command, args } },
+          },
+        });
+
+        assert.isDefined(spawnedChild);
+        // End the CLI directly without calling session.close so stdio.close runs on "exit".
+        spawnedChild.stdin.end();
+        assert.isDefined(session.exited);
+        yield* session.exited;
+        assert.isTrue(stdioCloseAttempted);
+        assert.isTrue(releaseAttempted);
+        assert.isTrue(downstreamExitRan);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
