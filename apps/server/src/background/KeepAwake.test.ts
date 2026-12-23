@@ -329,6 +329,8 @@ it.effect("a thread waiting on a person still works while anything else in it go
         run?: string;
         asks?: "agent" | "subagent" | "childThread";
         subagents?: ReadonlyArray<string>;
+        /** Pi, Muse and OpenCode run subagents with no thread of their own. */
+        childThreads?: boolean;
         tasks?: ReadonlyArray<object>;
       },
     ) {
@@ -346,7 +348,8 @@ it.effect("a thread waiting on a person still works while anything else in it go
           subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id,
           updated_at, payload_json
         ) VALUES (${`${thread}-${id}`}, ${thread}, ${`root-${thread}`}, 'claudeAgent',
-          'provider_native', 'running', ${`${thread}-${id}-thread`}, ${at},
+          'provider_native', 'running',
+          ${options.childThreads === false ? null : `${thread}-${id}-thread`}, ${at},
           ${JSON.stringify({ nativeTaskRef: { nativeId: id } })})`;
       }
       if (options.asks !== undefined) {
@@ -390,6 +393,7 @@ it.effect("a thread waiting on a person still works while anything else in it go
     const working = {
       plain: { run: "running" },
       "approval-and-subagent": { run: "running", asks: "agent", subagents: ["a"] },
+      "subagent-without-thread": { subagents: ["a"], childThreads: false },
       "two-subagents": { run: "running", asks: "subagent", subagents: ["a", "b"] },
       "background-asks": {
         run: "running",

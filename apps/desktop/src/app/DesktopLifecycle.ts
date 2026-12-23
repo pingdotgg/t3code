@@ -350,7 +350,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           const needsInput = yield* waitForAgents(quit, tray);
           if (Option.isNone(needsInput)) return;
           yield* quitUi.notifyFinished(needsInput.value);
-          yield* electronApp.quit;
+          if (quit.tray === tray) yield* electronApp.quit;
         }),
       );
     });

@@ -333,13 +333,15 @@ export const workingThreads = Effect.gen(function* () {
         ELSE 0 END
     ),
     subagent AS MATERIALIZED (
+      -- Either id can be NULL, and NULL IN (...) is NULL, which would drop the subagent.
       SELECT active.*,
-        (thread_id, task_id) IN (SELECT thread_id, task_id FROM background_task) AS in_background,
+        IFNULL((thread_id, task_id) IN (SELECT thread_id, task_id FROM background_task), 0)
+          AS in_background,
         subagent_id IN (SELECT node_id FROM asking)
           -- Codex asks in the subagent's own thread.
-          OR child_thread_id IN (
+          OR IFNULL(child_thread_id IN (
             SELECT thread_id FROM orchestration_v2_projection_runtime_requests WHERE ${pending}
-          ) AS asks
+          ), 0) AS asks
       FROM (
         SELECT thread_id, subagent_id, child_thread_id,
           CASE WHEN json_valid(payload_json)
@@ -395,8 +397,10 @@ export const workingThreads = Effect.gen(function* () {
       WHERE (json_extract(task, '$.awaited') = 1
           OR json_extract(task, '$.kind') IN ('subagent', 'background_task'))
         AND json_extract(task, '$.needsUserAction') IS NOT 1
-        AND (thread_id, task_id) NOT IN (
-          SELECT thread_id, task_id FROM subagent WHERE asks AND task_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM subagent
+          WHERE subagent.thread_id = background_task.thread_id
+            AND subagent.task_id = background_task.task_id AND asks
         )
     )
     SELECT COUNT(*) AS working FROM working
