@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sendLaterBlock, sendLaterTask } from "@t3tools/client-runtime/send-later";
 import {
@@ -34,6 +35,8 @@ import type { Thread } from "../../types";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
+import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 
@@ -115,25 +118,32 @@ export function useSendLater(input: {
         (pick.instanceId !== thread.modelSelection.instanceId ||
           pick.model !== thread.modelSelection.model),
     });
-    if (block === null) return prompt;
+    const lengthError = block === null ? getComposerPromptLengthValidationMessage(prompt, m) : null;
+    if (block === null && lengthError === null) return prompt;
     if (block !== "empty") {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
           title: gt`Can't send this later`,
           description:
-            block === "context"
+            lengthError ??
+            (block === "context"
               ? gt`Only text can be sent later. Remove the attachments and context first.`
               : block === "model"
                 ? gt`The model you picked is used once you send a message now. Send one first, or switch the model back.`
-                : gt`This command runs right away. Send it now instead.`,
+                : gt`This command runs right away. Send it now instead.`),
         }),
       );
     }
     return null;
   };
 
-  const undo = async (target: ScopedThreadRef, id: ScheduledTaskId, prompt: string) => {
+  const undo = async (
+    target: ScopedThreadRef,
+    id: ScheduledTaskId,
+    prompt: string,
+    freshSession: boolean,
+  ) => {
     // Pausing stops the send and tells whether it already happened; deleting does neither.
     const paused = await setTaskEnabled({ environmentId, input: { id, enabled: false } });
     if (paused._tag === "Success" && paused.value.task.lastRunAt !== null) {
@@ -159,6 +169,7 @@ export function useSendLater(input: {
     }
     // A paused task never sends, so the text goes back even when the task cannot be deleted.
     restorePrompt(target, prompt);
+    if (freshSession) armFreshSession(scopedThreadKey(target));
     const deleted = await deleteTask({ environmentId, input: { id } });
     if (deleted._tag === "Failure") {
       toastManager.add(
@@ -176,6 +187,7 @@ export function useSendLater(input: {
     const prompt = readSendablePrompt(thread, target);
     if (prompt === null) return;
     savingRef.current = true;
+    const freshArm = readFreshSessionArm(scopedThreadKey(target));
     // Cleared first, so Send cannot post the same text while the task is being saved.
     useComposerDraftStore.getState().setPrompt(target, "");
     // The task runs with the thread's mode, which a normal send would update to the one shown.
@@ -195,6 +207,7 @@ export function useSendLater(input: {
               prompt,
               runAt,
               thread: { ...thread, runtimeMode },
+              freshSession: freshArm !== undefined,
               creationSource: "web",
             }),
           });
@@ -206,6 +219,7 @@ export function useSendLater(input: {
       }
       return;
     }
+    if (freshArm !== undefined) disarmFreshSession(scopedThreadKey(target), freshArm);
     const { id } = result.value.task;
     const toastId = toastManager.add(
       stackedThreadToast({
@@ -216,7 +230,7 @@ export function useSendLater(input: {
           children: gt`Undo`,
           onClick: () => {
             toastManager.close(toastId);
-            void undo(target, id, prompt);
+            void undo(target, id, prompt, freshArm !== undefined);
           },
         },
       }),

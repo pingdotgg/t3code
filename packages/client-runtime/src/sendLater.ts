@@ -47,6 +47,8 @@ export function sendLaterTask(input: {
     EnvironmentThreadShell,
     "id" | "projectId" | "modelSelection" | "runtimeMode" | "interactionMode"
   >;
+  /** `/clear` is armed, so the message starts a fresh session. */
+  readonly freshSession: boolean;
   readonly creationSource: OrchestrationV2CreationSource;
 }): ScheduledTaskUpsertInput {
   const { thread } = input;
@@ -65,7 +67,7 @@ export function sendLaterTask(input: {
     schedule: { type: "once", runAt: input.runAt },
     projectId: thread.projectId,
     threadId: thread.id,
-    threadMode: "continue",
+    threadMode: input.freshSession ? "fresh_session" : "continue",
     sendMode: "queue",
     workspaceStrategy: { type: "root" },
     modelSelection: thread.modelSelection,
