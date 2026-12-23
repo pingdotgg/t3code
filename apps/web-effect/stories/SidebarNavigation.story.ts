@@ -328,7 +328,8 @@ it.effect("rows take focus by keyboard, and a utility page leaves on Back", () =
     yield* play.keydown(row("Try Effect UI"), "ArrowDown");
     yield* play.expect(row("Port the sidebar")).toBeFocused();
     yield* play.keydown(row("Port the sidebar"), "End");
-    yield* play.expect(HtmlLocator.role("button", { name: /^Settled/ })).toBeFocused();
+    // Nothing is settled, so the shelf's header is no toggle and End stops on the last row.
+    yield* play.expect(row("Wire keybindings")).toBeFocused();
 
     const sidebar = (name: string) =>
       Locator.inside(HtmlLocator.label("Sidebar"), HtmlLocator.role("button", { name }));

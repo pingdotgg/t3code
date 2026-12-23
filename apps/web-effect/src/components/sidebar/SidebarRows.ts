@@ -1712,13 +1712,20 @@ export function SectionHeader(
           })
       : header
   ).children(
-    PlainButton(h, { onPress: options.onToggle })
-      .ref(TreeButtonRef.at(`shelf:${options.section}`))
-      .attr("aria-expanded", options.expanded ? "true" : "false")
-      .attr("data-sidebar-row", `shelf:${options.section}`)
-      .on("keydown", treeKeyOf(`shelf:${options.section}`), { preventDefault: true })
+    // apps/web: an empty shelf has nothing to open, so its header is no toggle.
+    (options.count > 0
+      ? PlainButton(h, { onPress: options.onToggle })
+          .ref(TreeButtonRef.at(`shelf:${options.section}`))
+          .attr("aria-expanded", options.expanded ? "true" : "false")
+          .attr("data-sidebar-row", `shelf:${options.section}`)
+          .on("keydown", treeKeyOf(`shelf:${options.section}`), { preventDefault: true })
+          .class(
+            "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          )
+      : h.div.class("select-none")
+    )
       .class(
-        "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium",
         dragging ? "text-sidebar-foreground/80" : "text-sidebar-muted-foreground",
       )
       .children(
@@ -1726,9 +1733,13 @@ export function SectionHeader(
         // A header with a trailing count drops its rule so it doesn't read as a leader.
         h.span.attr("aria-hidden", "true").class("invisible h-px min-w-2 flex-1"),
         h.span.class("font-normal tabular-nums").children(String(options.count)),
-        h.span
-          .class("inline-flex shrink-0 transition-transform", options.expanded ? "" : "-rotate-90")
-          .children(LucideIcon(h, ChevronDown, { size: 12 })),
+        options.count > 0 &&
+          h.span
+            .class(
+              "inline-flex shrink-0 transition-transform",
+              options.expanded ? "" : "-rotate-90",
+            )
+            .children(LucideIcon(h, ChevronDown, { size: 12 })),
       ),
   );
 }
