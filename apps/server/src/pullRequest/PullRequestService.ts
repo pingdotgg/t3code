@@ -189,6 +189,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -2214,6 +2215,10 @@ const make = Effect.gen(function* () {
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
+      // Only a page that was already read has `thinned`, so its error is from the refill.
+      ...(batches.some((batch) => batch.thinned === true && batch.errors.length > 0)
+        ? { [refillFailed]: true }
+        : {}),
     };
   });
 
@@ -3945,9 +3950,14 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A page that failed somewhere is retried with the same key, so it must read again.
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.errors.length === 0 ? LIST_CACHE_TTL : Duration.zero,
+      // A failed continuation or refill is retried with the same key, so it must read again.
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        !(refillFailed in exit.value) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
