@@ -5576,6 +5576,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     { localBranch: "settled-head", expectedHead: "local", isOnPullRequestHead: true },
     { localBranch: "settled-moved", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "checkout-race", expectedHead: "pull request", isOnPullRequestHead: true },
+    { localBranch: "deleted-worktree", expectedHead: "pull request", isOnPullRequestHead: true },
   ] as const)(
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
     ({ localBranch, expectedHead, isOnPullRequestHead }) =>
@@ -5634,6 +5635,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
         if (localBranch === "wrong-ref") {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
+        }
+        if (localBranch === "deleted-worktree") {
+          const deletedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "deleted");
+          yield* runGit(repoDir, ["worktree", "add", deletedPath, "feature/pr-existing"]);
+          NodeFS.rmSync(deletedPath, { recursive: true });
         }
         const gate = {
           matches: (args: ReadonlyArray<string>) =>

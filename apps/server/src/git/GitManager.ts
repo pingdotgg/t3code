@@ -4721,6 +4721,8 @@ export const make = Effect.gen(function* () {
       const createPullRequestWorktree = Effect.fn("createPullRequestWorktree")(function* (
         onWorktreeClaimed?: (path: string) => Effect.Effect<void>,
       ) {
+        // Git refuses a branch still registered to a worktree whose folder was deleted by hand.
+        yield* gitCore.pruneWorktrees({ cwd: input.cwd }).pipe(Effect.ignoreCause({ log: true }));
         return yield* gitCore.createWorktree(
           {
             cwd: input.cwd,
