@@ -401,6 +401,12 @@ describe("a streaming reply", () => {
     },
   );
 
+  it("shows raised and lowered numbers as script digits outside code", () => {
+    expect(preparedMarkdown("10<sup>6</sup> of H<sub>2</sub>O, `10<sup>6</sup>`", false)).toBe(
+      "10⁶ of H₂O, `10<sup>6</sup>`",
+    );
+  });
+
   it("keeps the URLs of its finished blocks until the open block adds one", () => {
     const finished = "See `src/index.ts` and [the implementation](/tmp/app.ts:12).\n\n";
     const urls = markdownLinkUrls(`${finished}Next`);

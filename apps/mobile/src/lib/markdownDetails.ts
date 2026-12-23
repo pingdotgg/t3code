@@ -2,6 +2,7 @@ import type { RootContent } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import { mSource, msg } from "gt-react-native";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import type { MessageResolver } from "../i18n/messages";
 
 import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
@@ -24,6 +25,7 @@ const ATTRIBUTE =
   /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
 // A quoted attribute value may hold `>`, as in the tags `markdownHtmlTags` finds.
 const SUMMARY = /^\s*<summary\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/summary\s*>/i;
+const SUMMARY_SCRIPT = /<(su[bp])(?:\s[^<>]*)?>([^<]*)<\/\1\s*>/gi;
 const SUMMARY_INNER_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 /**
@@ -95,7 +97,14 @@ export function splitMarkdownDetails(
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
     const label = summary
-      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      ? decodeHtmlEntities(
+          summary[1]!
+            .replace(
+              SUMMARY_SCRIPT,
+              (element, tag: string, text: string) => scriptNumber(tag, text) ?? element,
+            )
+            .replace(SUMMARY_INNER_TAG, ""),
+        ).trim()
       : "";
     segments.push({
       kind: "details",
