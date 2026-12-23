@@ -327,12 +327,12 @@ function lastSubItemNumber(
     const child = parseListMarker(line.text)?.marker;
     if (child) {
       // A shallower marker pops the renderer's deeper list and starts a new direct-child
-      // boundary. Deeper descendants keep the current boundary through the indent prefix.
+      // boundary. Deeper descendants keep the first boundary through the indent prefix.
       if (childIndent !== undefined && !child.indent.startsWith(childIndent)) {
         childWidth = undefined;
         last = 0;
       }
-      childIndent = child.indent;
+      if (childWidth === undefined) childIndent = child.indent;
       childWidth ??= width;
     }
     if (child && width === childWidth) {

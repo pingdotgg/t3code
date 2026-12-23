@@ -248,6 +248,15 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe("- a\n1. b\n     999999999. x\n   2. c");
   });
 
+  it("keeps the direct child number after a deeper list returns to its sibling", () => {
+    const value =
+      "1. a\n   1. b\n      9. x\n         1. y\n            1. z\n         2. w\n   2. c";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b") + 1)!;
+    expect(applyEdit(value, edit)).toBe(
+      "1. a\n2. b\n      9. x\n         1. y\n            1. z\n         2. w\n   10. c",
+    );
+  });
+
   it("does not shift an unselected descendant for a selected sibling's temporary number", () => {
     const value = "1. a\n   1. b\n      9. x\n   2. c\n      - d";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("c") + 1)!;
