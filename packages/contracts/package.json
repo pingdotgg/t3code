@@ -8,6 +8,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agentFeedback": "./src/agentFeedback.ts",
+    "./auth": "./src/auth.ts",
+    "./managedPolicy": "./src/managedPolicy.ts",
+    "./usage": "./src/usage.ts",
     "./settings": "./src/settings.ts",
     "./relay": "./src/relay.ts",
     "./baseSchemas": "./src/baseSchemas.ts",

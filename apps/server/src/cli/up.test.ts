@@ -18,7 +18,8 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { upsertServiceEnv } from "./service.ts";
-import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { connectEnabled, planRoutes } from "./up.ts";
+import { statusCommand, upCommand } from "./upCommand.ts";
 
 const none = Option.none<boolean>();
 

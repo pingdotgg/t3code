@@ -15,17 +15,17 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
-import type { appCommand } from "./cli/app.ts";
-import type { authCommand } from "./cli/auth.ts";
-import type { browserCommand } from "./cli/browser.ts";
+import type { appCommand } from "./cli/appCommand.ts";
+import type { authCommand } from "./cli/authCommand.ts";
+import type { browserCommand } from "./cli/browserCommand.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
-import type { mcpCommand } from "./cli/connect.ts";
-import type { doctorCommand } from "./cli/doctor.ts";
-import type { environmentCommand } from "./cli/environment.ts";
-import type { feedbackCommand } from "./cli/feedback.ts";
+import type { mcpCommand } from "./cli/connectCommand.ts";
+import type { doctorCommand } from "./cli/doctorCommand.ts";
+import type { environmentCommand } from "./cli/environmentCommand.ts";
+import type { feedbackCommand } from "./cli/feedbackCommand.ts";
 import type { installCommand } from "./cli/install.ts";
-import type { pairCommand } from "./cli/pair.ts";
-import type { policyCommand } from "./cli/policy.ts";
+import type { pairCommand } from "./cli/pairCommand.ts";
+import type { policyCommand } from "./cli/policyCommand.ts";
 import type { projectCommand } from "./cli/projectCommand.ts";
 import type { serveCommand, startCommand } from "./cli/serveCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
@@ -35,12 +35,12 @@ import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/themeCommand.ts";
 import type { threadCommand } from "./cli/threadCommand.ts";
-import type { traceCommand } from "./cli/trace.ts";
-import type { triageCommand } from "./cli/triage.ts";
-import type { uninstallCommand } from "./cli/uninstall.ts";
-import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
-import type { updateCommand } from "./cli/update.ts";
-import type { usageCommand } from "./cli/usage.ts";
+import type { traceCommand } from "./cli/traceCommand.ts";
+import type { triageCommand } from "./cli/triageCommand.ts";
+import type { uninstallCommand } from "./cli/uninstallCommand.ts";
+import type { connectCommand, statusCommand, upCommand } from "./cli/upCommand.ts";
+import type { updateCommand } from "./cli/updateCommand.ts";
+import type { usageCommand } from "./cli/usageCommand.ts";
 import type { workflowCommand } from "./cli/workflowCommand.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
@@ -196,33 +196,33 @@ function makeSubcommandEntries(
     {
       name: "app",
       description: "Open a project in the running T3 Code desktop app.",
-      load: () => import("./cli/app.ts").then((m) => m.appCommand),
+      load: () => import("./cli/appCommand.ts").then((m) => m.appCommand),
     },
     {
       name: "pair",
       description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
-      load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
+      load: () => import("./cli/pairCommand.ts").then((m) => m.pairCommand),
     },
     {
       name: "auth",
       description: "Manage the local auth control plane for headless deployments.",
-      load: () => import("./cli/auth.ts").then((m) => m.authCommand),
+      load: () => import("./cli/authCommand.ts").then((m) => m.authCommand),
     },
     {
       name: "environment",
       description:
         "Name this environment, or link other T3 Code environments so agents here can work there.",
-      load: () => import("./cli/environment.ts").then((m) => m.environmentCommand),
+      load: () => import("./cli/environmentCommand.ts").then((m) => m.environmentCommand),
     },
     {
       name: "mcp",
       description: "Connect outside agents to this environment over MCP.",
-      load: () => import("./cli/connect.ts").then((m) => m.mcpCommand),
+      load: () => import("./cli/connectCommand.ts").then((m) => m.mcpCommand),
     },
     {
       name: "browser",
       description: "Open pages in T3's browser and set it up on this host.",
-      load: () => import("./cli/browser.ts").then((m) => m.browserCommand),
+      load: () => import("./cli/browserCommand.ts").then((m) => m.browserCommand),
     },
     {
       name: "project",
@@ -237,13 +237,13 @@ function makeSubcommandEntries(
     {
       name: "usage",
       description: "Read usage and subscription limits as JSON from the running local server.",
-      load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
+      load: () => import("./cli/usageCommand.ts").then((m) => m.usageCommand),
     },
     {
       name: "feedback",
       description:
         "Send feedback about T3 Code to the T3 team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
-      load: () => import("./cli/feedback.ts").then((m) => m.feedbackCommand),
+      load: () => import("./cli/feedbackCommand.ts").then((m) => m.feedbackCommand),
     },
     {
       name: "workflow",
@@ -255,12 +255,12 @@ function makeSubcommandEntries(
       shortDescription: "Set up remote access and the T3 Code background service.",
       description:
         "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
-      load: () => import("./cli/up.ts").then((m) => m.upCommand),
+      load: () => import("./cli/upCommand.ts").then((m) => m.upCommand),
     },
     {
       name: "status",
       description: "Show service setup and remote access settings.",
-      load: () => import("./cli/up.ts").then((m) => m.statusCommand),
+      load: () => import("./cli/upCommand.ts").then((m) => m.statusCommand),
     },
     {
       name: "service",
@@ -271,7 +271,7 @@ function makeSubcommandEntries(
       name: "update",
       description:
         "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
-      load: () => import("./cli/update.ts").then((m) => m.updateCommand),
+      load: () => import("./cli/updateCommand.ts").then((m) => m.updateCommand),
     },
     {
       name: "install",
@@ -282,7 +282,7 @@ function makeSubcommandEntries(
       name: "uninstall",
       description:
         "Remove t3 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
-      load: () => import("./cli/uninstall.ts").then((m) => m.uninstallCommand),
+      load: () => import("./cli/uninstallCommand.ts").then((m) => m.uninstallCommand),
     },
     serviceLauncherCommand,
     {
@@ -313,31 +313,31 @@ function makeSubcommandEntries(
     {
       name: "trace",
       description: "Inspect the local server trace file.",
-      load: () => import("./cli/trace.ts").then((m) => m.traceCommand),
+      load: () => import("./cli/traceCommand.ts").then((m) => m.traceCommand),
     },
     {
       name: "doctor",
       description:
         "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
-      load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
+      load: () => import("./cli/doctorCommand.ts").then((m) => m.doctorCommand),
     },
     {
       name: "policy",
       description: "Inspect the administrator's managed policy.",
-      load: () => import("./cli/policy.ts").then((m) => m.policyCommand),
+      load: () => import("./cli/policyCommand.ts").then((m) => m.policyCommand),
     },
     {
       name: "triage",
       description:
         "Investigate a T3 Code problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
-      load: () => import("./cli/triage.ts").then((m) => m.triageCommand),
+      load: () => import("./cli/triageCommand.ts").then((m) => m.triageCommand),
     },
     cloudEnabled
       ? {
           name: "connect",
           description:
             "Set up T3 Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
-          load: () => import("./cli/up.ts").then((m) => m.connectCommand),
+          load: () => import("./cli/upCommand.ts").then((m) => m.connectCommand),
         }
       : connectUnavailableCommand,
   ];
@@ -366,6 +366,15 @@ async function buildCli({
 } = {}) {
   const entries = makeSubcommandEntries(cloudEnabled);
   const selection = args === undefined ? "all" : subcommandsToLoad(args);
+
+  // A server start needs both the definitions and the server; load them together, not in turn.
+  if (
+    (args?.[0] === "serve" || args?.[0] === "start") &&
+    !args.some((arg) => /^(?:-h$|--help)/.test(arg))
+  ) {
+    // The command awaits the same import and reports its failure.
+    void import("./cli/serverCommand.ts").catch(() => {});
+  }
 
   const subcommands: ReadonlyArray<CliSubcommand> = await Promise.all(
     entries.map((entry) => {

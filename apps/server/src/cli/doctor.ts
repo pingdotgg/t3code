@@ -4,7 +4,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
@@ -13,8 +13,9 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { readServerSettingsFileFailure } from "../serverSettings.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
+import type { DoctorFlags } from "./doctorCommand.ts";
 
 const formatBytes = DatabaseMaintenance.formatDatabaseBytes;
 
@@ -216,32 +217,15 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
   }
 });
 
-export const doctorCommand = Command.make("doctor", {
-  ...projectLocationFlags,
-  fix: Flag.Boolean("fix").pipe(
-    Flag.withDescription("Apply the recommended repairs without prompting."),
-    Flag.withDefault(false),
-  ),
-  dryRun: Flag.Boolean("dry-run").pipe(
-    Flag.withDescription("Show the repairs without changing anything, even with --fix."),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel, {
-        prepareDirectories: !flags.dryRun,
-      });
-      yield* reportSettingsFile().pipe(
-        Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
-      );
-      yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
-        Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
-      );
-    }),
-  ),
-);
+export const doctor = Effect.fn("cli.doctor.doctor")(function* (flags: DoctorFlags) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, {
+    prepareDirectories: !flags.dryRun,
+  });
+  yield* reportSettingsFile().pipe(
+    Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
+  );
+  yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
+    Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
+  );
+});

@@ -55,6 +55,7 @@ import {
   AuthWebSocketTicketParams,
   AuthWebSocketTicketResult,
   ServerAuthSessionMethod,
+  EnvironmentAuthCredentialFailureReason,
 } from "./auth.ts";
 import {
   EnvironmentConnectHealthEndpoint,
@@ -158,18 +159,6 @@ export const EnvironmentAuthInvalidReason = Schema.Literals([
   "invalid_credential",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
-
-/**
- * Why `invalid_credential` failed when the server verified enough to name the cause
- * without acting as an oracle for unverified inputs. Carried alongside
- * `reason: "invalid_credential"` so older clients still decode 401 responses.
- */
-export const EnvironmentAuthCredentialFailureReason = Schema.Literals([
-  "session_expired",
-  "session_revoked",
-]);
-export type EnvironmentAuthCredentialFailureReason =
-  typeof EnvironmentAuthCredentialFailureReason.Type;
 
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",

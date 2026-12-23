@@ -148,10 +148,23 @@ export default mergeConfig(
       // V8 keeps every loaded module's source resident.
       minify: true,
       clean: true,
+      // The contracts barrel only re-exports schemas. Without this, a CLI command that uses one
+      // evaluates them all.
+      treeshake: {
+        moduleSideEffects: [
+          { test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/, sideEffects: false },
+        ],
+      },
       outputOptions: {
         // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
         charset: "ascii",
         keepNames: true,
+        // Packaging finds the server by its `server-*` chunk; contracts has a server.ts too.
+        chunkFileNames: ({ moduleIds }) =>
+          moduleIds.length > 0 &&
+          moduleIds.every((id) => /[\\/]packages[\\/]contracts[\\/]src[\\/]/.test(id))
+            ? "contracts-[name]-[hash].mjs"
+            : "[name]-[hash].mjs",
         // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
         ...(packBootstrap ? { codeSplitting: false } : {}),
       },

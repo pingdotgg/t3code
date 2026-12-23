@@ -18,7 +18,8 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveCliAuthConfig } from "./config.ts";
-import { UpConnectHooks, upCommand } from "./up.ts";
+import { UpConnectHooks } from "./up.ts";
+import { upCommand } from "./upCommand.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 up with T3 Connect",

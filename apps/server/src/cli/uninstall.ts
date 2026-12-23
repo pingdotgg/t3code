@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
@@ -21,11 +21,12 @@ import {
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { findWindowsShim } from "./update.ts";
+import type { UninstallFlags } from "./uninstallCommand.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -222,29 +223,13 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   return plan;
 });
 
-export const uninstallCommand = Command.make("uninstall", {
-  ...projectLocationFlags,
-  yes: Flag.Boolean("yes").pipe(
-    Flag.withAlias("y"),
-    Flag.withDescription(
-      "Remove everything without asking. Required from a script, where there is no prompt.",
-    ),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Remove t3 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel, { prepareDirectories: false });
-      return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
-        Effect.provide(CliService.layer(config)),
-      );
-    }),
-  ),
-);
+export const uninstall = Effect.fn("cli.uninstall.uninstall")(function* (flags: UninstallFlags) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, { prepareDirectories: false });
+  return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
+    Effect.provide(CliService.layer(config)),
+  );
+});
 
 const logLeftService = (plan: UninstallPlan) =>
   plan.unknownHomeService !== undefined

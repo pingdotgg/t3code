@@ -25,7 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
@@ -60,23 +60,20 @@ import {
   readLiveServerRuntimeState,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
-import { printJson } from "./thread.ts";
-
-const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Emit JSON instead of human-readable output."),
-  Flag.withDefault(false),
-);
-
-export const headlessFlag = Flag.Boolean("headless").pipe(
-  Flag.withDescription(
-    "Sign in with a URL and code on any device. Automatic without a terminal or over SSH.",
-  ),
-  Flag.withDefault(false),
-);
+import { printJson } from "./threadTools.ts";
+import type {
+  LoginConnectFlags,
+  LinkConnectFlags,
+  PrintMcpUrlFlags,
+  ShowConnectStatusFlags,
+  PublishConnectFlags,
+  UnlinkConnectFlags,
+  LogoutConnectFlags,
+} from "./connectCommand.ts";
 
 /**
  * Inside an SSH session there is no local browser to complete the loopback
@@ -628,59 +625,39 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 });
 export { linkEnvironmentForConnect };
 
-const connectLoginCommand = Command.make("login", {
-  ...projectLocationFlags,
-  headless: headlessFlag,
-}).pipe(
-  Command.withDescription("Authorize the T3 Connect CLI without enabling remote access."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        yield* requireConnectAllowed;
-        yield* Console.log("T3 Connect\n");
-        const identity = yield* authorizeCli(flags);
-        yield* Console.log(`✓ Signed in${connectedAs(identity)}`);
-      }),
-    ),
-  ),
-);
+export const loginConnect = (flags: LoginConnectFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      yield* requireConnectAllowed;
+      yield* Console.log("T3 Connect\n");
+      const identity = yield* authorizeCli(flags);
+      yield* Console.log(`✓ Signed in${connectedAs(identity)}`);
+    }),
+  );
 
-const connectLinkCommand = Command.make("link", {
-  ...projectLocationFlags,
-  headless: headlessFlag,
-  publishOnly: Flag.Boolean("publish-only").pipe(
-    Flag.withDescription(
-      "Link to publish agent activity only, with no managed tunnel. Reach this environment out of band (e.g. Tailscale).",
-    ),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription("Authorize this environment for T3 Connect on next start."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        yield* requireConnectAllowed;
-        yield* Console.log("T3 Connect\n");
-        const linked = yield* linkEnvironmentForConnect(flags);
-        if (linked) {
-          const config = yield* ServerConfig.ServerConfig;
-          const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-          const purpose = flags.publishOnly
-            ? "publish agent activity (no managed tunnel)"
-            : "make this machine reachable";
-          const next = Option.isSome(running)
-            ? `A T3 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
-            : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
-              : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
-          yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
-        }
-      }),
-    ),
-  ),
-);
+export const linkConnect = (flags: LinkConnectFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      yield* requireConnectAllowed;
+      yield* Console.log("T3 Connect\n");
+      const linked = yield* linkEnvironmentForConnect(flags);
+      if (linked) {
+        const config = yield* ServerConfig.ServerConfig;
+        const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+        const purpose = flags.publishOnly
+          ? "publish agent activity (no managed tunnel)"
+          : "make this machine reachable";
+        const next = Option.isSome(running)
+          ? `A T3 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
+          : flags.publishOnly
+            ? `Start T3 to ${purpose}.`
+            : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+        yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
+      }
+    }),
+  );
 
 // A revoked link can still have a live connector.
 const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
@@ -692,236 +669,177 @@ const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
   );
 });
 
-const mcpUrlCommand = Command.make("url", {
-  ...projectLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Print the MCP URL of the running server on this machine."),
-  Command.withHandler(
-    Effect.fn("cli.mcp.url")(function* (flags) {
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
-        quietLogs: true,
-        prepareDirectories: false,
-      });
-      const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
-        Effect.provideService(References.MinimumLogLevel, "None"),
+export const printMcpUrl = Effect.fn("cli.mcp.url")(function* (flags: PrintMcpUrlFlags) {
+  const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+    quietLogs: true,
+    prepareDirectories: false,
+  });
+  const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+    Effect.provideService(References.MinimumLogLevel, "None"),
+  );
+  if (Option.isNone(running)) {
+    return yield* new CliError.UserError({
+      cause: "server-not-running",
+      userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
+    });
+  }
+  const { origin, connectTunnel } = running.value;
+  const client = yield* HttpApiClient.group(EnvironmentHttpApi, {
+    group: "metadata",
+    httpClient: yield* HttpClient.HttpClient,
+    baseUrl: origin,
+  });
+  yield* client.descriptor().pipe(
+    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+    Effect.scoped,
+    Effect.mapError(
+      (cause) =>
+        new CliError.UserError({
+          cause,
+          userMessage: "Could not reach the running T3 Code server.",
+        }),
+    ),
+  );
+  const local = new URL(origin);
+  const connect =
+    connectTunnel !== undefined &&
+    isProcessAlive(connectTunnel.pid) &&
+    (yield* hasManagedLink().pipe(
+      Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+    ));
+  const loopback = isLocalLoopbackHost(local.hostname);
+  if (!connect && local.protocol !== "https:" && !loopback) {
+    return yield* new CliError.UserError({
+      cause: "no-mcp-url",
+      userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
+    });
+  }
+  if (!connect && loopback) {
+    yield* Console.error(
+      "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
+    );
+  } else if (connect && connectTunnel.unreachable) {
+    yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
+  }
+  const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
+  yield* flags.json ? printJson({ url, connect }) : Console.log(url);
+});
+
+export const showConnectStatus = (flags: ShowConnectStatusFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const relayClient = yield* RelayClient.RelayClient;
+      const tokens = yield* CliTokenManager.CloudCliTokenManager;
+      const [
+        cliDesired,
+        managedTunnel,
+        cliAuthenticated,
+        relayCredential,
+        cloudUserId,
+        relayUrl,
+        publishAgentActivity,
+        revoked,
+        executable,
+        linkMode,
+      ] = yield* Effect.all(
+        [
+          CliState.readCliDesiredCloudLink,
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+          tokens.hasCredential,
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(CLOUD_LINKED_USER_ID),
+          secrets.get(RELAY_URL_SECRET),
+          secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+          secrets.get(CLOUD_LINK_REVOKED),
+          relayClient.resolve,
+          CliState.readCliDesiredLinkMode,
+        ],
+        { concurrency: "unbounded" },
       );
-      if (Option.isNone(running)) {
-        return yield* new CliError.UserError({
-          cause: "server-not-running",
-          userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
-        });
-      }
-      const { origin, connectTunnel } = running.value;
-      const client = yield* HttpApiClient.group(EnvironmentHttpApi, {
-        group: "metadata",
-        httpClient: yield* HttpClient.HttpClient,
-        baseUrl: origin,
-      });
-      yield* client.descriptor().pipe(
-        Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-        Effect.scoped,
-        Effect.mapError(
-          (cause) =>
-            new CliError.UserError({
-              cause,
-              userMessage: "Could not reach the running T3 Code server.",
-            }),
+      // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
+      const desired = cliDesired || Option.isSome(managedTunnel);
+      // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
+      const authenticated = cliAuthenticated || Option.isSome(relayCredential);
+      // A publish-only link has no tunnel for other devices to reach.
+      const reachability =
+        desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
+      const status: CloudCliStatus = {
+        desired,
+        authenticated,
+        linked: Option.isSome(cloudUserId),
+        revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
+        cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
+        relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
+        publishAgentActivity: isAgentActivityPublishingEnabledValue(
+          Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
         ),
-      );
-      const local = new URL(origin);
-      const connect =
-        connectTunnel !== undefined &&
-        isProcessAlive(connectTunnel.pid) &&
-        (yield* hasManagedLink().pipe(
-          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
-        ));
-      const loopback = isLocalLoopbackHost(local.hostname);
-      if (!connect && local.protocol !== "https:" && !loopback) {
-        return yield* new CliError.UserError({
-          cause: "no-mcp-url",
-          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
-        });
-      }
-      if (!connect && loopback) {
-        yield* Console.error(
-          "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
-        );
-      } else if (connect && connectTunnel.unreachable) {
-        yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
-      }
-      const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
-      yield* flags.json ? printJson({ url, connect }) : Console.log(url);
+        relayClient: executable,
+        linkMode,
+        reachability,
+      };
+      const commands = {
+        link: yield* resolveHostCliHint("connect link", flags.baseDir),
+        serviceStatus: yield* resolveHostCliHint("service status", flags.baseDir),
+      };
+      yield* Console.log(formatCloudStatus(status, commands, { json: flags.json }));
     }),
-  ),
-);
+    {
+      quietLogs: flags.json,
+    },
+  );
 
-export const mcpCommand = Command.make("mcp").pipe(
-  Command.withDescription("Connect outside agents to this environment over MCP."),
-  Command.withSubcommands([mcpUrlCommand]),
-);
-
-const connectStatusCommand = Command.make("status", {
-  ...projectLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Show T3 Connect setup and check that other devices can reach this machine.",
-  ),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        const secrets = yield* ServerSecretStore.ServerSecretStore;
-        const relayClient = yield* RelayClient.RelayClient;
-        const tokens = yield* CliTokenManager.CloudCliTokenManager;
-        const [
-          cliDesired,
-          managedTunnel,
-          cliAuthenticated,
-          relayCredential,
-          cloudUserId,
-          relayUrl,
-          publishAgentActivity,
-          revoked,
-          executable,
-          linkMode,
-        ] = yield* Effect.all(
-          [
-            CliState.readCliDesiredCloudLink,
-            secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-            tokens.hasCredential,
-            secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-            secrets.get(CLOUD_LINKED_USER_ID),
-            secrets.get(RELAY_URL_SECRET),
-            secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
-            secrets.get(CLOUD_LINK_REVOKED),
-            relayClient.resolve,
-            CliState.readCliDesiredLinkMode,
-          ],
-          { concurrency: "unbounded" },
-        );
-        // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
-        const desired = cliDesired || Option.isSome(managedTunnel);
-        // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
-        const authenticated = cliAuthenticated || Option.isSome(relayCredential);
-        // A publish-only link has no tunnel for other devices to reach.
-        const reachability =
-          desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
-        const status: CloudCliStatus = {
-          desired,
-          authenticated,
-          linked: Option.isSome(cloudUserId),
-          revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
-          cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
-          relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
-          publishAgentActivity: isAgentActivityPublishingEnabledValue(
-            Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
-          ),
-          relayClient: executable,
-          linkMode,
-          reachability,
-        };
-        const commands = {
-          link: yield* resolveHostCliHint("connect link", flags.baseDir),
-          serviceStatus: yield* resolveHostCliHint("service status", flags.baseDir),
-        };
-        yield* Console.log(formatCloudStatus(status, commands, { json: flags.json }));
-      }),
-      {
-        quietLogs: flags.json,
-      },
-    ),
-  ),
-);
-
-const connectPublishCommand = Command.make("publish", {
-  ...projectLocationFlags,
-  disable: Flag.Boolean("disable").pipe(
-    Flag.withDescription("Stop publishing agent activity to your mobile clients."),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Toggle publishing agent activity (push notifications and Live Activities) to your mobile clients.",
-  ),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        const secrets = yield* ServerSecretStore.ServerSecretStore;
-        const tokens = yield* CliTokenManager.CloudCliTokenManager;
-        const enabled = !flags.disable;
-        if (enabled) yield* requireConnectAllowed;
-        yield* secrets.set(
-          PUBLISH_AGENT_ACTIVITY_SECRET,
-          stringToBytes(enabled ? "true" : "false"),
-        );
-        if (!enabled) {
-          // Cancel unprovisioned publish-only links too, or the next start will recreate them.
-          // Managed links also serve the tunnel and must survive.
-          const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-          if (!linkedNow && (yield* CliState.readCliDesiredLinkMode) === "publish_only") {
-            yield* CliState.setCliDesiredCloudLink(false);
-            yield* Console.log("Cancelled the pending publish-only T3 Connect link.");
-          }
-          yield* Console.log("Publishing agent activity disabled.");
-          return;
+export const publishConnect = (flags: PublishConnectFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const tokens = yield* CliTokenManager.CloudCliTokenManager;
+      const enabled = !flags.disable;
+      if (enabled) yield* requireConnectAllowed;
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes(enabled ? "true" : "false"));
+      if (!enabled) {
+        // Cancel unprovisioned publish-only links too, or the next start will recreate them.
+        // Managed links also serve the tunnel and must survive.
+        const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
+        if (!linkedNow && (yield* CliState.readCliDesiredLinkMode) === "publish_only") {
+          yield* CliState.setCliDesiredCloudLink(false);
+          yield* Console.log("Cancelled the pending publish-only T3 Connect link.");
         }
+        yield* Console.log("Publishing agent activity disabled.");
+        return;
+      }
 
-        yield* Console.log("Publishing agent activity enabled.");
-        const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-        if (linked) {
-          return;
-        }
+      yield* Console.log("Publishing agent activity enabled.");
+      const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
+      if (linked) {
+        return;
+      }
 
-        if (!(yield* tokens.hasCredential)) {
-          const loginCommand = yield* resolveHostCliHint("connect login", flags.baseDir);
-          yield* Console.log(
-            `Run \`${loginCommand}\` first so this environment can be authorized to publish.`,
-          );
-          return;
-        }
-        // A desired managed link already covers publishing and must not be downgraded.
-        if (yield* CliState.readCliDesiredCloudLink) {
-          yield* Console.log(
-            "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
-          );
-          return;
-        }
-        yield* CliState.setCliDesiredCloudLink(true, "publish_only");
+      if (!(yield* tokens.hasCredential)) {
+        const loginCommand = yield* resolveHostCliHint("connect login", flags.baseDir);
         yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+          `Run \`${loginCommand}\` first so this environment can be authorized to publish.`,
         );
-      }),
-    ),
-  ),
-);
+        return;
+      }
+      // A desired managed link already covers publishing and must not be downgraded.
+      if (yield* CliState.readCliDesiredCloudLink) {
+        yield* Console.log(
+          "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+        );
+        return;
+      }
+      yield* CliState.setCliDesiredCloudLink(true, "publish_only");
+      yield* Console.log(
+        "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+      );
+    }),
+  );
 
-const connectUnlinkCommand = Command.make("unlink", {
-  ...projectLocationFlags,
-}).pipe(
-  Command.withDescription("Disable T3 Connect while retaining the stored authorization."),
-  Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: false })),
-  ),
-);
+export const unlinkConnect = (flags: UnlinkConnectFlags) =>
+  runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: false }));
 
-const connectLogoutCommand = Command.make("logout", {
-  ...projectLocationFlags,
-}).pipe(
-  Command.withDescription("Disable T3 Connect and clear the stored CLI authorization."),
-  Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: true })),
-  ),
-);
-
-// `t3 connect` itself is `t3 up --connect`, in up.ts.
-export const connectSubcommands = [
-  connectLoginCommand,
-  connectLinkCommand,
-  connectPublishCommand,
-  connectStatusCommand,
-  connectUnlinkCommand,
-  connectLogoutCommand,
-] as const;
+export const logoutConnect = (flags: LogoutConnectFlags) =>
+  runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: true }));

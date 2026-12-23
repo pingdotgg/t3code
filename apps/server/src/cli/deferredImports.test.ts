@@ -50,14 +50,34 @@ const layer = Layer.mergeAll(
 for (const args of [
   ["--version"],
   ["--help"],
-  ["project", "--help"],
-  ["service", "--help"],
-  ["theme", "--help"],
-  ["workflow", "--help"],
-  ["thread", "--help"],
   ["thread", "start", "--help"],
+  ...[
+    "app",
+    "auth",
+    "browser",
+    "connect",
+    "doctor",
+    "environment",
+    "feedback",
+    "mcp",
+    "pair",
+    "policy",
+    "project",
+    "serve",
+    "service",
+    "status",
+    "theme",
+    "thread",
+    "trace",
+    "triage",
+    "uninstall",
+    "up",
+    "update",
+    "usage",
+    "workflow",
+  ].map((command) => [command, "--help"]),
 ]) {
-  await Effect.runPromise(runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layer)));
+  await Effect.runPromise(runCliWith(args, { version: "0.0.0", cloudEnabled: true }).pipe(Effect.provide(layer)));
 }
 
 process.stdout.write("\\nRESULT:" + JSON.stringify({ binCliLoaded, deferredLoaded }) + "\\n");

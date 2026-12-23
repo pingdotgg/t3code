@@ -16,12 +16,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  findOwnedLauncher,
-  findRecordedLaunchers,
-  spawnWindowsRemoval,
-  uninstallCommand,
-} from "./uninstall.ts";
+import { findOwnedLauncher, findRecordedLaunchers, spawnWindowsRemoval } from "./uninstall.ts";
+import { uninstallCommand } from "./uninstallCommand.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
 

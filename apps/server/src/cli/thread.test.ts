@@ -25,14 +25,8 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import {
-  launchModelSelection,
-  readLatestMessages,
-  resolveProject,
-  ThreadToolSessionConnector,
-  type ThreadTools,
-  waitForRun,
-} from "./thread.ts";
+import { launchModelSelection, readLatestMessages, resolveProject, waitForRun } from "./thread.ts";
+import { ThreadToolSessionConnector, type ThreadTools } from "./threadTools.ts";
 import { threadCommand } from "./threadCommand.ts";
 
 const provideToolSession = (call: McpToolSession["call"]) =>

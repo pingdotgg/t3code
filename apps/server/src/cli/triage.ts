@@ -12,16 +12,16 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 import { describeServerProcess, writeTriageSession } from "../triage/triageSession.ts";
-import { baseDirFlag } from "./config.ts";
+
 import { interactiveStdin } from "./consoleStdin.ts";
 import { resolveCliCommand } from "./invocation.ts";
+import type { TriageFlags } from "./triageCommand.ts";
 
 interface TriageAgent {
   readonly id: "claude" | "codex" | "antigravity";
@@ -190,123 +190,100 @@ const describeTriageFiles = (session: {
   `  ${session.contextFilePath}`,
 ];
 
-const agentFlag = Flag.Literals("agent", ["claude", "codex", "antigravity"]).pipe(
-  Flag.withDescription("Agent CLI to use. Default: ask when multiple are installed."),
-  Flag.optional,
-);
+export const triage = Effect.fn("cli.triage.triage")(function* (flags: TriageFlags) {
+  // Triage is a user-facing feature: always the userdata state, never dev.
+  const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
+  const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
+  const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
+  const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
-const modelFlag = Flag.String("model").pipe(
-  Flag.withDescription("Model passed through to the agent CLI. Default: the agent's default."),
-  Flag.optional,
-);
+  const session = yield* writeTriageSession({
+    baseDir,
+    paths,
+    entry: {
+      kind: "cli",
+      cliVersion: packageJson.version,
+      launchedAs: yield* resolveCliCommand("triage"),
+    },
+    server: yield* describeServerProcess(paths.serverRuntimeStatePath),
+  });
 
-export const triageCommand = Command.make("triage", {
-  baseDir: baseDirFlag,
-  agent: agentFlag,
-  model: modelFlag,
-}).pipe(
-  Command.withDescription(
-    "Investigate a T3 Code problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      // Triage is a user-facing feature: always the userdata state, never dev.
-      const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-      const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
-      const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
+  const installed: Array<TriageAgent> = [];
+  for (const agent of TRIAGE_AGENTS) {
+    if (yield* isCommandAvailable(agent.command)) {
+      installed.push(agent);
+    }
+  }
 
-      const session = yield* writeTriageSession({
-        baseDir,
-        paths,
-        entry: {
-          kind: "cli",
-          cliVersion: packageJson.version,
-          launchedAs: yield* resolveCliCommand("triage"),
-        },
-        server: yield* describeServerProcess(paths.serverRuntimeStatePath),
+  const requested = Option.getOrUndefined(flags.agent);
+  let selected: TriageAgent | undefined;
+  if (requested !== undefined) {
+    selected = installed.find((agent) => agent.id === requested);
+    if (selected === undefined) {
+      return yield* new TriageAgentUnavailableError({
+        agent: TRIAGE_AGENTS.find((agent) => agent.id === requested)?.command ?? requested,
       });
+    }
+  } else if (installed.length === 1) {
+    selected = installed[0];
+  } else if (installed.length > 1) {
+    // The picker needs terminal output too, or its invisible prompt hangs.
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      return yield* new TriageAgentChoiceRequiredError();
+    }
+    const picked = yield* pickAgent(installed);
+    if (picked === undefined) {
+      yield* Console.log("\nNo agent started.");
+      return;
+    }
+    selected = picked;
+  }
 
-      const installed: Array<TriageAgent> = [];
-      for (const agent of TRIAGE_AGENTS) {
-        if (yield* isCommandAvailable(agent.command)) {
-          installed.push(agent);
-        }
-      }
+  // Windows .cmd shims cannot carry multiline argv; the prompt file also serves as the paste fallback.
+  const { sessionDir, promptFilePath } = session;
 
-      const requested = Option.getOrUndefined(flags.agent);
-      let selected: TriageAgent | undefined;
-      if (requested !== undefined) {
-        selected = installed.find((agent) => agent.id === requested);
-        if (selected === undefined) {
-          return yield* new TriageAgentUnavailableError({
-            agent: TRIAGE_AGENTS.find((agent) => agent.id === requested)?.command ?? requested,
-          });
-        }
-      } else if (installed.length === 1) {
-        selected = installed[0];
-      } else if (installed.length > 1) {
-        // The picker needs terminal output too, or its invisible prompt hangs.
-        if (!process.stdin.isTTY || !process.stdout.isTTY) {
-          return yield* new TriageAgentChoiceRequiredError();
-        }
-        const picked = yield* pickAgent(installed);
-        if (picked === undefined) {
-          yield* Console.log("\nNo agent started.");
-          return;
-        }
-        selected = picked;
-      }
+  if (selected === undefined) {
+    yield* Console.log(
+      [
+        "No supported agent CLI (claude, codex, agy) was found on this machine.",
+        "",
+        ...describeTriageFiles(session),
+        "",
+        "Paste the prompt file into any coding agent to run triage by hand.",
+      ].join("\n"),
+    );
+    return;
+  }
 
-      // Windows .cmd shims cannot carry multiline argv; the prompt file also serves as the paste fallback.
-      const { sessionDir, promptFilePath } = session;
-
-      if (selected === undefined) {
-        yield* Console.log(
-          [
-            "No supported agent CLI (claude, codex, agy) was found on this machine.",
-            "",
-            ...describeTriageFiles(session),
-            "",
-            "Paste the prompt file into any coding agent to run triage by hand.",
-          ].join("\n"),
-        );
-        return;
-      }
-
-      const model = Option.getOrUndefined(flags.model);
-      const launchPrompt = buildTriageLaunchPrompt(promptFilePath);
-      // The agent starts in the session directory, so a PATH match relative to this one would
-      // be searched from there. Windows keeps the bare name for its .cmd shim handling.
-      const onPath =
-        (yield* HostProcess.Platform) === "win32"
-          ? null
-          : yield* resolveCommandPath(selected.command);
-      const command = onPath === null ? selected.command : NodePath.resolve(onPath);
-      const spawnSpec = yield* resolveSpawnCommand(command, [
-        ...(model === undefined ? [] : ["--model", model]),
-        ...(selected.promptArgs ?? []),
+  const model = Option.getOrUndefined(flags.model);
+  const launchPrompt = buildTriageLaunchPrompt(promptFilePath);
+  // The agent starts in the session directory, so a PATH match relative to this one would
+  // be searched from there. Windows keeps the bare name for its .cmd shim handling.
+  const onPath =
+    (yield* HostProcess.Platform) === "win32" ? null : yield* resolveCommandPath(selected.command);
+  const command = onPath === null ? selected.command : NodePath.resolve(onPath);
+  const spawnSpec = yield* resolveSpawnCommand(command, [
+    ...(model === undefined ? [] : ["--model", model]),
+    ...(selected.promptArgs ?? []),
+    launchPrompt,
+  ]);
+  yield* Console.log(`Starting ${selected.label}. It will ask what went wrong.\n`);
+  const exitCode = yield* runInteractiveSession({ ...spawnSpec, cwd: sessionDir });
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    yield* Console.log(
+      [
+        "",
+        `${selected.label} exited with code ${String(exitCode)}.`,
+        "",
+        `${selected.label} keeps its state in ${resolveAgentStateDir(selected)}.`,
+        `If that drive is out of space, free some up or set ${selected.stateDirEnv} to a folder on another drive.`,
+        "",
+        ...describeTriageFiles(session),
+        "",
+        `To retry, start \`${selected.command}\` yourself with any flags it suggested, or use any coding agent, and give it this prompt:`,
         launchPrompt,
-      ]);
-      yield* Console.log(`Starting ${selected.label}. It will ask what went wrong.\n`);
-      const exitCode = yield* runInteractiveSession({ ...spawnSpec, cwd: sessionDir });
-      if (exitCode !== 0) {
-        process.exitCode = exitCode;
-        yield* Console.log(
-          [
-            "",
-            `${selected.label} exited with code ${String(exitCode)}.`,
-            "",
-            `${selected.label} keeps its state in ${resolveAgentStateDir(selected)}.`,
-            `If that drive is out of space, free some up or set ${selected.stateDirEnv} to a folder on another drive.`,
-            "",
-            ...describeTriageFiles(session),
-            "",
-            `To retry, start \`${selected.command}\` yourself with any flags it suggested, or use any coding agent, and give it this prompt:`,
-            launchPrompt,
-          ].join("\n"),
-        );
-      }
-    }),
-  ),
-);
+      ].join("\n"),
+    );
+  }
+});

@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Argument, Command, GlobalFlag } from "effect/cli";
+import { GlobalFlag } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -26,15 +26,11 @@ import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
-import {
-  authLocationFlags,
-  baseDirFlag,
-  type CliAuthLocationFlags,
-  resolveCliAuthConfig,
-} from "./config.ts";
+import { type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveRootCliCommand } from "./invocation.ts";
 import { serverClient } from "./runningServer.ts";
-import { ThreadServerNotRunningError } from "./thread.ts";
+import { ThreadServerNotRunningError } from "./threadTools.ts";
+import type { SetUpBrowserFlags, OpenInBrowserFlags } from "./browserCommand.ts";
 
 export class BrowserSetupStepError extends Schema.TaggedError<BrowserSetupStepError>()(
   "BrowserSetupStepError",
@@ -149,158 +145,151 @@ const fontAvailable = Effect.gen(function* () {
 
 const FONT_PACKAGES = ["fontconfig", "fonts-liberation"];
 
-const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription(
-    "Set up this Linux host for T3's browser: allow Chrome's sandbox and install its libraries and fonts.",
-  ),
-  Command.withHandler(({ baseDir }) =>
-    Effect.gen(function* () {
-      if ((yield* HostProcess.Platform) !== "linux") {
-        return yield* Console.log("Nothing to set up: T3's browser runs as is on this system.");
-      }
-      const fs = yield* FileSystem.FileSystem;
-      const isRoot = (yield* HostProcess.UserId) === 0;
-      const env = yield* HostProcess.Environment;
-      const baseDirPath = yield* setupBaseDir(baseDir);
-      // sudo resets the environment, so a chosen home has to be on the command line.
-      const setupCommand = yield* resolveRootCliCommand(
-        PreviewBrowserHost.SETUP_SUBCOMMAND,
-        Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
+export const setUpBrowser = Effect.fn("cli.browser.setUpBrowser")(function* ({
+  baseDir,
+}: SetUpBrowserFlags) {
+  if ((yield* HostProcess.Platform) !== "linux") {
+    return yield* Console.log("Nothing to set up: T3's browser runs as is on this system.");
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const isRoot = (yield* HostProcess.UserId) === 0;
+  const env = yield* HostProcess.Environment;
+  const baseDirPath = yield* setupBaseDir(baseDir);
+  // sudo resets the environment, so a chosen home has to be on the command line.
+  const setupCommand = yield* resolveRootCliCommand(
+    PreviewBrowserHost.SETUP_SUBCOMMAND,
+    Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
+  );
+  // Root, unless sudo came from another user, is likely the server's own account.
+  const rootWarning =
+    isRoot && (env.SUDO_USER ?? "root") === "root" && !PreviewBrowserHost.sandboxDisabled(env)
+      ? new PreviewBrowserHost.PreviewBrowserRootError().message
+      : undefined;
+
+  const restricted = yield* PreviewBrowserHost.usernsRestricted;
+  // The kernel can lack a profile that is on disk, as on a host restored from an image,
+  // and only root can read the loaded list, so root reloads it on every run.
+  const needsProfile = isRoot ? restricted : yield* PreviewBrowserHost.sandboxBlocked;
+  const reloadHint =
+    restricted && !isRoot
+      ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
+      : "";
+  const browser = yield* installedBrowser(baseDirPath);
+  const missing = Option.isSome(browser)
+    ? yield* PreviewBrowserHost.missingLibraries(browser.value)
+    : [];
+  const needsFonts = !(yield* fontAvailable);
+  const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
+
+  if (!needsProfile && missing.length === 0 && !needsFonts) {
+    return yield* Console.log(
+      rootWarning ??
+        (Option.isSome(browser)
+          ? "This host is ready for T3's browser."
+          : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.") +
+          reloadHint,
+    );
+  }
+
+  if (!isRoot) {
+    if (needsProfile) {
+      yield* Console.log(
+        `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows it.`,
       );
-      // Root, unless sudo came from another user, is likely the server's own account.
-      const rootWarning =
-        isRoot && (env.SUDO_USER ?? "root") === "root" && !PreviewBrowserHost.sandboxDisabled(env)
-          ? new PreviewBrowserHost.PreviewBrowserRootError().message
-          : undefined;
+    }
+    if (missing.length > 0) {
+      yield* Console.log(`T3's browser is missing ${missing.join(", ")}; setup installs them.`);
+    }
+    if (needsFonts) {
+      yield* Console.log("T3's browser needs fontconfig and system fonts; setup installs them.");
+    }
+    return yield* Console.log(`\nThis needs root. Run:\n\n  ${setupCommand}\n`);
+  }
 
-      const restricted = yield* PreviewBrowserHost.usernsRestricted;
-      // The kernel can lack a profile that is on disk, as on a host restored from an image,
-      // and only root can read the loaded list, so root reloads it on every run.
-      const needsProfile = isRoot ? restricted : yield* PreviewBrowserHost.sandboxBlocked;
-      const reloadHint =
-        restricted && !isRoot
-          ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
-          : "";
-      const browser = yield* installedBrowser(baseDirPath);
-      const missing = Option.isSome(browser)
-        ? yield* PreviewBrowserHost.missingLibraries(browser.value)
-        : [];
-      const needsFonts = !(yield* fontAvailable);
-      const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
-
-      if (!needsProfile && missing.length === 0 && !needsFonts) {
-        return yield* Console.log(
-          rootWarning ??
-            (Option.isSome(browser)
-              ? "This host is ready for T3's browser."
-              : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.") +
-              reloadHint,
-        );
-      }
-
-      if (!isRoot) {
-        if (needsProfile) {
-          yield* Console.log(
-            `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows it.`,
-          );
-        }
-        if (missing.length > 0) {
-          yield* Console.log(`T3's browser is missing ${missing.join(", ")}; setup installs them.`);
-        }
-        if (needsFonts) {
-          yield* Console.log(
-            "T3's browser needs fontconfig and system fonts; setup installs them.",
-          );
-        }
-        return yield* Console.log(`\nThis needs root. Run:\n\n  ${setupCommand}\n`);
-      }
-
-      if (needsProfile) {
-        // An existing profile may carry an administrator's edits, so it is reloaded as is.
-        const profileOnDisk = yield* fs
-          .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
-          .pipe(Effect.orElseSucceed(() => false));
-        if (!profileOnDisk) {
-          yield* fs
-            .writeFileString(
-              PreviewBrowserHost.APPARMOR_PROFILE_PATH,
-              PreviewBrowserHost.APPARMOR_PROFILE,
-            )
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new BrowserSetupStepError({
-                    step: `write ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
-                    detail: cause.message,
-                  }),
-              ),
-            );
-        }
-        yield* runStep("load the AppArmor profile", "apparmor_parser", [
-          "-r",
+  if (needsProfile) {
+    // An existing profile may carry an administrator's edits, so it is reloaded as is.
+    const profileOnDisk = yield* fs
+      .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!profileOnDisk) {
+      yield* fs
+        .writeFileString(
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
-        ]);
-        yield* Console.log(
-          profileOnDisk
-            ? `Reloaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`
-            : `Wrote and loaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`,
+          PreviewBrowserHost.APPARMOR_PROFILE,
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new BrowserSetupStepError({
+                step: `write ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
+                detail: cause.message,
+              }),
+          ),
         );
-      }
+    }
+    yield* runStep("load the AppArmor profile", "apparmor_parser", [
+      "-r",
+      PreviewBrowserHost.APPARMOR_PROFILE_PATH,
+    ]);
+    yield* Console.log(
+      profileOnDisk
+        ? `Reloaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`
+        : `Wrote and loaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`,
+    );
+  }
 
-      if ((missing.length > 0 || needsFonts) && !hasApt) {
-        if (missing.length > 0) {
-          yield* Console.log(
-            `T3's browser is missing ${missing.join(", ")}. Install them with your package manager, then run this again.`,
-          );
-        }
-        if (needsFonts) {
-          yield* Console.log(
-            "T3's browser needs fontconfig and system fonts. Install them with your package manager, then run this again.",
-          );
-        }
-        return;
-      }
-      if (missing.length > 0 || needsFonts) {
-        yield* runStep("refresh the package lists", "apt-get", ["update"]);
-      }
+  if ((missing.length > 0 || needsFonts) && !hasApt) {
+    if (missing.length > 0) {
+      yield* Console.log(
+        `T3's browser is missing ${missing.join(", ")}. Install them with your package manager, then run this again.`,
+      );
+    }
+    if (needsFonts) {
+      yield* Console.log(
+        "T3's browser needs fontconfig and system fonts. Install them with your package manager, then run this again.",
+      );
+    }
+    return;
+  }
+  if (missing.length > 0 || needsFonts) {
+    yield* runStep("refresh the package lists", "apt-get", ["update"]);
+  }
 
-      if (missing.length > 0) {
-        const offered = yield* aptOffered(
-          PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
-        );
-        const packages = PreviewBrowserHost.DEBIAN_PACKAGES.map(
-          (names) => names.find((name) => offered.has(name)) ?? names[0]!,
-        );
-        yield* runStep("install the browser's libraries", "apt-get", [
-          "install",
-          "-y",
-          "--no-install-recommends",
-          ...packages,
-        ]);
-        yield* Console.log("Installed the browser's libraries.");
-      }
+  if (missing.length > 0) {
+    const offered = yield* aptOffered(
+      PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
+    );
+    const packages = PreviewBrowserHost.DEBIAN_PACKAGES.map(
+      (names) => names.find((name) => offered.has(name)) ?? names[0]!,
+    );
+    yield* runStep("install the browser's libraries", "apt-get", [
+      "install",
+      "-y",
+      "--no-install-recommends",
+      ...packages,
+    ]);
+    yield* Console.log("Installed the browser's libraries.");
+  }
 
-      if (needsFonts) {
-        yield* runStep("install the browser's fonts", "apt-get", [
-          "install",
-          "-y",
-          "--no-install-recommends",
-          ...FONT_PACKAGES,
-        ]);
-        if (!(yield* fontAvailable)) {
-          return yield* Console.log(
-            "Font packages are installed, but Fontconfig still finds no system font. Check its configuration and run setup again.",
-          );
-        }
-        yield* Console.log(
-          "Installed the browser's fonts. Restart the T3 server if browser tabs were already open.",
-        );
-      }
+  if (needsFonts) {
+    yield* runStep("install the browser's fonts", "apt-get", [
+      "install",
+      "-y",
+      "--no-install-recommends",
+      ...FONT_PACKAGES,
+    ]);
+    if (!(yield* fontAvailable)) {
+      return yield* Console.log(
+        "Font packages are installed, but Fontconfig still finds no system font. Check its configuration and run setup again.",
+      );
+    }
+    yield* Console.log(
+      "Installed the browser's fonts. Restart the T3 server if browser tabs were already open.",
+    );
+  }
 
-      yield* Console.log(rootWarning ?? "This host is ready for T3's browser.");
-    }),
-  ),
-);
+  yield* Console.log(rootWarning ?? "This host is ready for T3's browser.");
+});
 
 const isPreviewOpenUrl = Schema.is(EnvironmentPreviewOpenUrl);
 // Past this the server may still open the page, so the fallback can show it twice.
@@ -377,26 +366,14 @@ const openInThread = Effect.fn("cli.browser.openInThread")(function* (
   );
 });
 
-const browserOpenCommand = Command.make("open", {
-  ...authLocationFlags,
-  url: Argument.String("url").pipe(Argument.withDescription("The page to open.")),
-}).pipe(
-  Command.withDescription(
-    "Open a URL in the browser of the thread whose terminal runs this, or else in this host's browser.",
-  ),
-  Command.withHandler(({ url, ...flags }) =>
-    Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* openBrowserUrl({
-        url,
-        openInThread: (threadId, target) => openInThread(flags, threadId, target),
-        openOnHost: launcher.launchBrowser,
-      });
-    }).pipe(Effect.provide(ExternalLauncher.layer)),
-  ),
-);
-
-export const browserCommand = Command.make("browser").pipe(
-  Command.withDescription("Open pages in T3's browser and set it up on this host."),
-  Command.withSubcommands([browserSetupCommand, browserOpenCommand]),
-);
+export const openInBrowser = Effect.fn("cli.browser.openInBrowser")(function* ({
+  url,
+  ...flags
+}: OpenInBrowserFlags) {
+  const launcher = yield* ExternalLauncher.ExternalLauncher;
+  yield* openBrowserUrl({
+    url,
+    openInThread: (threadId, target) => openInThread(flags, threadId, target),
+    openOnHost: launcher.launchBrowser,
+  });
+}, Effect.provide(ExternalLauncher.layer));

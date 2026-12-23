@@ -4,7 +4,6 @@ import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -12,29 +11,15 @@ import * as BootService from "../cloud/bootService.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
-import { projectLocationFlags } from "./config.ts";
+
 import { acquireRelayClientForLink, requireConnectAllowed, runCloudCommand } from "./connect.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import type { ShowHostRequestFlags, CancelHostRequestFlags } from "./connectRequestCommand.ts";
 
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const ALREADY_LINKED = "This machine is already linked to T3 Connect. Nothing changed.";
 const ALREADY_LINKED_JSON = JSON.stringify({ status: "already_linked", message: ALREADY_LINKED });
-
-const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print one JSON object for scripts and agents."),
-  Flag.withDefault(false),
-);
-
-export const hostRequestFlags = {
-  for: Flag.String("for").pipe(
-    Flag.withDescription(
-      "Ask to add this machine to the T3 account with this verified email. Someone signed in to that account approves it from another device. This machine never receives the account's sign-in.",
-    ),
-    Flag.optional,
-  ),
-  json: jsonFlag,
-} as const;
 
 const fail = (message: string) =>
   Effect.fail(new CliError.UserError({ cause: "host-request", userMessage: message }));
@@ -170,85 +155,66 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
   }
 };
 
-const requestStatusCommand = Command.make("status", {
-  ...projectLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Show this machine's T3 Connect request."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        // The background server keeps this record current. Only expiry is derived here.
-        const saved = yield* requireRecord;
-        const expired =
-          HostEnrollment.isActiveHostRequestStatus(saved.status) &&
-          saved.expiresAt <= DateTime.formatIso(yield* DateTime.now);
-        const record = expired ? { ...saved, status: "expired" as const, lastError: null } : saved;
-        yield* Console.log(
-          flags.json
-            ? toJson(record)
-            : [
-                `T3 Connect request for ${record.maskedAddress}`,
-                `  Status             ${describeStatus(record)}`,
-                `  Verification code  ${codeOf(record)}`,
-                `  Expires            ${record.expiresAt}`,
-              ].join("\n"),
-        );
-      }),
-      { quietLogs: true },
-    ),
-  ),
-);
+export const showHostRequest = (flags: ShowHostRequestFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      // The background server keeps this record current. Only expiry is derived here.
+      const saved = yield* requireRecord;
+      const expired =
+        HostEnrollment.isActiveHostRequestStatus(saved.status) &&
+        saved.expiresAt <= DateTime.formatIso(yield* DateTime.now);
+      const record = expired ? { ...saved, status: "expired" as const, lastError: null } : saved;
+      yield* Console.log(
+        flags.json
+          ? toJson(record)
+          : [
+              `T3 Connect request for ${record.maskedAddress}`,
+              `  Status             ${describeStatus(record)}`,
+              `  Verification code  ${codeOf(record)}`,
+              `  Expires            ${record.expiresAt}`,
+            ].join("\n"),
+      );
+    }),
+    { quietLogs: true },
+  );
 
-const requestCancelCommand = Command.make("cancel", {
-  ...projectLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Cancel this machine's T3 Connect request."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        const record = yield* requireRecord;
-        let next = record;
-        if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
-          const status = yield* HostEnrollment.cancelHostRequest(record).pipe(
-            Effect.provide(EnvironmentKeys.layer),
-            Effect.map((view) => view.status),
-            Effect.catchTags({
-              HostEnrollmentRefusedError: (error) =>
-                error.status !== null
-                  ? Effect.succeed(error.status)
-                  : error.code === "host_request_not_found"
-                    ? Effect.succeed("expired" as const)
-                    : fail(error.message),
-              HostEnrollmentUnavailableError: (error) => fail(error.message),
-            }),
-          );
-          // A spent approval stays with the server, which finishes linking.
-          if (status !== "linked") {
-            next =
-              (yield* HostEnrollment.updateHostRequestIfCurrent(record.requestId, { status })) ??
-              record;
-          } else {
-            next = { ...record, status };
-          }
+export const cancelHostRequest = (flags: CancelHostRequestFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      const record = yield* requireRecord;
+      let next = record;
+      if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
+        const status = yield* HostEnrollment.cancelHostRequest(record).pipe(
+          Effect.provide(EnvironmentKeys.layer),
+          Effect.map((view) => view.status),
+          Effect.catchTags({
+            HostEnrollmentRefusedError: (error) =>
+              error.status !== null
+                ? Effect.succeed(error.status)
+                : error.code === "host_request_not_found"
+                  ? Effect.succeed("expired" as const)
+                  : fail(error.message),
+            HostEnrollmentUnavailableError: (error) => fail(error.message),
+          }),
+        );
+        // A spent approval stays with the server, which finishes linking.
+        if (status !== "linked") {
+          next =
+            (yield* HostEnrollment.updateHostRequestIfCurrent(record.requestId, { status })) ??
+            record;
+        } else {
+          next = { ...record, status };
         }
-        yield* Console.log(
-          flags.json
-            ? toJson(next)
-            : next.status === "cancelled"
-              ? "Request cancelled. It cannot be approved now."
-              : `The request was already ${next.status}.`,
-        );
-      }),
-      { quietLogs: true },
-    ),
-  ),
-);
-
-export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
-  Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
-);
+      }
+      yield* Console.log(
+        flags.json
+          ? toJson(next)
+          : next.status === "cancelled"
+            ? "Request cancelled. It cannot be approved now."
+            : `The request was already ${next.status}.`,
+      );
+    }),
+    { quietLogs: true },
+  );

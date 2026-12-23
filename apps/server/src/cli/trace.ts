@@ -1,4 +1,3 @@
-import { PositiveInt } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -8,12 +7,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
 import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceDiagnostics.ts";
 import { resolveBaseDir } from "../os-jank.ts";
-import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
+import { traceFileConfig, traceMaxFilesConfig } from "./config.ts";
+import type { SummarizeTraceFlags } from "./traceCommand.ts";
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -205,62 +204,42 @@ function formatTraceSummary(
   ].join("\n");
 }
 
-const traceSummaryCommand = Command.make("summary", {
-  baseDir: baseDirFlag,
-  since: Flag.String("since").pipe(
-    Flag.withSchema(DurationFromString),
-    Flag.withDescription("Only count spans that ended in this window, for example 30m or 2h."),
-    Flag.optional,
-  ),
-  limit: Flag.Int("limit").pipe(
-    Flag.withSchema(PositiveInt),
-    Flag.withDescription("Number of span names to show, busiest first."),
-    Flag.withDefault(25),
-  ),
-}).pipe(
-  Command.withDescription("Summarize the local server trace file: counts, rates, and latency."),
-  Command.withHandler(
-    Effect.fn("cli.trace.summary")(function* (flags) {
-      const fs = yield* FileSystem.FileSystem;
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-      const baseDir = yield* resolveBaseDir(
-        Option.getOrUndefined(Option.orElse(flags.baseDir, () => envHome)),
-      );
-      const traceFilePath =
-        (yield* traceFileConfig) ??
-        (yield* ServerConfig.deriveServerPaths(baseDir, undefined)).serverTracePath;
-      const window = Option.isSome(flags.since)
-        ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
-        : undefined;
-      const summarizer = makeTraceSpanSummary(window);
-      const reads = yield* Effect.forEach(
-        toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig),
-        (path) => streamTraceFileLines(fs, path, summarizer.addLine).pipe(Effect.result),
-      );
-      const summary = summarizer.finish();
-      const failures = reads.filter(Result.isFailure);
-      const firstFailure = failures[0];
-      if (
-        firstFailure &&
-        summary.spanCount === 0 &&
-        !reads.some((read) => Result.isSuccess(read) && read.success)
-      ) {
-        return yield* firstFailure.failure;
-      }
-      for (const { failure } of failures) {
-        yield* Console.error(failure.message);
-      }
+export const summarizeTrace = Effect.fn("cli.trace.summary")(function* (
+  flags: SummarizeTraceFlags,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
+  const baseDir = yield* resolveBaseDir(
+    Option.getOrUndefined(Option.orElse(flags.baseDir, () => envHome)),
+  );
+  const traceFilePath =
+    (yield* traceFileConfig) ??
+    (yield* ServerConfig.deriveServerPaths(baseDir, undefined)).serverTracePath;
+  const window = Option.isSome(flags.since)
+    ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
+    : undefined;
+  const summarizer = makeTraceSpanSummary(window);
+  const reads = yield* Effect.forEach(
+    toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig),
+    (path) => streamTraceFileLines(fs, path, summarizer.addLine).pipe(Effect.result),
+  );
+  const summary = summarizer.finish();
+  const failures = reads.filter(Result.isFailure);
+  const firstFailure = failures[0];
+  if (
+    firstFailure &&
+    summary.spanCount === 0 &&
+    !reads.some((read) => Result.isSuccess(read) && read.success)
+  ) {
+    return yield* firstFailure.failure;
+  }
+  for (const { failure } of failures) {
+    yield* Console.error(failure.message);
+  }
 
-      yield* Console.log(
-        summary.spanCount === 0
-          ? `No spans found in ${traceFilePath} or its rotated files${window === undefined ? "" : " in that window"}.${summary.skippedLineCount > 0 ? ` ${formatSkippedLines(summary.skippedLineCount)}` : ""}`
-          : formatTraceSummary(summary, flags.limit),
-      );
-    }),
-  ),
-);
-
-export const traceCommand = Command.make("trace").pipe(
-  Command.withDescription("Inspect the local server trace file."),
-  Command.withSubcommands([traceSummaryCommand]),
-);
+  yield* Console.log(
+    summary.spanCount === 0
+      ? `No spans found in ${traceFilePath} or its rotated files${window === undefined ? "" : " in that window"}.${summary.skippedLineCount > 0 ? ` ${formatSkippedLines(summary.skippedLineCount)}` : ""}`
+      : formatTraceSummary(summary, flags.limit),
+  );
+});

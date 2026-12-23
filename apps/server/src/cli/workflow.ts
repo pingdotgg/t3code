@@ -11,7 +11,7 @@ import {
   type ThreadTools,
   ThreadUsageError,
   withThreadTools,
-} from "./thread.ts";
+} from "./threadTools.ts";
 import type {
   CancelWorkflowRunFlags,
   DeleteWorkflowStoreKeyFlags,

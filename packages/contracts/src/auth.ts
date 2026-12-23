@@ -710,3 +710,15 @@ export class AuthMcpTokenError extends Schema.Error<AuthMcpTokenError>("AuthMcpT
     return this.error_description;
   }
 }
+
+/**
+ * Why `invalid_credential` failed when the server verified enough to name the cause
+ * without acting as an oracle for unverified inputs. Carried alongside
+ * `reason: "invalid_credential"` so older clients still decode 401 responses.
+ */
+export const EnvironmentAuthCredentialFailureReason = Schema.Literals([
+  "session_expired",
+  "session_revoked",
+]);
+export type EnvironmentAuthCredentialFailureReason =
+  typeof EnvironmentAuthCredentialFailureReason.Type;

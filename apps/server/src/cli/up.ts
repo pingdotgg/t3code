@@ -6,7 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -19,24 +19,19 @@ import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import {
-  connectSubcommands,
   disconnectCloud,
-  headlessFlag,
   linkEnvironmentForConnect,
   requireConnectAllowed,
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
-import {
-  connectRequestCommand,
-  hostRequestFlags,
-  requestHostEnrollment,
-} from "./connectRequest.ts";
+import { requestHostEnrollment } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import type { UpFlags, ConnectFlags, ShowStatusFlags } from "./upCommand.ts";
 
 export const UpConnectHooks = Context.Reference<{
   readonly hasCloudPublicConfig: boolean;
@@ -486,88 +481,34 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   );
 });
 
-export const upCommand = Command.make("up", {
-  ...projectLocationFlags,
-  connect: Flag.Boolean("connect").pipe(
-    Flag.withDescription(
-      "Allow access through T3 Connect with your T3 account. Turn off with --no-connect.",
-    ),
-    Flag.optional,
-  ),
-  lan: Flag.Boolean("lan").pipe(
-    Flag.withDescription(
-      "Allow LAN and tailnet connections. Anyone there can reach the port; a pairing code is the only lock. Turn off with --no-lan.",
-    ),
-    Flag.optional,
-  ),
-  yes: Flag.Boolean("yes").pipe(
-    Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets T3 Connect. A restart stops running agent turns.",
-    ),
-    Flag.withDefault(false),
-  ),
-  headless: headlessFlag,
-}).pipe(
-  Command.withShortDescription("Set up remote access and the T3 Code background service."),
-  Command.withDescription(
-    "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
-  ),
-  Command.withExamples([
-    { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on T3 Connect. Keep other settings." },
-    { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "t3 up --no-lan", description: "Stop LAN access." },
-    { command: "t3 up --yes", description: "Take the defaults with no questions." },
-    { command: "t3 status --json", description: "Read the settings from a script." },
-  ]),
-  Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
-);
+export const up = (flags: UpFlags) => runCloudCommand(flags, setUp(flags), { quietLogs: true });
 
-export const connectCommand = Command.make("connect", {
-  ...projectLocationFlags,
-  headless: headlessFlag,
-  ...hostRequestFlags,
-}).pipe(
-  Command.withDescription(
-    "Set up T3 Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
-  ),
-  Command.withExamples([
-    { command: "t3 connect", description: "Sign in here and turn on T3 Connect." },
-    {
-      command: "t3 connect --for you@example.com --json",
-      description: "Ask to join that account. Approve from a signed-in device, even hours later.",
-    },
-    { command: "t3 connect request status", description: "Check that request." },
-  ]),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        if (Option.isSome(flags.for)) {
-          return yield* requestHostEnrollment({
-            baseDir: flags.baseDir,
-            address: flags.for.value,
-            json: flags.json,
-          });
-        }
-        if (flags.json) {
-          return yield* new CliError.UserError({
-            cause: "connect",
-            userMessage: "--json needs --for.",
-          });
-        }
-        return yield* setUp({
-          ...flags,
-          connect: Option.some(true),
-          lan: Option.none(),
-          yes: false,
+export const connect = (flags: ConnectFlags) =>
+  runCloudCommand(
+    flags,
+    Effect.gen(function* () {
+      if (Option.isSome(flags.for)) {
+        return yield* requestHostEnrollment({
+          baseDir: flags.baseDir,
+          address: flags.for.value,
+          json: flags.json,
         });
-      }),
-      { quietLogs: true },
-    ),
-  ),
-  Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
-);
+      }
+      if (flags.json) {
+        return yield* new CliError.UserError({
+          cause: "connect",
+          userMessage: "--json needs --for.",
+        });
+      }
+      return yield* setUp({
+        ...flags,
+        connect: Option.some(true),
+        lan: Option.none(),
+        yes: false,
+      });
+    }),
+    { quietLogs: true },
+  );
 
 /** `t3 status --json`, for scripts and agents. */
 const setupJson = (setup: Setup) =>
@@ -591,38 +532,23 @@ const setupJson = (setup: Setup) =>
     2,
   );
 
-export const statusCommand = Command.make("status", {
-  ...projectLocationFlags,
-  json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print the settings as JSON. Does not test connections."),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription("Show service setup and remote access settings."),
-  Command.withExamples([
-    { command: "t3 status", description: "Show the settings." },
-    { command: "t3 status --json", description: "Print them for scripts and agents." },
-  ]),
-  Command.withHandler(
-    Effect.fn("cli.status")(function* (flags) {
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
-        quietLogs: flags.json,
-      });
-      // Only what readSetup reads: no database, unlike the T3 Connect commands.
-      const setup = yield* readSetup().pipe(
-        Effect.provide(
-          Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
-            Layer.provideMerge(ServerConfig.layer(config)),
-          ),
-        ),
-      );
-      if (flags.json) return yield* Console.log(setupJson(setup));
-      const hints = yield* resolveHints(flags.baseDir);
-      yield* Console.log(
-        setup.service.otherBaseDir !== undefined
-          ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nChange access: \`${hints.up}\`.`,
-      );
-    }),
-  ),
-);
+export const showStatus = Effect.fn("cli.status")(function* (flags: ShowStatusFlags) {
+  const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+    quietLogs: flags.json,
+  });
+  // Only what readSetup reads: no database, unlike the T3 Connect commands.
+  const setup = yield* readSetup().pipe(
+    Effect.provide(
+      Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
+        Layer.provideMerge(ServerConfig.layer(config)),
+      ),
+    ),
+  );
+  if (flags.json) return yield* Console.log(setupJson(setup));
+  const hints = yield* resolveHints(flags.baseDir);
+  yield* Console.log(
+    setup.service.otherBaseDir !== undefined
+      ? `This machine\n${formatSetup(setup, hints)}`
+      : `This machine\n${formatSetup(setup, hints)}\n\nChange access: \`${hints.up}\`.`,
+  );
+});

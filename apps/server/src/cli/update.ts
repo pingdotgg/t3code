@@ -1,7 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
-  CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
@@ -17,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import { GlobalFlag, Prompt } from "effect/cli";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -48,10 +47,11 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
+import type { UpdateFlags } from "./updateCommand.ts";
 
 export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
   reason: Schema.String,
@@ -337,69 +337,25 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
 export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
   findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
 
-const updateFlags = {
-  ...projectLocationFlags,
-  channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
-    Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+export const update = Effect.fn("cli.update.update")(function* (flags: UpdateFlags) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel);
+  return yield* runUpdate({
+    baseDir: config.baseDir,
+    logsDir: config.logsDir,
+    databasePath: config.dbPath,
+    serverRuntimeStatePath: config.serverRuntimeStatePath,
+    channel: Option.getOrUndefined(flags.channel),
+    requestedVersion: Option.getOrUndefined(flags.version),
+    allowDowngrade: flags.allowDowngrade,
+    assumeYes: flags.yes,
+    githubToken: Option.getOrUndefined(flags.githubToken),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
     ),
-    Flag.optional,
-  ),
-  allowDowngrade: Flag.Boolean("allow-downgrade").pipe(
-    Flag.withDescription("Allow moving to an older version than the one running."),
-    Flag.withDefault(false),
-  ),
-  yes: Flag.Boolean("yes").pipe(
-    Flag.withAlias("y"),
-    Flag.withDescription(
-      "Restart the background service without asking. Required to restart it from a script, where there is no prompt.",
-    ),
-    Flag.withDefault(false),
-  ),
-  githubToken: Flag.String("github-token").pipe(
-    Flag.withDescription(
-      "GitHub token for listing and downloading unlisted preview releases. Defaults to GH_TOKEN or GITHUB_TOKEN.",
-    ),
-    Flag.optional,
-  ),
-};
-
-const versionArgument = Argument.String("version").pipe(
-  Argument.withDescription(
-    "Exact version to install. Defaults to the newest release on the channel.",
-  ),
-  Argument.optional,
-);
-
-export const updateCommand = Command.make("update", {
-  ...updateFlags,
-  version: versionArgument,
-}).pipe(
-  Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel);
-      return yield* runUpdate({
-        baseDir: config.baseDir,
-        logsDir: config.logsDir,
-        databasePath: config.dbPath,
-        serverRuntimeStatePath: config.serverRuntimeStatePath,
-        channel: Option.getOrUndefined(flags.channel),
-        requestedVersion: Option.getOrUndefined(flags.version),
-        allowDowngrade: flags.allowDowngrade,
-        assumeYes: flags.yes,
-        githubToken: Option.getOrUndefined(flags.githubToken),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
-        ),
-      );
-    }),
-  ),
-);
+  );
+});
 
 const findForegroundServer = Effect.fn("cli.update.find_foreground_server")(function* (input: {
   readonly serverRuntimeStatePath: string;

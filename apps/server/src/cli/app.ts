@@ -24,10 +24,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command } from "effect/cli";
 
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
-import { baseDirFlag } from "./config.ts";
+
+import type { OpenAppFlags } from "./appCommand.ts";
 
 const CLI_RESPONSE_TIMEOUT_MS = 17_000;
 const SOCKET_RETRY_MS = 200;
@@ -209,10 +209,7 @@ const appEnvironment = Config.all({
   sshTty: Config.String("SSH_TTY").pipe(Config.option),
 });
 
-const runAppCommand = Effect.fn("cli.app")(function* (flags: {
-  readonly baseDir: Option.Option<string>;
-  readonly workspaceRoot: Option.Option<string>;
-}) {
+export const openApp = Effect.fn("cli.app")(function* (flags: OpenAppFlags) {
   const environment = yield* appEnvironment;
   const hostPlatform = yield* HostProcess.Platform;
   if (Option.isSome(environment.sshConnection) || Option.isSome(environment.sshTty)) {
@@ -280,14 +277,3 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
 
   yield* Console.log(`Opened ${workspaceRoot} in T3 Code.`);
 });
-
-export const appCommand = Command.make("app", {
-  baseDir: baseDirFlag,
-  workspaceRoot: Argument.String("path").pipe(
-    Argument.withDescription("Project directory. Default: current directory."),
-    Argument.optional,
-  ),
-}).pipe(
-  Command.withDescription("Open a project in the running T3 Code desktop app."),
-  Command.withHandler(runAppCommand),
-);

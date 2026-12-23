@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import type { WS_METHODS } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
@@ -9,10 +9,9 @@ export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
 // Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
-export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
-  WS_METHODS.terminalAttach,
-  WS_METHODS.terminalObserve,
-]);
+export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set<
+  (typeof WS_METHODS)["terminalAttach" | "terminalObserve"]
+>(["terminal.attach", "terminal.observe"]);
 
 // WebSocket messages arrive whole. At 4,000 bytes/s each part takes about
 // 12 seconds, leaving margin before the client's 15-second liveness timeout.

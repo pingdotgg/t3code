@@ -31,14 +31,14 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { GlobalFlag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
-import { baseDirFlag, resolveCliAuthConfig, type CliAuthLocationFlags } from "./config.ts";
+import { resolveCliAuthConfig, type CliAuthLocationFlags } from "./config.ts";
 
 class UsageCommandError extends Schema.TaggedError<UsageCommandError>()("UsageCommandError", {
   message: Schema.String,
@@ -49,15 +49,6 @@ class UsageCommandError extends Schema.TaggedError<UsageCommandError>()("UsageCo
 
 const encodeReport = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isUsageCommandError = Schema.is(UsageCommandError);
-const CalendarDay = UsageDay.check(
-  Schema.makeFilter(
-    (day) => {
-      const date = DateTime.make(`${day}T00:00:00Z`);
-      return Option.isSome(date) && DateTime.formatIsoDate(date.value) === day;
-    },
-    { message: "Expected a valid calendar date (YYYY-MM-DD)." },
-  ),
-);
 
 const reportWindow = (window: ServerProviderUsageWindow) => ({
   ...window,
@@ -148,7 +139,7 @@ function usageReport(name: "tokens" | "cost", summary: UsageSummary) {
   };
 }
 
-const runUsage = Effect.fn("cli.usage")(
+export const runUsage = Effect.fn("cli.usage")(
   function* (
     name: "limits" | "tokens" | "cost",
     flags: CliAuthLocationFlags & {
@@ -277,40 +268,4 @@ const runUsage = Effect.fn("cli.usage")(
   Effect.tapError((error) =>
     isUsageCommandError(error) ? Console.error(error.message) : Effect.void,
   ),
-);
-
-export const usageCommand = Command.make("usage").pipe(
-  Command.withDescription(
-    "Read usage and subscription limits as JSON from the running local server.",
-  ),
-  Command.withSubcommands([
-    Command.make("limits", { baseDir: baseDirFlag }).pipe(
-      Command.withDescription(
-        "Read cached subscription limits, including their checked/reset times. Never consumes resets.",
-      ),
-      Command.withHandler((flags) => runUsage("limits", flags)),
-    ),
-    ...(["tokens", "cost"] as const).map((name) =>
-      Command.make(name, {
-        baseDir: baseDirFlag,
-        since: Flag.String("since").pipe(
-          Flag.withSchema(CalendarDay),
-          Flag.withDescription("Inclusive first UTC day (YYYY-MM-DD). Defaults to today."),
-          Flag.optional,
-        ),
-        until: Flag.String("until").pipe(
-          Flag.withSchema(CalendarDay),
-          Flag.withDescription("Inclusive last UTC day (YYYY-MM-DD). Defaults to today."),
-          Flag.optional,
-        ),
-      }).pipe(
-        Command.withDescription(
-          name === "tokens"
-            ? "Read token totals and per-model daily buckets."
-            : "Read estimated API-equivalent cost, not subscription charges.",
-        ),
-        Command.withHandler((flags) => runUsage(name, flags)),
-      ),
-    ),
-  ]),
 );

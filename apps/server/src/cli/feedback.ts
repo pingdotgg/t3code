@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { GlobalFlag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
 import { readFeedbackReports } from "../feedback/FeedbackList.ts";
@@ -16,18 +16,17 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   FEEDBACK_CLI_CLIENT_LABEL,
   FEEDBACK_OFF_MESSAGE,
-  FeedbackInput,
   FeedbackOffError,
   FeedbackSubmitResult,
 } from "../feedback/FeedbackReport.ts";
+import { type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
-  authLocationFlags,
-  type CliAuthLocationFlags,
-  projectLocationFlags,
-  resolveCliAuthConfig,
-} from "./config.ts";
-import { jsonFlag } from "./serverFlags.ts";
-import { printJson, reportThreadErrors, ThreadToolFailedError, withThreadTools } from "./thread.ts";
+  printJson,
+  reportThreadErrors,
+  ThreadToolFailedError,
+  withThreadTools,
+} from "./threadTools.ts";
+import type { ListFeedbackFlags, SendFeedbackFlags } from "./feedbackCommand.ts";
 
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>
@@ -80,85 +79,66 @@ const listReports = Effect.fn("cli.feedback.listReports")(function* (flags: CliA
   );
 });
 
-const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: jsonFlag }).pipe(
-  Command.withDescription("List recent feedback reports saved on this machine, newest first."),
-  Command.withHandler(
-    Effect.fn("cli.feedback.list")(
-      function* (flags) {
-        const reports = yield* listReports(flags);
-        if (flags.json) return yield* printJson(reports);
-        for (const report of reports) {
-          yield* Console.log(
-            [
-              report.createdAt,
-              report.threadId ?? "-",
-              report.kind,
-              report.subject || "-",
-              report.userRequested ? "approved" : "unprompted",
-              report.sent ? "sent" : "local",
-            ].join("  "),
-          );
-          yield* Console.log(`  expected: ${report.expected}`);
-          yield* Console.log(`  actual: ${report.actual}`);
-          if (report.workaround) yield* Console.log(`  workaround: ${report.workaround}`);
-          if (report.trace) {
-            const { turns, textTurns, entries } = report.trace;
-            const turnLabel = turns === 1 ? "turn" : "turns";
-            const entryLabel = entries.length === 1 ? "entry" : "entries";
-            yield* Console.log(
-              `  trace: outline of ${turns} ${turnLabel} (${entries.length} ${entryLabel}), text of ${textTurns}`,
-            );
-          }
-        }
-      },
-      // Every failure is one line on stderr; the runtime does not log it again.
-      Effect.catch((error) => {
-        const failure =
-          error._tag === "FeedbackStorageError"
-            ? { _tag: error._tag, message: causeText(error.cause) }
-            : error;
-        const detail =
-          error._tag === "FeedbackOffError"
-            ? error.message
-            : `Could not read this machine's feedback reports: ${firstLine(failure)}`;
-        return Console.error(detail).pipe(
-          Effect.andThen(Effect.fail(new FeedbackListError({ cause: error }))),
+export const listFeedback = Effect.fn("cli.feedback.list")(
+  function* (flags: ListFeedbackFlags) {
+    const reports = yield* listReports(flags);
+    if (flags.json) return yield* printJson(reports);
+    for (const report of reports) {
+      yield* Console.log(
+        [
+          report.createdAt,
+          report.threadId ?? "-",
+          report.kind,
+          report.subject || "-",
+          report.userRequested ? "approved" : "unprompted",
+          report.sent ? "sent" : "local",
+        ].join("  "),
+      );
+      yield* Console.log(`  expected: ${report.expected}`);
+      yield* Console.log(`  actual: ${report.actual}`);
+      if (report.workaround) yield* Console.log(`  workaround: ${report.workaround}`);
+      if (report.trace) {
+        const { turns, textTurns, entries } = report.trace;
+        const turnLabel = turns === 1 ? "turn" : "turns";
+        const entryLabel = entries.length === 1 ? "entry" : "entries";
+        yield* Console.log(
+          `  trace: outline of ${turns} ${turnLabel} (${entries.length} ${entryLabel}), text of ${textTurns}`,
         );
-      }),
-    ),
-  ),
+      }
+    }
+  },
+  // Every failure is one line on stderr; the runtime does not log it again.
+  Effect.catch((error) => {
+    const failure =
+      error._tag === "FeedbackStorageError"
+        ? { _tag: error._tag, message: causeText(error.cause) }
+        : error;
+    const detail =
+      error._tag === "FeedbackOffError"
+        ? error.message
+        : `Could not read this machine's feedback reports: ${firstLine(failure)}`;
+    return Console.error(detail).pipe(
+      Effect.andThen(Effect.fail(new FeedbackListError({ cause: error }))),
+    );
+  }),
 );
 
-export const feedbackCommand = Command.make("feedback", {
-  ...projectLocationFlags,
-  kind: Flag.Literals("kind", FeedbackInput.fields.kind.literals).pipe(
-    Flag.withDescription("What went wrong."),
-  ),
-  subject: Flag.String("subject").pipe(
-    Flag.withDescription("The T3 tool name, t3 command such as `t3 thread send`, or `general`."),
-  ),
-  expected: Flag.String("expected").pipe(Flag.withDescription("What you expected.")),
-  actual: Flag.String("actual").pipe(Flag.withDescription("What happened instead.")),
-  workaround: Flag.String("workaround").pipe(
-    Flag.withDescription("What you did instead."),
-    Flag.withDefault(""),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Send feedback about T3 Code to the T3 team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
-  ),
-  Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
-    withThreadTools(
-      { baseDir, json: true, clientLabel: FEEDBACK_CLI_CLIENT_LABEL },
-      Effect.fn("cli.feedback.submit")(function* (tools) {
-        const report = yield* tools.call(
-          "t3_feedback",
-          { kind, subject, expected, actual, workaround },
-          FeedbackSubmitResult,
-        );
-        yield* printJson(report);
-      }),
-    ).pipe(Effect.catchTags({ ThreadToolMissingError: feedbackOff }), reportThreadErrors),
-  ),
-  Command.withSubcommands([feedbackListCommand]),
-);
+export const sendFeedback = ({
+  baseDir,
+  kind,
+  subject,
+  expected,
+  actual,
+  workaround,
+}: SendFeedbackFlags) =>
+  withThreadTools(
+    { baseDir, json: true, clientLabel: FEEDBACK_CLI_CLIENT_LABEL },
+    Effect.fn("cli.feedback.submit")(function* (tools) {
+      const report = yield* tools.call(
+        "t3_feedback",
+        { kind, subject, expected, actual, workaround },
+        FeedbackSubmitResult,
+      );
+      yield* printJson(report);
+    }),
+  ).pipe(Effect.catchTags({ ThreadToolMissingError: feedbackOff }), reportThreadErrors);
