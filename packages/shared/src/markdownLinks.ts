@@ -1076,6 +1076,7 @@ const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
 const EXPLICIT_SPACED_PATH_PREFIX =
   /^(?:\/(?![/\\])|~[\\/]|[A-Za-z]:[\\/]|\.\.?[\\/]|file:\/\/\/)/i;
+const SECOND_EXPLICIT_PATH_PATTERN = /[ \t](?:\/|~[\\/]|[A-Za-z]:[\\/]|\.\.?[\\/]|file:\/\/\/)/i;
 
 function hasTrailingUnescapedBackslash(value: string): boolean {
   let count = 0;
@@ -1166,7 +1167,21 @@ export function spacedFilePathDestinationEnd(
     hrefEnd -= 1;
   }
   const path = markdown.slice(start, hrefEnd);
-  if (!/[ \t]/.test(path) || hasTrailingUnescapedBackslash(path) || isNetworkPath(path)) {
+  if (
+    !/[ \t]/.test(path) ||
+    hasTrailingUnescapedBackslash(path) ||
+    isNetworkPath(path) ||
+    SECOND_EXPLICIT_PATH_PATTERN.test(path)
+  ) {
+    return null;
+  }
+  const firstSpace = path.search(/[ \t]/);
+  const firstToken = path.slice(0, firstSpace);
+  const rest = path.slice(firstSpace).trimStart();
+  if (
+    bareFilePath(firstToken) === firstToken &&
+    (INLINE_CODE_POSITION_PATTERN.test(firstToken) || rest.startsWith("-") || /[ \t]/.test(rest))
+  ) {
     return null;
   }
   const parsed = parseMarkdownFileLink(path);

@@ -868,6 +868,15 @@ it("repairs bare local media embeds and file links with spaces, leaving code and
       parseMarkdown,
     ),
   ).toBe("[label\n# heading\n](/tmp/a b.ts) ![ok](</tmp/c d.png>)");
+  // Multi-path and prose-after-file destinations stay literal so their existing file links keep working.
+  expect(
+    markdownWithSpacedFilePaths(
+      "[both](/tmp/x.ts and /tmp/y.ts) [x](/tmp/a.ts then b/c.md) [ok](/Users/me/Next.js App/page.tsx)",
+      parseMarkdown,
+    ),
+  ).toBe(
+    "[both](/tmp/x.ts and /tmp/y.ts) [x](/tmp/a.ts then b/c.md) [ok](</Users/me/Next.js App/page.tsx>)",
+  );
 });
 
 it("keeps authored offsets after repairing multiple spaced file paths", () => {
