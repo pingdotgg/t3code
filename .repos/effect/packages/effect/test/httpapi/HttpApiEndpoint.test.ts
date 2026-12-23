@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 
 const Events = Schema.Struct({
   event: Schema.Literal("user.created"),
@@ -42,6 +42,121 @@ describe("HttpApiEndpoint", () => {
     const prefixed = GetUser.prefix("/v1")
     assert.strictEqual(prefixed.identifier, "getUser")
     assert.strictEqual(prefixed.path, "/v1/users/:id")
+  })
+})
+
+describe("HttpApiEndpoint path parameter validation", () => {
+  it("rejects undeclared segment-leading parameters on explicit closed params", () => {
+    assert.throws(
+      () =>
+        HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", {
+          params: { userId: Schema.NumberFromString } as any
+        }),
+      /HttpApiEndpoint "getPost" \(GET \/users\/:userId\/posts\/:postId\): missing path parameter ":postId" in params schema/
+    )
+    assert.throws(
+      () => HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", { params: {} as any }),
+      /missing path parameters ":userId", ":postId" in params schema/
+    )
+    assert.throws(
+      () =>
+        HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", {
+          disableCodecs: true,
+          params: Schema.Struct({ userId: Schema.String }) as any
+        }),
+      /missing path parameter ":postId"/
+    )
+
+    for (
+      const [path, expected] of [
+        ["/:postId/", "\":postId\""],
+        ["/users/:id?", "\":id\""],
+        ["/upload/:0?", "\":0\""],
+        ["/users/:id(\\d+)", "\":id\""],
+        ["/previews/:id(^(?:\\d)+)preview", "\":id\""],
+        ["/operations/:id:wait", "\":id\""],
+        ["/items/:id-bar", "\":id\""],
+        ["/files/:id.json", "\":id\""]
+      ] as const
+    ) {
+      assert.throws(
+        () => HttpApiEndpoint.get("ep", path as any, { params: {} as any }),
+        new RegExp(`missing path parameter ${expected}`)
+      )
+    }
+
+    assert.throws(
+      () => HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)/:postId", { params: { id: Schema.String } as any }),
+      /missing path parameter ":postId"/
+    )
+    assert.throws(
+      () => HttpApiEndpoint.get("literalParen", "/offers:resolve(/:id/detail)", { params: {} as any }),
+      /missing path parameter ":id"/
+    )
+    assert.throws(
+      () => HttpApiEndpoint.get("escapedParen", "/items/::literal(/:id", { params: {} as any }),
+      /missing path parameter ":id"/
+    )
+  })
+
+  it("validates against encoded wire keys in both codec modes", () => {
+    const EncodedParams = Schema.Struct({ userId: Schema.String }).pipe(
+      Schema.encodeKeys({ userId: "user_id" })
+    )
+
+    HttpApiEndpoint.get("ok", "/users/:user_id", { params: EncodedParams })
+    HttpApiEndpoint.get("okDisabled", "/users/:user_id", { disableCodecs: true, params: EncodedParams })
+    assert.throws(
+      () => HttpApiEndpoint.get("bad", "/users/:userId", { params: EncodedParams as any }),
+      /missing path parameter ":userId"/
+    )
+    assert.throws(
+      () =>
+        HttpApiEndpoint.get("badDisabled", "/users/:userId", {
+          disableCodecs: true,
+          params: EncodedParams as any
+        }),
+      /missing path parameter ":userId"/
+    )
+  })
+
+  it("validates prefixed paths across endpoint, group, and api prefixing", () => {
+    const post = HttpApiEndpoint.get("getPost", "/posts/:postId", {
+      params: { postId: Schema.String }
+    })
+
+    assert.throws(() => post.prefix("/users/:userId"), /missing path parameter ":userId"/)
+    assert.throws(
+      () => HttpApiGroup.make("posts").add(post).prefix("/users/:userId"),
+      /missing path parameter ":userId"/
+    )
+    assert.throws(
+      () => HttpApi.make("api").add(HttpApiGroup.make("posts").add(post)).prefix("/users/:userId"),
+      /missing path parameter ":userId"/
+    )
+
+    HttpApiEndpoint.get("getPost", "/posts/:postId", {
+      params: { userId: Schema.String, postId: Schema.String }
+    }).prefix("/users/:userId")
+  })
+
+  it("allows omitted params, regex slashes, literal suffixes, mid-segment placeholders, and open schemas", () => {
+    HttpApiEndpoint.get("raw", "/users/:id").prefix("/tenants/:tenantId")
+    HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)", { params: { id: Schema.String } })
+    HttpApiEndpoint.post("resolve", "/offers:resolve", { params: {} })
+    HttpApiEndpoint.post("wait", "/operations/:id:wait", { params: { id: Schema.String } })
+    HttpApiEndpoint.get("ext", "/file.:ext", { params: {} })
+    HttpApiEndpoint.get("compound", "/:a-:b", { params: { a: Schema.String } })
+    HttpApiEndpoint.get("escaped", "/users/::literal", { params: {} })
+    HttpApiEndpoint.get("nonWord", "/x/:a$b", { params: {} })
+    HttpApiEndpoint.get("wildcard", "/*", { params: {} })
+    HttpApiEndpoint.get("record", "/users/:id", { params: Schema.Record(Schema.String, Schema.String) })
+    HttpApiEndpoint.get("patternedRecord", "/users/:id", {
+      params: Schema.Record(Schema.TemplateLiteral(["x", Schema.String]), Schema.String)
+    })
+    HttpApiEndpoint.get("union", "/users/:a", {
+      params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
+    })
   })
 })
 

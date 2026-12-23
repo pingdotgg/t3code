@@ -61,6 +61,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const gt = useGT();
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -125,6 +126,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
+      if (result.type !== "error") handleLoad();
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);
@@ -345,16 +347,16 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           {gt`${plural(
             { count: sheet.rowCount },
             {
-              one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
-              other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
+              one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`,
+              other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows`,
             },
           )}`}{" "}
           ·{" "}
           {gt`${plural(
             { count: sheet.columns },
             {
-              one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
-              other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
+              one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`,
+              other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns`,
             },
           )}`}
           {sizeDetails}

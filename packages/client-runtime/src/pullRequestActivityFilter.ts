@@ -2,6 +2,8 @@ import {
   pullRequestConversationThreads,
   type PullRequestActivity,
   type PullRequestActor,
+  type PullRequestComment,
+  type SourceControlProviderKind,
   type PullRequestConversationThread,
 } from "@t3tools/contracts";
 
@@ -23,25 +25,32 @@ function isBot(actor: PullRequestActor | null) {
   return actor?.isBot === true;
 }
 
-// A bot's approval or change request is a verdict, not chatter.
-function isVerdict(reviewState: string | null) {
-  const state = reviewState?.trim().toUpperCase().replaceAll("-", "_");
-  return state === "APPROVED" || state === "CHANGES_REQUESTED";
+// GitLab records withdrawal as a separate event. Hiding it leaves the earlier approval visible.
+export function isGitLabApprovalWithdrawal(
+  comment: PullRequestComment,
+  provider: SourceControlProviderKind | undefined,
+) {
+  return provider === "gitlab" && comment.kind === "review" && comment.reviewState === "DISMISSED";
 }
 
-function eventCount(activity: PullRequestActivity) {
-  const threads = pullRequestConversationThreads(activity);
-  const discussionIds = new Set(
-    threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
-  );
+export function matchesPullRequestCommentFilter(
+  comment: PullRequestComment,
+  filter: Pick<ActivityFilter, "bots" | "resolved">,
+  provider: SourceControlProviderKind | undefined,
+) {
+  if (isGitLabApprovalWithdrawal(comment, provider)) return true;
+  const state = comment.reviewState?.trim().toUpperCase().replaceAll("-", "_");
+  if (!filter.resolved && state === "DISMISSED") return false;
   return (
-    activity.comments.filter((comment) => !discussionIds.has(comment.id)).length +
-    threads.length +
-    activity.commits.length
+    filter.bots || !isBot(comment.author) || state === "APPROVED" || state === "CHANGES_REQUESTED"
   );
 }
 
-export function filterPullRequestActivity(activity: PullRequestActivity, filter: ActivityFilter) {
+export function filterPullRequestActivity(
+  activity: PullRequestActivity,
+  filter: ActivityFilter,
+  provider?: SourceControlProviderKind,
+) {
   const shown = (thread: PullRequestConversationThread) =>
     filter.kind !== "commits" &&
     (filter.resolved || !thread.isResolved) &&
@@ -62,8 +71,7 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
       : activity.comments.filter(
           (comment) =>
             !allDiscussionIds.has(comment.id) &&
-            (filter.bots || !isBot(comment.author) || isVerdict(comment.reviewState)) &&
-            (filter.resolved || comment.reviewState?.trim().toLowerCase() !== "dismissed"),
+            matchesPullRequestCommentFilter(comment, filter, provider),
         );
   const filtered = {
     ...activity,
@@ -74,5 +82,11 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
     commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
     reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
   };
-  return { activity: filtered, hiddenCount: eventCount(activity) - eventCount(filtered) };
+  const hiddenCount =
+    activity.comments.filter((comment) => !allDiscussionIds.has(comment.id)).length -
+    comments.length +
+    (activity.reviewThreads.length - reviewThreads.length) +
+    ((activity.overviewThreads?.length ?? 0) - (overviewThreads?.length ?? 0)) +
+    (activity.commits.length - filtered.commits.length);
+  return { activity: filtered, hiddenCount };
 }
