@@ -47,13 +47,18 @@ const STATUS_DOT_CLASS: Record<ReturnType<typeof reportedScheduledRunStatus>, st
   failed: "bg-destructive",
 };
 
-function taskScheduleLine(
-  task: ScheduledTask,
-  timestampFormat: TimestampFormat,
-  timeZone: string | undefined,
-  resolve: MessageResolver,
-  locale: string | undefined,
-) {
+function TaskScheduleLine({
+  task,
+  timestampFormat,
+  timeZone,
+  resolve,
+}: {
+  readonly task: ScheduledTask;
+  readonly timestampFormat: TimestampFormat;
+  readonly timeZone: string | undefined;
+  readonly resolve: MessageResolver;
+}) {
+  const locale = useFormattingLocale();
   return (
     <>
       {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve, locale)}
@@ -99,7 +104,6 @@ export function ThreadAutomationsPanel(props: {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
@@ -210,7 +214,12 @@ export function ThreadAutomationsPanel(props: {
                     {task.title}
                   </p>
                   <p className="text-muted-foreground">
-                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
+                    <TaskScheduleLine
+                      task={task}
+                      timestampFormat={timestampFormat}
+                      timeZone={tasksQuery.data?.timeZone}
+                      resolve={m}
+                    />
                   </p>
                 </>
               }
@@ -223,7 +232,12 @@ export function ThreadAutomationsPanel(props: {
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
+                <TaskScheduleLine
+                  task={task}
+                  timestampFormat={timestampFormat}
+                  timeZone={tasksQuery.data?.timeZone}
+                  resolve={m}
+                />
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger

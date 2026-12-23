@@ -1,6 +1,7 @@
 import { onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { timestampLocale } from "../timestampFormat";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 
 const listeners = new Set<() => void>();
@@ -38,6 +39,7 @@ function applyLanguageSetting(): void {
     getClientSettings().language,
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
+    timestampLocale,
   );
   if (
     requested?.catalogLocale === selection.catalogLocale &&

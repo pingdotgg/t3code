@@ -28,4 +28,11 @@ describe("resolveWebLocaleSelection", () => {
       formattingLocale: "de",
     });
   });
+
+  it("explicit English keeps the desktop host's region only when it is English", () => {
+    const formatting = (host: string) =>
+      resolveWebLocaleSelection("en", ["en-US"], ["en-US"], host).formattingLocale;
+    expect(formatting("fr-FR")).toBe("en");
+    expect(formatting("en-GB")).toBeUndefined();
+  });
 });
