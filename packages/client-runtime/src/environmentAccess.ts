@@ -32,7 +32,6 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg, part as gtPart, plural, type M, type Msg } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   addressLabelText,
@@ -68,6 +67,8 @@ export interface AccessClientSession {
   readonly lastConnectedAt: string | null;
   readonly connected: boolean;
   readonly current: boolean;
+  /** See `AuthClientSession`. */
+  readonly proofKeyThumbprint?: string;
 }
 
 /** Newest first. */
@@ -332,24 +333,45 @@ export function revokesConnectDevices(
   );
 }
 
-/** Shown before a revoke. `approvalRequired` is the host's setting, undefined on older servers. */
+/**
+ * Shown before a revoke, which ends every session of the client's device key when it has one.
+ * `deviceKey` is this device's own, null while unknown. `approvalRequired` is the host's setting,
+ * undefined on older servers.
+ */
 export function revokeClientConsequence(
-  session: Pick<AccessClientSession, "subject">,
+  session: Pick<AccessClientSession, "subject" | "method" | "proofKeyThumbprint">,
+  deviceKey: string | null,
   approvalRequired: boolean | undefined,
   resolve: M = mSource,
 ): string {
-  if (!isConnectClientSession(session)) {
-    return resolve(msg("It disconnects now and needs a new pairing link to connect again."));
+  const { proofKeyThumbprint } = session;
+  // The host never ends the asking session. It keeps this device's others too, but only when the
+  // asking one is signed with the same key.
+  if (proofKeyThumbprint !== undefined && proofKeyThumbprint === deviceKey) {
+    return resolve(msg("This session of your device ends. The one you're using now stays."));
   }
-  // The host keeps this device's own approval when it revokes another of its sessions, and the
-  // list does not say which sessions share a device.
-  return approvalRequired === true
-    ? resolve(
-        msg(
-          "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
-        ),
-      )
-    : connectDeviceReturnsWarning(resolve);
+  const otherDevice = proofKeyThumbprint !== undefined && deviceKey !== null;
+  const scope = otherDevice
+    ? resolve(msg("This ends all of this device's access here, not only this session."))
+    : session.method === "dpop-access-token"
+      ? // An older host doesn't say which sessions share a device.
+        resolve(msg("If it is another device, all of its access here ends."))
+      : null;
+  let returns: string;
+  if (!isConnectClientSession(session)) {
+    returns = resolve(msg("It disconnects now and needs a new pairing link to connect again."));
+  } else if (approvalRequired !== true) {
+    returns = connectDeviceReturnsWarning(resolve);
+  } else {
+    returns = otherDevice
+      ? resolve(msg("It has to be approved here before it can connect again."))
+      : resolve(
+          msg(
+            "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+          ),
+        );
+  }
+  return scope === null ? returns : `${scope}\n\n${returns}`;
 }
 
 export function revokeOtherClientsConsequence(
@@ -365,7 +387,7 @@ export function revokeOtherClientsConsequence(
     : consequence;
 }
 
-const connectDeviceReturnsWarning = (resolve: M) =>
+export const connectDeviceReturnsWarning = (resolve: M) =>
   resolve(
     msg(
       "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
@@ -767,31 +789,6 @@ export function connectedPairingEndpoints(
     );
   }
   return [...endpoints.values()];
-}
-
-export interface AccessEnvironmentChoice {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly connected: boolean;
-}
-
-/** The environments whose access a client can show, connected ones first and otherwise as listed. */
-export function accessEnvironmentChoices(
-  presentations: ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "entry" | "connection">>,
-): ReadonlyArray<AccessEnvironmentChoice> {
-  return [...presentations]
-    .flatMap(([environmentId, { entry, connection }]) =>
-      entry.enabled
-        ? [
-            {
-              environmentId,
-              label: entry.target.label,
-              connected: connection.phase === "connected",
-            },
-          ]
-        : [],
-    )
-    .sort((left, right) => Number(right.connected) - Number(left.connected));
 }
 
 /** An explicit choice while it is listed, else the primary, else a connected environment. */
