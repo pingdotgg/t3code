@@ -13,6 +13,7 @@ import {
   transcribeEnvironmentPcm,
   type VoiceInputFailure,
   VoiceTranscriptionError,
+  refusesVoiceTranscription,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -31,10 +32,6 @@ import { msg } from "gt-react";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
-
-/** The host answered that it can't transcribe, or the choice changed. Anything else can be retried. */
-const refusesVoice = (error: unknown) =>
-  isVoiceTranscriptionError(error) && error.code !== "transcription-failed";
 
 export function createBrowserVoiceInputPlatform(input: {
   /** Read per request, so a recording made across a reconnect still reaches its environment. */
@@ -171,7 +168,7 @@ export function createBrowserVoiceInputPlatform(input: {
         }),
       };
     },
-    (cause) => !refusesVoice(cause),
+    (cause) => !refusesVoiceTranscription(cause),
   );
 }
 

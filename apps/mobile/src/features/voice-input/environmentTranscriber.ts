@@ -3,17 +3,11 @@ import { msg } from "gt-react-native";
 
 import {
   VoiceTranscriptionError,
+  refusesVoiceTranscription,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import type { SpeechUpload } from "@t3tools/shared/speech";
-import * as Schema from "effect/Schema";
-
-const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
-
-/** The host answered that it can't transcribe, or the choice changed. Anything else can be retried. */
-const refusesVoice = (error: unknown) =>
-  isVoiceTranscriptionError(error) && error.code !== "transcription-failed";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
@@ -51,7 +45,7 @@ export function createEnvironmentTranscriber(input: {
             await ready;
           } catch (error) {
             // A dropped connection must not stop the recording; transcribe checks again.
-            if (refusesVoice(error)) throw error;
+            if (refusesVoiceTranscription(error)) throw error;
           }
           check(signal);
           return null;
@@ -61,7 +55,7 @@ export function createEnvironmentTranscriber(input: {
             await ready;
           } catch (error) {
             check(signal);
-            if (refusesVoice(error)) throw error;
+            if (refusesVoiceTranscription(error)) throw error;
             ready = prepare(signal);
             await ready;
           }

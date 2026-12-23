@@ -186,6 +186,21 @@ it("keeps local as the default and never reuses consent for an offline or resele
       code: "unavailable",
       message: expect.stringContaining("Add your OpenAI API key"),
     });
+    mocks.fetch.mockResolvedValueOnce(
+      Response.json(
+        {
+          _tag: "EnvironmentScopeRequiredError",
+          code: "insufficient_scope",
+          requiredScope: "orchestration:operate",
+          traceId: "fixture",
+        },
+        { status: 403 },
+      ),
+    );
+    const refused = await cloud.prepare(options);
+    await expect(refused.start?.("file:///voice.m4a", options)).rejects.toMatchObject({
+      _tag: "EnvironmentScopeRequiredError",
+    });
     mocks.fetch.mockResolvedValueOnce(Response.json({ openai: true, xai: true }));
     const recorded = await cloud.prepare(options);
     chooseVoiceDestination(host, "xai");
@@ -213,6 +228,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
       message: expect.stringContaining("rejected this API key"),
     });
     expect(mocks.fetch.mock.calls.slice(2).map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/api/voice/cloud/keys",
       "/api/voice/cloud/keys",
       "/api/voice/cloud/keys",
       "/api/voice/cloud/keys",
