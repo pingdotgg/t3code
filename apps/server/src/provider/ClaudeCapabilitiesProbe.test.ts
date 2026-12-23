@@ -270,6 +270,7 @@ it.effect("drops a launch that has not started as soon as the probe is interrupt
             dropped = true;
           }),
         ),
+        Effect.interruptible,
       ),
     );
     const probe = yield* probeClaudeCapabilities(

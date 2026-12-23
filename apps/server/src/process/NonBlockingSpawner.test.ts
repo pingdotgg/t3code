@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as LaunchedChild from "./launchedChild.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
 const hostPath = process.env.PATH;
@@ -365,5 +366,68 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           Effect.provide(wrapped),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("cancels a killed launch only until the native spawn begins", () =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const launched = Promise.withResolvers<void>();
+      const acknowledge = Promise.withResolvers<void>();
+      const checking = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let launches = 0;
+      // The process runs before the launcher reports its pid.
+      const delayed = ChildProcessSpawner.make((command) =>
+        Effect.tap(native.spawn(command), () => {
+          launches++;
+          launched.resolve();
+          return Effect.promise(() => acknowledge.promise);
+        }),
+      );
+      const start = Effect.fnUntraced(
+        function* (cwd: string | undefined) {
+          const launch = LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
+          const child = launch("sleep", ["60"], { cwd, stdio: ["ignore", "ignore", "ignore"] });
+          const exit = new Promise<NodeJS.Signals | null>((resolve) => {
+            child.once("exit", (_code: number | null, signal: NodeJS.Signals | null) =>
+              resolve(signal),
+            );
+          });
+          return { child, exit };
+        },
+        Effect.provide(
+          Layer.fresh(NonBlockingSpawner.layer).pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, delayed)),
+          ),
+        ),
+      );
+
+      const started = yield* start(undefined);
+      yield* Effect.promise(() => launched.promise);
+      started.child.kill("SIGKILL");
+      acknowledge.resolve();
+      expect(yield* Effect.promise(() => started.exit)).toBe("SIGKILL");
+      expect(started.child.pid).toBeGreaterThan(0);
+
+      // A path check that hangs in the root keeps the next launch there waiting.
+      const hung = yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+        spawner.exitCode(ChildProcess.make("true", [], { cwd: "/" })),
+      ).pipe(
+        Effect.provideService(NonBlockingSpawner.AccessProbe, () => {
+          checking.resolve();
+          return release.promise;
+        }),
+        Effect.provide(wrapped),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Effect.promise(() => checking.promise);
+      const waiting = yield* start("/");
+      waiting.child.kill("SIGTERM");
+      expect(yield* Effect.promise(() => waiting.exit)).toBe("SIGTERM");
+      expect(waiting.child.pid).toBeUndefined();
+      expect(launches).toBe(1);
+      release.resolve();
+      yield* Fiber.interrupt(hung);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

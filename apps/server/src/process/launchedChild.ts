@@ -11,6 +11,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
+
 export interface LaunchOptions {
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
@@ -37,7 +39,7 @@ class LaunchedChild extends NodeEvents.EventEmitter {
   killed = false;
   readonly stdio: ReadonlyArray<NodeStream.PassThrough | null>;
   pendingSignal: NodeJS.Signals | undefined;
-  /** Abandons the launch, so a command still waiting on a hung path never starts. */
+  /** Abandons a launch whose path checks still wait; one past them completes and gets the signal. */
   cancelLaunch: () => void = () => {};
 
   constructor(stdio: LaunchOptions["stdio"]) {
@@ -140,6 +142,7 @@ export const makeLaunch =
       ).pipe(Effect.forkScoped);
       child.pid = handle.pid;
       child.emit("spawn");
+      if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
       const [code, exitSignal] = yield* handle.exitCode.pipe(
         Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
         Effect.catch((error) =>
@@ -175,7 +178,10 @@ export const makeLaunch =
         }),
       ),
     );
-    const fiber = Effect.runFork(launch);
+    const fiber = Effect.runFork(
+      Effect.provideService(launch, NonBlockingSpawner.InterruptiblePathChecks, true),
+      { uninterruptible: true },
+    );
     child.cancelLaunch = () => fiber.interruptUnsafe();
     if (signal?.aborted) child.kill();
     return child;

@@ -22,6 +22,15 @@ export const AccessProbe = Context.Reference<typeof NodeFSP.access>(
   { defaultValue: () => NodeFSP.access },
 );
 
+/**
+ * Lets an uninterruptible spawn be interrupted during its path checks, and only there: once the
+ * native launch begins, its caller must get the pid to signal the process.
+ */
+export const InterruptiblePathChecks = Context.Reference<boolean>(
+  "t3/process/NonBlockingSpawner/InterruptiblePathChecks",
+  { defaultValue: () => false },
+);
+
 interface PendingCheck {
   readonly directory: string;
   readonly run: () => Promise<NodeJS.ErrnoException | undefined>;
@@ -34,8 +43,8 @@ interface PendingCheck {
 // drops a waiting check, but a running one keeps its slot and directory until its call returns.
 const CHECK_LIMIT = 2;
 // A directory has an entry while one of its checks runs or is in `waiting`.
-const directoryWaiters = new Map<string, Array<PendingCheck>>();
-const waiting: Array<PendingCheck> = [];
+const directoryWaiters = new Map<string, Set<PendingCheck>>();
+const waiting = new Set<PendingCheck>();
 let running = 0;
 
 // The `#!` interpreter of a script.
@@ -100,11 +109,17 @@ const access = async (
   }
 };
 
+const takeFirst = (queue: Set<PendingCheck> | undefined) => {
+  const [first] = queue ?? [];
+  if (first !== undefined) queue?.delete(first);
+  return first;
+};
+
 const startCheck = (entry: PendingCheck) => {
   void entry.run().then((error) => {
     releaseDirectory(entry.directory);
     // A waiter takes over the slot.
-    const next = waiting.shift();
+    const next = takeFirst(waiting);
     if (next === undefined) running--;
     else startCheck(next);
     entry.resume(error);
@@ -116,25 +131,19 @@ const enqueue = (entry: PendingCheck) => {
     running++;
     startCheck(entry);
   } else {
-    waiting.push(entry);
+    waiting.add(entry);
   }
 };
 
 const releaseDirectory = (directory: string) => {
-  const next = directoryWaiters.get(directory)?.shift();
+  const next = takeFirst(directoryWaiters.get(directory));
   if (next === undefined) directoryWaiters.delete(directory);
   else enqueue(next);
 };
 
-const remove = (queue: Array<PendingCheck> | undefined, entry: PendingCheck) => {
-  const index = queue?.indexOf(entry) ?? -1;
-  if (index !== -1) queue?.splice(index, 1);
-  return index !== -1;
-};
-
 const cancelCheck = (entry: PendingCheck) => {
-  if (remove(waiting, entry)) releaseDirectory(entry.directory);
-  else remove(directoryWaiters.get(entry.directory), entry);
+  if (waiting.delete(entry)) releaseDirectory(entry.directory);
+  else directoryWaiters.get(entry.directory)?.delete(entry);
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
@@ -148,10 +157,10 @@ const check = (directory: string, path: string, mode: number, cwd?: string) =>
       };
       const waiters = directoryWaiters.get(directory);
       if (waiters === undefined) {
-        directoryWaiters.set(directory, []);
+        directoryWaiters.set(directory, new Set());
         enqueue(entry);
       } else {
-        waiters.push(entry);
+        waiters.add(entry);
       }
       return Effect.sync(() => cancelCheck(entry));
     }),
@@ -312,7 +321,10 @@ const make = Effect.gen(function* () {
 
   return ChildProcessSpawner.make(
     Effect.fn("NonBlockingSpawner.spawn")(function* (command) {
-      return yield* native.spawn(yield* prepare(command));
+      const prepared = prepare(command);
+      return yield* native.spawn(
+        yield* (yield* InterruptiblePathChecks) ? Effect.interruptible(prepared) : prepared,
+      );
     }),
   );
 });
