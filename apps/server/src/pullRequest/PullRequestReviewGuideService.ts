@@ -45,6 +45,20 @@ import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestRevie
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
 
+/** Follows first parents from `baseTip` past every commit in `revList`, the ones containing the head. */
+const commitBeforeLanding = (revList: string, baseTip: string) => {
+  const firstParents = new Map<string, string | undefined>();
+  for (const line of revList.split("\n")) {
+    const [commit, firstParent] = line.split(" ");
+    if (commit) firstParents.set(commit, firstParent);
+  }
+  let commit = baseTip;
+  for (let parent = firstParents.get(commit); parent; parent = firstParents.get(commit)) {
+    commit = parent;
+  }
+  return commit;
+};
+
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
   {
@@ -355,12 +369,42 @@ const make = Effect.gen(function* () {
         .removeWorktree({ cwd: workspaceRoot, path, force: true })
         .pipe(Effect.ignore({ log: true })),
     );
-    const mergeBase = yield* git.execute({
-      operation: "PullRequestReviewGuideService.mergeBase",
-      cwd: path,
-      args: ["merge-base", baseTip.commitSha, "HEAD"],
-    });
-    return { path, baseCommit: mergeBase.stdout.trim(), stack: layers };
+    const mergeBaseWith = (revision: string) =>
+      git
+        .execute({
+          operation: "PullRequestReviewGuideService.mergeBase",
+          cwd: path,
+          args: ["merge-base", revision, "HEAD"],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const mergeBase = yield* mergeBaseWith(baseTip.commitSha);
+    // A head landed by a merge commit is in the base branch, so its merge base is itself. Measure
+    // from the base branch's last commit without it; a shallow clone may not have that history.
+    const baseCommit =
+      detail.state === "merged" && mergeBase === resolvedHead.commitSha
+        ? yield* git
+            .execute({
+              operation: "PullRequestReviewGuideService.isShallowRepository",
+              cwd: path,
+              args: ["rev-parse", "--is-shallow-repository"],
+            })
+            .pipe(
+              Effect.filterOrFail((result) => result.stdout.trim() === "false"),
+              Effect.andThen(
+                git.execute({
+                  operation: "PullRequestReviewGuideService.commitsSinceHead",
+                  cwd: path,
+                  args: ["rev-list", "--parents", "--ancestry-path", `HEAD..${baseTip.commitSha}`],
+                  maxOutputBytes: 64 * 1024 * 1024,
+                }),
+              ),
+              Effect.flatMap(({ stdout }) =>
+                mergeBaseWith(commitBeforeLanding(stdout, baseTip.commitSha)),
+              ),
+              Effect.orElseSucceed(() => mergeBase),
+            )
+        : mergeBase;
+    return { path, baseCommit, stack: layers };
   });
 
   const readChange = Effect.fn("PullRequestReviewGuideService.readChange")(function* (
@@ -372,11 +416,13 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "PullRequestReviewGuideService.readChange",
           cwd,
-          // Override user diff prefixes so the parser can find headers.
+          // Override user diff settings that hide submodule updates or change the headers the parser reads.
           args: [
             "-c",
             "core.quotePath=false",
             "diff",
+            "--ignore-submodules=none",
+            "--submodule=short",
             ...PATCH_RENDER_PREFIX_ARGS,
             ...args,
             `${baseCommit}...HEAD`,
@@ -388,7 +434,13 @@ const make = Effect.gen(function* () {
     const [nameOnly, patch] = yield* Effect.all(
       [
         diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
+        diff([
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+        ]),
       ],
       { concurrency: "unbounded" },
     );
