@@ -1,4 +1,7 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  isLinkedPullRequestSettled,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
@@ -142,10 +145,10 @@ export function ThreadDetailsPrRow({
   const [viewedKey, setViewedKey] = useIntentTarget<string>((key) => key === refreshKey);
   const [lastRead, setLastRead] = useState<{ key: string; detail: PullRequestDetail } | null>(null);
   const ended = pr !== null && pr.state !== "open";
-  // Everything the row shows is known, so it is read only when looked at. Syncing stops once a pull
-  // request has ended, so a stored "pending" may be out of date and still needs the read.
-  const settled = ended && storedChecks !== undefined && storedChecks !== "pending";
-  const lastDetail = settled && lastRead?.key === refreshKey ? lastRead.detail : null;
+  const settled = isLinkedPullRequestSettled(pr?.state, storedChecks);
+  // Holds what the row shows too, so a newer answer from anywhere replaces the kept read.
+  const shownKey = JSON.stringify([refreshKey, pr?.state, pr?.title, pr?.updatedAt, storedChecks]);
+  const lastDetail = settled && lastRead?.key === shownKey ? lastRead.detail : null;
   const detailAtom =
     reference === null || (settled && viewedKey === null)
       ? null
@@ -575,7 +578,7 @@ export function ThreadDetailsPrRow({
     setViewedKey(null);
     // Kept so the row does not drop what it just showed.
     if (settled && readDetail !== null && detail !== null && detail.state !== "open") {
-      setLastRead({ key: refreshKey, detail });
+      setLastRead({ key: shownKey, detail });
     }
   };
 

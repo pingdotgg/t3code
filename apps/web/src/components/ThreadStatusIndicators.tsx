@@ -22,6 +22,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   type EnvironmentId,
   type ProjectId,
+  type PullRequestChecksState,
   type PullRequestSummary,
   type ScopedThreadRef,
   type ThreadLinkedPullRequest,
@@ -93,6 +94,7 @@ import {
   PullRequestGlyph,
   type PullRequestGlyphIcon,
 } from "./pullRequest/pullRequestIcons";
+import { linkedPullRequestRowDetails } from "./pullRequest/pullRequestList.logic";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
@@ -120,6 +122,8 @@ export type ThreadPr = VcsStatusResult["pr"];
 export interface LinkedThreadPullRequestStatus {
   readonly pr: NonNullable<ThreadPr>;
   readonly sourceControlProvider: NonNullable<VcsStatusResult["sourceControlProvider"]>;
+  /** Set for a link: null for no checks, undefined when the host never reported a result. */
+  readonly checksState?: PullRequestChecksState | null | undefined;
 }
 
 export function useLinkedThreadPullRequestWithSupport(
@@ -184,11 +188,15 @@ export function useLinkedPullRequestStatus(
   link: ThreadPullRequestLink | null,
 ): LinkedThreadPullRequestStatus | null {
   const summary = useLinkedThreadPullRequestSummary(environmentId, projectId, link);
-  return summary === null
-    ? link === null
-      ? null
-      : linkedPullRequestSnapshotStatus(link)
-    : summaryStatus(summary);
+  const status =
+    summary === null
+      ? link === null
+        ? null
+        : linkedPullRequestSnapshotStatus(link)
+      : summaryStatus(summary);
+  if (status === null) return null;
+  const { checksState } = linkedPullRequestRowDetails(summary, link?.snapshot ?? null);
+  return { ...status, checksState };
 }
 
 /** The pull request a thread shows: its current link, else the one found for its branch. */
@@ -224,6 +232,7 @@ export function useThreadDisplayedPullRequest(
     currentLink,
     badge,
     pr,
+    checksState: linkedStatus?.checksState,
     status: prStatusIndicator(
       pr,
       linkedStatus?.sourceControlProvider ?? branchSourceControlProvider,

@@ -1,4 +1,10 @@
-import type { PullRequestCheck, PullRequestChecks, PullRequestDetail } from "@t3tools/contracts";
+import type {
+  PullRequestCheck,
+  PullRequestChecks,
+  PullRequestChecksState,
+  PullRequestDetail,
+  PullRequestState,
+} from "@t3tools/contracts";
 
 export function resolvePullRequestDetailChecks(
   detail: PullRequestDetail | null,
@@ -24,6 +30,22 @@ export function resolvePullRequestDetailChecks(
     checks: checks.checks,
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
+}
+
+/**
+ * Whether what is stored for a linked pull request is final, so a list need not read the host.
+ * Syncing stops once a pull request has ended, so a stored "pending" may be out of date, and an
+ * undefined result was never reported; null means it has no checks.
+ */
+export function isLinkedPullRequestSettled(
+  state: PullRequestState | undefined,
+  checksState: PullRequestChecksState | null | undefined,
+): boolean {
+  return (
+    (state === "merged" || state === "closed") &&
+    checksState !== undefined &&
+    checksState !== "pending"
+  );
 }
 
 /** Checks still running are worth a tighter poll than a settled head. */
