@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import { resolveEntryType } from "./directoryEntries.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -103,16 +104,16 @@ class CloudflaredVersionProbeError extends Schema.TaggedError<CloudflaredVersion
     exitCode: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },
-) {
-  override get message(): string {
-    switch (this.failure) {
-      case "not_run":
-        return "The system could not run it.";
-      case "timed_out":
-        return "It did not report its version in time.";
-      case "no_version":
-        return `It exited with code ${this.exitCode} without reporting its version.`;
-    }
+) {}
+
+function describeProbeFailure({ failure, exitCode }: CloudflaredVersionProbeError): string {
+  switch (failure) {
+    case "not_run":
+      return "The system could not run it.";
+    case "timed_out":
+      return "It did not report its version in time.";
+    case "no_version":
+      return `It exited with code ${exitCode} without reporting its version.`;
   }
 }
 
@@ -331,38 +332,48 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     return platform === "win32" || (info.value.mode & 0o111) !== 0;
   });
 
-  const runVersionProbe = Effect.fn("cloudflared.runVersionProbe")(
-    function* (executablePath: string, _timeout: Duration.Input) {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(executablePath, ["version"], {
-          stdin: "ignore",
-          env: CLOUDFLARED_ENV_OVERRIDES,
-          extendEnv: true,
-        }),
+  const versionCommand = (executablePath: string, stderr: "ignore" | "pipe") =>
+    ChildProcess.make(executablePath, ["version"], {
+      stdin: "ignore",
+      stderr,
+      env: CLOUDFLARED_ENV_OVERRIDES,
+      extendEnv: true,
+    });
+
+  const runVersionProbe = Effect.fn("cloudflared.runVersionProbe")(function* (
+    executablePath: string,
+  ) {
+    return yield* spawner.string(versionCommand(executablePath, "ignore")).pipe(
+      Effect.map(parseCloudflaredVersionOutput),
+      Effect.timeoutOption(VERSION_PROBE_TIMEOUT),
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
+  });
+
+  const probeDownloadedVersion = Effect.fn("cloudflared.probeDownloadedVersion")(
+    function* (executablePath: string) {
+      const child = yield* spawner.spawn(versionCommand(executablePath, "pipe"));
+      // Drained in the background: a working binary is done once stdout has its version.
+      const stderr = yield* child.stderr.pipe(
+        Stream.decodeText(),
+        Stream.runFold(
+          () => "",
+          (head, text) => (head + text).slice(0, VERSION_PROBE_STDERR_MAX_CHARS),
+        ),
+        Effect.forkScoped,
       );
-      const [stdout, stderr] = yield* Effect.all(
-        [
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          child.stderr.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (head, text) => (head + text).slice(0, VERSION_PROBE_STDERR_MAX_CHARS),
-            ),
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
+      const stdout = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString);
       const version = parseCloudflaredVersionOutput(stdout);
       if (version !== null) return version;
       return yield* new CloudflaredVersionProbeError({
         failure: "no_version",
         exitCode: Number(yield* child.exitCode),
-        cause: stderr.trim() || undefined,
+        cause: (yield* Fiber.join(stderr)).trim() || undefined,
       });
     },
     Effect.scoped,
-    (effect, _executablePath, timeout) => Effect.timeout(effect, timeout),
+    Effect.timeout(INSTALL_VALIDATION_TIMEOUT),
     Effect.catchTags({
       PlatformError: (cause) =>
         Effect.fail(new CloudflaredVersionProbeError({ failure: "not_run", cause })),
@@ -373,10 +384,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
 
   // Cache successful version probes per file revision; do not let transient failures hide valid binaries.
   const versionCache = yield* Cache.makeWith(
-    (key: VersionProbeKey) =>
-      runVersionProbe(key.executablePath, VERSION_PROBE_TIMEOUT).pipe(
-        Effect.orElseSucceed(() => null),
-      ),
+    (key: VersionProbeKey) => runVersionProbe(key.executablePath),
     {
       capacity: 16,
       timeToLive: (exit) =>
@@ -731,15 +739,12 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       }
       yield* report("validating");
       // Verify the pin so mislabeled assets cannot cause repeated redownloads.
-      const installedVersion = yield* runVersionProbe(
-        executablePath,
-        INSTALL_VALIDATION_TIMEOUT,
-      ).pipe(
+      const installedVersion = yield* probeDownloadedVersion(executablePath).pipe(
         Effect.mapError(
           (cause) =>
             new RelayClientInstallError({
               reason: "validation_failed",
-              message: `The downloaded relay client binary did not run. ${cause.message}`,
+              message: `The downloaded relay client binary did not run. ${describeProbeFailure(cause)}`,
               cause,
             }),
         ),
