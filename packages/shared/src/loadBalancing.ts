@@ -17,6 +17,10 @@ function agentThreadSlots(resources: HostLoad): number {
   );
 }
 
+/** Whether what `task` names, such as Xcode or iOS, runs only on a Mac. */
+export const taskNeedsMac = (task: string) =>
+  /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i.test(task);
+
 /**
  * Weighted least-connections. Agent threads mostly wait on their model, so a CPU sample says
  * little about how busy a machine is; the threads it already runs do. Work spreads in proportion
