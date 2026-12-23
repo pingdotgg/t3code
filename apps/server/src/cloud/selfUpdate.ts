@@ -186,6 +186,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const installing = yield* Ref.make(false);
   const refusedUpdates = yield* RefusedUpdates;
+  const serverScope = yield* Effect.scope;
 
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
@@ -317,6 +318,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true })),
           ),
           Effect.tap(() => onHandoffAccepted()),
+          // The launcher stops this server however long its database copy takes, unless it died.
+          Effect.tap(() =>
+            launcher.disconnected.pipe(
+              Effect.andThen(Ref.set(installing, false)),
+              Effect.forkIn(serverScope),
+            ),
+          ),
         ),
       );
 
@@ -412,7 +420,7 @@ export const layer = Layer.effect(ServerSelfUpdate, make()).pipe(
 
 // The update outlives client sockets; progress offers to a closed queue are ignored.
 export const updateProgressStream = (
-  selfUpdate: ServerSelfUpdate["Service"],
+  selfUpdate: Pick<ServerSelfUpdate["Service"], "update">,
   input: ServerSelfUpdateInput,
 ) =>
   Stream.callback<ServerSelfUpdateProgressEvent, ServerSelfUpdateError>((queue) => {

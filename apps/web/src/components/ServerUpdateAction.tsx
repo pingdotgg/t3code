@@ -144,6 +144,8 @@ export interface ServerUpdateTarget {
   readonly targetDatabaseMigration?: number;
   /** The host already runs its track's newest build and only saves the track. */
   readonly trackOnly?: boolean;
+  /** Cuts off running threads instead of waiting for them. */
+  readonly restartNow?: boolean;
 }
 
 type UpdateButtonProps = Pick<ComponentProps<typeof Button>, "variant" | "size" | "className"> & {
@@ -152,7 +154,7 @@ type UpdateButtonProps = Pick<ComponentProps<typeof Button>, "variant" | "size" 
 };
 
 export type ServerUpdateOutcome =
-  | { readonly status: "updated" | "skipped" }
+  | { readonly status: "updated" | "scheduled" | "skipped" }
   | { readonly status: "failed"; readonly message: string };
 
 /** Toasts its success or failure unless `quiet`; never rejects. */
@@ -163,7 +165,7 @@ export function useServerUpdate() {
     target: ServerUpdateTarget,
     { quiet = false }: { readonly quiet?: boolean } = {},
   ): Promise<ServerUpdateOutcome> => {
-    const { environmentId, serverLabel, selfUpdate, targetVersion } = target;
+    const { environmentId, serverLabel, targetVersion } = target;
     const denial = readUpdatesDenial(environmentId, m);
     if (denial !== undefined) {
       if (!quiet) {
@@ -183,6 +185,7 @@ export function useServerUpdate() {
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await updateServer({
       environmentId,
+      ...(target.restartNow === true ? { restartNow: true } : {}),
       input: {
         targetVersion,
         ...(target.channel === undefined ? {} : { channel: target.channel }),
@@ -200,12 +203,21 @@ export function useServerUpdate() {
       }
       return { status: "failed", message };
     }
+    if (result.value.scheduled === true) {
+      if (!quiet) {
+        toastManager.add({
+          type: "info",
+          title: m(msg`${{ serverLabel }} restarts when idle`),
+        });
+      }
+      return { status: "scheduled" };
+    }
     if (!quiet) {
       toastManager.add({
         type: "success",
         title: m(msg`${{ serverLabel }} updated`),
         description:
-          selfUpdate === "desktop-managed"
+          result.value.method === "desktop-app"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
             : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
       });

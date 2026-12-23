@@ -274,6 +274,81 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a restart waits for what it would cut off, and says how much of it needs a person", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    const insertRun = Effect.fnUntraced(function* (
+      thread: string,
+      status: string,
+      options: { held?: boolean; archived?: boolean; deleted?: boolean } = {},
+    ) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, archived_at, deleted_at, payload_json
+      ) VALUES (${thread}, 'project-1', ${thread}, 'codex', 'full-access', 'default', ${at}, ${at},
+        ${options.archived ? at : null}, ${options.deleted ? at : null}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES (${`run-${thread}`}, ${thread}, 1, 'codex', ${status}, ${at},
+        ${JSON.stringify({ queueHeld: options.held === true })})`;
+    });
+    const insertTasks = (thread: string, ...tasks: ReadonlyArray<object>) =>
+      sql`INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, provider, status, updated_at, payload_json
+      ) VALUES (${`provider-${thread}`}, ${thread}, 'claudeAgent', 'idle', ${at},
+        ${JSON.stringify({ pendingBackgroundTasks: tasks })})`;
+
+    const insertSubagent = (thread: string) =>
+      sql`INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id,
+        updated_at, payload_json
+      ) VALUES (${`subagent-${thread}`}, ${thread}, 'node-1', 'codex', 'provider_native',
+        'running', ${`${thread}-child`}, ${at}, '{}')`;
+    const insertApproval = (thread: string) =>
+      sql`INSERT INTO orchestration_v2_projection_runtime_requests (
+        runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+      ) VALUES (${`request-${thread}`}, ${thread}, 'node-1', 'command', 'pending', ${at}, '{}')`;
+
+    // A restart cuts none of these: they ended, do not start by themselves, or nobody waits on them.
+    yield* insertRun("finished", "completed");
+    yield* insertRun("paused-queue", "queued", { held: true });
+    yield* insertRun("archived-queue", "queued", { archived: true });
+    yield* insertRun("deleted", "running", { deleted: true });
+    yield* insertSubagent("deleted");
+    yield* insertTasks("dev-server", { kind: "command", taskId: "task-0" });
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 0, needsInput: 0 });
+
+    yield* insertRun("queued", "queued");
+    yield* insertRun("running", "running");
+    // The same thread's background work does not count twice.
+    yield* insertTasks("running", { kind: "subagent", taskId: "task-1" });
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 2, needsInput: 0 });
+
+    // The turn ended, and its provider reports the subagent only as a subagent.
+    yield* insertRun("subagent", "completed");
+    yield* insertSubagent("subagent");
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 0 });
+    // A Codex subagent asks in its own thread.
+    yield* insertApproval("subagent-child");
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 1 });
+
+    yield* insertRun("approval", "running");
+    yield* insertApproval("approval");
+    yield* insertTasks("sign-in", {
+      kind: "command",
+      taskId: "task-2",
+      awaited: true,
+      needsUserAction: true,
+    });
+    yield* insertRun("secret", "running");
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+    ) VALUES ('item-1', 'secret', 'run-secret', 1, 'secret_request', 'waiting', ${at}, '{}')`;
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 6, needsInput: 4 });
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "the work stream survives a large unrelated event and follows a background agent to its end",
   () =>

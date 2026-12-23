@@ -176,6 +176,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           order.push("accept");
           return "launcher-id";
         })),
+    disconnected: Effect.never,
     prepareTrial: () => Effect.undefined,
   });
   const config = yield* ServerConfig.ServerConfig.pipe(
@@ -197,6 +198,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       options.desktopAppUpdate ?? {
         available: false,
         run: () => Effect.die("unexpected desktop app update run"),
+        release: () => Effect.void,
       },
     ),
     Effect.provideService(
@@ -290,6 +292,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         policy,
         desktopAppUpdate: {
           available: true,
+          release: () => Effect.void,
           run: () => Effect.die("unexpected desktop app update run"),
           commit: () => Effect.never,
         },
@@ -344,6 +347,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         mode: "desktop",
         desktopAppUpdate: {
           available: true,
+          release: () => Effect.void,
           run: (reportProgress, target) => {
             expect(target).toEqual({ targetVersion: "1.1.0" });
             return reportProgress("downloading").pipe(

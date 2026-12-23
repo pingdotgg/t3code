@@ -386,6 +386,32 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  // The server takes no new work from its commit until the app quits, so a download cannot be left.
+  it.effect("downloads a deleted archive again before it reports the update prepared", () => {
+    const harness = makeHarness();
+    return runRemoteUpdatesTest(harness, ({ requests, commits, takeTerminalReport }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/cache/update" });
+        yield* settle;
+        harness.deletedFiles.add("/cache/update");
+        yield* Queue.offer(requests, request("req-lost-file"));
+        yield* settle;
+        assert.equal(harness.downloadCount(), 1);
+
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/cache/again" });
+        assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-lost-file",
+        });
+        yield* settle;
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
   it.effect("reports a failed outcome when quitAndInstall fails", () => {
     const harness = makeHarness({
       quitAndInstall: Effect.fail(

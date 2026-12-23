@@ -66,14 +66,19 @@ export function settleUpdateRunMachine(
   failure: string | null,
   {
     serverUpdated = false,
+    scheduled = false,
     providerFailure,
-  }: { readonly serverUpdated?: boolean; readonly providerFailure?: string | null } = {},
+  }: {
+    readonly serverUpdated?: boolean;
+    readonly scheduled?: boolean;
+    readonly providerFailure?: string | null;
+  } = {},
 ): void {
   updateRunMachines((machine) =>
     machine.environmentId === environmentId
       ? {
           ...machine,
-          result: failure === null ? "done" : "failed",
+          result: failure !== null ? "failed" : scheduled ? "scheduled" : "done",
           failure,
           ...(serverUpdated ? { server: null } : {}),
           ...(providerFailure === undefined ? {} : { providerFailure }),
@@ -146,12 +151,15 @@ export function retryFailedUpdateRunServers(
     void update(target, { quiet: true }).then((outcome) =>
       settleUpdateRunMachine(
         target.environmentId,
-        outcome.status === "updated"
+        outcome.status === "updated" || outcome.status === "scheduled"
           ? providerFailure
           : outcome.status === "failed"
             ? outcome.message
             : m(msg("Could not start the update")),
-        { serverUpdated: outcome.status === "updated" },
+        {
+          serverUpdated: outcome.status === "updated" || outcome.status === "scheduled",
+          scheduled: outcome.status === "scheduled",
+        },
       ),
     );
   }

@@ -46,6 +46,8 @@ export class DesktopAppUpdate extends Context.Service<
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       target?: DesktopTelemetryReceiver.DesktopUpdateTarget,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
+    /** Lets go of a prepared update that will not be committed; its download stays. */
+    readonly release: (requestId: string) => Effect.Effect<void>;
     /** Success stops the server; returns only on installation failure or timeout. */
     readonly commit: (
       requestId: string,
@@ -239,7 +241,14 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     );
   });
 
-  return DesktopAppUpdate.of({ available, run, commit });
+  return DesktopAppUpdate.of({
+    available,
+    run,
+    commit,
+    release: Effect.fn("desktopUpdate.desktopAppUpdate.release")((requestId) =>
+      receiver.cancelDesktopUpdate(requestId).pipe(Effect.ignore),
+    ),
+  });
 });
 
 export const layer = Layer.effect(DesktopAppUpdate, make());
