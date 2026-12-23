@@ -1,12 +1,12 @@
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthFilesystemReadScope,
   WORKSPACE_EDITORS,
   isWorkspaceEditor,
   type EditorId,
-  type EnvironmentId,
-  type FilesystemGetMetadataResult,
   type WorkspaceEditor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
+import type { FilesystemGetMetadataResult } from "@t3tools/contracts/filesystem";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   fileBasename,
