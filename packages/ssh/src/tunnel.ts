@@ -77,12 +77,12 @@ const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // Allow a ~184 MB archive at 100 KB/s. Fail stalled downloads early with curl.
-// A second launch must wait through verification and extraction, then have time to start the server.
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
 const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 35 * 60;
 const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS =
   REMOTE_ARCHIVE_CHECKSUMS_SECONDS + REMOTE_ARCHIVE_DOWNLOAD_SECONDS + 90;
-const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = (REMOTE_ARCHIVE_LOCK_WAIT_SECONDS + 9 * 60) * 1000;
+// A lock holder can fail late, leaving the waiter to perform a full install of its own.
+const REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS = 2 * REMOTE_ARCHIVE_LOCK_WAIT_SECONDS * 1000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -1534,10 +1534,9 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
       stdin: buildRemoteLaunchScript(runner),
-      // The fixed archive budget must cover migration grace for the lock holder and our launch.
-      timeoutMs: isNodeScriptRunner(runner)
-        ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS + 2 * REMOTE_MIGRATION_GRACE_MS,
+      timeoutMs:
+        REMOTE_LAUNCH_TIMEOUT_MS +
+        (isNodeScriptRunner(runner) ? 0 : REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS),
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1597,7 +1596,9 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   const result = yield* runSshCommand(target, {
     remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemotePairingScript(stateKey, runner),
-    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
+    ...(isNodeScriptRunner(runner)
+      ? {}
+      : { timeoutMs: REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS + REMOTE_LAUNCH_BASE_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
