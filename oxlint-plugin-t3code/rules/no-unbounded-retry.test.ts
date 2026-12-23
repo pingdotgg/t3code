@@ -30,6 +30,19 @@ describe("t3code/no-unbounded-retry", () => {
     `,
   );
 
+  rule.invalid(
+    "follows a destructured schedule",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Schedule from "effect/Schedule";
+
+      declare const connect: Effect.Effect<void, Error>;
+      const { backoff } = { backoff: Schedule.spaced("1 second") };
+
+      export const program = connect.pipe(Effect.retry(backoff));
+    `,
+  );
+
   rule.valid(
     "allows a count or duration bound",
     `

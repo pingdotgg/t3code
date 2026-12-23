@@ -1,6 +1,6 @@
 import type { ESTree, SourceCode } from "@oxlint/plugins";
 
-/** Follows a same-file `const` binding to its initializer. Returns any other node as it is. */
+/** Follows a same-file `const` binding to its initializer: the whole one, also when destructured. Returns any other node as it is. */
 export function resolveConst(sourceCode: SourceCode, node: ESTree.Node): ESTree.Node {
   if (node.type !== "Identifier") return node;
   let scope = sourceCode.getScope(node);
@@ -13,7 +13,6 @@ export function resolveConst(sourceCode: SourceCode, node: ESTree.Node): ESTree.
         def.parent?.type === "VariableDeclaration" &&
         def.parent.kind === "const" &&
         def.node.type === "VariableDeclarator" &&
-        def.node.id.type === "Identifier" &&
         def.node.init !== null
         ? def.node.init
         : node;

@@ -52,7 +52,9 @@ export default defineRule({
             .join("");
         case "Identifier": {
           const value = resolveConst(context.sourceCode, node);
-          return value === node ? "" : staticText(value);
+          const isDestructured =
+            value.parent?.type === "VariableDeclarator" && value.parent.id.type !== "Identifier";
+          return value === node || isDestructured ? "" : staticText(value);
         }
         case "JSXText":
           return node.value
