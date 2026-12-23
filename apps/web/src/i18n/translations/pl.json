@@ -4918,6 +4918,8 @@
   "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
   "3c3c80c2618f768d": ["Wymagane zatwierdzenie od ", { "i": 1, "v": "v" }],
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
+  "40adb5cd08074f76": "Wynik skrócony",
+  "08f051faff6541de": "Kopiuj ścieżkę do dziennika",
   "410ca2b79a82f31f": ["Nie udało się wczytać wyjścia: ", { "i": 1, "v": "v" }],
   "5b56b7c5d024d2f2": "Wczytywanie wyjścia…",
   "890b662798f00182": "Brak wyjścia.",

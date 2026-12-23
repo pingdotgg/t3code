@@ -2566,6 +2566,8 @@
   "98766e54ad2d4470": "No output.",
   "e49f3905197ce71b": "Couldn't load output.",
   "cebc83d08a9ca1ac": "Output is no longer available.",
+  "40adb5cd08074f76": "Output truncated",
+  "08f051faff6541de": "Copy log path",
   "2a114c4f5385d50d": "Loading output…",
   "6c7a46304d5a10a9": ["Usage limit reached. Retry after ", ["resetTime"], "."],
   "1879b8ed43369156": "Usage limit reached.",
