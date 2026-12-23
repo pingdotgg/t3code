@@ -99,6 +99,48 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  it.effect(
+    "keys one SSH remote URL alike on machines whose ssh configs resolve its host apart",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-ssh-machines-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "ssh://git@git-server:2222/owner/repo.git"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const keyOnMachine = (hostName: string) =>
+          Effect.gen(function* () {
+            const resolver = yield* RepositoryIdentityResolver.make().pipe(
+              Effect.provideService(ProcessRunner.ProcessRunner, {
+                run: (input) =>
+                  input.command === "ssh" && input.args.includes("-G")
+                    ? Effect.succeed({
+                        stdout: `user git\nhostname ${hostName}\nport 22\n`,
+                        stderr: "",
+                        code: ChildProcessSpawner.ExitCode(0),
+                        timedOut: false,
+                        stdoutTruncated: false,
+                        stderrTruncated: false,
+                        stdoutInvalidUtf8: false,
+                        stderrInvalidUtf8: false,
+                      })
+                    : runner.run(input),
+              }),
+            );
+            return (yield* resolver.resolve(cwd))?.canonicalKey;
+          });
+
+        const withoutOverride = yield* keyOnMachine("git-server");
+        const withHostName = yield* keyOnMachine("git-server.example.ts.net");
+
+        expect(withoutOverride).toBeDefined();
+        expect(withHostName).toBe(withoutOverride);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
