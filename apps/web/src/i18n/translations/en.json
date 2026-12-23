@@ -1181,6 +1181,8 @@
   "db435cff553147fd": "Running source control action",
   "958ec4f90d68fdc9": "Source control action failed.",
   "826ca2fdfddfd546": ["Running ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["Can't connect to ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["Can't connect to ", ["count"], " environment"], "other": ["Can't connect to ", ["count"], " environments"] }]],
   "710b4429b8e77959": "You are offline",
   "73ae933280f91012": "Syncing threads...",
   "4b1d10bc052bf149": "Loading threads...",
