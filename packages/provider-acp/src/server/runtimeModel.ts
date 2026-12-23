@@ -260,10 +260,17 @@ export function makeAcpAgentTerminals() {
       }
       const next = applyAcpAgentTerminalUpdate(previous, update);
       if (!outputKnown) incomplete.add(next);
-      history.delete(key);
       if (next.exitStatus === undefined) {
+        history.delete(key);
         recent.delete(key);
         active.set(key, next);
+        return { state: next, outputKnown };
+      }
+      if (history.has(key)) {
+        // An older exit stays behind newer ones; the caller has already projected this patch.
+        const state = { ...next, output: "", outputBytes: 0 };
+        incomplete.add(state);
+        history.set(key, { terminalId: update.terminalId, state });
         return { state: next, outputKnown };
       }
       active.delete(key);

@@ -3018,11 +3018,20 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "run e" },
                 content: [{ type: "terminal", terminalId: "e" }],
               }),
+              u.tc("swap", "Run f and g", "execute", "in_progress", {
+                rawInput: { command: "run f and g" },
+                content: [
+                  { type: "terminal", terminalId: "f" },
+                  { type: "terminal", terminalId: "g" },
+                ],
+              }),
               u.term("b", { output: out("bee"), exitStatus: { exitCode: 0 } }),
               u.term("a", { output: out("done"), exitStatus: { exitCode: 0 } }),
               u.term("c", { output: out("done"), exitStatus: { exitCode: 0 } }),
               u.term("d", { output: out("bee"), exitStatus: { exitCode: 0 } }),
               u.term("e", { output: out("done"), exitStatus: { exitCode: 0 } }),
+              u.term("f", { output: out("done"), exitStatus: { exitCode: 0 } }),
+              u.term("g", { output: out("bee"), exitStatus: { exitCode: 0 } }),
               u.term("solo", {
                 command: "echo done",
                 output: out("done"),
@@ -3052,6 +3061,9 @@ describe("AcpAdapter", () => {
               u.termChunk("a", "!"),
               u.termChunk("c", "!"),
               u.termChunk("e", "!"),
+              // The kept text is still g's, so it cannot seed f.
+              u.tcu("swap", { content: [{ type: "terminal", terminalId: "f" }] }),
+              u.termChunk("f", "!"),
               u.term("a", { output: { data: "b2s-" } }),
               u.termChunk("a", "?"),
               u.term("solo", { cwd: "/tmp" }),
@@ -3071,8 +3083,10 @@ describe("AcpAdapter", () => {
       const solo = last("echo done");
       const second = last("run c");
       const third = last("run e");
+      const swap = last("run f and g");
       assert.equal(second?.type === "command_execution" ? second.output : undefined, "done!");
       assert.equal(third?.type === "command_execution" ? third.output : undefined, "done!");
+      assert.equal(swap?.type === "command_execution" ? swap.output : undefined, "bee");
       assert.equal(shared?.type === "command_execution" ? shared.output : undefined, "done!?");
       assert.equal(solo?.type === "command_execution" ? solo.output : undefined, "done!");
       assert.equal(solo?.status, "completed");

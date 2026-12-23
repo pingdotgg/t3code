@@ -8170,23 +8170,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update,
             () => {
               if (context?.nativeThreadId !== notification.sessionId) return undefined;
+              const recover = (tool: AcpToolCallState) => {
+                const text = toolDisplayedOutput(tool);
+                // Unresolved terminal content is a placeholder, not output.
+                return text === `[terminal ${update.terminalId}]` ? undefined : text;
+              };
               if (embeddedToolCallIds === undefined || embeddedToolCallIds.size === 0) {
                 const tool = context.tools.get(syntheticId);
-                return tool === undefined ? undefined : toolDisplayedOutput(tool);
+                return tool === undefined ? undefined : recover(tool);
               }
               for (const toolCallId of embeddedToolCallIds) {
                 const tool = context.tools.get(toolCallId);
                 if (tool === undefined) continue;
+                const rawOutput = tool.data.rawOutput;
+                const owner =
+                  typeof rawOutput === "object" && rawOutput !== null
+                    ? projectedOutputTerminal.get(rawOutput)
+                    : undefined;
                 // A shared tool's output can belong to a different terminal.
-                if (
-                  embeddedTerminalsByToolCallId.get(
-                    sessionScopedId(notification.sessionId, toolCallId),
-                  )?.terminalIds.length === 1 ||
-                  (typeof tool.data.rawOutput === "object" &&
-                    tool.data.rawOutput !== null &&
-                    projectedOutputTerminal.get(tool.data.rawOutput) === terminalKey)
-                )
-                  return toolDisplayedOutput(tool);
+                const owned =
+                  owner === undefined
+                    ? embeddedTerminalsByToolCallId.get(
+                        sessionScopedId(notification.sessionId, toolCallId),
+                      )?.terminalIds.length === 1
+                    : owner === terminalKey;
+                const text = owned ? recover(tool) : undefined;
+                if (text !== undefined) return text;
               }
               return undefined;
             },

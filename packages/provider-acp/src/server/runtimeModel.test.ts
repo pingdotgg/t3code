@@ -1229,6 +1229,9 @@ describe("AcpRuntimeModel", () => {
     finish("300");
     expect(terminals.get("292")?.output).toBe("");
     expect(terminals.get("293")?.output).toBe("done");
+    terminals.update("291", { sessionUpdate: "terminal_update", terminalId: "291", cwd: "/tmp" });
+    expect(terminals.get("291")?.output).toBe("");
+    expect(terminals.get("293")?.output).toBe("done");
 
     const unrecoverable = terminals.update("old", {
       sessionUpdate: "terminal_update",
@@ -1260,7 +1263,7 @@ describe("AcpRuntimeModel", () => {
       },
       () => "done",
     );
-    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!!" } });
+    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!" } });
     const late = terminals.update("old", {
       sessionUpdate: "terminal_output_chunk",
       terminalId: "old",
@@ -1268,7 +1271,7 @@ describe("AcpRuntimeModel", () => {
     });
     expect(late).toMatchObject({
       outputKnown: true,
-      state: { output: "done!!!", exitStatus: { exitCode: 0 } },
+      state: { output: "done!!", exitStatus: { exitCode: 0 } },
     });
     terminals.clear();
     expect(terminals.get("running")).toBeUndefined();
