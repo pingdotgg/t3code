@@ -195,6 +195,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     loadBalancingSettings.loadBalancingWeights,
   );
   const mountedRoutingScope = useRef<object | null>(null);
+  const pendingBaseLookup = useRef<{
+    readonly draftId: DraftId;
+    readonly ready: Promise<void>;
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
   useLayoutEffect(() => {
     mountedRoutingScope.current = { draftId, activeProjectKey };
@@ -243,7 +247,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       automaticEnvironment &&
       originalDraft.loadBalancedEnvironmentId != null &&
       !composerHasAttachments;
+    const pendingBase =
+      !shouldBalance && pendingBaseLookup.current?.draftId === draftId
+        ? pendingBaseLookup.current
+        : null;
     if (
+      !pendingBase &&
       !shouldBalance &&
       (!isGitRepo ||
         activeProjectIsScratch ||
@@ -289,6 +298,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         ? current
         : null;
     };
+    if (pendingBase) {
+      const settle = (): boolean | "changed" => (readCurrentRouting() ? true : "changed");
+      return pendingBase.ready.then(settle, settle);
+    }
     // A first send can beat the branch picker even when the machine is already chosen.
     if (!shouldBalance) {
       const { environmentId, projectId } = originalDraft;
@@ -411,7 +424,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       );
       if (base !== null) {
         // The base stays only while the destination keeps the draft a worktree and has the branch.
-        void Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
+        const ready = Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
           ([resolvedWorkspace, resolvedBase]) => {
             const latest = getDraftSession(draftId);
             if (
@@ -430,6 +443,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
           },
         );
+        const lookup = { draftId, ready };
+        pendingBaseLookup.current = lookup;
+        const clear = () => {
+          if (pendingBaseLookup.current === lookup) pendingBaseLookup.current = null;
+        };
+        ready.then(clear, clear);
       }
     }
   }, [
