@@ -23,6 +23,7 @@ import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
+import { ThreadRowTitle } from "./ThreadRowLines.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -211,16 +212,14 @@ export function PendingTaskRow(props: {
               />
             </View>
           )}
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight="medium"
+          <ThreadRowTitle
+            title={task.title}
+            emphasized
             color={tone.foreground}
             numberOfLines={2}
+            iosRenderer="label"
             layout={{ flex: 1 }}
-          >
-            {task.title}
-          </Text>
+          />
           {failed ? (
             <View
               layout={{

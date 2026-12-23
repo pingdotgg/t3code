@@ -15,6 +15,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { AccessibilityHidden } from "../../ui/AccessibilityHidden.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -182,9 +183,9 @@ export function ThreadRowTitle(props: {
     >
       <Text {...text}>{props.title}</Text>
       {props.emphasized ? (
-        <Text {...text} layout={TITLE_EMPHASIS_LAYOUT} style={TITLE_EMPHASIS_STYLE}>
-          {props.title}
-        </Text>
+        <AccessibilityHidden layout={TITLE_EMPHASIS_LAYOUT} style={TITLE_EMPHASIS_STYLE}>
+          <Text {...text}>{props.title}</Text>
+        </AccessibilityHidden>
       ) : null}
     </View>
   );

@@ -954,6 +954,9 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
 };
 
+/** Emphasis is a stroke: a heavier font is wider, so toggling it would rewrap the title. */
+const TITLE_EMPHASIS_CLASS_NAME = "[-webkit-text-stroke:0.02em_currentColor]";
+
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
   title: string;
@@ -993,7 +996,8 @@ function ThreadRenameInput(props: {
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-normal text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        TITLE_EMPHASIS_CLASS_NAME,
         props.className,
       )}
     />
@@ -1399,7 +1403,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm font-normal transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        !shouldRecede && "embolden",
+        !shouldRecede && TITLE_EMPHASIS_CLASS_NAME,
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"

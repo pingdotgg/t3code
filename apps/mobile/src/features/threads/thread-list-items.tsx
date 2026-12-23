@@ -75,13 +75,13 @@ import {
 } from "react";
 import {
   Platform,
-  type TextStyle,
   Pressable,
   Text as RNText,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
   type TextLayoutEvent,
+  type TextStyle,
 } from "react-native";
 import { useResolveClassNames } from "uniwind";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
