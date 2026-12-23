@@ -400,10 +400,45 @@ describe("limitRecoveryCommand arming", () => {
             limitInFlight = hitLimit;
             cancelled = yield* cancelTask;
           } else {
+            if (cancel === "never") {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("queue-follow-up"),
+                threadId: childThreadId,
+                messageId: MessageId.make("message:queue-follow-up"),
+                text: "Check one more case",
+                attachments: [],
+                dispatchMode: { type: "queue_after_active" },
+                notification: {
+                  source: { kind: "subagent" },
+                  outcome: "completed",
+                  summary: "Done",
+                  sourceRunId: child.turn.runId!,
+                },
+                createdBy: "agent",
+                creationSource: "server",
+              });
+            }
             yield* hitLimit;
           }
           yield* Fiber.join(childFailed);
           yield* worker.drain();
+          if (cancel === "never") {
+            // The child's own wake waits for the reset; the task and a linked parent's wait do not.
+            const status = yield* service.taskStatus(scope, task.id);
+            assert.deepInclude(status, {
+              status: "failed",
+              workState: "result_available",
+              hasPendingChildRuns: false,
+            });
+            const waited = yield* service.waitForThread(scope, {
+              threadId: childThreadId,
+              runId: child.turn.runId!,
+              untilDelegatedWorkSettled: true,
+              timeoutMs: 1_000,
+            });
+            assert.deepInclude(waited, { status: "failed", timedOut: false });
+          }
           yield* sweep;
           if (cancel === "after its limit") cancelled = yield* cancelTask;
           if (cancel === "never") {
@@ -442,8 +477,19 @@ describe("limitRecoveryCommand arming", () => {
             childAfter.messages.flatMap((message) =>
               message.role === "user" ? [message.text] : [],
             ),
-            resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
+            resumed
+              ? ["Review the change", "Continue where you left off.", "Check one more case"]
+              : ["Review the change"],
           );
+          if (resumed) {
+            const continued = turns.findLast((entry) => entry.turn.threadId === childThreadId)!;
+            assert.notEqual(continued.turn.runId, child.turn.runId);
+            const followUp = childAfter.runs.find(
+              (run) => run.userMessageId === "message:queue-follow-up",
+            );
+            assert.equal(followUp?.status, "queued");
+            assert.notEqual(followUp?.queueHeld, true);
+          }
         }).pipe(Effect.provide(layerTest));
       }),
   );

@@ -206,6 +206,22 @@ it("waits for nested work and retains the report across monitor acknowledgements
     startedAt: null,
   };
   assert.equal(delegatedTaskProgress({ ...projection, runs: [run, pending] }).state, "working");
+  // A queued run the usage limit keeps from starting is waited on only when the user wrote it.
+  for (const [createdBy, state] of [
+    ["agent", "result_available"],
+    ["user", "working"],
+  ] as const) {
+    const limited = delegatedTaskProgress(
+      {
+        ...projection,
+        runs: [{ ...run, status: "failed" }, pending],
+        messages: [{ runId: pending.id, createdBy }],
+      },
+      { limitedRunIds: new Set([pending.id]) },
+    );
+    assert.equal(limited.state, state);
+    assert.equal(limited.resultRun?.id, run.id);
+  }
   const cancelled = { ...run, status: "cancelled" as const };
   const held = delegatedTaskProgress({
     ...projection,
