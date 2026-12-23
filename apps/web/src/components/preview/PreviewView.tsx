@@ -94,6 +94,7 @@ import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   alternatePreviewRuntime,
+  rendersServerTabNatively,
   useDesktopLoadsLoopback,
   useRendersServerTabNatively,
 } from "~/browser/previewRuntime";
@@ -292,6 +293,25 @@ export function PreviewView({
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
+  // Desktop and server browsers keep separate cookies under the same profile name.
+  const hasTabInOtherBrowser =
+    snapshot !== null &&
+    Object.values(previewState.sessions).some(
+      (session) =>
+        isServerTab !==
+        (session.runtime === "server" &&
+          !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, session)),
+    );
+  const serverBrowserName =
+    (threadRef.environmentId === primaryEnvironmentId ? null : environmentLabel) ??
+    messages(msg("Server"));
+  const profileLocation = !hasTabInOtherBrowser
+    ? null
+    : isServerTab
+      ? serverBrowserName
+      : messages(msg("Desktop app"));
+  const profileLabel =
+    profileLocation === null ? activeProfileName : `${activeProfileName} · ${profileLocation}`;
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
@@ -1046,14 +1066,24 @@ export function PreviewView({
             : undefined
         }
         leadingActions={
-          activeProfileId !== browserDefaults.profileId ? (
+          activeProfileId !== browserDefaults.profileId || profileLocation !== null ? (
             <SharedTooltipTrigger
-              render={<Badge variant="outline" className="max-w-28 shrink-0" />}
-              label={activeProfileName}
+              render={
+                <Badge
+                  variant="outline"
+                  className={cn("shrink-0", profileLocation === null ? "max-w-28" : "max-w-40")}
+                />
+              }
+              label={profileLabel}
             >
               <span className="truncate" dir={textDirection(activeProfileName)}>
                 {activeProfileName}
               </span>
+              {profileLocation === null ? null : (
+                <span className="max-w-24 shrink-0 truncate text-muted-foreground">
+                  · <bdi>{profileLocation}</bdi>
+                </span>
+              )}
             </SharedTooltipTrigger>
           ) : null
         }
@@ -1068,7 +1098,7 @@ export function PreviewView({
               {...(moveTarget
                 ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
                 : {})}
-              profileName={activeProfileName}
+              profileName={profileLabel}
               findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
                 context: { previewFocus: true },
               })}
