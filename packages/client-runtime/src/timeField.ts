@@ -149,11 +149,13 @@ function readTypedTime(
   raw: string,
   options: TimeParseOptions,
 ): { readonly hours: ReadonlyArray<number>; readonly minutes: string } | null {
-  const { core, meridiem } = stripMeridiem(
+  const { core: text, meridiem } = stripMeridiem(
     normalizeDigits(raw).trim(),
     collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS),
     collectPeriodTokens(options.pmTokens, DEFAULT_PM_TOKENS),
   );
+  // No hour goes past 23, so "93" is "930" on its way.
+  const core = /^\d{2}$/.test(text) && text > "23" ? `${text[0]}:${text[1]}` : text;
   const match =
     /^(\d{1,2})(?:\s*[:.hH\s]\s*(\d{0,2}))?$/.exec(core) ?? /^(\d{1,2})(\d{2})$/.exec(core);
   if (!match) return null;

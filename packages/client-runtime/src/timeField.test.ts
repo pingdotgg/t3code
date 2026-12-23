@@ -50,7 +50,10 @@ describe("suggestTimes", () => {
     for (const query of ["930", "9", "3:15", "6:00 PM"]) {
       expect(suggestTimes(query, options)[0]).toBe(parseTimeInput(query, options));
     }
-    expect(suggestTimes("9:3", options)).toEqual(["21:30", "09:30"]);
+    for (const partial of ["9:3", "93"]) {
+      expect(suggestTimes(partial, options)).toEqual(["21:30", "09:30"]);
+      expect(parseTimeInput(partial, options)).toBeNull();
+    }
   });
 });
 
