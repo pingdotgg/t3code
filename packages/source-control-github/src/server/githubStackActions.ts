@@ -96,8 +96,8 @@ export class GitHubStackLowerLayersOpenError extends Schema.TaggedError<GitHubSt
   { ...stackErrorIdentity, lowerNumbers: Schema.Array(Schema.Int) },
 ) {
   override get message(): string {
-    const list = this.lowerNumbers.map((n) => `#${n}`).join(", ");
-    return `Pull request #${this.number} sits above open stack ${this.lowerNumbers.length === 1 ? `layer ${list}. Merge ${list}` : `layers ${list}. Merge them`} first, or merge the stack.`;
+    const layers = this.lowerNumbers.map((number) => `#${number}`).join(", ");
+    return `Pull request #${this.number} sits above open stack layers: ${layers}. Merge those first, or merge the stack.`;
   }
 }
 
@@ -172,8 +172,10 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
     input.action === "update-branch" ? stack.layers : stack.layers.slice(0, targetIndex + 1);
   const open = affectedLayers.filter((layer) => layer.state !== "merged");
   if (input.stackNumber === undefined) {
-    const below = open.filter((l) => l.number !== input.number);
-    const lowerNumbers = below.filter((l) => l.state === "open").map((l) => l.number);
+    const below = open.filter((layer) => layer.number !== input.number);
+    const lowerNumbers = below
+      .filter((layer) => layer.state === "open")
+      .map((layer) => layer.number);
     if (lowerNumbers.length > 0)
       return yield* new GitHubStackLowerLayersOpenError({ ...identity, lowerNumbers });
     if (below.length > 0) return yield* new GitHubStackUnsupportedError({ ...identity });
@@ -261,7 +263,7 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
   const mergeMethod =
-    input.mergeQueue === true && input.action === "merge"
+    input.mergeQueue && input.action === "merge"
       ? undefined
       : yield* input.resolveMergeMethod(stack.base);
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.

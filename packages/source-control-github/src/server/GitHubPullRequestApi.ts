@@ -1231,6 +1231,13 @@ function resolveGitHubMergeMethod(
     : Effect.succeed(method);
 }
 
+const isAlreadyMergeable = (error: {
+  readonly _tag: string;
+  readonly githubErrors?: ReadonlyArray<string> | undefined;
+}) =>
+  error._tag === "GitHubApiResponseError" &&
+  (error.githubErrors ?? []).some((message) => message.includes("already mergeable"));
+
 interface MergeRuleRef {
   readonly rules?: PullRequestMergeRules | null | undefined;
   readonly refUpdateRule?: { readonly requiresLinearHistory: boolean } | null | undefined;
@@ -1985,6 +1992,16 @@ export const make = Effect.gen(function* () {
       branch === pr.baseRefName ? { repository, ref: pr.baseRef } : undefined,
     );
   };
+
+  const runStackAction = <E>(input: Parameters<typeof runGitHubStackAction<E>>[0]) =>
+    runGitHubStackAction(input).pipe(
+      Effect.provideService(GitHubRest.GitHubRest, api),
+      Effect.provideService(GitHubAppAccess.GitHubAppAccess, appAccess),
+      Effect.provideService(GitHubRequestPolicy.GitHubRequestPolicy, policy),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(SourceControlHost.SourceControlHost, sourceControlHost),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
 
   // A commit never changes its size. Its node ID names the repository too.
   const commitStatsByIds = yield* Cache.make({
@@ -3393,7 +3410,7 @@ export const make = Effect.gen(function* () {
             ),
           );
         const stackAction = (action: typeof input.action) =>
-          runGitHubStackAction({
+          runStackAction({
             ...input,
             action,
             stackNumber,
@@ -3403,14 +3420,7 @@ export const make = Effect.gen(function* () {
                   resolveGitHubMergeMethod(branch, capabilities, input.mergeMethod),
                 ),
               ),
-          }).pipe(
-            Effect.provideService(GitHubRest.GitHubRest, api),
-            Effect.provideService(GitHubAppAccess.GitHubAppAccess, appAccess),
-            Effect.provideService(GitHubRequestPolicy.GitHubRequestPolicy, policy),
-            Effect.provideService(HttpClient.HttpClient, httpClient),
-            Effect.provideService(SourceControlHost.SourceControlHost, sourceControlHost),
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-          );
+          });
         if (input.action !== "enable-auto-merge")
           return stackAction(input.action).pipe(Effect.asVoid);
         const expectedHeadOid = input.expectedStackHeads?.find(
@@ -3437,12 +3447,7 @@ export const make = Effect.gen(function* () {
             );
           }),
           // Like `gh pr merge --auto`: a stack that can merge now merges, re-pinned to its heads.
-          Effect.catchIf(
-            (error) =>
-              error._tag === "GitHubApiResponseError" &&
-              (error.githubErrors ?? []).some((message) => message.includes("already mergeable")),
-            () => stackAction("merge").pipe(Effect.asVoid),
-          ),
+          Effect.catchIf(isAlreadyMergeable, () => stackAction("merge").pipe(Effect.asVoid)),
         );
       }
       if (input.action === "revert") {
@@ -3703,45 +3708,42 @@ export const make = Effect.gen(function* () {
         if (state.stack != null) {
           const stackBase = state.stack.baseRefName;
           const headSha = input.expectedHeadSha ?? expectedHead ?? state.headRefOid;
-          const wanted = state.isMergeQueueEnabled ? undefined : input.mergeMethod;
-          const runStack = (stackAction: "merge" | "enable-auto-merge") =>
-            runGitHubStackAction({
+          const stackAction = (action: "merge" | "enable-auto-merge") =>
+            runStackAction({
               ...input,
-              action: stackAction,
+              action,
               expectedStackHeads: [{ number: input.number, headSha }],
-              ...(state.isMergeQueueEnabled ? { mergeQueue: true } : {}),
+              mergeQueue: state.isMergeQueueEnabled,
               ...(body === undefined ? {} : { commitMessage: body }),
               resolveMergeMethod: (branch) =>
                 branch === stackBase
                   ? Effect.succeed(method)
                   : readBranchMergeCapabilities({ ...target, allowReserve: true }, branch).pipe(
-                      Effect.flatMap((c) => resolveGitHubMergeMethod(branch, c, wanted)),
+                      Effect.flatMap((capabilities) =>
+                        resolveGitHubMergeMethod(
+                          branch,
+                          capabilities,
+                          state.isMergeQueueEnabled ? undefined : input.mergeMethod,
+                        ),
+                      ),
                     ),
-            }).pipe(
-              Effect.provideService(GitHubRest.GitHubRest, api),
-              Effect.provideService(GitHubAppAccess.GitHubAppAccess, appAccess),
-              Effect.provideService(GitHubRequestPolicy.GitHubRequestPolicy, policy),
-              Effect.provideService(HttpClient.HttpClient, httpClient),
-              Effect.provideService(SourceControlHost.SourceControlHost, sourceControlHost),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-            );
-          if (!auto) return yield* runStack("merge").pipe(Effect.asVoid);
-          merge.mergeMethod =
-            GRAPHQL_MERGE_METHODS[(yield* runStack("enable-auto-merge")) ?? method];
+            });
+          if (!auto) return yield* stackAction("merge").pipe(Effect.asVoid);
+          const stackMethod = (yield* stackAction("enable-auto-merge")) ?? method;
           return yield* actionSummary(
             client
               .EnablePullRequestAutoMerge({
-                input: { ...merge, expectedHeadOid: headSha, includeStack: true },
+                input: {
+                  ...merge,
+                  mergeMethod: GRAPHQL_MERGE_METHODS[stackMethod],
+                  expectedHeadOid: headSha,
+                  includeStack: true,
+                },
               })
-              .pipe(Effect.map((r) => r.enablePullRequestAutoMerge?.pullRequest)),
+              .pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest)),
           ).pipe(
             graphql(target),
-            Effect.catchIf(
-              (e) =>
-                e._tag === "GitHubApiResponseError" &&
-                (e.githubErrors ?? []).some((m) => m.includes("already mergeable")),
-              () => runStack("merge").pipe(Effect.asVoid),
-            ),
+            Effect.catchIf(isAlreadyMergeable, () => stackAction("merge").pipe(Effect.asVoid)),
           );
         }
         return yield* actionSummary(

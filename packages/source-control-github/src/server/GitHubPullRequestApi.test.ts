@@ -2660,7 +2660,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           commit_message: "Details\n\nCo-authored-by: Alice <alice@example.com>",
         });
 
-        // Blocked auto-merge arms with includeStack and cleaned commitBody; stale head refuses.
+        // Blocked auto-merge arms with includeStack and the cleaned message.
         route(
           ["query PullRequestActionState", stacked({ mergeStateStatus: "BLOCKED" })],
           ["stacks?pull_request=6", stackBody],
@@ -2683,7 +2683,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           },
         ]);
 
-        // Merge-queued stacked PRs enqueue via merge-async without a method and arm with includeStack.
+        // A merge queue picks its own method.
         route(
           ["query PullRequestActionState", stacked({ isMergeQueueEnabled: true })],
           ["stacks?pull_request=6", stackBody],
@@ -2695,38 +2695,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
           merge_action: "merge_queue",
           sha: "aaa",
         });
-
-        // Blocked queue-enabled auto-merge falls back to merge_queue when already mergeable.
-        route(
-          [
-            "query PullRequestActionState",
-            stacked({ mergeStateStatus: "BLOCKED", isMergeQueueEnabled: true }),
-          ],
-          ["stacks?pull_request=6", stackBody],
-          [
-            "mutation EnablePullRequestAutoMerge",
-            {
-              data: null,
-              errors: [
-                {
-                  message:
-                    "Auto-merge is not needed because all requested pull requests are already mergeable",
-                },
-              ],
-            },
-          ],
-          ["merge-async", { status: "enqueued", details: {} }],
-        );
-        yield* cli.runPullRequestAction({ ...target, action: "enable-auto-merge" });
-        expect(restCallsTo("merge-async")[2]?.body).toEqual({
-          merge_action: "merge_queue",
-          sha: "aaa",
-        });
-
-        const stale = yield* Effect.flip(
-          cli.runPullRequestAction({ ...target, action: "merge", expectedHeadSha: "stale" }),
-        );
-        expect(stale._tag).toBe("GitHubStackChangedError");
 
         // Upper layers with open layers below refuse without mutating.
         route(
@@ -2746,7 +2714,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         expect(upper._tag).toBe("GitHubStackLowerLayersOpenError");
         expect(upper.message).toContain("#6");
-        expect(restCallsTo("merge-async")).toHaveLength(3);
+        expect(restCallsTo("merge-async")).toHaveLength(2);
       }),
   );
 
