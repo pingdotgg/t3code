@@ -163,6 +163,7 @@ import {
 } from "../../provider/CodexMcpElicitation.ts";
 import {
   codexHomeLaunchArgs,
+  codexHookTrustLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -2389,6 +2390,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
+  const path = yield* Path.Path;
   const homeLayout = yield* resolveCodexHomeLayout(config);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
@@ -2408,7 +2410,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+    launchArgs: codexHomeLaunchArgs(path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
   const mergedEnvironment = withCodexSqliteHome(
@@ -2418,6 +2420,10 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   return yield* makeCodexAdapter({
     instanceId,
     settings,
+    launchArgs: codexHookTrustLaunchArgs(homeLayout, settings.launchArgs).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    ),
     // Managed setup runs its private runtime, so only an existing Codex looks on the vendor PATH.
     environment:
       config.setupMode === "managed"
@@ -2441,6 +2447,8 @@ export interface CodexAdapterOptions {
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
+  /** Replaces `settings.launchArgs`, read per session so hooks approved since startup count. */
+  readonly launchArgs?: Effect.Effect<string>;
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
@@ -2535,7 +2543,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          settings:
+            resolvedRuntime?.config ??
+            (adapterOptions.launchArgs === undefined
+              ? adapterOptions.settings
+              : { ...adapterOptions.settings, launchArgs: yield* adapterOptions.launchArgs }),
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);

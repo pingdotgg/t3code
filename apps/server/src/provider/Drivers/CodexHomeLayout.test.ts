@@ -11,7 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
-  codexHomeLaunchArgs,
+  codexHookTrustLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -314,7 +314,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* writeTextFile(path.join(sharedHome, "hooks.json"), '{"hooks":{}}\n');
           yield* writeTextFile(
             path.join(sharedHome, "config.toml"),
-            `[hooks.state.${JSON.stringify(hookKey(sharedHome))}]\ntrusted_hash = "sha256:approved"\n`,
+            `[hooks.state.${JSON.stringify(hookKey(sharedHome))}]\ntrusted_hash = "sha256:approved"\nenabled = false\n`,
           );
 
           const layout = yield* resolveCodexHomeLayout(
@@ -323,8 +323,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* materializeCodexShadowHome(layout);
 
           const config = yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"));
-          const launchArgs = codexHomeLaunchArgs(path, layout, "");
+          const launchArgs = yield* codexHookTrustLaunchArgs(layout, "");
           expect(`${config}\n${launchArgs}`).toContain(hookKey(shadowHome));
+          expect(launchArgs).toContain("enabled=false");
         }),
     );
 
