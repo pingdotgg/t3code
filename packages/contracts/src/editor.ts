@@ -146,14 +146,14 @@ export const EDITORS = [
     jetbrainsProductCode: "WS",
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
-  // Below file-manager so it is never chosen as the default editor while a file manager exists.
+  { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
+  // The first available entry is the default editor; last, so this never replaces another one.
   {
     id: "android-studio",
     label: "Android Studio",
     commands: ["studio"],
     launchStyle: "line-column",
   },
-  { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
