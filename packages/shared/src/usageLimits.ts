@@ -699,6 +699,32 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   return { rank: 2, key };
 }
 
+/**
+ * The windows a Limits page lists. Antigravity's Claude and GPT quotas wait behind "Other models"
+ * while all of them read 100% left and the account pool has Gemini quotas to show instead.
+ */
+export function limitPageWindows(pool: LimitPool, showOtherModels: boolean) {
+  const windows = displayLimitWindows(pool);
+  const groups = new Map(windows.map((window) => [window, antigravityWindowGroup(window)]));
+  if (pool.driver !== "antigravity" || ![...groups.values()].some(({ rank }) => rank === 0)) {
+    return { windows, hasOtherModels: false };
+  }
+  // One spent window keeps its whole family: a fresh 5-hour quota still depends on the weekly one.
+  const usedKeys = new Set(
+    windows
+      .filter(({ members }) => members.some(({ window }) => remainingPercent(window) < 100))
+      .map((window) => groups.get(window)?.key),
+  );
+  const visible = windows.filter((window) => {
+    const group = groups.get(window);
+    return group?.rank !== 1 || usedKeys.has(group.key);
+  });
+  return {
+    windows: showOtherModels ? windows : visible,
+    hasOtherModels: visible.length < windows.length,
+  };
+}
+
 function compareUsageWindows(
   driver: ServerProvider["driver"] | undefined,
   left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,

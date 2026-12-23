@@ -7,7 +7,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  limitPageWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -30,13 +30,14 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { EllipsisMenu } from "../settings/EllipsisMenu.tsx";
 import {
   accountHue,
   emailInitials,
@@ -425,6 +426,11 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
   const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const showOtherModels = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageLimitsShowOtherModels,
+  );
+  const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -440,9 +446,20 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
       </View>
       {single?.email ? <AccountChip email={single.email} /> : null}
       {single ? <CreditCount account={single} /> : null}
+      {hasOtherModels ? (
+        <View layout={{ marginTop: -12, marginBottom: -12, marginRight: -12 }}>
+          <EllipsisMenu
+            accessibilityTitle={m(msg("More actions"))}
+            items={[{ id: "other-models", title: m(msg("Other models")), on: showOtherModels }]}
+            onSelect={() =>
+              void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })
+            }
+          />
+        </View>
+      ) : null}
     </View>
   );
-  const rows = displayLimitWindows(pool).map((window) => ({
+  const rows = windows.map((window) => ({
     window,
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));

@@ -4,7 +4,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-export type EllipsisMenuItem = Omit<MenuItem, "group" | "on">;
+export type EllipsisMenuItem = Omit<MenuItem, "group" | "on"> & { readonly on?: boolean };
 
 /**
  * An ellipsis button that opens a native menu: apps/mobile's ControlPill with `pill`,
@@ -40,7 +40,7 @@ export function EllipsisMenu(props: {
       />
       {disabled ? null : (
         <MenuOverlay
-          items={props.items.map((item) => ({ ...item, group: "", on: false }))}
+          items={props.items.map((item) => ({ ...item, group: "", on: item.on === true }))}
           accessibilityTitle={props.accessibilityTitle}
           onSelect={props.onSelect}
         />

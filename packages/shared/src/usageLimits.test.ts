@@ -16,6 +16,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  limitPageWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -1134,6 +1135,34 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
+  });
+
+  it("hides Antigravity's other models only while untouched beside Gemini", () => {
+    const shown = (gemini: readonly number[], other: readonly number[], showOther = false) => {
+      const windows = [
+        ...gemini.map((usedPercent, index) => ({ id: `gemini-${index}`, usedPercent })),
+        ...other.map((usedPercent, index) => ({ id: `3p-${index}`, usedPercent })),
+      ].map((entry) => ({ ...entry, kind: "weekly" as const, label: "Quota" }));
+      const agy = provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity"),
+        usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
+      });
+      const report = new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { entry: { target: { label: "A" } }, serverConfig: { providers: [agy] } },
+        ],
+      ]);
+      const [pool] = collectLimitPools(collectLimitAccounts(report), now);
+      const page = limitPageWindows(pool!, showOther);
+      return [page.windows.length, page.hasOtherModels];
+    };
+    // agy reports float dust such as 0.0003% on quotas nobody has touched.
+    expect(shown([40, 10], [0, 0.0003])).toEqual([2, true]);
+    expect(shown([40, 10], [0, 0.0003], true)).toEqual([4, true]);
+    expect(shown([40, 10], [0, 12])).toEqual([4, false]);
+    expect(shown([], [0, 0])).toEqual([2, false]);
   });
 });
 
