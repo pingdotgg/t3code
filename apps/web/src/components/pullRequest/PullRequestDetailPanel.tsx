@@ -1718,6 +1718,7 @@ export function PullRequestDetailPanel({
           state: detail.state,
           isDraft: detail.isDraft,
           canApprove:
+            canWriteSourceControl &&
             detail.capabilities.review.verdicts.includes("approve") &&
             detail.viewerPermissions.verdicts.includes("approve"),
           outcomes: reviewOutcomes,

@@ -213,7 +213,8 @@ export function usePullRequestDetail(
             : {
                 ...coreDetail.viewerPermissions,
                 actions: [],
-                // Unmounting an editor discards its dictation, so only a real denial takes these away.
+                // Unmounting an editor discards its dictation, so only a real denial takes these two away.
+                // Anything else that sends must also check `canWriteSourceControl`.
                 comment: !writeDenied && coreDetail.viewerPermissions.comment,
                 resolve: false,
                 verdicts: writeDenied ? [] : coreDetail.viewerPermissions.verdicts,

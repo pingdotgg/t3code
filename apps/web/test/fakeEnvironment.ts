@@ -117,11 +117,12 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  capabilities: Record<string, unknown> = {},
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, ...capabilities },
     },
     auth,
     cwd: "/workspace/render",
@@ -563,8 +564,22 @@ const session: EnvironmentConnectionLease["session"] = {
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
-  closed: Effect.never,
+  closed: Effect.suspend(() => Deferred.await(dropped)),
 };
+
+let dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+let reachable = Deferred.makeUnsafe<void>();
+Deferred.doneUnsafe(reachable, Effect.void);
+
+/** Ends the connection with `error` and leaves the environment unreachable until disposed. */
+export function dropConnection(error: ConnectionAttemptError): Disposable {
+  const connection = dropped;
+  const restored = Deferred.makeUnsafe<void>();
+  dropped = Deferred.makeUnsafe();
+  reachable = restored;
+  Deferred.doneUnsafe(connection, Effect.fail(error));
+  return { [Symbol.dispose]: () => Deferred.doneUnsafe(restored, Effect.void) };
+}
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
 export const fakeDriver = {
@@ -572,7 +587,8 @@ export const fakeDriver = {
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
+    Effect.suspend(() => Deferred.await(reachable)).pipe(
+      Effect.andThen(session.ready),
       Effect.as({
         prepared: {
           environmentId: ENVIRONMENT_ID,
@@ -617,6 +633,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    readonly capabilities?: Record<string, unknown>;
   },
 ): Disposable {
   threads = fixtures;
@@ -626,6 +643,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.capabilities,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

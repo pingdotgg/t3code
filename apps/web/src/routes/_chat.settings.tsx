@@ -1,5 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
@@ -31,8 +32,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
-import { useVoiceTranscriptionDestination } from "../speech/useEnvironmentSpeechInput";
-import { useTranscriptionTestHeld } from "../speech/voiceInputSession";
+import { transcriptionTestOpenAtom } from "../components/settings/transcriptionTestState";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
@@ -152,10 +152,10 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   return notice ?? children;
 }
 
-/** Leaving the page discards a model test's recording, so a reconnect must not replace it. */
+/** Leaving the page discards an open model test, so a dropped connection must not replace it. */
 function VoiceSettingsBoundary({ notice, children }: { notice: ReactNode; children: ReactNode }) {
-  const testHeld = useTranscriptionTestHeld(useVoiceTranscriptionDestination());
-  return notice !== null && !testHeld ? notice : children;
+  const testOpen = useAtomValue(transcriptionTestOpenAtom);
+  return notice !== null && !testOpen ? notice : children;
 }
 
 function SettingsContentLayout() {

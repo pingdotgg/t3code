@@ -1,8 +1,10 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import {
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { VOICE_AUDIO_GRANT_STORAGE_KEY } from "@t3tools/client-runtime/voice-input";
 import {
   EventId,
   MessageId,
@@ -18,6 +20,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -34,6 +37,8 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+// The settings route is lazy too.
+import "~/components/settings/VoiceSettingsPanel";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -60,6 +65,7 @@ import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
+  dropConnection,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -70,6 +76,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { capture } from "../../test/microphone";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
 
@@ -1575,4 +1582,86 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+});
+
+it("keeps an open model test's result while its environment is disconnected", async () => {
+  using microphone = capture();
+  using _environment = installFakeEnvironment([], { capabilities: { voiceTranscription: true } });
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : input,
+      window.location.href,
+    );
+    if (pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    if (pathname.endsWith("/transcribe"))
+      return Promise.resolve(Response.json({ text: "Still here." }));
+    return fetch(input, init);
+  });
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => window.localStorage.removeItem(VOICE_AUDIO_GRANT_STORAGE_KEY));
+  window.localStorage.setItem(
+    VOICE_AUDIO_GRANT_STORAGE_KEY,
+    JSON.stringify({
+      id: "test",
+      destination: { kind: "environment", environmentId: ENVIRONMENT_ID },
+    }),
+  );
+
+  // Without the app's stylesheet the settings backdrop covers the page, so no pointer reaches it.
+  const press = async (name: string) => {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect.element(button).toBeEnabled();
+    (button.element() as HTMLButtonElement).click();
+  };
+  await using _app = await openApp(`/settings/voice?machine=${ENVIRONMENT_ID}`);
+  await press("Advanced");
+  await press("Test model");
+  const stop = page.getByRole("button", { name: "Stop voice input" });
+  await expect.element(stop).toBeVisible();
+  microphone.feed(new Float32Array([0.1, 0.2]));
+  await press("Stop voice input");
+  const result = page.getByRole("status", { name: "Test transcript" });
+  await expect.element(result).toHaveTextContent("Still here.");
+  const element = result.element();
+
+  using _outage = dropConnection(
+    new ConnectionTransientError({ reason: "transport", detail: "Dropped by the test." }),
+  );
+  await expect.element(page.getByText("Waiting for the environment to connect")).toBeVisible();
+  expect(result.element()).toBe(element);
+
+  // Closing the test lets the page say what is wrong.
+  await press("Close model test");
+  await expect.element(page.getByText(/^Reconnect/)).toBeVisible();
 });

@@ -633,20 +633,6 @@ export function useVoiceInputSessionActivity<T>(
   );
 }
 
-// One key for the only model test on screen: the settings scope can resolve to another environment
-// while this one reconnects, and a new owner would discard the recording.
-export const TRANSCRIPTION_TEST_OWNER_KEY = "voice-model-test";
-
-/** Whether the model test in Voice settings holds a recording, or a failed one it can retry. */
-export function useTranscriptionTestHeld(
-  destination: Parameters<typeof useRetainedVoiceInputSession>[0],
-): boolean {
-  const { state, target } = useVoiceInputSessionSnapshot(
-    useRetainedVoiceInputSession(destination).session,
-  );
-  return target?.ownerKey === TRANSCRIPTION_TEST_OWNER_KEY && state.phase !== "idle";
-}
-
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.
 const presentedOwners = new Map<string, number>();
 const presentationListeners = new Set<() => void>();

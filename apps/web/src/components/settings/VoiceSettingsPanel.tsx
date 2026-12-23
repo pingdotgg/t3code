@@ -59,6 +59,7 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
@@ -101,11 +102,8 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import {
-  TRANSCRIPTION_TEST_OWNER_KEY,
-  useTranscriptionTestHeld,
-} from "../../speech/voiceInputSession";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
+import { transcriptionTestOpenAtom } from "./transcriptionTestState";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -1301,6 +1299,10 @@ function SpeechModelBrowser(props: {
   );
 }
 
+// One key for the only test on screen: the settings scope can resolve to another environment
+// while this one reconnects, and a new owner would discard the recording.
+const TRANSCRIPTION_TEST_OWNER_KEY = "voice-model-test";
+
 function TranscriptionTest(props: {
   readonly card: ModelCardProps;
   readonly hidden: boolean;
@@ -1312,7 +1314,9 @@ function TranscriptionTest(props: {
   const gt = useGT();
   const [transcript, setTranscript] = useState<string | null>(null);
   const draft = transcript ?? "";
-  const [showTranscript, setShowTranscript] = useState(false);
+  const [showTranscript, setShowTranscript] = useAtom(transcriptionTestOpenAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a test that leaves the screen stops holding the page and catalog behind it
+  useEffect(() => () => setShowTranscript(false), [setShowTranscript]);
   const draftRef = useRef(draft);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft to the asynchronous transcription controller
   useEffect(() => {
@@ -1498,9 +1502,9 @@ export function VoiceSettingsPanel() {
   const [lastPrepared, setLastPrepared] = useState(prepared);
   if (prepared !== null && prepared !== lastPrepared) setLastPrepared(prepared);
   const catalogConnection = prepared ?? lastPrepared;
-  // Unmounting the test discards its recording, so its catalog outlives a dropped connection.
-  const testHeld = useTranscriptionTestHeld(destination);
-  const holdsTest = testHeld && lastPrepared?.environmentId === destination.environmentId;
+  // Unmounting the test discards its recording and result, so its catalog outlives a dropped connection.
+  const testOpen = useAtomValue(transcriptionTestOpenAtom);
+  const holdsTest = testOpen && lastPrepared?.environmentId === destination.environmentId;
   const catalog = useVoiceModels(prepared, holdsTest);
   const modelStatus = catalog.status;
   const browserConnection = holdsTest ? catalogConnection : prepared;

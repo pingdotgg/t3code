@@ -312,11 +312,19 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
 });
 
 it("keeps an open comment form through a reconnect that cannot confirm access, until access is denied", async () => {
+  const detail = makeDetail(3);
+  const approvable: PullRequestDetail = {
+    ...detail,
+    viewer: "reviewer",
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, verdicts: ["approve"] },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, verdicts: ["approve"] },
+  };
   harness.detailAtoms.set(
     3,
-    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-      AsyncResult.success(makeDetail(3)),
-    ),
+    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(AsyncResult.success(approvable)),
   );
   harness.activityAtoms.set(
     3,
@@ -329,12 +337,15 @@ it("keeps an open comment form through a reconnect that cannot confirm access, u
     harness.access = "granted";
   });
   await using screen = await render(renderPanel(3, false));
+  const approve = screen.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Comment on pull request" }));
   // The composer popup is portalled outside the rendered tree.
   const form = page.getByRole("textbox", { name: "Comment on this pull request" });
   await userEvent.fill(form, "Looks good");
   const element = form.element();
-  const submit = page.getByRole("button", { name: "Comment", exact: true });
+  // The composer's mode toggle has the same name and comes first.
+  const submit = page.getByRole("button", { name: "Comment", exact: true }).last();
   await expect.element(submit).toBeEnabled();
 
   // Unmounting the form would discard its dictation.
@@ -342,6 +353,8 @@ it("keeps an open comment form through a reconnect that cannot confirm access, u
   await screen.rerender(renderPanel(3, false));
   await expect.element(submit).toBeDisabled();
   expect(form.element()).toBe(element);
+  // The header's one-click approval has no draft to protect, so it goes away at once.
+  await expect.element(approve).not.toBeInTheDocument();
 
   harness.access = "denied";
   await screen.rerender(renderPanel(3, false));
