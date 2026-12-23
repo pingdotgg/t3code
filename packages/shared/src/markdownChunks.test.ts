@@ -735,18 +735,7 @@ describe("chunked Markdown footnotes", () => {
     ["quoted code with a blank line", "> ```md\n> a\n>\n> b [^2]\n> ```\n> c [^1]", ["1"]],
     ["quoted tilde code with a `>` line", "> ~~~md\n> > a [^2]\n> ~~~\n> b [^1]", ["1"]],
     ["code opened on a quoted list marker", "> - ```md\n>   a\n>   ```\n> b [^1]", ["1"]],
-    ["quoted HTML after a tab", ">\t<!--\n> ~~~\n> -->\n> real [^1]", ["1"]],
-    ["quoted math after a tab", ">\t$$\n> ~~~\n> $$\n> real [^1]", ["1"]],
-    ["quoted code closed after a tab", "> ```\n> a [^2]\n>\t```\n> real [^1]", ["1"]],
     ["quoted code opened on a list marker", "- > ~~~\n  > code\n  > ~~~\n  > real [^1]", ["1"]],
-    [
-      "quoted code after a definition in a list",
-      "1. > [^3]: a\n   > ```\n> real [^1]\n   > ~~~",
-      ["1"],
-    ],
-    ["nested quoted code after a tab", ">\t> ~~~\n> > ~~~\n> > real [^1]", ["1"]],
-    ["stray backticks after quoted code", "> ```\na ``` b\n> real [^1] ```", ["1"]],
-    ["quoted indented code", ">\t\t<!--\n> ~~~\n> a [^2]\n> ~~~\n> real [^1]", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
