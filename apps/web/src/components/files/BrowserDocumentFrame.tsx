@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
@@ -16,6 +16,7 @@ import {
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_INERT_LINKS_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
@@ -49,6 +50,7 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
@@ -376,6 +378,8 @@ export function HtmlRenderDocument(props: {
     displayHeight: number,
     measured: { readonly width: number | undefined; readonly height: number },
   ) => void;
+  /** The frame still has an estimated height, so the page stays hidden until it reports its own. */
+  readonly awaitingHeight?: boolean;
   /** The whole page has arrived. Without an `htmlDocumentEndUrl` that is when it has also loaded. */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
@@ -389,9 +393,10 @@ export function HtmlRenderDocument(props: {
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
+      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
+  const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
     if (progress.current[step] || reportsHtmlDocumentEnd(src)) return;
@@ -574,7 +579,7 @@ export function HtmlRenderDocument(props: {
           postShortcuts();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
-        className={cn("border-0 scheme-light", props.className)}
+        className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
       {expandedImage !== null ? (

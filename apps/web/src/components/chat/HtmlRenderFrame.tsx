@@ -1,6 +1,8 @@
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -95,11 +97,9 @@ export function HtmlRenderFrame(props: {
   };
   const [contentHeight, setContentHeight] = useState<number>();
   const [remembered] = useState(readRenderHeights);
-  const height = htmlRenderFitHeight(
-    props.htmlRender,
-    width,
-    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width)),
-  );
+  const knownHeight =
+    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width));
+  const height = htmlRenderFitHeight(props.htmlRender, width, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -152,6 +152,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            awaitingHeight={knownHeight === undefined}
             onComplete={() => setIsComplete(true)}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.

@@ -1722,6 +1722,13 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({
       kind: Schema.Literal("monitor"),
       pullRequest: Schema.optional(MonitorPullRequestStamp),
+      /** Only for an approval-only notice. Keep the bounded list so later scans can extend it while queued. */
+      approvalBatch: Schema.optional(
+        Schema.Struct({
+          total: PositiveInt,
+          lines: Schema.Array(Schema.String),
+        }),
+      ),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),

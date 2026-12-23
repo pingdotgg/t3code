@@ -1,5 +1,5 @@
 import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
