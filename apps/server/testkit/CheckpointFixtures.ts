@@ -151,6 +151,7 @@ export function checkpointStoreTestLayer(
 ): Layer.Layer<CheckpointStore.CheckpointStore> {
   return Layer.succeed(CheckpointStore.CheckpointStore, {
     isGitRepository: () => Effect.succeed(false),
+    prepareProjectCheckpoint: unused("CheckpointStore.prepareProjectCheckpoint"),
     captureCheckpoint: unused("CheckpointStore.captureCheckpoint"),
     resolveCleanHead: () => Effect.succeed(null),
     captureHeadCheckpoint: unused("CheckpointStore.captureHeadCheckpoint"),
@@ -158,6 +159,7 @@ export function checkpointStoreTestLayer(
     copyCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
+    saveIndex: unused("CheckpointStore.saveIndex"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,

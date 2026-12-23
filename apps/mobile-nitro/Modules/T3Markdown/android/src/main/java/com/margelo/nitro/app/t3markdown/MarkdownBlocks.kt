@@ -10,8 +10,11 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Layout
+import android.text.Selection
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -19,12 +22,17 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.util.TypedValue
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.HorizontalScrollView
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -200,15 +208,20 @@ internal class TableGrid(
   }
 }
 
+internal class ListMarkerSpan
+
 // Inline code has padding for its background. Images occupy one replacement character.
-private fun CharSequence.cellLabel(): String? {
-  if (this !is Spanned) return toString().trim().ifEmpty { null }
+private fun CharSequence.plainText(includeImageAlt: Boolean, selection: TextView? = null): CharSequence {
+  if (this !is Spanned) return this
   val images = getSpans(0, length, MarkdownImageSpan::class.java)
   val codes = getSpans(0, length, BackgroundColorSpan::class.java)
-  if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
+  val markers = getSpans(0, length, ListMarkerSpan::class.java)
+  if (images.isEmpty() && codes.isEmpty() && markers.isEmpty()) return this
   val label = SpannableStringBuilder(this)
+  if (selection != null) Selection.setSelection(label, selection.selectionStart, selection.selectionEnd)
+  for (marker in markers) label.delete(label.getSpanStart(marker), label.getSpanEnd(marker))
   for (image in images) {
-    val alt = image.alt.trim().ifEmpty { "image" }
+    val alt = if (includeImageAlt) image.alt.trim().ifEmpty { "image" } else ""
     label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
   }
   for (code in codes) {
@@ -218,7 +231,11 @@ private fun CharSequence.cellLabel(): String? {
       label.delete(end - 1, end).delete(start, start + 1)
     }
   }
-  return label.toString().trim().ifEmpty { null }
+  return label
+}
+
+private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
+  return plainText(includeImageAlt).toString().trim().ifEmpty { null }
 }
 
 internal class TableSegment(
@@ -229,6 +246,11 @@ internal class TableSegment(
   private val tableStyle: MarkdownStyle,
   private val density: Float,
 ) : MarkdownSegment() {
+  fun citationText(): String = rows.asSequence()
+    .flatMap { it.asSequence().take(alignments.size) }
+    .mapNotNull { it.cellLabel(includeImageAlt = false) }
+    .joinToString("\n")
+
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     paint.textSize = tableStyle.bodyFontSize * density
@@ -293,9 +315,13 @@ internal class RenderedDocument(val segments: List<MarkdownSegment>, val missing
 
 /** What a document's views tell the hybrid view; one instance per document view. */
 internal class MarkdownCallbacks {
+  var citeLabel = ""
+  var onCite: ((String, Int, Int) -> Unit)? = null
   var onLinkClick: ((String) -> Unit)? = null
   var onLinkLongClick: ((url: String, anchor: View, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
+  var onTextLongClick: ((view: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) -> Unit)? =
+    null
 
   /** The tapped checkbox's index among the document's task items. */
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
@@ -766,8 +792,125 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private var cachedWidthMode = -1
   private var cachedPacked = 0L
 
+  private var selectionView: TextView? = null
+  private var selectionHost: MarkdownTextView? = null
+
+  init {
+    callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
+  }
+
+  fun citationText(selected: View? = null, selection: TextView? = null, onRange: (Int, Int) -> Unit = { _, _ -> }): String = buildString {
+    segments.forEachIndexed { index, segment ->
+      val active = if (selected != null && getChildAt(index) === selected) selection else null
+      val part = when (segment) {
+        is TextSegment -> segment.text.plainText(includeImageAlt = false, selection = active)
+        is CodeSegment -> segment.code
+        is TableSegment -> segment.citationText()
+      }
+      if (part.isEmpty()) return@forEachIndexed
+      if (isNotEmpty()) append('\n')
+      if (active != null) {
+        val start = Selection.getSelectionStart(part).takeIf { it >= 0 } ?: active.selectionStart
+        val end = Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: active.selectionEnd
+        onRange(length + start, length + end)
+      }
+      append(part)
+    }
+  }
+
+  /**
+   * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
+   * selectable `TextView` of the same text over that run, for as long as the selection lasts.
+   */
+  private fun beginSelection(host: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) {
+    endSelection()
+    if (host.parent !== this || host.width <= 0) return
+    val view = TextView(context)
+    view.includeFontPadding = false
+    view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+    view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
+    view.setTextColor(style.bodyColor)
+    view.setLinkTextColor(style.linkColor)
+    view.highlightColor = withAlpha(style.linkColor, 0x55)
+    view.setTextIsSelectable(true)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      view.textSelectHandleLeft?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleLeft(it) }
+      view.textSelectHandleRight?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleRight(it) }
+    }
+    view.setText(segment.text, TextView.BufferType.SPANNABLE)
+    view.customSelectionActionModeCallback = object : ActionMode.Callback {
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        if (callbacks.onCite != null) {
+          val copyOrder = menu.findItem(android.R.id.copy)?.order ?: Menu.NONE
+          menu.add(Menu.NONE, Menu.NONE, copyOrder + 1, callbacks.citeLabel).setOnMenuItemClickListener {
+            if (view.hasSelection()) {
+              var start = -1
+              var end = -1
+              val text = citationText(host, view) { from, to ->
+                start = from
+                end = to
+              }
+              if (start != end) callbacks.onCite?.invoke(text, start, end)
+            }
+            mode.finish()
+            true
+          }
+        }
+        return true
+      }
+
+      override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+      override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = false
+
+      override fun onDestroyActionMode(mode: ActionMode) {
+        post { if (selectionView === view && !view.hasSelection()) endSelection() }
+      }
+    }
+    selectionView = view
+    selectionHost = host
+    addViewInLayout(view, -1, generateDefaultLayoutParams(), true)
+    view.measure(
+      MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+    )
+    view.layout(host.left, host.top, host.left + view.measuredWidth, host.top + view.measuredHeight)
+    host.covered = true
+    // The text view selects the word under its last touch on a long press, and shows the handles
+    // and the toolbar when that touch lifts. The finger still belongs to the run below, which
+    // passes the rest of the touch on.
+    val now = SystemClock.uptimeMillis()
+    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+    view.dispatchTouchEvent(down)
+    down.recycle()
+    if (!view.performLongClick() || !view.hasSelection()) {
+      endSelection()
+      return
+    }
+    host.touchForward = view
+  }
+
+  private fun endSelection() {
+    val view = selectionView ?: return
+    selectionView = null
+    selectionHost?.let {
+      it.covered = false
+      it.touchForward = null
+    }
+    selectionHost = null
+    removeViewInLayout(view)
+    invalidate()
+  }
+
+  override fun onDetachedFromWindow() {
+    endSelection()
+    super.onDetachedFromWindow()
+  }
+
   /** `keepUnchanged` leaves a view alone whose segment reads as before, as all but the last do while streaming. */
   fun setDocument(document: RenderedDocument, style: MarkdownStyle, keepUnchanged: Boolean) {
+    endSelection()
     val next = document.segments
     val sameStyle = shownStyle === style
     shownStyle = style
@@ -883,6 +1026,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       widest = max(widest, child.measuredWidth + inset)
     }
     val width = if (mode == MeasureSpec.EXACTLY) available else widest
+    selectionHost?.let { host ->
+      selectionView?.measure(MeasureSpec.makeMeasureSpec(host.measuredWidth, MeasureSpec.EXACTLY), unbounded)
+    }
     if (mode != MeasureSpec.EXACTLY) {
       // A code block fills the message, however wide the text beside it made that.
       for (index in segments.indices) {
@@ -907,6 +1053,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       child.layout(inset, y, inset + child.measuredWidth, y + child.measuredHeight)
       y += child.measuredHeight
     }
+    val host = selectionHost ?: return
+    selectionView?.let { it.layout(host.left, host.top, host.left + it.measuredWidth, host.top + it.measuredHeight) }
   }
 
   // The bars of the quotes around a code block or a table, and across the gaps between segments;
