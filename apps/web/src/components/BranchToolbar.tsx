@@ -6,6 +6,7 @@ import {
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -27,7 +28,11 @@ import {
 import { flushSync } from "react-dom";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../composerDraftStore";
 import {
   handleHighlightedPinKeyDown,
   isPinnedSectionBoundary,
@@ -38,11 +43,13 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
-import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
   type EnvironmentOption,
+  type PreviousWorktreeSeed,
   resolveContextStripLabelsCompact,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
@@ -95,6 +102,33 @@ import { textDirection } from "~/textDirection";
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
 
+const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
+
+const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId,
+    string | null,
+  ];
+  const projectRefs = [scopeProjectRef(environmentId, projectId)];
+  return Atom.make((get) =>
+    resolvePreviousWorktreeSeed({
+      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
+      currentWorktreePath,
+    }),
+  ).pipe(
+    Atom.withEquality(
+      (previous: PreviousWorktreeSeed | null, next: PreviousWorktreeSeed | null) =>
+        previous === next ||
+        (previous !== null &&
+          next !== null &&
+          previous.branch === next.branch &&
+          previous.worktreePath === next.worktreePath),
+    ),
+    Atom.setIdleTTL(5 * 60_000),
+  );
+});
+
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
   usePreviousWorktree: () => void;
@@ -128,8 +162,10 @@ interface BranchToolbarProps {
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
+  machineLocked?: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
+  composerTarget?: ComposerThreadTarget | undefined;
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
@@ -273,11 +309,17 @@ const RunContextSelector = memo(function RunContextSelector({
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
       label={
-        isPanel
-          ? forceNewWorktree
-            ? gt`Each model starts in its own worktree.`
-            : (workspacePath ?? workspaceLabel)
-          : workspaceLabel
+        isPanel ? (
+          forceNewWorktree ? (
+            gt`Each model starts in its own worktree.`
+          ) : workspacePath ? (
+            <bdi dir="ltr">{workspacePath}</bdi>
+          ) : (
+            workspaceLabel
+          )
+        ) : (
+          workspaceLabel
+        )
       }
     >
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
@@ -717,8 +759,10 @@ export const BranchToolbar = memo(function BranchToolbar({
   autoEnvironmentLabel,
   onAutoEnvironment,
   envLocked,
+  machineLocked = envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
+  composerTarget,
   availableEnvironments,
   onEnvironmentChange,
   trailing,
@@ -735,14 +779,13 @@ export const BranchToolbar = memo(function BranchToolbar({
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
-  const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-  const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
-  const previousWorktreeSeed = canUsePreviousWorktree
-    ? resolvePreviousWorktreeSeed({
-        threads: projectThreads,
-        currentWorktreePath: activeWorktreePath,
-      })
-    : null;
+  const previousWorktreeSeed = useAtomValue(
+    canUsePreviousWorktree
+      ? previousWorktreeSeedAtomFamily(
+          JSON.stringify([environmentId, projectId, activeWorktreePath]),
+        )
+      : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
+  );
   const previousWorktreeLabel = previousWorktreeSeed
     ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m)
     : null;
@@ -775,12 +818,14 @@ export const BranchToolbar = memo(function BranchToolbar({
     ],
   );
 
-  const addTargets = useAddProjectTargets(activeProject, availableEnvironments);
+  const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);
+  const addTargets = machineLocked ? [] : cloneTargets;
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
-  const showEnvironmentPicker = hasMultipleEnvironments && onEnvironmentChange !== undefined;
+  const showEnvironmentPicker =
+    !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // Started threads get no handler but still show which machine they run on,
@@ -864,6 +909,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             onStartFromOriginChange={onStartFromOriginChange}
             {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
             {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
+            composerTarget={composerTarget}
           />
         ) : null}
       </div>
@@ -894,7 +940,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
-                envLocked={envLocked}
+                envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}

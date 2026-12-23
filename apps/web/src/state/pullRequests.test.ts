@@ -311,6 +311,7 @@ describe("pull request list answers across a reload", () => {
       );
       const conflicting = read(row);
       expect(conflicting.mergeability).toBe("conflicting");
+      expect(read(row)).toBe(conflicting);
       expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
       expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
       expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");
@@ -423,17 +424,11 @@ describe("pull request list answers across a reload", () => {
   });
 
   it("names the environment whose list failed while the others' rows still show", () => {
-    listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
-    listAnswers.set(
-      remote,
-      Atom.make(
-        AsyncResult.failure(
-          Cause.fail(
-            new Error("Relay could not reach the environment endpoint (endpoint_request_failed)."),
-          ),
-        ),
-      ),
+    const failure = new Error(
+      "Relay could not reach the environment endpoint (endpoint_request_failed).",
     );
+    listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
+    listAnswers.set(remote, Atom.make(AsyncResult.failure(Cause.fail(failure))));
 
     const view = usePullRequestList([
       { environmentId: local, input },
@@ -443,7 +438,8 @@ describe("pull request list answers across a reload", () => {
     expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([[local, 1]]);
     expect(view.error).toEqual({
       environmentId: remote,
-      message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
+      message: failure.message,
+      failure,
     });
   });
 
