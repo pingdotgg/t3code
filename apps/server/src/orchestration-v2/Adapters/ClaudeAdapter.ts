@@ -6318,6 +6318,10 @@ interface ClaudeLiveQueryContext {
   transcriptPath: string | undefined;
 }
 
+// Once T3 stops the process or its output ends, it takes no further input.
+const hasClaudeQueryEnded = (query: ClaudeLiveQueryContext): boolean =>
+  query.stopping || query.streamEnded;
+
 interface ActiveClaudeToolCall {
   readonly nativeItemId: string;
   readonly toolName: string;
@@ -16138,7 +16142,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
             const continuationSelection = compileClaudeModelSelection(
@@ -16162,7 +16166,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
@@ -16177,7 +16181,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             // A pinned head already decides where a fresh process resumes.
             resumeSessionAt === undefined
           ) {
@@ -16217,7 +16221,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
-            !existing.stopping;
+            !hasClaudeQueryEnded(existing);
           const readLaunchSettings = readClaudeLaunchArgSettings({
             settings: adapterOptions.settings,
             cwd: turnInput.runtimePolicy.cwd,
@@ -16241,7 +16245,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
             !(yield* liveProcessRunsBackgroundWork(existing)) &&
@@ -16252,7 +16256,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             !replaceIdleProcess &&
             (existing.selection.queryIdentity === compiledSelection.queryIdentity ||
               (canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
@@ -16275,7 +16279,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (
             canReuse &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             !existing.query.lostStdioRoute?.() &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
@@ -16298,7 +16302,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             if (
               (yield* Ref.get(queryContext)) === existing &&
-              !existing.stopping &&
+              !hasClaudeQueryEnded(existing) &&
               !existing.query.lostStdioRoute?.()
             ) {
               return existing;
@@ -16311,7 +16315,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (yield* Ref.get(queryContext)) === existing &&
             (existing.nativeThreadId === nativeThreadId ||
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
-            !existing.stopping &&
+            !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               ((existing.query.lostStdioRoute?.() ||
                 existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
@@ -16794,7 +16798,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
             }
             const previousQuery = yield* Ref.get(queryContext);
-            if (previousQuery?.streamEnded) yield* Deferred.await(previousQuery.closed);
+            if (previousQuery?.streamEnded) {
+              // A replay stuck on a file read can hold the exit back; the turn then opens its own process.
+              yield* Deferred.await(previousQuery.closed).pipe(Effect.timeoutOption("10 seconds"));
+            }
             yield* Ref.update(lastTurnRouteByNativeThread, (current) => {
               const updated = new Map(current);
               updated.set(nativeThreadId, {
@@ -17028,7 +17035,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
               const attached = yield* Ref.modify(queryContext, (current) => {
-                if (current?.query !== querySession.query || querySession.stopping) {
+                if (
+                  current?.query !== querySession.query ||
+                  // A continuation sends nothing, so it can still replay what an ended process left.
+                  (promptUuid === null ? querySession.stopping : hasClaudeQueryEnded(querySession))
+                ) {
                   return [false, current];
                 }
                 if (context.nativeThreadId !== querySession.nativeThreadId) {
@@ -17244,7 +17255,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
-                if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {
+                if (
+                  wakeAbsorbed ||
+                  (!context.nativeWakeStarted &&
+                    (hasOpaqueTaskNotification || (querySession.streamEnded && !turnInput.resume)))
+                ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
@@ -17275,7 +17290,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   yield* finalizeActiveTurn({ context, status: "interrupted", completedAt });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                 } else if (!context.nativeWakeStarted && !turnInput.resume) {
-                  yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
+                  // The process that reported this work is gone. Its replacement can only report the
+                  // loss, which it does as it starts.
+                  const reporterIsGone = drained.every((entry) => {
+                    const source = bufferedWakeSources.get(entry);
+                    return source !== undefined && source !== querySession.query;
+                  });
+                  yield* Effect.sleep(
+                    reporterIsGone ? "10 seconds" : CLAUDE_WAKE_TURN_START_DEADLINE,
+                  ).pipe(
                     Effect.andThen(
                       sdkMessageLock.withPermits(1)(
                         Effect.gen(function* () {
@@ -17381,12 +17404,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               next.add(turnInput.providerTurnId);
               return next;
             });
-            if (!(yield* Deferred.isDone(existing.closed))) {
+            const isClosed = Deferred.isDone(existing.closed).pipe(
+              Effect.map((closed) => closed || existing.streamEnded),
+            );
+            if (!(yield* isClosed)) {
               yield* existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
                 Effect.catch((error) =>
-                  Deferred.isDone(existing.closed).pipe(
+                  isClosed.pipe(
                     Effect.flatMap((closed) => (closed ? Effect.void : Effect.fail(error))),
                   ),
                 ),
