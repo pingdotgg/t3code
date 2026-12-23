@@ -231,7 +231,7 @@ export function ThreadHandoffDivider(props: {
   readonly failed?: boolean;
 }) {
   const theme = useTheme();
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const config = useAtomValue(environmentPresentations.pressureFreeConfigAtom(props.environmentId));
   const { endpoints } = props;
   const providers: ReadonlyArray<HandoffProvider> = (config?.providers ?? []).map((provider) => {
     const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;

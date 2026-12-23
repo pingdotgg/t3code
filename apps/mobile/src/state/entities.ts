@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { PressureFreeServerConfig } from "@t3tools/client-runtime/state/presentation";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -31,7 +32,8 @@ import { msg, useGT, useMessages } from "gt-react-native";
 
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
-import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { environmentPresentations } from "./presentation";
+import { environmentServerConfigsAtom } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
@@ -43,7 +45,7 @@ const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-shell:empty"),
 );
-const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
+const EMPTY_SERVER_CONFIG_ATOM = Atom.make<PressureFreeServerConfig | null>(null).pipe(
   Atom.withLabel("mobile-server-config:empty"),
 );
 const EMPTY_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
@@ -260,11 +262,11 @@ export function resolveThreadLink(
 
 export function useEnvironmentServerConfig(
   environmentId: EnvironmentId | null,
-): ServerConfig | null {
+): PressureFreeServerConfig | null {
   return useAtomValue(
     environmentId === null
       ? EMPTY_SERVER_CONFIG_ATOM
-      : serverEnvironment.configValueAtom(environmentId),
+      : environmentPresentations.pressureFreeConfigAtom(environmentId),
   );
 }
 

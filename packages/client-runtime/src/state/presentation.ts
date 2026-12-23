@@ -92,7 +92,8 @@ function sameShallowRecord<T extends object>(previous: T, next: T): boolean {
   );
 }
 
-type PressureFreeServerConfig = Omit<ServerConfig, "hostPressure">;
+/** The server config without `hostPressure`, for readers that need more than one field of it. */
+export type PressureFreeServerConfig = Omit<ServerConfig, "hostPressure">;
 
 function withoutProviders(
   config: PressureFreeServerConfig | null,
@@ -256,6 +257,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
   return {
+    pressureFreeConfigAtom,
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,

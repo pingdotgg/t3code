@@ -21,11 +21,14 @@ export function useThreadTitleMenu(
 ) {
   const m = useMessages();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const settings = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings,
+  );
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || denied || !config) return undefined;
+  if (!thread || denied || !settings) return undefined;
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
   const pin = {
@@ -52,7 +55,7 @@ export function useThreadTitleMenu(
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;
-      const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
+      const choices = threadTitleSnoozes(new Date(), settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [
         ...choices.map(({ title, subtitle }) => ({
           title: [title, subtitle].filter(Boolean).join(" · "),

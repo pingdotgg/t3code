@@ -1,6 +1,7 @@
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
-import { EnvironmentId, ThreadId, type ServerConfig } from "@t3tools/contracts";
+import type { PressureFreeServerConfig } from "@t3tools/client-runtime/state/presentation";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 export interface EnvironmentRuntimeState {
   readonly connectionState: EnvironmentConnectionPhase;
@@ -9,7 +10,7 @@ export interface EnvironmentRuntimeState {
   readonly connectionErrorTraceId: string | null;
   /** Reconnecting only because the host has not approved this device yet. */
   readonly connectionAwaitingApproval?: true;
-  readonly serverConfig: ServerConfig | null;
+  readonly serverConfig: PressureFreeServerConfig | null;
 }
 
 export interface ConnectedEnvironmentSummary {
