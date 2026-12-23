@@ -164,36 +164,72 @@ export function scrubErrorTag(name: unknown): string {
   return redactAll(name, [TOKEN_PREFIX, JWT]) === name ? name : "Error";
 }
 
-// A stack location: V8 writes `at fn (location)` or `at location`, and Safari and Firefox write
-// `fn@location`.
-const STACK_LOCATION = /^(?:at (?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?::\d+)?\)?$/u;
+// A stack location: V8 writes `at fn (location)`, `at location` or `at async location`, and Safari
+// and Firefox write `fn@location`.
+const STACK_LOCATION = /^(?:at (?:async )?(?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?::\d+)?\)?$/u;
+// A frame with no file: V8's `at Array.map (<anonymous>)` and `at async Promise.all (index 0)`,
+// Safari's `map@[native code]`.
+const FILELESS_FRAME =
+  /^(?:at (?:.+ \()?(?:<anonymous>|native|index \d+)\)?|[^\s@]*@\[native code\])$/u;
+const isFrame = (line: string) => STACK_LOCATION.test(line) || FILELESS_FRAME.test(line);
 // The shapes ingest keeps: a workspace source file or a bundle chunk.
 const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
 
+// `file:///C:/a` and `C:/a`, or `file:///a` and `/a`, are one file.
+const withoutFileScheme = (location: string) =>
+  location.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/u, "");
+
+/** Where this build of T3 Code runs from: the folder or origin its own stack frames are under. */
+const ownAppRoot = (): string | undefined => {
+  for (const line of (new Error("root").stack ?? "").split("\n")) {
+    const location = withoutFileScheme(
+      STACK_LOCATION.exec(line.trim().replaceAll("\\", "/"))?.[1] ?? "",
+    ).replace(/[?#].*$/u, "");
+    const file = APP_FILE.exec(location)?.[1];
+    if (file === undefined) continue;
+    const root = location.slice(0, -file.length);
+    // A bare `/` or `C:/` would vouch for every path on the machine.
+    return /[^/:]\/$/u.test(root) ? root : undefined;
+  }
+  return undefined;
+};
+
 /**
- * The T3 Code frames of an error's stack as `file:line`, never its message. A message can hold
- * lines shaped like frames, such as a stack a tool printed, so it is cut out by its own text
- * first. Only the frame lines at the end of what is left are read.
+ * The T3 Code frames of an error's stack as `file:line`, never its message, which is cut out by
+ * its own text first. Only the frame lines at the end of what is left are read: a shortened
+ * message leaves lines shaped like frames. Above a frame with no file, only `appRoot` files count.
  */
-export function extractAppStackFrames(error: unknown, maxFrames = 8): Array<string> {
+export function extractAppStackFrames(
+  error: unknown,
+  maxFrames = 8,
+  appRoot = ownAppRoot(),
+): Array<string> {
   if (!(error instanceof Error) || typeof error.stack !== "string") return [];
   let stack = error.stack;
   const message = typeof error.message === "string" ? error.message : "";
   const messageAt = message === "" ? -1 : stack.indexOf(message);
   if (messageAt !== -1) {
     stack = stack.slice(messageAt + message.length);
-  } else if (message !== "" && !STACK_LOCATION.test(stack.split("\n", 1)[0]!.trim())) {
+  } else if (message !== "" && !isFrame(stack.split("\n", 1)[0]!.trim())) {
     // A V8 header whose message we cannot find: its lines cannot be told from frames.
     return [];
   }
   const lines = stack.split("\n").map((line) => line.trim().replaceAll("\\", "/"));
   while (lines.at(-1) === "") lines.pop();
-  const first = lines.findLastIndex((line) => !STACK_LOCATION.test(line)) + 1;
+  const trusted = lines.findLastIndex((line) => !STACK_LOCATION.test(line)) + 1;
+  let first = trusted;
+  if (appRoot !== undefined) while (first > 0 && isFrame(lines[first - 1]!)) first--;
   const frames: Array<string> = [];
-  for (const line of lines.slice(first)) {
-    if (frames.length >= maxFrames) break;
-    const [, location = "", row] = STACK_LOCATION.exec(line) ?? [];
+  for (let index = first; index < lines.length && frames.length < maxFrames; index++) {
+    const [, location = "", row] = STACK_LOCATION.exec(lines[index]!) ?? [];
+    const path = withoutFileScheme(location);
+    if (
+      index < trusted &&
+      (appRoot === undefined || !path.startsWith(appRoot) || path.includes("/../"))
+    ) {
+      continue;
+    }
     // Dependency frames are not ours. A global install keeps our own bundle under node_modules.
     if (location.includes("/node_modules/") && !location.includes("/node_modules/t3/dist/")) {
       continue;

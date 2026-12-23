@@ -163,6 +163,50 @@ describe("extractAppStackFrames", () => {
       "assets/index-Ab12.js:1",
     ]);
   });
+
+  it("keeps the app frames above a frame with no file", () => {
+    const root = "/Users/sam/Code/t3code/";
+    const stack = [
+      "Error: failed",
+      // What a message shortened after its stack was captured leaves behind.
+      "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3",
+      "    at /Users/sam/Code/t3code/../../../home/test/apps/acme/src/plan.ts:1:1",
+      "    at handler (file:///Users/sam/Code/t3code/apps/server/src/ws.ts:120:14)",
+      "    at Array.map (<anonymous>)",
+      "    at new Promise (<anonymous>)",
+      "    at async Promise.all (index 0)",
+      "    at async file:///Users/sam/Code/t3code/apps/server/src/bin.ts:8:1",
+    ].join("\n");
+    const failure = (text: string) => Object.assign(new Error("failed"), { stack: text });
+    expect(extractAppStackFrames(failure(stack), 8, root)).toEqual([
+      "apps/server/src/ws.ts:120",
+      "apps/server/src/bin.ts:8",
+    ]);
+    // Where T3 Code runs from is unknown: only the frames after the last such frame count.
+    expect(extractAppStackFrames(failure(stack), 8, undefined)).toEqual([
+      "apps/server/src/bin.ts:8",
+    ]);
+    const safari = [
+      "parse@[native code]",
+      "read@https://app.t3.codes/assets/index-Ab12.js:1:9920",
+      "map@[native code]",
+      "run@https://app.t3.codes/assets/index-Ab12.js:4:12",
+    ].join("\n");
+    expect(extractAppStackFrames(failure(safari), 8, "https://app.t3.codes/")).toEqual([
+      "assets/index-Ab12.js:1",
+      "assets/index-Ab12.js:4",
+    ]);
+  });
+
+  it("finds where it runs from in a real stack", () => {
+    const quoted = "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3";
+    const [error] = [0].map(() => new Error(`failed\n${quoted}`));
+    expect(error!.stack).toContain(`${quoted}\n`);
+    error!.message = "failed";
+    const [frame, ...rest] = extractAppStackFrames(error);
+    expect(frame).toMatch(/^packages\/shared\/src\/telemetryScrub\.test\.ts:\d+$/u);
+    expect(rest.join()).not.toContain("quarterly");
+  });
 });
 
 describe("feedback text", () => {
