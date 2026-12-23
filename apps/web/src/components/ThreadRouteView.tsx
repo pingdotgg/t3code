@@ -191,14 +191,16 @@ export function ThreadRouteView({
       ? serverEnvironment.hiddenThreadTagsAtom(unlistedThreadRef.environmentId)
       : NO_THREAD,
   );
-  // An already visible root can stay mounted while its family loads. Detail can learn a new tag first.
+  // An already visible thread can stay mounted while its family loads, unless its parent is hidden
+  // or, for a root, its detail learned a hidden tag first.
   const offShellBlocked =
     needsVisibilityCheck &&
     !(
       previouslyOpen &&
       checkingVisibility &&
-      unlistedParentKey === null &&
-      !hiddenTags?.some((tag) => unlistedThread?.tags?.includes(tag))
+      (unlistedParentKey === null
+        ? !hiddenTags?.some((tag) => unlistedThread?.tags?.includes(tag))
+        : !hiddenKeys.has(unlistedParentKey))
     );
   const renderState = resolveThreadRouteRenderState({
     previouslyOpen,
