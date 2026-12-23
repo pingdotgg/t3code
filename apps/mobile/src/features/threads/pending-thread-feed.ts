@@ -5,6 +5,7 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import {
+  isAsyncFeedMessage,
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -93,7 +94,12 @@ export function createThreadFeedGrouping() {
     // Folding can hide the last answer. Only that answer owns the run's footer.
     const lastAnswer = new Map<RunId, string>();
     for (const entry of options.unfoldedFeed ?? feed) {
-      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
+      if (
+        entry.type === "message" &&
+        entry.message.role === "assistant" &&
+        entry.message.runId &&
+        !isAsyncFeedMessage(entry.message)
+      ) {
         lastAnswer.set(entry.message.runId, entry.message.id);
       }
     }

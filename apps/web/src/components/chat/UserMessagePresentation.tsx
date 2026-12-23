@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronDownIcon, type LucideIcon } from "lucide-react";
@@ -27,26 +27,39 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
+  onOpenLabel?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const Icon = props.icon;
-  return (
+  const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
+  const labelClassName = cn(
+    "shrink-0 text-muted-foreground",
+    props.fitLabel !== true && "max-w-1/2 truncate",
+  );
+  const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
+  const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
+      // A message of attachments alone has no summary, and its label is then a link beside this.
+      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+        // Beside a link, it still takes clicks anywhere else on the row.
+        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
+      )}
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
-        className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
-        )}
-        dir={props.fitLabel === true ? undefined : textDirection(props.label)}
-      >
-        {props.label}
-      </span>
+      {props.onOpenLabel ? null : (
+        <>
+          {icon}
+          <span className={labelClassName} dir={labelDirection}>
+            {props.label}
+          </span>
+        </>
+      )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
         {props.summary.normalize("NFC")}
@@ -58,6 +71,29 @@ export function FoldedMessageHeader(props: {
         )}
       />
     </button>
+  );
+  if (!props.onOpenLabel) return toggle;
+  return (
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
+      {icon}
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            onClick={props.onOpenLabel}
+            className={cn(
+              labelClassName,
+              "relative z-1 cursor-pointer rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            )}
+            dir={labelDirection}
+          />
+        }
+        label={gt`Open thread ${{ title: props.label }}`}
+      >
+        {props.label}
+      </SharedTooltipTrigger>
+      {toggle}
+    </div>
   );
 }
 

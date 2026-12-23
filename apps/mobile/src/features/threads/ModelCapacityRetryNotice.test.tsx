@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
@@ -19,11 +18,17 @@ vi.mock("react-native", () => ({
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../state/threads", () => ({
-  useEnvironmentThread: (_environmentId: string | null, threadId: string | null) => ({
-    data: threadId === null ? Option.none() : Option.some(harness.loadSnapshot(threadId)),
-  }),
-}));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const threadAtoms = Atom.family((threadId: string) =>
+    Atom.make(() => ({ projection: harness.loadSnapshot(threadId) })),
+  );
+  return {
+    environmentThreadDetails: {
+      threadAtom: (ref: { readonly threadId: string }) => threadAtoms(ref.threadId),
+    },
+  };
+});
 
 import { ModelCapacityRetryNotice } from "./ModelCapacityRetryNotice";
 

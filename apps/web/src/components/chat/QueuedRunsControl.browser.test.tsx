@@ -253,7 +253,7 @@ it("shows assistant quotes as citation chips in an expanded agent message", asyn
   };
   await using _screen = await renderQueue();
 
-  await page.getByRole("button", { name: /Release lead/ }).click();
+  await page.getByRole("button", { name: "Review finished.", exact: false }).click();
   await expect
     .element(page.getByRole("link", { name: `View cited assistant text: ${quotedText}` }))
     .toBeVisible();
@@ -327,12 +327,10 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await expect.element(page.getByText(/Follow the runbook/)).toBeVisible();
   await expect.element(page.getByRole("link", { name: "Open automation" })).toBeInTheDocument();
 
-  await expect.element(page.getByRole("button", { name: /Release lead/ })).toBeVisible();
-  await page.getByRole("button", { name: "Open thread" }).nth(0).click({ force: true });
+  await page.getByRole("button", { name: "Release lead" }).click();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread:lead", "environment:test");
   // A sender in a connected linked environment keeps the title it sent and opens there.
-  await expect.element(page.getByRole("button", { name: /Title when sent/ })).toBeVisible();
-  await page.getByRole("button", { name: "Open thread" }).nth(1).click({ force: true });
+  await page.getByRole("button", { name: "Title when sent" }).click();
   expect(onOpenThread).toHaveBeenLastCalledWith("thread:linked-lead", "environment:linked");
 
   await expect.element(page.getByText("Sent by T3 Code")).toBeVisible();
