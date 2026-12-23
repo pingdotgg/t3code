@@ -10,7 +10,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   compileResolvedKeybindingsConfig,
@@ -21,6 +21,8 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { RightPanelSheet } from "../RightPanelSheet";
+import { Dialog, DialogPopup } from "../ui/dialog";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
@@ -420,6 +422,8 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     keybindings: [
       ctrlAlt("b", "rightPanel.toggle"),
       ctrlAlt("k", "rightPanel.close"),
+      ctrlAlt("d", "diff.toggle"),
+      ctrlAlt("i", "threadPanel.toggle"),
       ctrl("x", "thread.stop", true),
     ],
     scriptKeybindings: [],
@@ -438,6 +442,8 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     commands: {
       "rightPanel.toggle": () => void props.ran.push("toggle"),
       "rightPanel.close": () => void props.ran.push("close"),
+      "diff.toggle": () => void props.ran.push("diff"),
+      "threadPanel.toggle": () => void props.ran.push("details"),
       "thread.stop": () => void props.ran.push("stop"),
     },
     fallback: () => undefined,
@@ -464,6 +470,38 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   await userEvent.keyboard("q");
 
   expect(ran).toEqual(["toggle", "close", "toggle"]);
+});
+
+it("leaves the panels alone while a dialog is open", async () => {
+  const ran: string[] = [];
+  const view = (dialogOpen: boolean) => (
+    <>
+      <ChatWithSideChatPane ran={ran} />
+      <RightPanelSheet open={!dialogOpen} animationDurationMs={0} onClose={() => {}}>
+        <div>Panel</div>
+      </RightPanelSheet>
+      {dialogOpen ? (
+        <Dialog open>
+          <DialogPopup aria-label="Commit changes">
+            <input aria-label="Commit message" />
+          </DialogPopup>
+        </Dialog>
+      ) : null}
+    </>
+  );
+  await using screen = await render(view(true), options);
+  await expect.element(page.getByLabelText("Commit message")).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Alt>}BKDI{/Alt}{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+  await vi.waitFor(() => expect(ran).toEqual(["stop"]));
+
+  await screen.rerender(view(false));
+  await expect
+    .element(page.getByRole("dialog", { name: "Commit changes" }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+  await userEvent.keyboard("{Control>}{Alt>}BKDI{/Alt}{/Control}");
+  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "diff", "details"]));
 });
 
 it.each(["video", "audio"] as const)(

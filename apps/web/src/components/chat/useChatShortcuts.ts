@@ -24,6 +24,7 @@ import {
   ESCAPE_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
@@ -49,6 +50,24 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.previousTurn",
   "thread.nextTurn",
 ]);
+/** Commands that would act behind a menu or dialog. */
+const OPEN_LAYER_BLOCKED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "rightPanel.close",
+  "rightPanel.toggle",
+  "rightPanel.toggleMaximized",
+  "terminal.toggle",
+  "diff.toggle",
+  "threadPanel.toggle",
+]);
+// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
+const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+function isBlockedByOpenLayer(command: KeybindingCommand): boolean {
+  if (!OPEN_LAYER_BLOCKED_COMMANDS.has(command)) return false;
+  const selector = command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
+  return document.querySelector(selector) !== null;
+}
 
 function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   const selection = doc.getSelection();
@@ -205,6 +224,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (isBlockedByOpenLayer(command)) return;
     if (command === "thread.stop" && deferEscapeStop(event)) return;
     const run =
       input.commands[command] ??
