@@ -736,6 +736,18 @@ export class WslRuntimeArchiveMissingError extends Schema.TaggedError<WslRuntime
   }
 }
 
+export class WslRuntimeArchiveNameError extends Schema.TaggedError<WslRuntimeArchiveNameError>()(
+  "WslRuntimeArchiveNameError",
+  {
+    archivePath: Schema.String,
+    expectedName: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `This build needs a WSL runtime archive named ${this.expectedName}, got ${this.archivePath}.`;
+  }
+}
+
 export class WindowsServerSidecarPackError extends Schema.TaggedError<WindowsServerSidecarPackError>()(
   "WindowsServerSidecarPackError",
   {
@@ -3217,9 +3229,9 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
   );
 });
 
-// Match cliArchiveStem without its circular import. WSL uses the Windows host's architecture.
-export const wslRuntimeArchiveStem = (version: string, arch: typeof BuildArch.Type): string =>
-  `t3-${version}-linux-${arch}`;
+// A version here would change every tar header, so each Windows update would download the whole
+// archive again. Installers strip this directory. WSL uses the Windows host's architecture.
+export const wslRuntimeArchiveStem = (arch: typeof BuildArch.Type): string => `t3-linux-${arch}`;
 
 export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<string> =>
   listing
@@ -3513,7 +3525,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly stageDistDir: string;
   readonly appExecutableName: string;
   readonly targetArch: typeof BuildArch.Type;
-  readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
@@ -3675,7 +3686,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
     // The WSL installer finds t3 under the archive's single stem-named directory.
-    const stem = wslRuntimeArchiveStem(input.appVersion, input.targetArch);
+    const stem = wslRuntimeArchiveStem(input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
     if (topLevel.size !== 1 || !topLevel.has(stem)) {
       return yield* invalidWslRuntime(
@@ -4311,6 +4322,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.wslRuntime !== undefined &&
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
+    // Only the file name carries the archive's version.
+    const expectedName = `t3-${appVersion}-linux-${options.arch}.tar.gz`;
+    if (path.basename(options.wslRuntime) !== expectedName) {
+      return yield* new WslRuntimeArchiveNameError({
+        archivePath: options.wslRuntime,
+        expectedName,
+      });
+    }
     yield* stageWslRuntimeArchive({
       sourceArchivePath: options.wslRuntime,
       archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
@@ -4411,7 +4430,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
       targetArch: options.arch,
-      appVersion,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
