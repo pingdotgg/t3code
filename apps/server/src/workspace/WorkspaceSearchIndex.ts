@@ -414,11 +414,11 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
+  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
-function foldCaseForFffLiteralQuery(query: string): string {
+function foldCaseForFffLiteralQuery(query: string, caseSensitive = false): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
   let result = "";
@@ -427,12 +427,18 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
-      const codePoint = character.codePointAt(0)!;
-      return codePoint <= 0x7f
-        ? `\\x${codePoint.toString(16).padStart(2, "0")}`
-        : `\\u{${codePoint.toString(16)}}`;
-    });
+    const encoded = raw
+      .split("\\")
+      .map((part) =>
+        caseSensitive ? Array.from(part, escapeRegExp).join("") : foldCaseForLiteralSearch(part),
+      )
+      .join("\\x5c")
+      .replace(/\p{White_Space}/gu, (character) => {
+        const codePoint = character.codePointAt(0)!;
+        return codePoint <= 0x7f
+          ? `\\x${codePoint.toString(16).padStart(2, "0")}`
+          : `\\u{${codePoint.toString(16)}}`;
+      });
     result +=
       isGrepFilterWord(encoded) || /^(?:\\[*!/]|[!*])/.test(encoded)
         ? `\\x00{0}${encoded}`
@@ -449,9 +455,13 @@ function foldCaseForFffLiteralQuery(query: string): string {
       if (runStart >= 0) {
         const separatorStart = wordStart - 1;
         flushRun(separatorStart);
-        result += query.slice(separatorStart, wordEnd).toLowerCase();
+        result += caseSensitive
+          ? query.slice(separatorStart, wordEnd)
+          : query.slice(separatorStart, wordEnd).toLowerCase();
       } else {
-        result += query.slice(index, wordEnd).toLowerCase();
+        result += caseSensitive
+          ? query.slice(index, wordEnd)
+          : query.slice(index, wordEnd).toLowerCase();
       }
       index = wordEnd;
       continue;
@@ -483,22 +493,17 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (!input.caseSensitive && foldsCase(input.query)) {
-    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  // fff's plain mode turns `\\n` into a newline and drops a leading escape before `/`, `*` or `!`.
+  if (SIGNIFICANT_REGEX_WHITESPACE.test(input.query) || /\\n|(?:^|\s)\\[*!/]/.test(input.query)) {
+    return {
+      searchQuery: foldCaseForFffLiteralQuery(input.query, input.caseSensitive),
+      regexMode: true,
+    };
   }
-  const lone = input.query.trim();
-  // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
-  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
-    // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
-    const text = input.caseSensitive
-      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
-      : foldCaseForLiteralSearch(lone);
-    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
-  }
-  return {
-    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
-    regexMode: false,
-  };
+  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
+  return foldsCase(input.query)
+    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
+    : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -2015,7 +2020,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     prefilterWholeWord: boolean,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
-    // fff. A lone word only filters in regex mode.
+    // fff. A lone word is never a filter to fff.
     const words = input.query.trim().split(/\s+/);
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
@@ -2825,7 +2830,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
-        wordQuery = undefined;
         continue;
       }
 

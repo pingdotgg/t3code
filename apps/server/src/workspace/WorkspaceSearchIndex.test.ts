@@ -627,6 +627,69 @@ it.live("finds plain whole-word phrase hits past the line preview", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("keeps literal whitespace and escapes in plain content searches", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-search-literal-whitespace-",
+    });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "search.ts"),
+      [
+        "foo\\n",
+        "  return",
+        "return",
+        "a  b",
+        "a b",
+        "a\tb",
+        "trail ",
+        "trail",
+        "re = /\\/api/",
+        "path /api",
+        "re2 = /\\*x/",
+        "star *x",
+        "sh \\!x",
+        "bang !x",
+        "foo \\*x",
+        "foo *x",
+        "é\\/api",
+        "é/api",
+      ].join("\n") + "\n",
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "  return\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string, caseSensitive = false) =>
+      searchIndex
+        .searchContents({ query, limit: 10, caseSensitive, wholeWord: false, useRegex: false })
+        .pipe(
+          Effect.map((result) =>
+            result.matches
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
+              .map((match) => `${match.path}:${match.lineNumber}`),
+          ),
+        );
+
+    expect(yield* search("foo\\n")).toEqual(["search.ts:1"]);
+    expect(yield* search("foo\\n", true)).toEqual(["search.ts:1"]);
+    expect(yield* search("  return")).toEqual(["other.txt:1", "search.ts:2"]);
+    expect(yield* search("  return", true)).toEqual(["other.txt:1", "search.ts:2"]);
+    expect(yield* search("a  b")).toEqual(["search.ts:4"]);
+    expect(yield* search("a  b", true)).toEqual(["search.ts:4"]);
+    expect(yield* search("a\tb")).toEqual(["search.ts:6"]);
+    expect(yield* search("trail ")).toEqual(["search.ts:7"]);
+    expect(yield* search("trail ", true)).toEqual(["search.ts:7"]);
+    expect(yield* search("  return *.ts")).toEqual(["search.ts:2"]);
+    expect(yield* search("\\/api")).toEqual(["search.ts:9", "search.ts:17"]);
+    expect(yield* search("\\/api", true)).toEqual(["search.ts:9", "search.ts:17"]);
+    expect(yield* search("\\*x")).toEqual(["search.ts:11", "search.ts:15"]);
+    expect(yield* search("\\!x")).toEqual(["search.ts:13"]);
+    expect(yield* search("foo \\*x")).toEqual(["search.ts:15"]);
+    // Queries containing only spaces or tabs remain out of scope because the web input never sends them.
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("finds non-ASCII capitals as typed with match case off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
