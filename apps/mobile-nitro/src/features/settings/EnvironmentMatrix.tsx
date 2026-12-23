@@ -8,7 +8,7 @@ import {
   matrixState,
   matrixStateLabel,
 } from "@t3tools/client-runtime/environment-matrix";
-import type { Msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import type { ReactNode } from "react";
@@ -323,7 +323,7 @@ export function MatrixListRow(props: {
             <Icon name="ellipsis" size={18} color={theme.secondary} />
             <MenuOverlay
               items={menu.items}
-              accessibilityTitle={props.title}
+              accessibilityTitle={m(msg`Actions for ${{ title: props.title }}`)}
               onSelect={menu.onSelect}
             />
           </View>
@@ -336,7 +336,10 @@ export function MatrixListRow(props: {
           <Icon name="chevron.down" size={14} color={theme.chevron} />
           <MenuOverlay
             items={menu.items}
-            accessibilityTitle={props.title}
+            // The menu's native button covers the row, so its label carries the row's text.
+            accessibilityTitle={[props.title, note == null ? undefined : m(note.text), props.value]
+              .filter(Boolean)
+              .join(", ")}
             onSelect={menu.onSelect}
           />
         </>
