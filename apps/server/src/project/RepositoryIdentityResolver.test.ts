@@ -141,6 +141,38 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  it.effect("keys a bare forge name by its private web host, which change requests need", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-ssh-forge-test-",
+      });
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@gitlab:owner/repo.git"]);
+
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            input.command === "ssh"
+              ? Effect.succeed({
+                  stdout: "user git\nhostname gitlab.example.com\nport 22\n",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                })
+              : runner.run(input),
+        }),
+      );
+
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("gitlab.example.com/owner/repo");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
