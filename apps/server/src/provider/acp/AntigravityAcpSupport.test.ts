@@ -42,18 +42,18 @@ function makeModelRuntime(
 ) {
   const selections: string[] = [];
   const setModel = Effect.fn("AntigravityAcpSupportTest.setModel")(function* (model: string) {
-    if (failure) return yield* failure;
     selections.push(model);
+    if (failure) return yield* failure;
   });
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
   ) {
-    if (failure) return yield* failure;
     selections.push(
       `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
     );
+    if (failure) return yield* failure;
     return { configOptions };
   });
   return {
@@ -341,7 +341,7 @@ describe("applyAntigravityAcpModelSelection", () => {
       }).pipe(Effect.flip);
 
       expect(error).toBe(refusal);
-      expect(selections).toEqual([]);
+      expect(selections).toEqual(["model=gemini-removed (unlisted)"]);
     }),
   );
 });
