@@ -6,7 +6,7 @@ import {
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useProjects, useThreadShell } from "../state/entities";
+import { useProjects, useQuietThreadShellSelector } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -129,13 +129,14 @@ export function useOpenPullRequest(options?: {
   };
   const environmentId = options?.context?.environmentId ?? first(routeContext?.environmentId);
   const threadId = first(routeContext?.threadId);
-  const thread = useThreadShell(
+  const threadProjectId = useQuietThreadShellSelector(
     environmentId && threadId
       ? { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) }
       : null,
+    (thread) => thread?.projectId,
   );
   const projectId =
-    options?.context?.projectId ?? first(routeContext?.projectId) ?? thread?.projectId;
+    options?.context?.projectId ?? first(routeContext?.projectId) ?? threadProjectId;
   const navigateToPullRequest = useNavigateToPullRequest({ replace: options?.replace });
   return (url: string) =>
     navigateToPullRequest(
