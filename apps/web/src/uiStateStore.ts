@@ -1,10 +1,12 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@t3tools/contracts";
+import { EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
+const TAB_PROJECT_SCOPE_KEY = "t3code:sidebar-project-scope:v1";
+const isEnvironmentId = Schema.is(EnvironmentId);
 const LEGACY_PERSISTED_STATE_KEYS = [
   "t3code:renderer-state:v8",
   "t3code:renderer-state:v7",
@@ -28,6 +30,7 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  sidebarExcludedEnvironmentIds?: string[];
   pullRequestMergeMethod?: string;
 }
 
@@ -35,6 +38,7 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  sidebarExcludedEnvironmentIds: EnvironmentId[];
 }
 
 export interface UiThreadState {
@@ -56,6 +60,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarExcludedEnvironmentIds: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -141,6 +146,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
+    sidebarExcludedEnvironmentIds: sanitizeStringArray(parsed.sidebarExcludedEnvironmentIds).filter(
+      isEnvironmentId,
+    ),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
@@ -150,7 +158,15 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   };
 }
 
-function readPersistedState(): UiState {
+function decodePersistedState(raw: string): UiState {
+  try {
+    return parsePersistedState(JSON.parse(raw) as PersistedUiState);
+  } catch {
+    return initialState;
+  }
+}
+
+function readPersistedState(): UiState | null {
   if (typeof window === "undefined") {
     return initialState;
   }
@@ -162,19 +178,39 @@ function readPersistedState(): UiState {
         if (!legacyRaw) {
           continue;
         }
-        return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
+        return decodePersistedState(legacyRaw);
       }
       return initialState;
     }
-    return parsePersistedState(JSON.parse(raw) as PersistedUiState);
+    return decodePersistedState(raw);
   } catch {
-    return initialState;
+    return null;
   }
 }
 
-export function persistState(state: UiState): void {
+function writeTabProjectScope(projectKeys: readonly string[]): void {
+  try {
+    window.sessionStorage.setItem(TAB_PROJECT_SCOPE_KEY, JSON.stringify(projectKeys));
+  } catch {}
+}
+
+// Each tab keeps its own project filter across reloads. The shared copy seeds
+// new tabs and app launches, where sessionStorage starts empty.
+function readInitialState(): UiState {
+  const shared = readPersistedState() ?? initialState;
+  try {
+    const raw = window.sessionStorage.getItem(TAB_PROJECT_SCOPE_KEY);
+    if (raw !== null) {
+      return { ...shared, sidebarProjectScopeKeys: sanitizeStringArray(JSON.parse(raw)) };
+    }
+  } catch {}
+  writeTabProjectScope(shared.sidebarProjectScopeKeys);
+  return shared;
+}
+
+export function persistState(state: UiState): boolean {
   if (typeof window === "undefined") {
-    return;
+    return false;
   }
   try {
     window.localStorage.setItem(
@@ -185,6 +221,7 @@ export function persistState(state: UiState): void {
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+        sidebarExcludedEnvironmentIds: state.sidebarExcludedEnvironmentIds,
         // Older clients read only this field.
         sidebarProjectScopeKey:
           state.sidebarProjectScopeKeys.length === 1
@@ -193,29 +230,28 @@ export function persistState(state: UiState): void {
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
-    if (!legacyKeysCleanedUp) {
+  } catch {
+    return false;
+  }
+  if (!legacyKeysCleanedUp) {
+    try {
       legacyKeysCleanedUp = true;
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
         window.localStorage.removeItem(legacyKey);
       }
-    }
-  } catch {}
+    } catch {}
+  }
+  return true;
 }
 
-const debouncedPersistState = new Debouncer(persistState, { wait: 500 });
+function advancesVisit(previous: string | undefined, visitedAt: string): boolean {
+  const visitedAtMs = Date.parse(visitedAt);
+  const previousMs = previous ? Date.parse(previous) : NaN;
+  return Number.isFinite(visitedAtMs) && (!Number.isFinite(previousMs) || visitedAtMs > previousMs);
+}
 
 export function markThreadVisited(state: UiState, threadId: string, visitedAt: string): UiState {
-  const visitedAtMs = Date.parse(visitedAt);
-  if (!Number.isFinite(visitedAtMs)) {
-    return state;
-  }
-  const previousVisitedAt = state.threadLastVisitedAtById[threadId];
-  const previousVisitedAtMs = previousVisitedAt ? Date.parse(previousVisitedAt) : NaN;
-  if (
-    Number.isFinite(previousVisitedAtMs) &&
-    Number.isFinite(visitedAtMs) &&
-    previousVisitedAtMs >= visitedAtMs
-  ) {
+  if (!advancesVisit(state.threadLastVisitedAtById[threadId], visitedAt)) {
     return state;
   }
   return {
@@ -316,48 +352,38 @@ function setProjectExpanded(
   };
 }
 
+type ProjectOrderGroup = {
+  readonly memberProjects: ReadonlyArray<{
+    readonly physicalProjectKey: string;
+    readonly workspaceRoot: string;
+  }>;
+};
+
 export function reorderProjects(
   state: UiState,
-  currentProjectOrder: readonly string[],
-  draggedProjectIds: readonly string[],
-  targetProjectIds: readonly string[],
+  groups: readonly ProjectOrderGroup[],
+  from: number,
+  to: number,
 ): UiState {
-  if (draggedProjectIds.length === 0) {
-    return state;
-  }
-  const draggedSet = new Set(draggedProjectIds);
-  const targetSet = new Set(targetProjectIds);
-  if (draggedProjectIds.every((id) => targetSet.has(id))) {
-    return state;
-  }
-
-  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
-  if (originalTargetIndex < 0) {
-    return state;
-  }
-
-  const projectOrder = [...currentProjectOrder];
-
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
-    }
-  }
-  if (removed.length === 0) {
-    return state;
-  }
-
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
-  return {
-    ...state,
-    projectOrder,
-  };
+  const dragged = groups[from];
+  if (from === to || !dragged || !groups[to]) return state;
+  const members = groups
+    .toSpliced(from, 1)
+    .toSpliced(to, 0, dragged)
+    .flatMap((group) => group.memberProjects);
+  const ordered = members.map((member) => member.physicalProjectKey);
+  // Upgrade only paths we can resolve. Offline projects keep their saved slots.
+  const byPath = new Map(
+    members.map((member) => [
+      legacyProjectCwdPreferenceKey(member.workspaceRoot),
+      member.physicalProjectKey,
+    ]),
+  );
+  const saved = new Set(state.projectOrder.map((key) => byPath.get(key) ?? key));
+  const loaded = new Set(ordered);
+  let index = 0;
+  const projectOrder = Array.from(saved, (key) => (loaded.has(key) ? ordered[index++]! : key));
+  return { ...state, projectOrder: projectOrder.concat(ordered.slice(index)) };
 }
 
 interface UiStateStore extends UiState {
@@ -367,19 +393,56 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
-  reorderProjects: (
-    currentProjectOrder: readonly string[],
-    draggedProjectIds: readonly string[],
-    targetProjectIds: readonly string[],
-  ) => void;
+  reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
 
+// Keep only the latest local edit per key until a successful write. Other tabs
+// can change the stored snapshot at any point during the debounce.
+const pendingVisits = new Map<string, "visit" | "unread">();
+let pendingPreferences: Partial<UiState> = {};
+
+const debouncedPersistState = new Debouncer(
+  (state: UiState) => {
+    const latest = readPersistedState();
+    if (!latest) return;
+    const threadLastVisitedAtById = { ...latest.threadLastVisitedAtById };
+    for (const [threadId, action] of pendingVisits) {
+      const visitedAt = state.threadLastVisitedAtById[threadId]!;
+      if (action === "unread" || advancesVisit(threadLastVisitedAtById[threadId], visitedAt)) {
+        threadLastVisitedAtById[threadId] = visitedAt;
+      }
+    }
+    const merged = {
+      ...latest,
+      ...pendingPreferences,
+      threadLastVisitedAtById,
+      projectExpandedById: {
+        ...latest.projectExpandedById,
+        ...pendingPreferences.projectExpandedById,
+      },
+    };
+    if (persistState(merged)) {
+      pendingPreferences = {};
+      pendingVisits.clear();
+    }
+  },
+  { wait: 500 },
+);
+
 export const useUiStateStore = create<UiStateStore>((set) => ({
-  ...readPersistedState(),
+  ...readInitialState(),
   markThreadVisited: (threadId, visitedAt) =>
-    set((state) => markThreadVisited(state, threadId, visitedAt)),
+    set((state) => {
+      const next = markThreadVisited(state, threadId, visitedAt);
+      if (next !== state) pendingVisits.set(threadId, "visit");
+      return next;
+    }),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>
-    set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
+    set((state) => {
+      const next = markThreadUnread(state, threadId, latestTurnCompletedAt);
+      if (next !== state) pendingVisits.set(threadId, "unread");
+      return next;
+    }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
@@ -387,13 +450,34 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
-    set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
-    ),
+  reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
 }));
 
-useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
+useUiStateStore.subscribe((state, previous) => {
+  if (state.projectExpandedById !== previous.projectExpandedById) {
+    const changes: Record<string, boolean> = (pendingPreferences.projectExpandedById ??= {});
+    for (const [id, expanded] of Object.entries(state.projectExpandedById)) {
+      if (expanded !== previous.projectExpandedById[id]) changes[id] = expanded;
+    }
+  }
+  if (state.projectOrder !== previous.projectOrder) {
+    pendingPreferences.projectOrder = state.projectOrder;
+  }
+  if (state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds) {
+    pendingPreferences.sidebarExcludedEnvironmentIds = state.sidebarExcludedEnvironmentIds;
+  }
+  if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
+    pendingPreferences.sidebarProjectScopeKeys = state.sidebarProjectScopeKeys;
+    writeTabProjectScope(state.sidebarProjectScopeKeys);
+  }
+  if (state.defaultAdvertisedEndpointKey !== previous.defaultAdvertisedEndpointKey) {
+    pendingPreferences.defaultAdvertisedEndpointKey = state.defaultAdvertisedEndpointKey;
+  }
+  if (state.pullRequestMergeMethod !== previous.pullRequestMergeMethod) {
+    pendingPreferences.pullRequestMergeMethod = state.pullRequestMergeMethod;
+  }
+  debouncedPersistState.maybeExecute(state);
+});
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {

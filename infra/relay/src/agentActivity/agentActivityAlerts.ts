@@ -21,7 +21,7 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
 }
 
 type TransitionInput = {
-  readonly previousAggregate: RelayAgentActivityAggregateState | null;
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -79,7 +79,7 @@ export function attentionTransitionRows(input: TransitionInput) {
 }
 
 function newlyTerminalRows(
-  previousAggregate: RelayAgentActivityAggregateState | null,
+  previousAggregate: TransitionInput["previousAggregate"],
   nextAggregate: RelayAgentActivityAggregateState,
   includeUnobserved = false,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
@@ -135,6 +135,28 @@ export function alertForNewlyTerminal(
   input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
 ): AgentActivityAlert | null {
   return alertForActivityRows(terminalTransitionRows(input));
+}
+
+/**
+ * Without a delivered baseline, only the row that was just published is known to be a new result;
+ * the others may have alerted already.
+ */
+export function alertForFirstResult(
+  input: Omit<TransitionInput, "previousAggregate"> & {
+    readonly nowMs: number;
+    readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
+  },
+): AgentActivityAlert | null {
+  return alertForNewlyTerminal({
+    previousAggregate: { activities: [] },
+    nextAggregate: {
+      ...input.nextAggregate,
+      activities: input.nextAggregate.activities.filter(input.isPublished),
+    },
+    preferences: input.preferences,
+    nowMs: input.nowMs,
+    includeUnobserved: true,
+  });
 }
 
 export function alertForTerminalAggregate(input: {

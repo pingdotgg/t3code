@@ -3,7 +3,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ModelCapabilities,
   type ModelSelection,
   type ProjectId,
@@ -19,9 +19,11 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly selection: ModelSelection;
@@ -30,11 +32,42 @@ export type ModelOption = {
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
 
 type Provider = ServerConfig["providers"][number];
+
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+function findSelectedModel(provider: Provider | undefined, model: string) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
+}
+
+/**
+ * The row `selection` sits on. A saved alias sits on the catalog row of its own instance. The
+ * row keeps its catalog slug, so compare with this and not with the row's selection.
+ */
+export function findModelOption(
+  config: ServerConfig | null,
+  options: ReadonlyArray<ModelOption>,
+  selection: ModelSelection | null,
+): ModelOption | null {
+  if (!selection) return null;
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  const slug = findSelectedModel(provider, selection.model)?.slug ?? selection.model;
+  return (
+    options.find(
+      (option) =>
+        option.selection.instanceId === selection.instanceId && option.selection.model === slug,
+    ) ?? null
+  );
+}
 
 /**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
@@ -52,7 +85,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -66,6 +99,21 @@ export function buildModelOptions(
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
+/** The selection changes the list only when it keeps a hidden model listed. */
+function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
+  const hidden = current
+    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
+    : undefined;
+  if (!current || !hidden?.length) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === current.instanceId,
+  );
+  const model = findSelectedModel(provider, current.model);
+  return model && !model.isCustom && hidden.includes(model.slug)
+    ? [current.instanceId, model.slug]
+    : null;
+}
+
 function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
@@ -76,7 +124,7 @@ function computeModelOptions(
     (!isProviderDriverKind(provider.driver) ||
       isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
     (config?.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
@@ -92,11 +140,12 @@ function computeModelOptions(
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+    const selectedSlug =
+      current?.instanceId === provider.instanceId
+        ? findSelectedModel(provider, current.model)?.slug
+        : undefined;
     const models = provider.models.filter(
-      (model) =>
-        model.isCustom ||
-        !hidden.has(model.slug) ||
-        (current?.instanceId === provider.instanceId && current.model === model.slug),
+      (model) => model.isCustom || !hidden.has(model.slug) || model.slug === selectedSlug,
     );
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -113,9 +162,11 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
+        supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
         selection: { instanceId: provider.instanceId, model: model.slug },
@@ -134,6 +185,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
+        providerIconUrl: option.providerIconUrl,
         driver: option.driver,
         models: [option],
       });
@@ -183,7 +235,7 @@ export function isModelSelectionUnavailable(
   if (
     provider !== undefined &&
     !(config.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled)
   ) {
     return true;
@@ -203,6 +255,6 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }

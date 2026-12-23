@@ -5,10 +5,15 @@ import { useGT } from "gt-react";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentShellStatus } from "../../state/shell";
+import { threadFamilies } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { useThreadPopout } from "../../threadPopoutStore";
+import { buildThreadRouteParams, isThreadRouteSnapshotAuthoritative } from "../../threadRoutes";
 import ChatView from "../ChatView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
+import { useOpenThreadFamily } from "../ThreadRouteView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -57,7 +62,16 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
-  const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
+  const shellLive = isThreadRouteSnapshotAuthoritative(
+    useEnvironmentShellStatus(threadRef.environmentId),
+  );
+  // The shell can leave a step out, so only the thread's family says whether it is gone.
+  const missing = shellLive && shell === null;
+  useOpenThreadFamily(threadRef, missing);
+  const family = useEnvironmentQuery(
+    missing ? threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId) : null,
+  );
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
@@ -65,9 +79,13 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
+  if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
-      {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
+      {family.error ??
+        (family.isSuccess && !family.isPending
+          ? gt`This thread is no longer there.`
+          : gt`Loading the thread…`)}
     </p>
   ) : (
     // The attribute is how the embedded chat knows the keyboard is meant for it.

@@ -1,12 +1,14 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
+import { foldSearchText } from "@t3tools/shared/path";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { mergedIssueCandidates } from "../../state/forge.ts";
+import { formatQueryError, mergedIssueCandidates } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
@@ -17,7 +19,8 @@ import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  needle.length === 0 ||
+  fields.some((field) => field != null && foldSearchText(field).includes(needle));
 
 /** apps/mobile's IssueFilterSearchScreen: every listed scope's labels or people, for the list filter. */
 export function IssueFilterSearchScreen() {
@@ -26,9 +29,10 @@ export function IssueFilterSearchScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { kind, scopes } = useRoute().params as DetailRoutes["IssueFilterSearch"];
   const known = useAtomValue(mergedIssueCandidates.atom(scopes));
+  const error = known.failure === null ? null : formatQueryError(known.failure, m);
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
   const candidates = labels
@@ -40,7 +44,7 @@ export function IssueFilterSearchScreen() {
         .map((label) => ({
           key: label.name,
           title: label.name,
-          ...(label.description ? { subtitle: label.description } : {}),
+          ...(label.description ? { subtitle: withTextDirectionMark(label.description) } : {}),
           leading: <LabelDot color={labelColor(label.color)} />,
           selected: filters.labels.includes(label.name),
         }))
@@ -69,9 +73,9 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={candidates.length > 0 ? known.error : null}
+      notice={candidates.length > 0 ? error : null}
       pending={known.isPending && !loaded}
-      loadError={known.error}
+      loadError={error}
       onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
       truncated={known.truncated}
       onToggle={(key) => {
