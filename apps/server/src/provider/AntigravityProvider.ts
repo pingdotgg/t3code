@@ -645,24 +645,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
     const before = yield* SubscriptionRef.get(metadata);
-    const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
-    const replacesCatalog = session?.fromCatalogProbe === true || accountChanged;
-    if (
-      authoritative &&
-      (replacesCatalog ||
-        !omitsKnownModels(
-          before.draft.models,
-          buildAntigravityModelsFromSession(started.sessionSetupResult),
-        ))
-    ) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
+    const sessionEmail = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -679,6 +666,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const commands =
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
+      // Compare with the stored list, not `before`: another session or a sign-out can land first.
+      const replacesCatalog = session?.fromCatalogProbe === true || isOtherAccount(draft, email);
+      if (
+        authoritative &&
+        (replacesCatalog ||
+          !omitsKnownModels(
+            draft.models,
+            buildAntigravityModelsFromSession(started.sessionSetupResult),
+          ))
+      ) {
+        defaultModelSlug = sessionModelSlug(started.sessionSetupResult) || defaultModelSlug;
+      }
+      observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
       const listed = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
