@@ -3769,6 +3769,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           ],
         );
 
+        // A usage limit ends a second try the same way: the step fails with it at once.
+        const limited = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "limit" },
+        );
+        yield* agents.started(limited.runId, "first/0");
+        yield* agents.end(limited.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: You've hit your usage limit.",
+          usageLimited: true,
+        });
+        yield* agents.started(limited.runId, "second/0");
+        yield* agents.end(limited.runId, "second/0", { output: { head: "xyz" } });
+        const waited = yield* workflows.waitFor(limited.runId, status("completed", "paused"));
+        assert.equal(
+          waited.result,
+          "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
+        );
+
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(
           "fallback",
