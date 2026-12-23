@@ -233,6 +233,56 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect(
+  "reads Go limits with the instance's OPENCODE_API_KEY over another account's stored key",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dataHome = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(`${dataHome}/opencode`);
+      const database = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(`${dataHome}/opencode/opencode.db`)),
+        (database) => Effect.sync(() => database.close()),
+      );
+      database.exec(
+        "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, value text, active integer, time_created integer, time_updated integer)",
+      );
+      database
+        .prepare("INSERT INTO credential VALUES ('cred_a', 'opencode-go', ?, 1, 1, 1)")
+        .run(JSON.stringify({ type: "key", key: "account-a-key" }));
+      const resetsAt = "2026-12-24T00:00:00.000Z";
+      const usedByKey = new Map([
+        ["Bearer account-a-key", 100],
+        ["Bearer account-b-key", 12],
+      ]);
+      const limits = yield* readOpenCodeGoUsageLimits({
+        enabled: true,
+        serverUrl: "",
+        environment: { XDG_DATA_HOME: dataHome, OPENCODE_API_KEY: "account-b-key" },
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const window = {
+              percent: usedByKey.get(request.headers.authorization ?? ""),
+              resetsAt,
+            };
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ usage: { rolling: window, weekly: window, monthly: window } }),
+              ),
+            );
+          }),
+        ),
+      );
+      NodeAssert.deepEqual(
+        limits.windows.map((window) => window.usedPercent),
+        [12, 12, 12],
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const runtimeMock = {
   state: {
     runVersionError: null as Error | null,
