@@ -130,7 +130,9 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
             }
-            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            const target = path
+              .replace("/sys/fs/cgroup", cgroupRoot)
+              .replace(/^\/proc\//, `${bin}/proc/`);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
         readDirectory: (path, options) =>
@@ -586,6 +588,31 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  // regression: #57783 a gpg-agent a signed commit started died with the agent's scope
+  it.effect("moves a shared gpg-agent out of an agent's scope before stopping it", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        const unit = unitOf(agent);
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+        NodeFS.writeFileSync(NodePath.join(cgroupRoot, unit, "cgroup.procs"), "4100\n4200\n");
+        for (const [pid, comm] of [
+          ["4100", "gpg-agent"],
+          ["4200", "node"],
+        ] as const) {
+          const dir = NodePath.join(cgroupRoot, "..", "proc", pid);
+          NodeFS.mkdirSync(dir, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(dir, "comm"), `${comm}\n`);
+        }
+
+        yield* scope.stop(unit);
+        const moves = calls.filter((args) => args.includes("StartTransientUnit"));
+        expect(moves.map((args) => args[args.indexOf("PIDs") + 3])).toEqual(["4100"]);
+        expect(calls.indexOf(moves[0]!)).toBeLessThan(calls.indexOf(stopsOf(calls)[0]!));
       }),
     ),
   );

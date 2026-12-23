@@ -110,7 +110,7 @@ import {
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
-import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
+import { AgentScope, createScopeStopper, isSharedUserDaemon } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -672,8 +672,9 @@ function findProcessRootInTable(
 
 /**
  * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
- * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A launchd root whose executable is unknown is spared too.
+ * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`), shared per-user
+ * daemons such as gpg-agent, and the descendants of both in `rows`. A launchd root whose
+ * executable is unknown is spared too.
  */
 export function selectMarkedMacOsDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
@@ -697,7 +698,9 @@ export function selectMarkedMacOsDescendants(
       return candidates.flatMap(({ row, root }) => {
         if (root.ppid !== 1) return [row];
         const executable = executables.get(root.pid);
-        return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
+        return executable === undefined ||
+          MACOS_APP_BUNDLE_EXECUTABLE.test(executable) ||
+          isSharedUserDaemon(executable)
           ? []
           : [row];
       });

@@ -8,6 +8,7 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
+  isSharedUserDaemon,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -534,6 +535,43 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Stopping a scope kills its whole cgroup, so a shared daemon an agent's command started is
+  // moved into a scope of its own first. systemd-run can only place a process it launches.
+  const releaseSharedDaemons = Effect.fn("agentScope.releaseSharedDaemons")(function* (
+    controlGroup: string,
+  ) {
+    const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
+    for (const pid of pids) {
+      const comm = yield* fileSystem
+        .readFileString(`/proc/${pid}/comm`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      if (!isSharedUserDaemon(comm.trim())) continue;
+      const moved = yield* run("busctl", [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unitName(comm.trim(), "scope"),
+        "fail",
+        "2",
+        "PIDs",
+        "au",
+        "1",
+        pid,
+        "CollectMode",
+        "s",
+        "inactive-or-failed",
+        "0",
+      ]);
+      if (moved._tag === "None" || moved.value.code !== 0) {
+        yield* Effect.logWarning("Could not move a shared daemon out of an agent's scope", { pid });
+      }
+    }
+  });
+
   /** Succeeds with false when systemctl failed, so the scope may still be loaded. */
   const stopExited = Effect.fn("agentScope.stopExited")(function* (
     scope: { readonly systemctl: string; readonly supportsOomPolicy: boolean },
@@ -573,6 +611,7 @@ export const make = Effect.gen(function* () {
     )
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
+    if (state.controlGroup.length > 0) yield* releaseSharedDaemons(state.controlGroup);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     // systemctl exits 5 for a unit that has unloaded since the read above.
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
