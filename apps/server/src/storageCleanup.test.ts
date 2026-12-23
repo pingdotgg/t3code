@@ -3164,11 +3164,21 @@ describe("storage cleanup reports and local file policies", () => {
         }),
       ),
   );
-  it.effect("removes an idle No project thread's scratch folder past the retention", () =>
+  it.effect.each([
+    { state: "idle", rules: { worktreeAfterDays: 8 }, finished: { settledAt: at(-20 * DAY_MS) } },
+    {
+      state: "archived",
+      rules: { worktreeSettledAfterDays: 8 },
+      finished: { archivedAt: at(-20 * DAY_MS) },
+    },
+  ])("removes an $state No project thread's scratch folder past the retention", (scenario) =>
     runCleanupTest(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
-        const fixture = yield* cleanupFixture();
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...scenario.rules,
+        });
         const scratchRoot = `${fixture.config.baseDir}/scratch`;
         const folder = `${scratchRoot}/quiet-otter`;
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
@@ -3178,7 +3188,7 @@ describe("storage cleanup reports and local file policies", () => {
         // Only this rule lets cleanup delete untracked files, which is all a scratch folder has.
         fixture.setPolicy("tracked-changes");
         fixture.setThreads([
-          shell({ worktreePath: folder, settledAt: at(-20 * DAY_MS), status: "completed" }),
+          shell({ worktreePath: folder, ...scenario.finished, status: "completed" }),
         ]);
         const report = yield* fixture.service.runNow;
         expect(report.entries).toEqual([
