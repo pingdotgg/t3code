@@ -7053,6 +7053,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "許可",
   "25c7d7571a5d3ccf": "許可しない",
+  "96c8e3b38d2fd0c6": [["spent"], " 使用済み"],
   "ab1e5c251a7e98be": ["セグメント ", ["index"], "、", ["account"], "、残り ", ["remaining"], "%"],
   "10dd7f02db88e9bd": ["セグメント ", ["index"], "、", ["account"], "、残り ", ["remaining"], "%、期間の残り ", ["timeLeft"], "%"],
   "94cdb67e3a37baf6": "アカウントの詳細を表示",
