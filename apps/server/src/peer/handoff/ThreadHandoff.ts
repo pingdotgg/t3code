@@ -195,6 +195,9 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
     cause,
   });
 
+/** The most messages one import accepts. */
+const MAX_IMPORTED_MESSAGES = 2_000;
+
 const decodeUploadInput = Schema.decodeUnknownOption(AgentAttachmentCreateUploadUrlInput);
 
 interface MovedMessage {
@@ -213,27 +216,11 @@ const importedConversation = (
   const left = history.flatMap(({ files }) =>
     files.flatMap(({ attachment }) => (uploads.has(attachment.id) ? [] : [attachment.name])),
   );
-  const note: ReadonlyArray<MovedMessage> =
-    left.length === 0
-      ? []
-      : [
-          {
-            message: {
-              role: "assistant",
-              text: attachmentsLeftText(left),
-              createdAt: DateTime.formatIso(now),
-            },
-            files: [],
-          },
-        ];
-  const kept = [
-    // A message that was only files has nothing to show without them.
-    ...history.filter(
-      ({ message, files }) =>
-        message.text.trim() !== "" || files.some(({ attachment }) => uploads.has(attachment.id)),
-    ),
-    ...note,
-  ].slice(-2_000);
+  // A message that was only files has nothing to show without them.
+  const kept = history.filter(
+    ({ message, files }) =>
+      message.text.trim() !== "" || files.some(({ attachment }) => uploads.has(attachment.id)),
+  );
   const carried = kept.flatMap(({ files }, message) =>
     files.flatMap(({ attachment, reference }): ReadonlyArray<OrchestratorMcpImportedAttachment> => {
       const uploaded = uploads.get(attachment.id);
@@ -248,8 +235,17 @@ const importedConversation = (
           ];
     }),
   );
+  const messages = kept.map(({ message }) => message);
+  // The notice never displaces a message: when the import is full, the move card alone tells.
+  if (left.length > 0 && messages.length < MAX_IMPORTED_MESSAGES) {
+    messages.push({
+      role: "assistant",
+      text: attachmentsLeftText(left),
+      createdAt: DateTime.formatIso(now),
+    });
+  }
   return {
-    messages: kept.map(({ message }) => message),
+    messages,
     attachments: carried.slice(-MAX_HANDOFF_ATTACHMENTS),
     left: left.length,
   };
@@ -592,7 +588,7 @@ const make = Effect.gen(function* () {
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
+        recentMessageLimit: MAX_IMPORTED_MESSAGES,
       })
       .pipe(
         Effect.flatMap((records) =>
@@ -608,7 +604,7 @@ const make = Effect.gen(function* () {
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
+                if (messages.length + chunks.length === MAX_IMPORTED_MESSAGES) break;
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
@@ -638,7 +634,7 @@ const make = Effect.gen(function* () {
                   text: message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1 + files.length * 1_024;
+                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push({ message: imported, files });
               }
