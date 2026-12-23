@@ -188,6 +188,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
+    draftId,
+    loadBalancingCandidates,
   );
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
