@@ -144,6 +144,16 @@ it.effect(
   },
 );
 
+it.effect("reports a linked path that holds no catalog model", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
   const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
   return Effect.gen(function* () {

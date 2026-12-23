@@ -2615,7 +2615,7 @@ export const layerWithOptions = (
       );
 
       // Provider clients list a delegated child as an ordinary conversation, so a
-      // finished one is archived once its parent has the result.
+      // terminal one is archived once its delivery is settled or disposed.
       const delegatedChildArchive = Effect.fn("ProviderSessionManager.delegatedChildArchive")(
         function* (threadId: ThreadId) {
           const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
@@ -2634,13 +2634,18 @@ export const layerWithOptions = (
           if (
             task?.origin !== "app_owned" ||
             task.childThreadId !== threadId ||
-            task.status !== "completed"
+            (task.status !== "completed" &&
+              task.status !== "failed" &&
+              task.status !== "cancelled" &&
+              task.status !== "interrupted")
           ) {
             return undefined;
           }
           const delivery = task.completionDelivery?.state;
           if (delivery === "pending" || delivery === "claimed") return "awaiting_delivery";
-          return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
+          return delivery === "delivered" || delivery === "acknowledged" || delivery === "disposed"
+            ? "ready"
+            : undefined;
         },
         (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
       );

@@ -330,29 +330,32 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
       );
 };
 
+/** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
+export const targetRequired = (
+  scope: McpInvocationContext.McpInvocationScope,
+  target: "projectId" | "threadId",
+) =>
+  new OrchestratorMcpFailure({
+    code: "target_required",
+    message:
+      scope.client?.linked === true
+        ? `Pass ${target} explicitly for calls to a linked environment.`
+        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
+  });
+
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
   projectId !== undefined
     ? Effect.succeed(projectId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "projectId"));
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.id)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "threadId"));
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,

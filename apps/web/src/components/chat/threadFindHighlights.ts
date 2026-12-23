@@ -487,10 +487,20 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     }
   };
   const select = (selection: ThreadFindSelection) => {
-    const next =
+    let next =
       selection.activeRowId === null
         ? null
         : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+    // Without a range, Find never marks the visual as revealed and scrolls back on every timeline update.
+    if (!next && selection.activeRowId !== null) {
+      const visual = container.querySelector(
+        `[data-timeline-row-id="${CSS.escape(selection.activeRowId)}"] [data-thread-find-visual]`,
+      );
+      if (visual) {
+        next = container.ownerDocument.createRange();
+        next.selectNode(visual);
+      }
+    }
     if (selected && selected !== next && zoned.has(selected)) {
       if (foldsHiding(selected, container).length === 0) inactive.add(selected);
     }

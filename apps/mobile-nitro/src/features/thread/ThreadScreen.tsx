@@ -1,4 +1,5 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -173,6 +174,7 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
+import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -245,6 +247,7 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
+  mergeBack: null;
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -302,6 +305,7 @@ const renderers = {
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
+  mergeBack: () => <PendingMergeBackRow />,
 } satisfies ListRenderers<Rows>;
 
 const MAX_RETAINED_FEED_CACHES = 8;
@@ -1542,6 +1546,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
     [guestShare],
   );
+  const mergeBackPending = hasPendingMergeBack(threadId, projection?.contextTransfers);
   const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
@@ -1583,6 +1588,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           history: sameHistoryRow,
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
+          mergeBack: () => true,
         },
       }),
   );
@@ -1792,6 +1798,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    if (mergeBackPending) {
+      listed.push({ type: "mergeBack", key: `merge-back:${threadId}`, data: null });
+    }
     for (const pending of pendingGuestMessages) {
       listed.push({
         type: "pendingGuest",
@@ -1901,6 +1910,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
         return !sameEntryRow(previous, item);
       })
     ) {
@@ -1945,6 +1955,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     latestRun,
     locale,
     m,
+    mergeBackPending,
     pendingEntry,
     pendingGuestMessages,
     preparingWorktree,

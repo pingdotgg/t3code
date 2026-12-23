@@ -80,7 +80,7 @@ const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id"
 
 // Closed popups can stay mounted, so only open ones count.
 const MODAL_SELECTOR =
-  '[data-slot="dialog-popup"][data-open],[data-slot="alert-dialog-popup"][data-open],[data-slot="sheet-popup"][data-open]';
+  '[data-slot="dialog-popup"][data-open],[data-slot="media-dialog-popup"][data-open],[data-slot="alert-dialog-popup"][data-open],[data-slot="sheet-popup"][data-open]';
 
 // Window listeners added after the dispatcher's, such as the chat's while the terminal is
 // focused, act on handled keys too.

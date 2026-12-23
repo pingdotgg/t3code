@@ -2086,7 +2086,7 @@ export function VoiceSettingsPanel() {
                     key={settings.speechCorrectionWord}
                     defaultValue={settings.speechCorrectionWord}
                     maxLength={50}
-                    placeholder="sorry"
+                    placeholder={gt({ context: "example voice correction cue" })`sorry`}
                     aria-label={gt`Correction cue`}
                     className="@min-[32rem]/settings-row:w-40"
                     onBlur={(event) => {

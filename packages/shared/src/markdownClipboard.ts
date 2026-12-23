@@ -1254,6 +1254,12 @@ function sanitizedHtmlFrom(container: Element): string {
     paragraph.append(...summary.childNodes);
     summary.replaceWith(paragraph);
   }
+  // Attachments and skills render as button chips, whose names belong to the sentence.
+  for (const label of container.querySelectorAll(
+    'button:not(.chat-markdown-file-link) > [data-slot="context-chip-label"]',
+  )) {
+    label.parentElement!.replaceWith(label);
+  }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
       node.classList.contains("chat-markdown-file-link") ||

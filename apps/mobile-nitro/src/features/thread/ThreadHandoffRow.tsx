@@ -224,6 +224,17 @@ export function ThreadHandoffRow(props: {
   );
 }
 
+/** Ends a thread that a fork was merged into, until the next message takes the context along. */
+export function PendingMergeBackRow() {
+  const m = useMessages();
+  return (
+    <ThreadContextDivider
+      icon="arrow.triangle.merge"
+      label={m(msg("Context merged back. Your next message will include it."))}
+    />
+  );
+}
+
 export function ThreadHandoffDivider(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;

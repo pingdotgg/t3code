@@ -96,6 +96,7 @@ export const layer: Layer.Layer<
             _tag: "present",
             snapshot: {
               snapshotSequence: bounded.snapshotSequence,
+              ...(bounded.eventLogId === undefined ? {} : { eventLogId: bounded.eventLogId }),
               projection: bounded.projection,
               latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
             },

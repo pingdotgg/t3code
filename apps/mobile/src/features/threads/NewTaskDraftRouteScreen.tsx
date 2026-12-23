@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   CommonActions,
   useRoute,
@@ -71,7 +71,9 @@ const branchCheckouts = makeNewTaskBranchCheckouts({
       void getMessages().then((m) =>
         Dialog.alert(
           m(msg("Could not switch branch")),
-          errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            m(msg("The branch could not be checked out.")),
         ),
       );
     }

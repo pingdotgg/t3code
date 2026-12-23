@@ -249,12 +249,26 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
  * process launcher and enters the cwd in the child.
  */
-function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn) {
-  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) =>
+function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSignal: AbortSignal) {
+  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
     // The probe ignores stderr.
-    launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] }) as ReturnType<
-      NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>
-    >;
+    const child = launch(command, args, {
+      cwd,
+      env,
+      signal,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    // The SDK gives an aborted CLI two seconds to exit before it aborts `signal`. One that has not
+    // started would spend them queued for a path check, ahead of the next health check.
+    probeSignal.addEventListener(
+      "abort",
+      () => {
+        if (child.pid === undefined) child.kill();
+      },
+      { once: true },
+    );
+    return child as ReturnType<NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>>;
+  };
 }
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
@@ -281,7 +295,12 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     ...(spawnVia === "launcher-thread"
       ? { spawnClaudeCodeProcess: spawnClaudeProbeOffThread }
       : spawnVia !== undefined
-        ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia) }
+        ? {
+            spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(
+              spawnVia,
+              input.abortController.signal,
+            ),
+          }
         : {}),
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,

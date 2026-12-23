@@ -486,7 +486,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = requested ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId,
+        linked: scope.client?.linked,
+      });
     }
     const thread = yield* engine.getThreadShell(threadId).pipe(
       Effect.map(Option.fromNullishOr),
@@ -561,7 +564,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId: true });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId: true,
+        linked: scope.client?.linked,
+      });
     }
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
@@ -996,6 +1002,11 @@ const make = Effect.gen(function* () {
                 : {}),
               ...(wantsComments
                 ? {
+                    ...(activity.currentApprovers === undefined
+                      ? {}
+                      : {
+                          currentApprovers: activity.currentApprovers.map((actor) => actor.login),
+                        }),
                     comments: page.value.comments.map((comment) => ({
                       id: comment.id,
                       kind: comment.kind,
@@ -1005,6 +1016,9 @@ const make = Effect.gen(function* () {
                       ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
+                      ...(comment.approvalConfirmed === undefined
+                        ? {}
+                        : { approvalConfirmed: comment.approvalConfirmed }),
                     })),
                   }
                 : {}),

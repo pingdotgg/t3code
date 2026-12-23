@@ -119,6 +119,15 @@ export class SpeechModelNotFoundError extends Schema.TaggedError<SpeechModelNotF
   { modelId: Schema.String },
 ) {}
 
+export class SpeechModelUnmatchedError extends Schema.TaggedError<SpeechModelUnmatchedError>()(
+  "SpeechModelUnmatchedError",
+  { source: Schema.String },
+) {
+  override get message(): string {
+    return "No file at that path matches a speech model that is not installed yet.";
+  }
+}
+
 export class SpeechDownloadCancelledError extends Schema.TaggedError<SpeechDownloadCancelledError>()(
   "SpeechDownloadCancelledError",
   { modelId: Schema.String },
@@ -129,6 +138,7 @@ export type SpeechError =
   | SpeechInvalidAudioError
   | SpeechUnsupportedPlatformError
   | SpeechModelNotFoundError
+  | SpeechModelUnmatchedError
   | SpeechDownloadCancelledError
   | SpeechBusyError;
 
@@ -138,6 +148,7 @@ const isSpeechError = Schema.is(
     SpeechUnsupportedPlatformError,
     SpeechBusyError,
     SpeechModelNotFoundError,
+    SpeechModelUnmatchedError,
     SpeechDownloadCancelledError,
     SpeechOperationError,
   ]),
@@ -1172,7 +1183,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => speechError("model linking", cause))),
       );
       const first = linked[0]?.id;
-      if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
+      if (first === undefined) return yield* new SpeechModelUnmatchedError({ source });
       if (!(yield* store.isReady(selectedModel(settings))))
         yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;

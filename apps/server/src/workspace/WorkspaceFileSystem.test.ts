@@ -536,10 +536,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
         const file = path.join(cwd, "notes.md");
-        const save = (contents: string, madeFrom: string) =>
+        const save = (contents: string, madeFrom: string, relativePath = "notes.md") =>
           workspaceFileSystem.writeFile({
             cwd,
-            relativePath: "notes.md",
+            relativePath,
             contents,
             ifRevisions: [fileContentRevision(madeFrom)],
           });
@@ -566,6 +566,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
         expect(yield* fileSystem.readFileString(file)).toBe(
           Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
+        );
+
+        // The same through two hard links, which are one file under two paths.
+        yield* writeTextFile(cwd, "notes.md", "shared\n");
+        yield* fileSystem.link(file, path.join(cwd, "linked.md"));
+        const linkedSaves = yield* Effect.all(
+          [Effect.exit(save("a\n", "shared\n")), Effect.exit(save("b\n", "shared\n", "linked.md"))],
+          { concurrency: "unbounded" },
+        );
+        expect(linkedSaves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(linkedSaves[0]) ? "a\n" : "b\n",
         );
 
         // The editor opens at most 1 MiB, but a file can grow over that while somebody types.

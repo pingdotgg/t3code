@@ -277,7 +277,14 @@ export const make = Effect.gen(function* () {
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
             }
-            return { kind: "replace", ...output, running: false };
+            return {
+              kind: "replace",
+              ...output,
+              ...(settled.savedOutputPath !== undefined
+                ? { savedOutputPath: settled.savedOutputPath }
+                : {}),
+              running: false,
+            };
           }
           if (subscriber.needsReplace || tail === undefined) {
             if (subscriber.overflowed) throttle = COMMAND_OUTPUT_REPLACE_INTERVAL_MS;

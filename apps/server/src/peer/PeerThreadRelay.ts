@@ -254,11 +254,11 @@ const make = Effect.gen(function* () {
               if (Option.isNone(item) || item.value.kind === "unknown-event")
                 return Result.failVoid;
               if (item.value.kind !== "snapshot" || input.ifSnapshotMatches === undefined) {
-                return Result.succeed(item.value);
+                return Result.succeed<OrchestrationV2ThreadStreamItem>(item.value);
               }
               // An older owner still sends its full snapshot. Save the client hop in that case too.
               const snapshotHash = linkedSnapshotHash(event.data);
-              return Result.succeed(
+              return Result.succeed<OrchestrationV2ThreadStreamItem>(
                 snapshotHash === input.ifSnapshotMatches
                   ? { kind: "synchronized" as const }
                   : { ...item.value, snapshotHash },

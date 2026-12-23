@@ -530,6 +530,8 @@ describe("ProviderContinuationService", () => {
         yield* Deferred.await(blockedEntered);
         yield* Fiber.join(fastCommitted);
         dispatchedAt.set(threadId, yield* Clock.currentTimeMillis);
+        // A tool that waits for this wake's run must not be let go before the run is stored.
+        assert.isDefined(requests.settled!(blockedThreadId));
 
         yield* TestClock.adjust("10 minutes");
         yield* Fiber.join(blockedCommitted);
@@ -560,5 +562,60 @@ describe("ProviderContinuationService", () => {
         Effect.scoped,
       );
     }),
+  );
+
+  it.effect(
+    "holds a waking agent's tools until a run starts, also one queued before its wake",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const send = (name: string, type: "start_immediately" | "queue_after_active") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`dispatch:${name}`),
+            threadId,
+            messageId: MessageId.make(`message:${name}`),
+            text: name,
+            attachments: [],
+            dispatchMode: { type },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        yield* send("closing", "start_immediately");
+        yield* send("queued", "queue_after_active");
+        yield* TestClock.adjust("1 second");
+        const closing = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const wakeQueued = yield* awaitEvent(
+          (event) => event.type === "run.created" && event.payload.ordinal === 3,
+        );
+        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        yield* Fiber.join(wakeQueued);
+
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("evt:closing-run"),
+              type: "run.updated",
+              threadId,
+              runId: closing.id,
+              occurredAt: now,
+              payload: { ...closing, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        const statuses = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
+        while (true) {
+          const nextRun = requests.settled!(threadId)!;
+          if ((yield* statuses)[1] !== "queued") break;
+          yield* nextRun;
+        }
+        assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
+      }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
 });

@@ -386,7 +386,7 @@ export interface SourceControlDefinition {
    * repository's web URL rather than its origin.
    */
   readonly isRepositoryRelativePath?: (path: string) => boolean;
-  /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */
+  /** True when activity alone cannot reliably tell whether the viewer has approved. */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
