@@ -76,15 +76,18 @@ const isCommand = (value: unknown): value is CdpCommand =>
 const MAX_CDP_PAYLOAD_SIZE = 64 * 1024 * 1024;
 const MAY_ESCAPE = /[^\x20\x21\x23-\x5b\x5d-\ud7ff\ue000-\uffff]/;
 
-const payloadSizeBound = (message: unknown) => {
+const payloadSizeBound = (message: unknown, tighten = false) => {
   let remaining = MAX_CDP_PAYLOAD_SIZE;
   const unscanned: Array<string> = [];
-  const charge = (size: number) => {
-    remaining -= size;
-    while (remaining < 0 && unscanned.length > 0) {
+  const reclaim = (floor: number) => {
+    while (remaining < floor && unscanned.length > 0) {
       const text = unscanned.pop()!;
       if (!MAY_ESCAPE.test(text)) remaining += text.length * 5;
     }
+  };
+  const charge = (size: number) => {
+    remaining -= size;
+    reclaim(0);
     return remaining >= 0;
   };
   const chargeString = (text: string) => {
@@ -97,7 +100,11 @@ const payloadSizeBound = (message: unknown) => {
     if (Array.isArray(value)) return value.every(visit);
     return Object.entries(value).every(([key, item]) => chargeString(key) && visit(item));
   };
-  return visit(message) ? MAX_CDP_PAYLOAD_SIZE - remaining : Infinity;
+  if (!visit(message)) return Infinity;
+  // Reclaim pessimistic 6x string bounds for diagnostics so the 1 MiB/s budget
+  // tracks actual ASCII sizes while multi-MB screencast frames still skip scanning.
+  if (tighten) reclaim(MAX_CDP_PAYLOAD_SIZE);
+  return MAX_CDP_PAYLOAD_SIZE - remaining;
 };
 
 const BROWSER_CONTEXT_ID = "t3-preview";
@@ -154,7 +161,7 @@ export function createCdpRelayConnection(
       if (diagnosticsLeft === 0 || diagnosticSizeLeft <= 0 || target.isBacklogged()) return false;
       diagnosticsLeft--;
     }
-    const size = payloadSizeBound(message);
+    const size = payloadSizeBound(message, diagnostic);
     if (size <= MAX_CDP_PAYLOAD_SIZE) {
       if (diagnostic) {
         diagnosticSizeLeft -= size;
