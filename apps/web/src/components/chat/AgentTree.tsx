@@ -3,6 +3,7 @@ import {
   projectedSubagentsToRuntime,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import { reconcileProjectedSubagentWithShell } from "@t3tools/client-runtime/state/thread-subagents";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -35,6 +36,7 @@ import {
   isAgentFinished,
   isThreadWaiting,
   resolveAgentRole,
+  stripModelTag,
   type AgentRole,
 } from "./agentTree.logic";
 import { useAgentTreeKept, useAgentTreeSpawners } from "./agentTree.state";
@@ -70,6 +72,8 @@ function AgentCard(props: {
   driver?: ProviderDriverKind | undefined;
   providerInstanceId?: ProviderInstanceId | undefined;
   elapsed?: ReactNode;
+  model?: string | null | undefined;
+  modelSelection?: { readonly model: string } | undefined;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
@@ -79,6 +83,16 @@ function AgentCard(props: {
     .get(environmentId)
     ?.find((entry) => entry.instanceId === props.providerInstanceId);
   const { threadId, status } = props;
+  const metadata =
+    props.model || props.modelSelection
+      ? resolveSubagentMetadata(
+          { model: props.model ?? null, modelSelection: props.modelSelection, provider },
+          m,
+        )
+      : null;
+  const task = metadata
+    ? stripModelTag(props.task, metadata.modelLabel, metadata.modelSlug)
+    : props.task;
   const viewed = threadId === viewedRef.threadId;
   const className = cn(
     "block w-full min-w-0 rounded-lg border bg-card px-2.5 py-2 text-left",
@@ -111,7 +125,12 @@ function AgentCard(props: {
           {props.elapsed ? <> · {props.elapsed}</> : null}
         </span>
       </span>
-      <span className="mt-1 line-clamp-3 text-xs text-foreground/85">{props.task}</span>
+      <span className="mt-1 line-clamp-3 text-xs text-foreground/85">{task}</span>
+      {metadata ? (
+        <span className="mt-1 block truncate text-end text-2xs text-muted-foreground">
+          {metadata.modelLabel}
+        </span>
+      ) : null}
     </>
   );
   if (threadId === null || viewed) return <div className={className}>{content}</div>;
@@ -228,6 +247,8 @@ function AgentNode(props: {
         })}
         task={task}
         status={waiting ? "waiting" : isAgentFinished(agent) ? "completed" : agent.status}
+        model={agent.model}
+        modelSelection={shell?.source.modelSelection}
         driver={record.driver}
         providerInstanceId={record.providerInstanceId}
         elapsed={agent.startedAt === null ? null : <AgentElapsed agent={agent} compact />}
@@ -359,6 +380,7 @@ export function AgentTree({ threadRef }: { threadRef: ScopedThreadRef }) {
                   ? "waiting"
                   : (root?.source.activityRunStatus ?? root?.source.status ?? null)
               }
+              modelSelection={projection.thread.modelSelection}
               providerInstanceId={projection.thread.providerInstanceId}
             />
             <SpawnedAgents context={context} threadId={rootId} ancestors={[rootId]} />

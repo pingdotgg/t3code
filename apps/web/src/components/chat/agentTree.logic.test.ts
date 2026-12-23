@@ -7,11 +7,18 @@ import {
   isThreadWaiting,
   resolveAgentRole,
   selectAgentTreeKept,
+  stripModelTag,
 } from "./agentTree.logic";
 import { selectAgentTreeSpawners } from "./agentTree.state";
 
 const role = (title: string, prompt = "", spawnedAgents = false) =>
   resolveAgentRole({ title, prompt, spawnedAgents });
+
+it("drops only a title tag that names the agent's model", () => {
+  expect(stripModelTag("5.5 coal gas (Opus)", "Opus 5.5", "claude-opus-5-5")).toBe("5.5 coal gas");
+  expect(stripModelTag("Review 1.2 (Neon)", "Gemini 4 Neon", "gemini-4-neon")).toBe("Review 1.2");
+  expect(stripModelTag("Migrate (part 2)", "Opus 5.5", "claude-opus-5-5")).toBe("Migrate (part 2)");
+});
 
 it("prefers the delegated role, then spawning, then the first role the title names", () => {
   const review = "Act as the review sub-agent for this task.\n\nFix nothing.";
