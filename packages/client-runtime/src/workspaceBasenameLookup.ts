@@ -576,28 +576,29 @@ export function agentDirectoryGroups(
   const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
     (root) => root !== workspaceRoot,
   );
+  const entered = agentWorkingDirectories(items, reply, workspaceRoot, "entered");
+  // Folders only passed through, such as by `git -C`, can use up the limits on `visited`, so the
+  // groups after it leave out only what it looked through in full.
+  const tried = (relativePath: string) => [
+    workspaceRoot,
+    ...(needsWorkspaceBasenameLookup(relativePath)
+      ? visited.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)
+      : visited),
+  ];
   return [
     { roots: () => visited },
     {
-      // Folders only passed through, such as by `git -C`, can use up the limits on `visited`.
       roots: (relativePath) => {
-        const tried = new Set([
-          workspaceRoot,
-          ...(needsWorkspaceBasenameLookup(relativePath)
-            ? visited.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)
-            : visited),
-        ]);
-        return agentWorkingDirectories(items, reply, workspaceRoot, "entered").filter(
-          (root) => !tried.has(root),
-        );
+        const exclude = new Set(tried(relativePath));
+        return entered.filter((root) => !exclude.has(root));
       },
     },
     {
-      roots: async () =>
+      roots: async (relativePath) =>
         agentDelegateWorktrees(
           items,
           reply,
-          [workspaceRoot, ...visited],
+          [...tried(relativePath), ...entered],
           await readEnvironmentThreads(),
         ),
     },

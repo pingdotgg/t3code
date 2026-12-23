@@ -258,8 +258,21 @@ describe("agentDirectoryGroups", () => {
     expect(await find(item, "missing.md", file)).toBeNull();
   });
 
-  it("searches a folder entered by cd after four others were passed through", async () => {
-    const commands = ["cd /work/guides && ls docs"].concat(
+  const delegate = {
+    worktreePath: "/work/guides",
+    createdAt: at,
+    lineage: {
+      parentThreadId: ThreadId.make("t"),
+      relationshipToParent: "subagent" as const,
+      rootThreadId: ThreadId.make("t"),
+    },
+  };
+
+  it.each([
+    ["a folder entered by cd", "cd /work/guides && ls docs", []],
+    ["a delegate's worktree", "git -C /work/guides status", [delegate]],
+  ])("searches %s after four others were passed through", async (_, first, threads) => {
+    const commands = [first].concat(
       ["backend", "cli", "infra", "ui"].map((name) => `git -C /work/${name} status`),
     );
     const reply = { sourceThreadId: "t", sourceItemId: "reply" };
@@ -278,7 +291,7 @@ describe("agentDirectoryGroups", () => {
       ],
       reply,
       "/work/app",
-      async () => [],
+      async () => threads,
     );
     expect(await findAgentReplyFile("setup.md", groups, async () => null, searchRoot)).toBe(file);
     expect(searchRoot.mock.calls.map(([root]) => root)).toEqual([
