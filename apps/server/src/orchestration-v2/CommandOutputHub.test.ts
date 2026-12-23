@@ -309,6 +309,22 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("an item read gets a running item's unstored state until a later row is stored", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const stored = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
+      const later = (seconds: number) => DateTime.add(stored.updatedAt, { seconds });
+      const live = { ...stored, title: "unstored", output: "first\nmore\n", updatedAt: later(1) };
+      yield* hub.setLiveItem(live);
+      assert.equal(yield* hub.withLiveOutput(stored), live);
+      const newer = { ...stored, updatedAt: later(2) };
+      assert.equal(yield* hub.withLiveOutput(newer), newer);
+      yield* hub.finish({ threadId, itemId: ITEM_ID });
+      assert.equal(yield* hub.withLiveOutput(stored), stored);
+    }),
+  );
+
   it.effect("an item read gets a running command's live tail, not a settled one's", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

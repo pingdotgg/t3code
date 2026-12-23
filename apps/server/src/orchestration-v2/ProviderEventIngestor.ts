@@ -894,6 +894,7 @@ export const layer: Layer.Layer<
               return [];
             case "background_work.lost":
             case "command_output.delta":
+            case "turn_item.live":
             case "prompt_suggestion.updated":
               // The session manager handles these before ingestion.
               return [];

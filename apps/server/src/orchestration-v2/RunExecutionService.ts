@@ -652,6 +652,7 @@ export function routeProviderEvent(
       return [state.ownedProviderTurns.has(event.providerTurnId), state];
     case "background_work.lost":
     case "command_output.delta":
+    case "turn_item.live":
     case "prompt_suggestion.updated":
       // The session manager handles these itself; runs never see them.
       return [false, state];

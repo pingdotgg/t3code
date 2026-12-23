@@ -2012,10 +2012,103 @@ describe("AcpAdapter", () => {
         ["ticker", "tick"],
         ["text-ticker", "tock"],
       ] as const) {
+        // The first output is stored; each later rewrite is sent live, replacing the last.
         const ticks = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
-        for (let t = 1; t <= 5; t++)
-          assert.isTrue(ticks.some((i) => encodeJson(i).includes(`${word} ${t}`)));
+        assert.include(encodeJson(ticks[0]), `${word} 1`);
+        assert.deepEqual(
+          acp.harness
+            .eventsOf("command_output.delta")
+            .filter((e) => e.itemId === ticks[0]?.id)
+            .map((e) => ({ chunk: e.chunk, replace: e.replace })),
+          Array.from({ length: 5 }, (_, i) => ({
+            chunk: `${word} ${i + 1}`,
+            replace: i === 0 ? undefined : true,
+          })),
+        );
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stores a running tool's streamed output a bounded number of times", () =>
+    Effect.gen(function* () {
+      // Agents resend the whole output so far on every chunk.
+      const chunks = 200;
+      const lines = Array.from({ length: chunks }, (_, i) => `line ${i + 1}\n`);
+      const text = (count: number) => [
+        {
+          type: "content" as const,
+          content: { type: "text" as const, text: lines.slice(0, count).join("") },
+        },
+      ];
+      const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child-a" } };
+      const streamed = (id: string, kind: "execute" | "other", _meta = {}) => [
+        u.tc(id, "Run", kind, "pending", { _meta }),
+        u.tcu(id, { status: "in_progress", _meta }),
+        ...Array.from({ length: chunks }, (_, i) => u.tcu(id, { content: text(i + 1), _meta })),
+      ];
+      const ids = ["root-cmd", "root-tool", "child-cmd"];
+      const acp = yield* openAcpHarness({
+        flavor: devinFlavor,
+        runtime: {
+          onPrompt: Effect.fn("streamedOutput.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tcu("child-a", {
+                status: "in_progress",
+                _meta: {
+                  "cognition.ai/subagent_started": {
+                    agentId: "child-a",
+                    title: "Run",
+                    task: "Run.",
+                  },
+                },
+              }),
+              ...streamed("root-cmd", "execute"),
+              ...streamed("root-tool", "other"),
+              ...streamed("child-cmd", "execute", childMeta),
+              ...ids.map((id) =>
+                u.tcu(id, {
+                  status: "completed",
+                  content: text(chunks),
+                  _meta: id === "child-cmd" ? childMeta : {},
+                }),
+              ),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const full = lines.join("");
+      for (const id of ids) {
+        const rows = acp.items().filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
+        const running = rows.filter((i) => i.status === "running");
+        // Stored when it starts, when output first appears, and each time the output doubles,
+        // so the rows hold at most twice the output on top of what each row costs empty.
+        assert.isAtMost(running.length, 14, id);
+        assert.isAtMost(
+          running.reduce((sum, i) => sum + encodeJson(i).length, 0),
+          running.length * encodeJson(running[0]).length + 2 * encodeJson(full).length,
+          id,
+        );
+        assert.include(encodeJson(running[1]), "line 1\\n", id);
+        assert.include(encodeJson(rows.at(-1)), `line ${chunks}\\n`, id);
+        // What was not stored is the latest state a read of the running item gets.
+        const live = acp.harness
+          .eventsOf("turn_item.live")
+          .filter((e) => e.turnItem.id === rows[0]?.id);
+        assert.equal(running.length + live.length, chunks + 1, id);
+        assert.include(encodeJson(live.at(-1)?.turnItem), `line ${chunks}\\n`, id);
+      }
+      const shell = acp.items().find((i) => i.nativeItemRef?.nativeId?.endsWith("root-cmd"));
+      assert.equal(
+        acp.harness
+          .eventsOf("command_output.delta")
+          .filter((e) => e.itemId === shell?.id)
+          .map((e) => e.chunk)
+          .join(""),
+        full,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

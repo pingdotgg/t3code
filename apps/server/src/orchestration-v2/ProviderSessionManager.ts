@@ -3623,6 +3623,9 @@ export const layerWithOptions = (
                 Effect.andThen(commandOutput.append(nativeEvent)),
               );
             }
+            if (nativeEvent.type === "turn_item.live") {
+              return commandOutput.setLiveItem(nativeEvent.turnItem);
+            }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
               return writeReleasedWorkNote({
@@ -3664,7 +3667,6 @@ export const layerWithOptions = (
             const armRetryStall = retryStalls.update(tracked);
             const releaseLiveOutput =
               event.type === "turn_item.updated" &&
-              event.turnItem.type === "command_execution" &&
               !isOrchestrationV2WorkActive(event.turnItem.status)
                 ? commandOutput.finish({
                     threadId: event.turnItem.threadId,

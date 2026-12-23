@@ -17,6 +17,7 @@ import {
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,7 +59,9 @@ export interface CommandOutputHubShape {
   ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
-  /** Running command rows store output at most once, so reads of a row take the live tail. */
+  /** Keeps the latest state of a running item whose update was not stored. */
+  readonly setLiveItem: (item: OrchestrationV2TurnItem) => Effect.Effect<void>;
+  /** Running rows are stored less often than they change, so reads take the live item and tail. */
   readonly withLiveOutput: (
     item: OrchestrationV2TurnItem,
   ) => Effect.Effect<OrchestrationV2TurnItem>;
@@ -120,6 +123,7 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const liveItems = new Map<string, OrchestrationV2TurnItem>();
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
     Effect.forEach(
@@ -165,10 +169,21 @@ export const make = Effect.gen(function* () {
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {
       const key = commandKey(target);
+      liveItems.delete(key);
       const tail = tails.get(key);
       if (tail === undefined) return;
       tails.delete(key);
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+    });
+
+  const setLiveItem: CommandOutputHubShape["setLiveItem"] = (item) =>
+    Effect.sync(() => {
+      setBounded(
+        liveItems,
+        commandKey({ threadId: item.threadId, itemId: item.id }),
+        item,
+        MAX_LIVE_COMMANDS,
+      );
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -325,15 +340,18 @@ export const make = Effect.gen(function* () {
 
   const withLiveOutput: CommandOutputHubShape["withLiveOutput"] = (item) =>
     Effect.sync(() => {
-      if (item.type !== "command_execution" || !isOrchestrationV2WorkActive(item.status)) {
-        return item;
-      }
+      if (!isOrchestrationV2WorkActive(item.status)) return item;
       const key = commandKey({ threadId: item.threadId, itemId: item.id });
+      const live = liveItems.get(key);
+      // A row stored after the live item was set is the newer of the two.
+      const current =
+        live !== undefined && DateTime.isGreaterThan(live.updatedAt, item.updatedAt) ? live : item;
+      if (current.type !== "command_execution") return current;
       const tail = tails.get(key) ?? finished.get(key);
-      return tail === undefined ? item : { ...item, output: formatTerminalOutput(tail).text };
+      return tail === undefined ? current : { ...current, output: formatTerminalOutput(tail).text };
     });
 
-  return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
+  return CommandOutputHub.of({ append, finish, setLiveItem, subscribe, withLiveOutput });
 });
 
 export const layer: Layer.Layer<

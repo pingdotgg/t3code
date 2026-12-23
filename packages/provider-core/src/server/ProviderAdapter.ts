@@ -258,6 +258,12 @@ export const ProviderAdapterEvent = Schema.Union([
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
   }),
+  /** Unpersisted latest state of a running item; reads of the item take it until a later row is stored. */
+  Schema.Struct({
+    type: Schema.Literal("turn_item.live"),
+    driver: ProviderDriverKind,
+    turnItem: OrchestrationV2TurnItem,
+  }),
   /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),
