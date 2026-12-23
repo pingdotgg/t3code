@@ -85,6 +85,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddEnvironment":
       return "environments";
     case "Access":
+    case "AccessEnvironment":
+    case "AccessClient":
     case "PairingLink":
       return "access";
     case "Notifications":
