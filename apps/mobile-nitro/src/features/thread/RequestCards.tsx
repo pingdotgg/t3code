@@ -176,8 +176,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
-  /** In a height-capped parent, the text scrolls and the answers stay below it in one row. */
-  readonly heightCapped?: boolean;
+  /** For a height-capped parent: leads the text, which scrolls above one row of answers. */
+  readonly heading?: React.ReactNode;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -188,6 +188,7 @@ export function PendingApprovalCard(props: {
     AuthSettingsWriteScope,
   );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
+  const heightCapped = props.heading !== undefined;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
@@ -206,8 +207,7 @@ export function PendingApprovalCard(props: {
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
   // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
-  const DetailText =
-    props.heightCapped && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
+  const DetailText = heightCapped && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
   const warningText = warning ? (
     <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
       {warning}
@@ -215,12 +215,13 @@ export function PendingApprovalCard(props: {
   ) : null;
   const body = (
     <>
+      {props.heading}
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
         {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
       </Text>
       {/* Its answer is in the menu, so a long command must not push the warning out of view. */}
-      {props.heightCapped ? warningText : null}
+      {heightCapped ? warningText : null}
       {pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
@@ -271,12 +272,12 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      {props.heightCapped ? null : warningText}
+      {heightCapped ? null : warningText}
     </>
   );
   return (
-    <Card shrinks={props.heightCapped === true}>
-      {props.heightCapped ? (
+    <Card shrinks={heightCapped}>
+      {heightCapped ? (
         <ScrollView
           contentInsetAdjustmentBehavior="never"
           isNestedScrollingEnabled
@@ -287,7 +288,7 @@ export function PendingApprovalCard(props: {
       ) : (
         body
       )}
-      {props.heightCapped ? (
+      {heightCapped ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {offered.filter(isPrimaryApprovalOption).map((option) => (
             <View key={option.decision} layout={{ flex: 1 }}>

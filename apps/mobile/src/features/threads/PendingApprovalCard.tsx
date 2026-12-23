@@ -18,7 +18,7 @@ import {
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
-import { type ComponentRef, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -31,8 +31,8 @@ export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
-  /** In a height-capped parent, the text scrolls and the answers stay below it in one row. */
-  readonly heightCapped?: boolean;
+  /** For a height-capped parent: leads the text, which scrolls above one row of answers. */
+  readonly heading?: ReactNode;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -57,19 +57,20 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const offered = options.filter((option) => option.scope !== "project" || canRememberApproval);
   const more = offered.filter((option) => !isPrimaryApprovalOption(option));
+  const heightCapped = props.heading !== undefined;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
-  const DetailText =
-    props.heightCapped && !detail?.hiddenLength ? ApprovalTextParts : ApprovalTextScroll;
+  const DetailText = heightCapped && !detail?.hiddenLength ? ApprovalTextParts : ApprovalTextScroll;
   const warningText = warning ? (
     <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
   ) : null;
   const body = (
     <>
+      {props.heading}
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
         {gt`Approval needed`.toUpperCase()}
       </Text>
@@ -79,7 +80,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {/* Its answer is in the menu, so a long command must not push the warning out of view. */}
-      {props.heightCapped ? warningText : null}
+      {heightCapped ? warningText : null}
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -141,12 +142,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </T>
         </Text>
       ) : null}
-      {props.heightCapped ? null : warningText}
+      {heightCapped ? null : warningText}
     </>
   );
   return (
     <View className="shrink gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      {props.heightCapped ? (
+      {heightCapped ? (
         <ScrollView
           className="shrink grow-0"
           contentContainerClassName="gap-2.5"
@@ -159,7 +160,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : (
         body
       )}
-      {props.heightCapped ? (
+      {heightCapped ? (
         <View className="flex-row items-center gap-2">
           {offered.filter(isPrimaryApprovalOption).map((option) => (
             <View key={option.decision} className="flex-1">
