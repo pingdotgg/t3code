@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
@@ -241,19 +242,20 @@ export class MobilePreferencesSaveError extends Schema.TaggedError<MobilePrefere
 
 const isMobilePreferencesSaveError = Schema.is(MobilePreferencesSaveError);
 
-interface PreferencesFallback {
-  readonly payload: string;
-  readonly updatedAt: number;
-  readonly preferences: Preferences;
-}
-
-/** What was saved while SQLite could not be read, kept beside any complete fallback. */
-const FallbackChanges = Schema.Record(
-  Schema.String,
-  Schema.Struct({ value: Schema.optionalKey(Schema.Unknown), savedAt: Schema.Number }),
-);
-const decodeFallbackChanges = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ changes: FallbackChanges })),
+/** A complete copy of the settings, and what was saved while SQLite could not be read. */
+const decodeFallback = Schema.decodeUnknownResult(
+  Schema.fromJsonString(
+    Schema.Struct({
+      payload: Schema.optionalKey(Schema.String),
+      updatedAt: Schema.optionalKey(Schema.Number),
+      changes: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({ value: Schema.optionalKey(Schema.Unknown), savedAt: Schema.Number }),
+        ),
+      ),
+    }),
+  ),
 );
 
 export class MobilePreferencesStore extends Context.Service<
@@ -632,32 +634,21 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       : null;
   };
 
-  const parseFallback = (raw: string | null): PreferencesFallback | null => {
-    if (raw === null || !raw.trim()) return null;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (cause) {
+  const parseFallback = (raw: string | null) => {
+    if (raw === null || !raw.trim()) return { fallback: null, changes: {} };
+    const decoded = decodeFallback(raw);
+    if (Result.isFailure(decoded)) {
       console.warn(
         "[mobile-storage] ignored invalid JSON",
-        new MobileStorageDecodeError({ key: PREFERENCES_FALLBACK_KEY, cause }),
+        new MobileStorageDecodeError({ key: PREFERENCES_FALLBACK_KEY, cause: decoded.failure }),
       );
-      return null;
+      return { fallback: null, changes: {} };
     }
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("payload" in parsed) ||
-      typeof parsed.payload !== "string" ||
-      !("updatedAt" in parsed) ||
-      typeof parsed.updatedAt !== "number"
-    ) {
-      return null;
-    }
-    const preferences = parsePayload(parsed.payload);
-    return preferences === null
-      ? null
-      : { payload: parsed.payload, updatedAt: parsed.updatedAt, preferences };
+    const { payload, updatedAt, changes = {} } = decoded.success;
+    const preferences = parsePayload(payload ?? null);
+    return payload === undefined || updatedAt === undefined || preferences === null
+      ? { fallback: null, changes }
+      : { fallback: { payload, updatedAt, preferences }, changes };
   };
 
   const encode = Effect.fn("MobilePreferencesStore.encode")(function* (
@@ -729,11 +720,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
     }
 
-    const fallback = parseFallback(fallbackJson);
-    const changes = Option.match(decodeFallbackChanges(fallbackJson), {
-      onNone: (): typeof FallbackChanges.Type => ({}),
-      onSome: (document) => document.changes,
-    });
+    const { fallback, changes } = parseFallback(fallbackJson);
     const storedPreferences = Option.isSome(storedJson)
       ? parsePayload(storedJson.value.payload)
       : null;
