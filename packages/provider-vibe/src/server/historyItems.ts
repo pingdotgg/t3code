@@ -94,6 +94,25 @@ export function vibeHistoryTurnItem(
   base: HistoryItemBase,
   entry: Record<string, unknown>,
 ): OrchestrationV2TurnItem | undefined {
+  if (entry["type"] === "checkpoint" && entry["kind"] === "compaction") {
+    const streaming = entry["generationStatus"] === "in_progress";
+    const details = asRecord(entry["details"]);
+    const beforeTokenCount = details?.["currentContextTokens"];
+    const summary = text(details?.["summary"]);
+    return {
+      ...base,
+      status: streaming ? "running" : "completed",
+      title: text(entry["message"]) ?? (streaming ? "Compacting context" : "Context compacted"),
+      type: "compaction",
+      driver: null,
+      ...(summary ? { summary } : {}),
+      ...(typeof beforeTokenCount === "number" &&
+      Number.isInteger(beforeTokenCount) &&
+      beforeTokenCount >= 0
+        ? { beforeTokenCount }
+        : {}),
+    };
+  }
   if (entry["type"] === "reasoning") {
     const reasoning = text(entry["text"]);
     if (!reasoning) return undefined;

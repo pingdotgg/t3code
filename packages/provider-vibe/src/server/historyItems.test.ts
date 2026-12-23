@@ -156,6 +156,37 @@ describe("vibeHistoryTurnItem", () => {
     expect(vibeHistoryTurnItem(base, entry)).toMatchObject(expected);
   });
 
+  it("projects compaction checkpoints", () => {
+    expect(
+      vibeHistoryTurnItem(base, {
+        type: "checkpoint",
+        kind: "compaction",
+        message: "Compacting context",
+        generationStatus: "in_progress",
+        details: { currentContextTokens: 12_000 },
+      }),
+    ).toMatchObject({
+      type: "compaction",
+      status: "running",
+      title: "Compacting context",
+      beforeTokenCount: 12_000,
+    });
+    expect(
+      vibeHistoryTurnItem(base, {
+        type: "checkpoint",
+        kind: "compaction",
+        message: "Context compacted",
+        generationStatus: "completed",
+        details: { summary: "Keep the layout fix." },
+      }),
+    ).toMatchObject({
+      type: "compaction",
+      status: "completed",
+      title: "Context compacted",
+      summary: "Keep the layout fix.",
+    });
+  });
+
   it("settles only terminal effect states", () => {
     expect(vibeEffectSettled({ state: { status: "running" } })).toBe(false);
     expect(vibeEffectSettled({ state: { status: "blocked" } })).toBe(false);

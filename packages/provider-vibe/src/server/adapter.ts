@@ -24,6 +24,7 @@ import type { VibeSettings } from "../settings.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -264,6 +265,10 @@ interface AdapterState {
   entries: Map<string, Record<string, unknown>>;
   historyEventIds: Map<string, number>;
   settledEntries: Set<string>;
+  manualCompactions: Map<
+    string,
+    { readonly itemNativeId: string; readonly summary?: string | undefined }
+  >;
   /** Terminals held back while a steer, callback reply or history reload is in flight, by native turn id. */
   deferredTerminals: Map<
     string,
@@ -431,31 +436,51 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         providerTurnId: observed?.turn.id ?? null,
       };
       const streaming = entry["generationStatus"] === "in_progress";
+      const manualCompaction =
+        entry["type"] === "checkpoint" &&
+        entry["kind"] === "compaction" &&
+        nativeTurnId !== undefined
+          ? state.manualCompactions.get(nativeTurnId)
+          : undefined;
       const itemIdentity = {
         driver: VIBE_PROVIDER,
         providerThreadId: state.thread.id,
-        nativeItemId,
+        nativeItemId: manualCompaction?.itemNativeId ?? nativeItemId,
       };
       if (entry["type"] !== "message") {
         const timestamp = entryTime(entry, "updatedAt") ?? (yield* DateTime.now);
-        const turnItem = vibeHistoryTurnItem(
+        const projected = vibeHistoryTurnItem(
           {
             id: idAllocator.derive.turnItemFromProviderItem(itemIdentity),
             threadId,
             ...attribution,
             providerThreadId: state.thread.id,
-            nativeItemRef: nativeRef(nativeItemId),
+            nativeItemRef: manualCompaction ? null : nativeRef(nativeItemId),
             parentItemId: null,
             ordinal: 0,
             startedAt: null,
             completedAt:
-              (entry["type"] === "reasoning" && !streaming) || vibeEffectSettled(entry)
+              ((entry["type"] === "reasoning" || entry["type"] === "checkpoint") && !streaming) ||
+              vibeEffectSettled(entry)
                 ? timestamp
                 : null,
             updatedAt: timestamp,
           },
           entry,
         );
+        const turnItem =
+          projected?.type === "compaction"
+            ? {
+                ...projected,
+                driver: VIBE_PROVIDER,
+                ...(manualCompaction?.summary !== undefined
+                  ? { summary: manualCompaction.summary }
+                  : {}),
+              }
+            : projected;
+        if (turnItem?.type === "compaction" && turnItem.status === "completed") {
+          state.instructionsDelivered = { orchestration: false, device: false, browser: false };
+        }
         if (turnItem?.type === "command_execution" && turnItem.completedAt === null) {
           const { output, ...lifecycle } = turnItem;
           const outputOnly = update?.patch?.every((operation) => {
@@ -564,6 +589,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       entries: new Map(),
       historyEventIds: new Map(),
       settledEntries: new Set(),
+      manualCompactions: new Map(),
       deferredTerminals: new Map(),
       steering: 0,
       callbackByRequest: new Map(),
@@ -649,6 +675,116 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       }
     });
 
+    const applyCompactionHandoff = Effect.fnUntraced(function* (record: Record<string, unknown>) {
+      const previousSessionId = nonEmpty(record["oldSessionId"]);
+      const decoded = decodeNativeSessionState(record["state"]);
+      if (previousSessionId === undefined || Option.isNone(decoded) || !state.thread) return;
+      const nativeState = decoded.value;
+      const nativeSessionId = nativeState.session.id;
+      if ((nonEmpty(record["sessionId"]) ?? nativeSessionId) !== nativeSessionId) return;
+      const currentSessionId = sessionIdOf() ?? connection.attachedSessionId;
+      if (currentSessionId !== previousSessionId) return;
+
+      const changedSession = nativeSessionId !== previousSessionId;
+      const previousEntries = new Map(state.entries);
+      const updatedAt = yield* DateTime.now;
+      const watermark =
+        typeof record["eventId"] === "number" ? record["eventId"] : nativeState.eventId;
+      if (changedSession) {
+        connection.attachedSessionId = nativeSessionId;
+        connection.unreconciledSessionId = undefined;
+        for (const [requestId, pending] of state.callbackByRequest) {
+          if (pending.sessionId === previousSessionId) {
+            state.callbackByRequest.set(requestId, { ...pending, sessionId: nativeSessionId });
+          }
+        }
+        for (const [nativeTurnId, deferred] of state.deferredTerminals) {
+          const params = asRecord(deferred.params);
+          if (params?.["sessionId"] === previousSessionId) {
+            state.deferredTerminals.set(nativeTurnId, {
+              ...deferred,
+              params: { ...params, sessionId: nativeSessionId },
+              turn: {
+                ...deferred.turn,
+                providerTurn: {
+                  ...deferred.turn.providerTurn,
+                  nativeThreadRef: nativeRef(nativeSessionId),
+                },
+              },
+            });
+          }
+        }
+      }
+
+      state.instructionsDelivered = { orchestration: false, device: false, browser: false };
+      state.entries.clear();
+      state.historyEventIds.clear();
+      state.settledEntries.clear();
+      historyReloads.clear();
+      for (const item of nativeState.history ?? []) {
+        const entry = asRecord(item);
+        const entryId = nonEmpty(entry?.["id"]);
+        if (entry && entryId) rememberHistoryEntry(entryId, entry, watermark);
+      }
+      if (nativeState.childSessions !== undefined) {
+        const reported = new Set(
+          nativeState.childSessions.map((child) => nonEmpty(asRecord(child)?.["id"])),
+        );
+        for (const id of state.childSessions.keys()) {
+          if (reported.has(id)) continue;
+          yield* recordChildSession({ id, status: { type: "closed" } });
+          state.childSessions.delete(id);
+        }
+        state.childSessions.clear();
+        for (const child of nativeState.childSessions) yield* recordChildSession(child);
+      }
+
+      if (changedSession) {
+        state.thread = {
+          ...state.thread,
+          nativeThreadRef: nativeRef(nativeSessionId),
+          updatedAt,
+        };
+        yield* emit({
+          type: "provider_thread.updated",
+          driver: VIBE_PROVIDER,
+          providerThread: state.thread,
+        });
+        const active = state.activeTurn;
+        if (active) {
+          const providerTurn = {
+            ...active.providerTurn,
+            nativeThreadRef: nativeRef(nativeSessionId),
+          };
+          state.activeTurn = { ...active, providerTurn };
+          state.observedTurns.set(active.nativeTurnId, { turn: providerTurn, run: active.run });
+          yield* emit({ type: "provider_turn.updated", driver: VIBE_PROVIDER, providerTurn });
+        }
+      }
+
+      for (const item of nativeState.history ?? []) {
+        const entry = asRecord(item);
+        const entryId = nonEmpty(entry?.["id"]);
+        if (
+          !entry ||
+          !entryId ||
+          entry["type"] !== "checkpoint" ||
+          entry["kind"] !== "compaction"
+        ) {
+          continue;
+        }
+        const previous = previousEntries.get(entryId);
+        if (
+          previous?.["generationStatus"] === entry["generationStatus"] &&
+          previous?.["message"] === entry["message"] &&
+          Equal.equals(previous?.["details"], entry["details"])
+        ) {
+          continue;
+        }
+        yield* projectHistoryEntry(entry, entryId, input.threadId, { previous });
+      }
+    });
+
     // Notifications include streaming deltas; avoid a span for each update.
     const onNotification = Effect.fnUntraced(function* (
       method: string,
@@ -659,6 +795,10 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       const record = asRecord(params) ?? {};
       const notificationSessionId = nonEmpty(record["sessionId"]);
       const currentSessionId = sessionIdOf();
+      if (method === "session/compacted") {
+        yield* applyCompactionHandoff(record);
+        return;
+      }
       const childSession =
         notificationSessionId !== undefined && state.childSessions.has(notificationSessionId);
       if (
@@ -733,7 +873,10 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             state.thread.ownerNodeId ??
             NodeId.make(`vibe-root-${nativeTurnId}`),
           runAttemptId: run?.runAttemptId ?? persistedTurn?.runAttemptId ?? null,
-          nativeTurnRef: nativeRef(nativeTurnId),
+          nativeTurnRef: persistedTurn?.nativeTurnRef ?? nativeRef(nativeTurnId),
+          ...(persistedTurn?.nativeThreadRef === undefined
+            ? {}
+            : { nativeThreadRef: persistedTurn.nativeThreadRef }),
           ordinal,
           status: "running",
           startedAt,
@@ -1595,6 +1738,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         state.childSessions.clear();
         historyReloads.clear();
         state.deferredTerminals.clear();
+        state.manualCompactions.clear();
         state.instructionsDelivered = { orchestration: false, device: false, browser: false };
       }
       for (const turn of ensureInput.providerThreadTurns ?? []) {
@@ -2003,6 +2147,161 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       }
     }, turnInputLock.withPermits(1));
 
+    const manualCompactionEntry = (
+      sessionId: string,
+      nativeTurnId: string,
+      itemNativeId: string,
+      startedAt: DateTime.Utc,
+      completedAt?: DateTime.Utc,
+      summary?: string,
+    ) => ({
+      id: itemNativeId,
+      sessionId,
+      turnId: nativeTurnId,
+      type: "checkpoint",
+      kind: "compaction",
+      message: completedAt ? "Context compacted" : "Compacting context",
+      generationStatus: completedAt ? "completed" : "in_progress",
+      createdAt: DateTime.toEpochMillis(startedAt),
+      updatedAt: DateTime.toEpochMillis(completedAt ?? startedAt),
+      details: summary === undefined ? {} : { summary },
+    });
+
+    const runManualCompaction = Effect.fn("VibeAdapter.runManualCompaction")(function* (
+      attached: VibeConnection,
+      previousSessionId: string,
+      nativeTurnId: string,
+      startedAt: DateTime.Utc,
+    ) {
+      const outcome = yield* attached.client
+        .sessionCompact({ sessionId: previousSessionId, extraInstructions: "" })
+        .pipe(Effect.timeout("20 minutes"), Effect.result);
+      if (outcome._tag === "Failure") {
+        const sessionId = sessionIdOf() ?? previousSessionId;
+        yield* onNotification("turn/failed", {
+          sessionId,
+          turn: { id: nativeTurnId, sessionId, status: "failed", error: outcome.failure },
+        });
+        return;
+      }
+
+      const response = outcome.success;
+      yield* notificationProjectionLock.withPermits(1)(
+        applyCompactionHandoff({
+          sessionId: response.state.session.id,
+          oldSessionId: previousSessionId,
+          state: response.state,
+          eventId: response.state.eventId,
+        }),
+      );
+      const manual = state.manualCompactions.get(nativeTurnId);
+      if (!manual) return;
+      state.manualCompactions.set(nativeTurnId, { ...manual, summary: response.summary });
+      const sessionId = sessionIdOf() ?? response.state.session.id;
+      const completedAt = yield* DateTime.now;
+      yield* onNotification("history/entryAdded", {
+        sessionId,
+        entry: manualCompactionEntry(
+          sessionId,
+          nativeTurnId,
+          manual.itemNativeId,
+          startedAt,
+          completedAt,
+          response.summary,
+        ),
+      });
+      yield* onNotification("turn/completed", {
+        sessionId,
+        turn: {
+          id: nativeTurnId,
+          sessionId,
+          status: "completed",
+          completedAt: DateTime.toEpochMillis(completedAt),
+        },
+      });
+    });
+
+    const compactThread: ProviderAdapter.ProviderAdapterSessionRuntime["compactThread"] = Effect.fn(
+      "VibeAdapter.compactThread",
+    )(function* (turnInput) {
+      if (turnInput.runtimePolicy.interactionMode === "plan") return yield* planModeUnsupported();
+      if (connection.attachedSessionId === undefined) {
+        yield* adoptThread({
+          threadId: turnInput.threadId,
+          existingProviderThread: turnInput.providerThread,
+          runtimePolicy: turnInput.runtimePolicy,
+          modelSelection: turnInput.modelSelection,
+        });
+      }
+      if (state.activeTurn || state.startingRun) {
+        return yield* adapterError("Wait for the active Vibe turn to finish before compacting it.");
+      }
+      const nativeSessionId = connection.attachedSessionId;
+      if (nativeSessionId === undefined || !state.thread) {
+        return yield* adapterError("No Mistral Vibe session owns this thread.");
+      }
+
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const startedAt = yield* DateTime.now;
+          const nativeTurnId = `${nativeSessionId}:attempt:${turnInput.attemptId}`;
+          const itemNativeId = `${nativeTurnId}:compaction`;
+          const run = {
+            runId: turnInput.runId,
+            runAttemptId: turnInput.attemptId,
+            rootNodeId: turnInput.rootNodeId,
+            ordinal: turnInput.runOrdinal,
+            providerTurnOrdinal: turnInput.providerTurnOrdinal,
+            model: resolveVibeModelId(turnInput.modelSelection.model),
+          } satisfies RunIdentity;
+          const persistedTurn: OrchestrationV2ProviderTurn = {
+            id: idAllocator.derive.providerTurn({
+              driver: VIBE_PROVIDER,
+              nativeTurnId,
+            }),
+            providerThreadId: state.thread!.id,
+            nodeId: turnInput.rootNodeId,
+            runAttemptId: turnInput.attemptId,
+            nativeTurnRef: {
+              driver: VIBE_PROVIDER,
+              nativeId: nativeTurnId,
+              strength: "weak",
+            },
+            nativeThreadRef: nativeRef(nativeSessionId),
+            ordinal: turnInput.providerTurnOrdinal,
+            status: "running",
+            startedAt,
+            completedAt: null,
+            model: run.model,
+          };
+          state.startingRun = run;
+          state.startingInput = turnInput;
+          state.manualCompactions.set(nativeTurnId, { itemNativeId });
+          yield* onNotification(
+            "turn/started",
+            {
+              sessionId: nativeSessionId,
+              turn: {
+                id: nativeTurnId,
+                sessionId: nativeSessionId,
+                status: "in_progress",
+                startedAt: DateTime.toEpochMillis(startedAt),
+              },
+            },
+            persistedTurn,
+          );
+          yield* onNotification("history/entryAdded", {
+            sessionId: nativeSessionId,
+            entry: manualCompactionEntry(nativeSessionId, nativeTurnId, itemNativeId, startedAt),
+          });
+          const attached = connection;
+          yield* runManualCompaction(attached, nativeSessionId, nativeTurnId, startedAt).pipe(
+            Effect.forkIn(attached.scope),
+          );
+        }),
+      );
+    }, turnInputLock.withPermits(1));
+
     const steerTurn: ProviderAdapter.ProviderAdapterSessionRuntime["steerTurn"] = Effect.fn(
       "VibeAdapter.steerTurn",
     )(function* (steerInput) {
@@ -2096,6 +2395,19 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       if (activeTurn && activeTurn.providerTurn.id !== interruptInput.providerTurnId) {
         if (interruptInput.requestRuntimeRestart) return;
         return yield* adapterError("The Vibe turn to stop is no longer active.");
+      }
+      if (activeTurn && state.manualCompactions.has(activeTurn.nativeTurnId)) {
+        const completedAt = yield* DateTime.now;
+        yield* onNotification("turn/interrupted", {
+          sessionId: nativeSessionId,
+          turn: {
+            id: activeTurn.nativeTurnId,
+            sessionId: nativeSessionId,
+            status: "interrupted",
+            completedAt: DateTime.toEpochMillis(completedAt),
+          },
+        });
+        return;
       }
       const recorded = interruptInput.providerTurn;
       const recordedNativeTurnId = recorded?.nativeTurnRef?.nativeId;
@@ -2532,6 +2844,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             : { providerThreadTurns: resumeInput.providerThreadTurns }),
         }),
       startTurn,
+      compactThread,
       resumeTurn: (resumeInput) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
       steerTurn,
       interruptTurn,

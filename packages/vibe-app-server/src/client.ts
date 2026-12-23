@@ -125,6 +125,12 @@ const SuggestPromptResult = Schema.Struct({
   text: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const SessionCompactResult = Schema.Struct({
+  summary: Schema.String,
+  state: PublicSessionState,
+  sessionLog: Schema.optional(Schema.Unknown),
+});
+
 type ServerRequestHandler = (
   method: string,
   params: unknown,
@@ -223,6 +229,11 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     sessionStop: (input: { sessionId: string }) => request("session/stop", input),
     sessionSuggestPrompt: (input: { sessionId: string }) =>
       typed("session/suggestPrompt", SuggestPromptResult, input),
+    sessionCompact: (input: { sessionId: string; extraInstructions?: string | undefined }) =>
+      typed("session/compact", SessionCompactResult, {
+        sessionId: input.sessionId,
+        extraInstructions: input.extraInstructions ?? "",
+      }),
     turnStart: (input: {
       sessionId: string;
       message: ReadonlyArray<unknown>;

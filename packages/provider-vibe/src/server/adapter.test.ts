@@ -273,12 +273,17 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const providerThread =
     existingProviderThread ??
     (yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
-  const takeEvent = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(type: T) =>
+  const takeEvent = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(
+    type: T,
+    predicate?: (event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>) => boolean,
+  ) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(events);
-        if (event.type === type)
-          return event as Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>;
+        if (event.type !== type) continue;
+        const typed = event as Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>;
+        if (predicate && !predicate(typed)) continue;
+        return typed;
       }
     });
   const notify = (method: string, params: Record<string, unknown>) =>
@@ -2101,6 +2106,341 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       expect(rewound).toBe(true);
       expect(rewoundSnapshot.messages.map((entry) => entry.text)).toEqual(["first", "one"]);
       expect((yield* vibe.turnStarted("t4")).providerTurn.ordinal).toBe(2);
+    }),
+  );
+
+  it.effect.each(["native-session", "compacted-session"] as const)(
+    "runs manual compaction as a turn with result session %s",
+    (resultSessionId) =>
+      Effect.gen(function* () {
+        const nativeTurnId = "native-session:attempt:attempt-1";
+        const vibe = yield* openFakeVibe((method) => {
+          if (method !== "session/compact") return undefined;
+          return {
+            result: {
+              summary: "Keep the layout fix.",
+              state: {
+                session: { id: resultSessionId },
+                history: [
+                  {
+                    id: "native-checkpoint",
+                    sessionId: resultSessionId,
+                    turnId: nativeTurnId,
+                    type: "checkpoint",
+                    kind: "compaction",
+                    message: "Context compacted",
+                    generationStatus: "completed",
+                    details: { summaryLength: 19 },
+                    createdAt: 1,
+                    updatedAt: 2,
+                  },
+                ],
+                turns: [],
+              },
+              sessionLog: {},
+            },
+          };
+        });
+        const input = vibe.turnInput(1);
+        yield* vibe.runtime.compactThread!({
+          ...input,
+          message: { ...input.message, text: "/compact" },
+        });
+
+        const running = (yield* vibe.takeEvent(
+          "provider_turn.updated",
+          (event) => event.providerTurn.status === "running",
+        )).providerTurn;
+        expect(running).toMatchObject({
+          nativeTurnRef: { nativeId: nativeTurnId, strength: "weak" },
+          nativeThreadRef: { nativeId: "native-session" },
+          status: "running",
+        });
+        expect(
+          (yield* vibe.takeEvent(
+            "turn_item.updated",
+            (event) => event.turnItem.type === "compaction" && event.turnItem.status === "running",
+          )).turnItem,
+        ).toMatchObject({ type: "compaction", title: "Compacting context" });
+        if (resultSessionId !== "native-session") {
+          expect(
+            (yield* vibe.takeEvent(
+              "provider_thread.updated",
+              (event) => event.providerThread.nativeThreadRef?.nativeId === resultSessionId,
+            )).providerThread.nativeThreadRef,
+          ).toMatchObject({ nativeId: resultSessionId });
+        }
+        expect(
+          (yield* vibe.takeEvent(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "compaction" &&
+              event.turnItem.status === "completed" &&
+              event.turnItem.summary === "Keep the layout fix.",
+          )).turnItem,
+        ).toMatchObject({
+          type: "compaction",
+          providerTurnId: running.id,
+          title: "Context compacted",
+          summary: "Keep the layout fix.",
+        });
+        expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+          providerTurnId: running.id,
+          status: "completed",
+        });
+        expect(yield* vibe.takeRequest("session/compact")).toEqual({
+          sessionId: "native-session",
+          extraInstructions: "",
+        });
+
+        yield* vibe.runtime.startTurn(vibe.turnInput(2));
+        expect(yield* vibe.takeRequest("turn/start")).toMatchObject({
+          sessionId: resultSessionId,
+        });
+        yield* vibe.notify("turn/completed", {
+          sessionId: resultSessionId,
+          turn: { id: "turn-1", status: "completed" },
+        });
+        expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({ status: "completed" });
+      }),
+  );
+
+  it.effect("follows automatic compaction without settling the active turn or its callbacks", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe();
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      const running = (yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "running",
+      )).providerTurn;
+
+      yield* vibe.send(
+        callbackCall(100, {
+          callback: {
+            callbackId: "native-question",
+            detail: {
+              kind: "user_input",
+              request: {
+                questions: [{ question: "Ready?", options: [{ label: "Yes" }] }],
+              },
+            },
+          },
+        }),
+      );
+      expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
+        callbackId: "native-question",
+        accepted: true,
+      });
+      const pending = yield* vibe.takeEvent("runtime_request.updated");
+
+      yield* vibe.notify("session/compacted", {
+        sessionId: "compacted-session",
+        oldSessionId: "native-session",
+        eventId: 50,
+        summaryLength: 12,
+        state: {
+          session: { id: "compacted-session" },
+          history: [
+            {
+              id: "auto-compaction",
+              sessionId: "compacted-session",
+              turnId: "turn-1",
+              type: "checkpoint",
+              kind: "compaction",
+              message: "Context compacted",
+              generationStatus: "completed",
+              details: { summaryLength: 12 },
+              createdAt: 10,
+              updatedAt: 20,
+            },
+          ],
+          turns: [
+            { id: "turn-1", sessionId: "compacted-session", status: "in_progress", startedAt: 1 },
+          ],
+        },
+        sessionLog: {},
+      });
+      expect(
+        (yield* vibe.takeEvent(
+          "provider_thread.updated",
+          (event) => event.providerThread.nativeThreadRef?.nativeId === "compacted-session",
+        )).providerThread.nativeThreadRef,
+      ).toMatchObject({ nativeId: "compacted-session" });
+      expect(
+        (yield* vibe.takeEvent(
+          "provider_turn.updated",
+          (event) =>
+            event.providerTurn.status === "running" &&
+            event.providerTurn.nativeThreadRef?.nativeId === "compacted-session",
+        )).providerTurn.id,
+      ).toBe(running.id);
+      expect(
+        (yield* vibe.takeEvent(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "compaction" && event.turnItem.status === "completed",
+        )).turnItem,
+      ).toMatchObject({
+        type: "compaction",
+        providerTurnId: running.id,
+        nativeItemRef: { nativeId: "auto-compaction" },
+      });
+
+      yield* vibe.runtime.respondToRuntimeRequest({
+        requestId: pending.runtimeRequest.id,
+        answers: { "question-0": "Yes" },
+      });
+      expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
+        sessionId: "compacted-session",
+      });
+
+      const completedAt = 1_700_000_000_999;
+      yield* vibe.notify("turn/completed", {
+        sessionId: "compacted-session",
+        turn: { id: "turn-1", status: "completed", completedAt },
+      });
+      const completed = (yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "completed",
+      )).providerTurn;
+      expect(completed.id).toBe(running.id);
+      expect(millis(completed.completedAt)).toBe(completedAt);
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+        providerTurnId: running.id,
+        status: "completed",
+      });
+    }),
+  );
+
+  it.effect("resends T3 instructions after an in-place compaction", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("vibe-thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("vibe"),
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+      });
+      const vibe = yield* openFakeVibe();
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      expect(yield* vibe.takeRequest("turn/start")).toMatchObject({
+        message: [
+          {
+            type: "text",
+            text: expect.stringContaining("<t3_code_orchestration_instructions>"),
+          },
+        ],
+      });
+      yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "running",
+      );
+
+      yield* vibe.notify("history/entryAdded", {
+        entry: {
+          id: "in-place-compaction",
+          sessionId: "native-session",
+          turnId: "turn-1",
+          type: "checkpoint",
+          kind: "compaction",
+          message: "Compacting context",
+          generationStatus: "in_progress",
+          details: { currentContextTokens: 1000 },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      });
+      yield* vibe.notify("history/entryUpdated", {
+        entryId: "in-place-compaction",
+        patch: [
+          { op: "replace", path: "/message", value: "Context compacted" },
+          { op: "replace", path: "/generationStatus", value: "completed" },
+          { op: "replace", path: "/details", value: { summaryLength: 5 } },
+        ],
+      });
+      expect(
+        (yield* vibe.takeEvent(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "compaction" && event.turnItem.status === "completed",
+        )).turnItem,
+      ).toMatchObject({ type: "compaction", title: "Context compacted" });
+      yield* vibe.notify("turn/completed", {
+        turn: { id: "turn-1", status: "completed" },
+      });
+      yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "completed",
+      );
+      yield* vibe.takeEvent("turn.terminal");
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(2));
+      expect(yield* vibe.takeRequest("turn/start")).toMatchObject({
+        message: [
+          {
+            type: "text",
+            text: expect.stringContaining("<t3_code_orchestration_instructions>"),
+          },
+        ],
+      });
+    }),
+  );
+
+  it.effect("settles a failed manual compaction as a failed turn", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/compact"
+          ? { error: { code: "compaction_failed", message: "Summary failed" } }
+          : undefined,
+      );
+      const input = vibe.turnInput(1);
+      yield* vibe.runtime.compactThread!({
+        ...input,
+        message: { ...input.message, text: "/compact" },
+      });
+      const failed = (yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "failed",
+      )).providerTurn;
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+        providerTurnId: failed.id,
+        status: "failed",
+        failure: { message: "Vibe turn failed." },
+      });
+      expect(vibe.seenRequests.some((request) => request.method === "turn/start")).toBe(false);
+    }),
+  );
+
+  it.effect("stops a manual compaction without interrupting a synthetic native turn", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/compact" ? { noReply: true } : undefined,
+      );
+      const input = vibe.turnInput(1);
+      yield* vibe.runtime.compactThread!({
+        ...input,
+        message: { ...input.message, text: "/compact" },
+      });
+      const running = (yield* vibe.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.status === "running",
+      )).providerTurn;
+      yield* vibe.takeEvent(
+        "turn_item.updated",
+        (event) => event.turnItem.type === "compaction" && event.turnItem.status === "running",
+      );
+
+      yield* vibe.runtime.interruptTurn({
+        providerThread: vibe.providerThread,
+        providerTurnId: running.id,
+        providerTurn: running,
+      });
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+        providerTurnId: running.id,
+        status: "interrupted",
+      });
+      expect(vibe.seenRequests.some((request) => request.method === "turn/interrupt")).toBe(false);
     }),
   );
 });

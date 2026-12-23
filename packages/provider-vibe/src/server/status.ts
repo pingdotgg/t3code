@@ -16,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 
 import {
+  COMPACT_SLASH_COMMAND,
   buildSelectOptionDescriptor,
   buildServerProvider,
   isCommandMissingCause,
@@ -156,6 +157,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
     enabled: settings.enabled,
     checkedAt,
     models,
+    slashCommands: [COMPACT_SLASH_COMMAND],
     probe: {
       installed: false,
       version: null,
@@ -369,6 +371,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     enabled: true,
     checkedAt,
     models,
+    slashCommands: [COMPACT_SLASH_COMMAND],
     probe: {
       installed: probe.installed,
       version: probe.version,

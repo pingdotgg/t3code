@@ -101,6 +101,16 @@ const fakeServer = (
             id: message.id,
             result: { text: "Run the tests" },
           });
+        case "session/compact":
+          return yield* serverLine(input, {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              summary: "Keep the layout fix.",
+              state: { session: { id: "s1" } },
+              sessionLog: {},
+            },
+          });
         default:
           yield* serverLine(input, {
             jsonrpc: "2.0",
@@ -230,6 +240,15 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         expect((yield* client.sessionList()).items[0]?.tokenUsage?.cachedInputTokens).toBe(90);
         expect(yield* client.sessionSuggestPrompt({ sessionId: "s1" })).toEqual({
           text: "Run the tests",
+        });
+        expect(
+          yield* client.sessionCompact({ sessionId: "s1", extraInstructions: "Keep decisions" }),
+        ).toMatchObject({ summary: "Keep the layout fix.", state: { session: { id: "s1" } } });
+        expect(
+          seenRequests.find((request) => request.method === "session/compact")?.params,
+        ).toEqual({
+          sessionId: "s1",
+          extraInstructions: "Keep decisions",
         });
 
         // JSON-RPC error surfaces as a typed request error with method attached.
