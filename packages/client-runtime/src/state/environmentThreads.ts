@@ -57,6 +57,7 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
+import * as ForegroundLoads from "./foregroundLoads.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
@@ -2049,6 +2050,7 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
+  const loads = yield* ForegroundLoads.ForegroundLoads;
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
@@ -2057,7 +2059,7 @@ const make = Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           activeStateKeys.delete(key);
-        }),
+        }).pipe(Effect.andThen(loads.report("thread", key, false))),
       );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
@@ -2079,7 +2081,12 @@ const make = Effect.gen(function* () {
           ),
         },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
+        Stream.runForEach((next) =>
+          Effect.andThen(
+            SubscriptionRef.set(state, next),
+            loads.report("thread", key, next.status === "synchronizing"),
+          ),
+        ),
         Effect.forkScoped,
       );
       return state;

@@ -48,6 +48,16 @@ active connections stay manageable without extending the credential's lifetime.
 - An open socket does not mean the environment is usable. The RPC session waits for initial server
   configuration, and shell and thread subscriptions maintain their own sync state. Never label a
   failed subscription "reconnecting" when the transport is healthy.
+- **A held list never expires.** Replay cannot repair rows that changed without an event, so held
+  rows drift with age and after a server update or migration. That is no reason to make the user
+  wait: the client resumes from them and [renews](../../packages/client-runtime/src/state/environmentShells.ts)
+  them later, one environment at a time, while nothing the user opened loads. The server still
+  refuses a cursor it cannot replay, and a client that lacks rows the server expects it to hold
+  still loads the list first.
+- A renewal repairs rows in place instead of replacing the list. A new shell generation would drop
+  every on-demand read, so expanded subagents and older pages would blink. Rows the new snapshot
+  leaves out therefore stay until the next start, but not in the saved copy. The socket then
+  subscribes again, because the server patches rows against the version it last sent there.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older

@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
   ThreadId,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -15,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
+import * as ForegroundLoads from "../src/state/foregroundLoads.ts";
 import {
   v2Project,
   v2ShellSnapshot,
@@ -240,7 +242,7 @@ describe("Spec: Environment Shell Synchronization", () => {
   });
 
   it.effect(
-    "opts into shell omissions, distinguishes enrichment from authoritative resets, resumes on reconnect, and reloads on migration bump",
+    "opts into shell omissions, distinguishes enrichment from authoritative resets, resumes on reconnect, and renews after a migration",
     () => {
       const box = Shell.box("env-shell-family", {
         serverConfig: { shellThreadFamilies: true, shellOlderSettled: true },
@@ -281,16 +283,22 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.acceptSub(box, { match: { afterSequence: 5, ...FAMILY_FLAGS } }),
         Shell.expectCounts(box, { http: 1 }),
 
-        // Bumping databaseMigration forces a full HTTP reload on reconnect.
+        // A migrated server resumes too, and the rows it rewrote arrive with the renewal.
         Shell.reconnect(box, { minGeneration: 3, databaseMigration: 71 }),
-        Shell.acceptSub(box),
+        Shell.acceptSub(box, { match: { afterSequence: 5, httpSnapshotFallback: true } }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: 5 }),
+        Shell.expectCounts(box, { http: 1 }),
+        Story.settle(),
+        Story.advance("10 seconds"),
+        Shell.acceptSub(box, { match: { afterSequence: 5 } }),
         Shell.expectCounts(box, { http: 2 }),
       );
     },
   );
 
   it.effect(
-    "validates cold-start cache origins across fresh, missing, migration, version, and 12h-expired entries",
+    "continues a saved list of any age, build or migration, but not one that lacks rows the server expects",
     () => {
       const box = Shell.box("env-cold-origin");
       const cases = [
@@ -303,20 +311,21 @@ describe("Spec: Environment Shell Synchronization", () => {
           origin: (now: number) => ({
             ...CURRENT_ORIGIN,
             databaseMigration: 70,
+            serverVersion: "0.9.0",
             snapshotAt: now - HOUR,
           }),
-          resumes: false,
+          resumes: true,
+        },
+        {
+          origin: (now: number) => ({ ...CURRENT_ORIGIN, snapshotAt: now - 30 * 24 * HOUR }),
+          resumes: true,
         },
         {
           origin: (now: number) => ({
             ...CURRENT_ORIGIN,
-            serverVersion: "0.9.0",
+            omitIdleSubagents: true,
             snapshotAt: now - HOUR,
           }),
-          resumes: false,
-        },
-        {
-          origin: (now: number) => ({ ...CURRENT_ORIGIN, snapshotAt: now - 12 * HOUR }),
           resumes: false,
         },
       ] as const;
@@ -379,34 +388,168 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
-  it.effect("reloads over HTTP when a valid cache crosses 12h expiry mid-handshake", () => {
-    const relay = Shell.familyBox("env-early-expiring");
-    return Story.make({
-      name: "shell-early-http-mid-handshake-expiry",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [relay],
-      seedStorage: (storage) =>
-        Shell.seedCache(storage, relay, CACHED_SEQUENCE, {
-          ...FAMILY_ORIGIN,
-          snapshotAt: NOW - 12 * HOUR + 1,
+  const shellRow = (id: string, overrides?: Partial<OrchestrationV2ThreadShell>) => {
+    const threadId = ThreadId.make(id);
+    return {
+      ...v2ThreadShell,
+      id: threadId,
+      title: id,
+      lineage: { ...v2ThreadShell.lineage, rootThreadId: threadId },
+      ...overrides,
+    };
+  };
+  const heldRows = [
+    shellRow("first"),
+    shellRow("drifted"),
+    shellRow("changing"),
+    shellRow("older", { settledOverride: "settled", settledAt: v2ThreadShell.createdAt }),
+    shellRow("gone"),
+    shellRow("removed"),
+    shellRow("last"),
+  ];
+  const titles = (snapshot: Option.Option<OrchestrationV2ShellSnapshot>) =>
+    Option.getOrThrow(snapshot).threads.map((row) => row.title);
+  const EXPIRED_ORIGIN = { ...FAMILY_ORIGIN, serverVersion: "0.9.0", snapshotAt: NOW - 13 * HOUR };
+  const seedHeldRows =
+    (box: ReturnType<typeof Shell.familyBox>) =>
+    (storage: Parameters<typeof Shell.seedCache>[0]) => {
+      Shell.seedCache(storage, box, CACHED_SEQUENCE, EXPIRED_ORIGIN);
+      storage.shellCache.set(box.environmentId, {
+        ...storage.shellCache.get(box.environmentId)!,
+        threads: heldRows,
+      });
+    };
+
+  it.effect(
+    "shows an expired list as current, then repairs it in place beside live changes",
+    () => {
+      const box = Shell.familyBox("env-renewal");
+      const cut = { before: "2026-06-19T00:00:00.000Z", counts: [], asOfSequence: 12 };
+      return Story.make({
+        name: "shell-renewal",
+        hosts: [box],
+        seedStorage: seedHeldRows(box),
+      })(
+        Shell.setClock(NOW),
+        Shell.open(box, {
+          http: {
+            kind: "custom",
+            gate: true,
+            snapshot: {
+              ...v2ShellSnapshot,
+              snapshotSequence: 12,
+              olderSettled: cut,
+              // Another order, a repaired row, a row the client missed, and no "older" or "gone".
+              threads: [
+                shellRow("missed"),
+                shellRow("last"),
+                shellRow("removed"),
+                shellRow("changing", { title: "changing, as loaded" }),
+                shellRow("drifted", { title: "repaired" }),
+                shellRow("first"),
+              ],
+            },
+          },
         }),
+        Shell.acceptSub(box, {
+          match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
+        }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+        Shell.expectCounts(box, { http: 0 }),
+        Story.settle(),
+        Story.advance("10 seconds"),
+        Shell.awaitHttpStarted(box),
+        Shell.push(
+          box,
+          {
+            kind: "thread.updated",
+            sequence: 13,
+            location: "active",
+            thread: shellRow("changing", { title: "changed meanwhile" }),
+          },
+          Shell.threadRemoved(14, "removed"),
+        ),
+        Shell.expectLive(box, { sequence: 14 }),
+        Shell.releaseHttp(box),
+        // The server patches rows it sent on a subscription, so a new one starts from whole rows.
+        Shell.acceptSub(box, { match: { afterSequence: 14, httpSnapshotFallback: true } }),
+        Shell.expectState(box, "stays live with every row in place", (current) => {
+          expect(current.status).toBe("live");
+          expect(titles(current.snapshot)).toEqual([
+            "first",
+            "repaired",
+            "changed meanwhile",
+            "older",
+            "last",
+            "missed",
+          ]);
+        }),
+        // A new generation would drop the rows that expanded subagents and older pages loaded.
+        Shell.expectSnapshot(box, { generationUnchanged: true }),
+        Shell.push(box, Shell.synced(15)),
+        Shell.expectLive(box, { sequence: 15 }),
+        Story.advance("1 second"),
+        Shell.expectDiskCache(box, {
+          origin: { ...FAMILY_ORIGIN, snapshotAt: NOW + 10_000 },
+        }),
+        Shell.expectState(box, "saves what a fresh client would hold", (_, { storage }) => {
+          const saved = storage.shellCache.get(box.environmentId)!;
+          expect(saved.threads.map((row) => row.title)).toEqual([
+            "first",
+            "repaired",
+            "changed meanwhile",
+            "last",
+            "missed",
+          ]);
+          expect(saved.olderSettled).toEqual(cut);
+        }),
+        Story.advance("7 hours"),
+        Shell.expectCounts(box, { http: 1 }),
+        Story.advance("61 minutes"),
+        Shell.awaitHttpStarted(box),
+        Shell.expectCounts(box, { http: 2 }),
+      );
+    },
+  );
+
+  it.effect("renews only while nothing loads, and lets an opened thread stop it", () => {
+    const box = Shell.familyBox("env-renewal-calm");
+    const threadLoads = (loading: boolean) =>
+      Story.do(`a thread ${loading ? "starts" : "stops"} loading`, (state) =>
+        Context.get(state.runtimeContext(), ForegroundLoads.ForegroundLoads).report(
+          "thread",
+          "opened",
+          loading,
+        ),
+      );
+    return Story.make({
+      name: "shell-renewal-calm",
+      hosts: [box],
+      seedStorage: seedHeldRows(box),
     })(
       Shell.setClock(NOW),
-      Shell.open(relay, {
-        transport: "relay",
-        holdWsTicket: true,
-        http: { kind: "custom", resumableOnResumeFrom: true },
-      }),
-      Shell.awaitTicketStarted(relay),
-      Story.advance("1 millis"),
-      Shell.releaseTicket(relay),
-      Shell.acceptSub(relay, {
-        match: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
-        without: ["httpSnapshotFallback"],
-      }),
-      Shell.expectHttpQueries(relay, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
-      Shell.push(relay, Shell.synced()),
-      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+      threadLoads(true),
+      Shell.open(box, { http: { kind: "custom", gate: true } }),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+      Story.advance("1 minute"),
+      Shell.expectCounts(box, { http: 0 }),
+      threadLoads(false),
+      Story.settle(),
+      Story.advance("10 seconds"),
+      Shell.awaitHttpStarted(box),
+      threadLoads(true),
+      Story.settle(),
+      Shell.expectCounts(box, { http: 1, httpCompleted: 0, minAbortedHttp: 1 }),
+      threadLoads(false),
+      Story.settle(),
+      Story.advance("1 minute"),
+      Shell.expectCounts(box, { http: 1 }),
+      Shell.expectDiskCache(box, { sequence: CACHED_SEQUENCE, origin: EXPIRED_ORIGIN }),
+      Story.advance("70 seconds"),
+      Shell.expectCounts(box, { http: 2 }),
     );
   });
 
