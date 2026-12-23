@@ -2,6 +2,10 @@ import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
+import {
+  queuedModelPick,
+  sentModelPicksAtom,
+} from "@t3tools/client-runtime/state/sent-model-picks";
 import * as Effect from "effect/Effect";
 import {
   CommandId,
@@ -368,6 +372,10 @@ describe("thread outbox drain delivery cleanup", () => {
       yield* completeQueuedMessageDelivery(message, harness.manager.revisionOf(message.messageId));
 
       expect(composerDrafts.getComposerDraftSnapshot(draftKey).modelSelection).toBeUndefined();
+      const sent = appAtomRegistry.get(sentModelPicksAtom)[draftKey];
+      const run = { userMessageId: message.messageId, status: "queued" as const };
+      expect(queuedModelPick(sent, [run])).toEqual(pick);
+      expect(queuedModelPick(sent, [{ ...run, status: "completed" }])).toBeUndefined();
     }),
   );
 });

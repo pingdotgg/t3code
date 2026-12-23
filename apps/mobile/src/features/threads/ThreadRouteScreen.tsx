@@ -117,6 +117,7 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { releaseComposerDraftModelSelection } from "../../state/use-composer-drafts";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -1151,6 +1152,13 @@ function ThreadRouteContent(
         Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
       return;
+    }
+    // Without a run to continue, only the queue resumed and the pick was not sent.
+    if (composer.resumableRunId !== null && composer.modelSelection) {
+      releaseComposerDraftModelSelection(
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+        composer.modelSelection,
+      );
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedThread.environmentId,

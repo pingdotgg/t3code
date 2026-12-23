@@ -3,6 +3,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { forgetSentModelPick } from "@t3tools/client-runtime/state/sent-model-picks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -44,6 +45,7 @@ export function selectThreadModel(
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
   updateComposerDraftSettings(draftKey, { modelSelection });
   if (draftKey !== threadKey) return;
+  forgetSentModelPick(appAtomRegistry, threadKey);
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
   // still waits for a sent message.

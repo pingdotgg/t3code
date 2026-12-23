@@ -34,6 +34,10 @@ import {
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
+import {
+  queuedModelPick,
+  sentModelPicksAtom,
+} from "@t3tools/client-runtime/state/sent-model-picks";
 import { AsyncResult } from "effect/reactivity";
 import {
   createContext,
@@ -1300,6 +1304,7 @@ export function ExistingThreadSettingsRouteScreen({
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
   const prompt = useComposerDraft(draftKey).text;
+  const sentModelPicks = useAtomValue(sentModelPicksAtom);
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1309,7 +1314,10 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
-  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const modelSelection =
+    draftSettings.modelSelection ??
+    queuedModelPick(sentModelPicks[threadKey], structure?.projection.runs) ??
+    selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,

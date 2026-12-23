@@ -6,6 +6,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import {
+  queuedModelPick,
+  sentModelPicksAtom,
+} from "@t3tools/client-runtime/state/sent-model-picks";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -337,8 +341,14 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+  const sentModelPicks = useAtomValue(sentModelPicksAtom);
+  const selectedThreadRuns = selectedThreadProjection?.projection.runs;
+  const queuedPick =
+    selectedThreadKey === null
+      ? undefined
+      : queuedModelPick(sentModelPicks[selectedThreadKey], selectedThreadRuns);
   const threadModelSelection = selectedThread
-    ? resolveThreadModelSelection(serverConfig, selectedThread)
+    ? (queuedPick ?? resolveThreadModelSelection(serverConfig, selectedThread))
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
@@ -691,7 +701,9 @@ export function useThreadComposerState(input: {
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+      draft.modelSelection ??
+      queuedModelPick(appAtomRegistry.get(sentModelPicksAtom)[threadKey], selectedThreadRuns) ??
+      resolveThreadModelSelection(serverConfig, thread);
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);

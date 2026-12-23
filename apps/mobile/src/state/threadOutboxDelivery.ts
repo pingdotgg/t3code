@@ -90,6 +90,7 @@ import {
   type ComposerDraft,
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
+  releaseDeliveredModelPick,
   replaceComposerDraftAttachments,
   removeDeliveredCloudQueuedMessage,
   undoComposerDraftMerge,
@@ -331,10 +332,9 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   deliveryRevision: number,
   sequence?: number,
 ) {
-  clearThreadComposerError(
-    scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
-    queuedMessage.messageId,
-  );
+  const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
+  clearThreadComposerError(threadKey, queuedMessage.messageId);
+  releaseDeliveredModelPick(threadKey, queuedMessage);
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;

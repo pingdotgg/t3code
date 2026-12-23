@@ -40,7 +40,8 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { rememberSentModelPick } from "@t3tools/client-runtime/state/sent-model-picks";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -1876,6 +1877,23 @@ export function releaseComposerDraftModelSelection(
     const { modelSelection: _modelSelection, ...draft } = existing;
     return withComposerDraft(current, draftKey, draft);
   });
+}
+
+/** Lets the thread's model show again once the message that carried the pick is delivered. */
+export function releaseDeliveredModelPick(
+  draftKey: string,
+  message: { readonly messageId: string; readonly modelSelection?: ModelSelection },
+): void {
+  const pick = getComposerDraftSnapshot(draftKey).modelSelection;
+  // By value: a message or draft reloaded from disk is not the picked object.
+  if (!pick || !message.modelSelection || !modelSelectionsEqual(pick, message.modelSelection)) {
+    return;
+  }
+  rememberSentModelPick(appAtomRegistry, draftKey, {
+    messageId: message.messageId,
+    modelSelection: pick,
+  });
+  releaseComposerDraftModelSelection(draftKey, pick);
 }
 
 export function setFreshSessionPending(draftKey: string, pending: boolean): void {

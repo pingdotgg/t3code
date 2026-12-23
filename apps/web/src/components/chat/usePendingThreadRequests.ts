@@ -73,6 +73,7 @@ import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
+import { readExplicitModelPick } from "./sentModelPick";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PENDING_REQUESTS = { approvals: [], userInputs: [] } as const;
@@ -421,12 +422,7 @@ export function usePendingThreadRequests(input: {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
       const providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-      const pick =
-        typeof composerDraftTarget !== "string" &&
-        threadDraft?.modelSelectionExplicit &&
-        threadDraft.activeProvider
-          ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
-          : undefined;
+      const pick = readExplicitModelPick(composerDraftTarget);
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(
           environmentId,

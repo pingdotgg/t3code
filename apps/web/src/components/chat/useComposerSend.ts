@@ -141,6 +141,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readExplicitModelPick, releaseSentModelPick } from "./sentModelPick";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1262,6 +1263,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const draftBeforePreparation = useComposerDraftStore
       .getState()
       .getComposerDraft(composerDraftTarget);
+    const sentModelPick = isServerThread ? readExplicitModelPick(composerDraftTarget) : undefined;
     const draftChangedDuringPreparation = () => {
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
@@ -1777,6 +1779,15 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (sentModelPick) {
+          releaseSentModelPick(
+            scopeThreadRef(environmentId, threadIdForSend),
+            sentModelPick,
+            shouldQueueBehindActiveRun
+              ? { messageId: messageIdForSend, sequence: startResult.value.sequence }
+              : undefined,
+          );
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
