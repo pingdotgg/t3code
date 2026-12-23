@@ -76,6 +76,7 @@ import {
   startAutoPlacementRebalance,
 } from "./lib/autoPlacementMigration";
 import { startAutoPlacementServerCopy } from "./lib/autoPlacementServers";
+import { startMovedThreadPanels } from "./lib/movedThreadPanels";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import {
   environmentThreadShells,
@@ -359,6 +360,7 @@ export function startAppServices(): AppRouter {
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
   });
+  startMovedThreadPanels();
   installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);

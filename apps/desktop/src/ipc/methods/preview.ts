@@ -10,6 +10,7 @@ import {
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewRecordingSaveInputSchema,
+  DesktopPreviewRebindTabInputSchema,
   DesktopPreviewRegisterWebviewInputSchema,
   DesktopPreviewScreenshotArtifactSchema,
   DesktopPreviewSetAudioMutedInputSchema,
@@ -109,6 +110,16 @@ const closeTab = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.closeTab")(function* ({ tabId }) {
     const manager = yield* PreviewManager.PreviewManager;
     yield* manager.closeTab(tabId);
+  }),
+});
+
+const rebindTab = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_REBIND_TAB_CHANNEL,
+  payload: DesktopPreviewRebindTabInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.rebindTab")(function* ({ tabId, serverTab }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.rebindTab(tabId, serverTab);
   }),
 });
 
@@ -561,6 +572,7 @@ export const methods = [
   updateAnnotationVoice,
   createTab,
   closeTab,
+  rebindTab,
   registerWebview,
   navigate,
   goBack,

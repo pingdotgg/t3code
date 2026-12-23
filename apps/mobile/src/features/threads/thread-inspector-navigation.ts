@@ -1,6 +1,7 @@
 import { StackActions, useNavigation, type NavigationState } from "@react-navigation/native";
 import { createContext, use } from "react";
 
+import type { SidePanel } from "@t3tools/client-runtime/moved-side-panel";
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
@@ -27,6 +28,11 @@ export type ThreadInspectorTarget = {
 export const ThreadInspectorNavigationContext = createContext<
   ((target: ThreadInspectorTarget) => void) | null
 >(null);
+
+/** What the thread screen's inspector shows, for a move that opens the thread on another screen. */
+export const ThreadSidePanelContext = createContext<
+  SidePanel<ThreadInspectorMode, ThreadInspectorTarget>
+>({ mode: null, target: null });
 
 export function useOpenThreadInspector() {
   const navigation = useNavigation();

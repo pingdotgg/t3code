@@ -7,6 +7,7 @@ import {
   type DesktopPreviewBridge,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
@@ -56,9 +57,18 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
-import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  adoptPreviewPage,
+  applyPreviewServerSnapshot,
+  beginPreviewSessionClose,
+  readThreadPreviewState,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+  setPreviewAwaitsPages,
+} from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -160,5 +170,65 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("keeps the page loaded when its thread moves, until it goes to a localhost address", async () => {
+    using _state = setup();
+    const movedRef = scopeThreadRef(
+      EnvironmentId.make("host-webview-destination"),
+      ThreadId.make("thread-webview-moved"),
+    );
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_7", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    const webviews = () => [...screen.container.querySelectorAll("webview")];
+    const [page] = webviews();
+    expect(page).toBeDefined();
+
+    const moved = { ...snapshot("tab_1", "2026-01-01T00:00:02.000Z"), threadId: movedRef.threadId };
+    await act(async () => {
+      setPreviewAwaitsPages(movedRef, true);
+      applyPreviewServerSnapshot(movedRef, moved);
+    });
+    // The new tab must not load its own copy while the page is on its way.
+    expect(webviews()).toEqual([page]);
+
+    await act(async () => {
+      Atom.batch(() => {
+        adoptPreviewPage(
+          movedRef,
+          moved.tabId,
+          {
+            runtimeTabId: previewRuntimeTabId(
+              threadRef,
+              readThreadPreviewState(threadRef),
+              "tab_7",
+            ),
+            environmentId: threadRef.environmentId,
+            ownOrigin: null,
+          },
+          null,
+        );
+        beginPreviewSessionClose(threadRef, "tab_7");
+        setPreviewAwaitsPages(movedRef, false);
+      });
+    });
+    expect(webviews()).toHaveLength(1);
+    expect(webviews()[0]!.isSameNode(page!)).toBe(true);
+    expect(page!.isConnected).toBe(true);
+
+    // The page still reaches the old machine's localhost, so the tab starts over on the new one.
+    await act(async () => {
+      applyPreviewServerSnapshot(movedRef, {
+        ...moved,
+        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
+        updatedAt: "2026-01-01T00:00:03.000Z",
+      });
+    });
+    expect(webviews()).toHaveLength(1);
+    expect(webviews()[0]!.isSameNode(page!)).toBe(false);
   });
 });

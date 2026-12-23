@@ -4,11 +4,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { movedSidePanel } from "@t3tools/client-runtime/moved-side-panel";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useState } from "react";
+import { use, useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -18,8 +20,10 @@ import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
+import { continueThreadBrowserTabs } from "../../state/preview";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ThreadSidePanelContext } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -104,16 +108,22 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
+  const sidePanel = use(ThreadSidePanelContext);
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
     // Another screen the user opened on top is theirs to keep; coming back follows then.
     if (moved === null || !focused || off) return;
     if (reachable) {
+      const from = scopeThreadRef(thread.environmentId, thread.id);
+      const to = scopeThreadRef(moved.environmentId, moved.threadId);
+      void continueThreadBrowserTabs(from, to);
+      const { mode, target } = movedSidePanel(sidePanel, to);
       navigation.dispatch(
         StackActions.replace("Thread", {
-          environmentId: moved.environmentId,
-          threadId: moved.threadId,
+          ...to,
+          ...(mode === null ? {} : { inspectorMode: mode }),
+          ...(target === null ? {} : { inspector: target }),
         }),
       );
       return;
