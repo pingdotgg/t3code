@@ -794,7 +794,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..3049c975514addaf457246aed6a0ecdb3a84e9a8 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..52b1c8c1daa44c505346fd7ed6bfc835b102bb29 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1204,8 +1204,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..3049c975514addaf457246aed6a0ecdb
 +      {
 +        held = startEdge(attributes.frame) - start.offsetFromViewport
 +      }
-+      // Collapsing a section can remove the row or leave its old offset past the new end.
-+      if isUpdating, !anchorsToEnd, !isHorizontal, !isScrolling {
++      // Collapsing a row or section can remove the held row or leave its old offset past the new end.
++      if isUpdating || anchorsToEnd, !isHorizontal, !isScrolling {
 +        held = min(endOffset, max(restPosition, held))
 +      }
 +      target = held
