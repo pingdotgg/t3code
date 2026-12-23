@@ -1757,6 +1757,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const awayMs = (lost: LostHost) =>
     Clock.monotonicTimeNanos.pipe(Effect.map((now) => Number(now - lost.lostAt) / 1_000_000));
 
+  // Untraced: it repeats about once a second for as long as the host is away.
   const checkUntilHostReturns = Effect.fnUntraced(function* (lost: LostHost) {
     const lostRouteId = connectionRouteId(lost.prepared.target);
     for (;;) {
@@ -1767,6 +1768,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* Effect.sleep(every * (0.5 + (yield* Random.next) / 2));
       const routes = usableRoutes(yield* Ref.get(currentEntry));
       if (!routes.some((route) => connectionRouteId(route.target) === lostRouteId)) return false;
+      // A request to a host that is gone can hang, and must not hold back the next check.
       const check = yield* driver.checkHostReturn(lost.prepared).pipe(Effect.timeoutOption(every));
       if (Option.contains(check, "rate-limited")) return false;
       if (Option.contains(check, "answered")) return true;

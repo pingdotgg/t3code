@@ -107,6 +107,7 @@ export class ConnectionDriver extends Context.Service<
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    /** Asks a lost session's host whether it is back. Any other environment's answer is silence. */
     readonly checkHostReturn: (
       prepared: PreparedConnection,
     ) => Effect.Effect<"answered" | "silent" | "rate-limited">;
@@ -435,6 +436,7 @@ export const make = Effect.gen(function* () {
           ? "rate-limited"
           : "silent";
       }),
+      // The supervisor repeats this for minutes while a host is away.
       Effect.withTracerEnabled(false),
     );
 
