@@ -49,8 +49,46 @@ export const layer = Layer.effectDiscard(
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
 
-    // Under the thread lock an answer or a stop either lands first or sees the message-mode question.
-    const detachQuestions = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const logFailure = (threadId: ThreadId) =>
+      Effect.catchCause((cause) =>
+        Effect.logWarning("releasing a question that holds queued input failed", {
+          threadId,
+          cause,
+        }),
+      );
+
+    // Run under the thread lock, so an answer or a stop lands first or sees the message-mode question.
+    const releaseQuestion = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      request: OrchestrationV2RuntimeRequest,
+    ) {
+      const providerSessionId = releasableSessionId(request);
+      if (providerSessionId === undefined) return;
+      const session = yield* sessions.get(providerSessionId);
+      if (Option.isNone(session)) return;
+      const { node } = yield* projections.getRuntimeResponseContext(threadId, request.id);
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "runtime-request.updated",
+            threadId,
+            ...(node?.runId == null ? {} : { runId: node.runId }),
+            nodeId: request.nodeId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...request, responseCapability: { type: "message" } },
+          },
+        ],
+      });
+      yield* session.value.respondToRuntimeRequest({
+        requestId: request.id,
+        feedback: UNANSWERED_QUESTION,
+      });
+    });
+
+    const releaseQuestions = Effect.fn("QueuedInputQuestionReactor.releaseQuestions")(function* (
+      threadId: ThreadId,
+    ) {
       const records = yield* projections.getThreadRecords(
         threadId,
         ["runs", "runtimeRequests", "providerTurns"],
@@ -60,56 +98,26 @@ export const layer = Layer.effectDiscard(
           runningProviderTurnsOnly: true,
         },
       );
-      if (!records.runs.some((run) => run.queueHeld !== true)) return [];
+      if (!records.runs.some((run) => run.queueHeld !== true)) return;
       const live = new Set(liveQuestionRequestIds(records));
-      const detached = [];
       for (const request of records.runtimeRequests) {
-        const providerSessionId = releasableSessionId(request);
-        if (providerSessionId === undefined || !live.has(request.id)) continue;
-        const session = yield* sessions.get(providerSessionId);
-        if (Option.isNone(session)) continue;
-        const { node } = yield* projections.getRuntimeResponseContext(threadId, request.id);
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId }),
-              type: "runtime-request.updated",
-              threadId,
-              ...(node?.runId == null ? {} : { runId: node.runId }),
-              nodeId: request.nodeId,
-              occurredAt: yield* DateTime.now,
-              payload: { ...request, responseCapability: { type: "message" } },
-            },
-          ],
-        });
-        detached.push({ session: session.value, requestId: request.id });
-      }
-      return detached;
-    });
-
-    const releaseQuestions = Effect.fn("QueuedInputQuestionReactor.releaseQuestions")(
-      function* (threadId: ThreadId) {
-        const detached = yield* threadCommands.withLock(threadId, detachQuestions(threadId));
-        for (const { session, requestId } of detached) {
-          yield* session.respondToRuntimeRequest({ requestId, feedback: UNANSWERED_QUESTION });
+        // Each on its own: one that fails must not leave another waiting.
+        if (live.has(request.id)) {
+          yield* releaseQuestion(threadId, request).pipe(logFailure(threadId));
         }
-      },
-      (effect, threadId) =>
-        effect.pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("releasing a question that holds queued input failed", {
-              threadId,
-              cause,
-            }),
-          ),
-        ),
-    );
+      }
+    });
 
     const releases = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
         canHoldQueue(event)
-          ? releases.run(event.threadId, releaseQuestions(event.threadId))
+          ? releases.run(
+              event.threadId,
+              threadCommands
+                .withLock(event.threadId, releaseQuestions(event.threadId))
+                .pipe(logFailure(event.threadId)),
+            )
           : Effect.void,
       ).pipe(
         Effect.catchCause((cause) =>
