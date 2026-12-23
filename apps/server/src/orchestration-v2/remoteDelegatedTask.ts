@@ -1,3 +1,11 @@
+import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+
+/** Whether a finished remote task still has to be stopped there. */
+export const owesStopThere = (task: OrchestrationV2Subagent) =>
+  task.remoteChild?.stoppedThere === false ||
+  ((task.status === "cancelled" || task.status === "interrupted") &&
+    task.remoteChild?.stoppedThere !== true);
+
 /**
  * An app-owned subagent row for a task delegated to another environment: it has no child thread
  * here. The partial index on it is only used when the read spells this text the same way.

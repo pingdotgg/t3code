@@ -10,6 +10,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type OrchestratorMcpThreadReadInput,
@@ -238,10 +239,17 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** The box tells of later runs, so finished tasks here are watched. */
+  readonly nextRunWait?: true;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
-  servePeer(box, boxToolkitLayer(thread, options)).pipe(
+  servePeer(
+    options?.nextRunWait === true
+      ? { ...box, capabilities: { ...box.capabilities, nextRunWait: true } }
+      : box,
+    boxToolkitLayer(thread, options),
+  ).pipe(
     Effect.tap((peer) =>
       options?.defaultThreadEnvMode === undefined
         ? Effect.void
@@ -1649,6 +1657,8 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
       expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
         status: "completed",
         result: "The review found two issues; both are fixed.",
+        // That run is part of the result, so only one after it is a follow-up.
+        remoteChild: { followsAfterRunId: boxLaterRunId },
       });
       const status = yield* a.call("task_status", { taskId: delegated.taskId });
       expect(status.structuredContent).toMatchObject({
@@ -2134,7 +2144,12 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
         "thread.stop",
         "thread.stop",
       ]);
-      expect(task).toMatchObject({ status: "completed", result: "All green." });
+      // What had started there by then is not a follow-up any more; what starts later is.
+      expect(task).toMatchObject({
+        status: "completed",
+        result: "All green.",
+        remoteChild: { followsAfterRunId: boxLaterRunId },
+      });
       expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
 
       // A second Stop owes a second stop there, not a replay of the first.
@@ -2275,10 +2290,13 @@ it.effect("a follow-up is still a task when an old run of its parent cannot be r
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.live("a message the user sends in a finished task's thread there wakes the parent too", () =>
+it.live("a message or a wake in a finished task's thread there wakes the parent too", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a } = yield* setupDelegation({ startRemote: true });
+      const { thread, a } = yield* setupDelegation({
+        startRemote: true,
+        box: { nextRunWait: true },
+      });
       const delegated = yield* delegateToBox(a);
       const remoteThreadId = delegated.remoteChild.threadId;
       yield* a.orchestrator.dispatch({
@@ -2363,44 +2381,79 @@ it.live("a message the user sends in a finished task's thread there wakes the pa
       yield* Deferred.succeed(thread.finished, undefined);
       expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "completed" });
 
-      const messageId = MessageId.make("message:box-user-follow-up");
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("command:send:box-user-follow-up"),
-        createdBy: "user",
-        creationSource: "web",
-        threadId: remoteThreadId,
-        messageId,
-        text: "The simulator is installed now. Continue.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
+      /** Starts a run there with `message`, ends it with `reply`, and takes the task it is here. */
+      const followUp = Effect.fnUntraced(function* (
+        name: string,
+        message:
+          | { readonly createdBy: "user"; readonly creationSource: "web" }
+          | {
+              readonly createdBy: "agent";
+              readonly creationSource: "server";
+              readonly notification: NonNullable<
+                OrchestrationV2ConversationMessage["notification"]
+              >;
+            },
+        reply: string,
+      ) {
+        const messageId = MessageId.make(`message:box:${name}`);
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:send:box:${name}`),
+          ...message,
+          threadId: remoteThreadId,
+          messageId,
+          text: name,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
+        yield* endRun(run, reply);
+        const recorded = yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "subagent.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "subagent.updated" &&
+                stored.event.payload.remoteChild?.runId === run.id &&
+                stored.event.payload.result !== null,
+            ),
+            Stream.runHead,
+            Effect.timeoutOption("5 seconds"),
+            Effect.map(Option.flatten),
+          );
+        return Option.getOrUndefined(recorded)?.event.payload;
       });
-      const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-      yield* endRun(
-        runs.find((run) => run.userMessageId === messageId)!,
-        "The build passes.",
-      );
-
-      const followUp = yield* a.orchestrator
-        .streamStoredEventsFrom({
-          threadId: parentThreadId,
-          afterSequence: 0,
-          eventType: "subagent.updated",
-        })
-        .pipe(
-          Stream.filter(
-            (stored) =>
-              stored.event.type === "subagent.updated" &&
-              stored.event.payload.id !== delegated.taskId &&
-              stored.event.payload.result !== null,
-          ),
-          Stream.runHead,
-          Effect.timeoutOption("5 seconds"),
-          Effect.map(Option.flatten),
-        );
-      expect(Option.getOrUndefined(followUp)?.event.payload).toMatchObject({
+      expect(
+        yield* followUp(
+          "The simulator is installed now. Continue.",
+          { createdBy: "user", creationSource: "web" },
+          "The build passes.",
+        ),
+      ).toMatchObject({
         status: "completed",
+        prompt: "The simulator is installed now. Continue.",
         result: "The build passes.",
+        completionWake: "always",
+      });
+      // A command left running there ends later and wakes that thread, which then reports.
+      expect(
+        yield* followUp(
+          "Background command finished.",
+          {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+          },
+          "All 412 tests pass.",
+        ),
+      ).toMatchObject({
+        status: "completed",
+        result: "All 412 tests pass.",
         completionWake: "always",
       });
     }),

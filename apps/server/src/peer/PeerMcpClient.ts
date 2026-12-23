@@ -144,6 +144,12 @@ const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
     "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
 });
 
+/** A peer without the `nextRunWait` capability; nothing was sent to it. */
+export const nextRunUnsupported = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "The linked environment runs a T3 Code version that cannot report later runs.",
+});
+
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
   contentType?.includes("text/event-stream") === true
@@ -253,6 +259,10 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      // Such a peer would take the request for use of the link and renew it.
+      if (input.nextRun === true && resolved.capabilities.nextRunWait !== true) {
+        return Result.fail(nextRunUnsupported);
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
         // On the handshake too, so that does not renew the link either.

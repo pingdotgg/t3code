@@ -383,3 +383,58 @@ it.effect.each([
     expect(outcomes).toEqual([]);
   }),
 );
+
+it.effect("asks a peer for later runs only when that does not renew its link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const asked = Effect.fnUntraced(function* (capabilities: Parameters<typeof descriptorOf>[2]) {
+        const requests: Array<string | undefined> = [];
+        const expiries = yield* Ref.make(0);
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(request.headers[McpInvocationContext.NEXT_RUN_HEADER]);
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(probeResult, {
+                headers: { "content-type": "application/json", "mcp-session-id": "session" },
+              }),
+            );
+          }),
+        );
+        const box = descriptorOf("environment-box", "Box", capabilities);
+        const layerLink = layerFixedPeerLink(box, {
+          recordExpiry: () => Ref.update(expiries, (count) => count + 1),
+        });
+        const context = yield* Layer.build(
+          PeerMcpClient.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), layerHere, layerLink),
+            ),
+          ),
+        );
+        const outcome = yield* Context.get(context, PeerMcpClient.PeerMcpClient)
+          .call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+            nextRun: true,
+            success: Result,
+          })
+          .pipe(Effect.result);
+        return { outcome, requests, expiries: yield* Ref.get(expiries) };
+      });
+
+      const older = yield* asked({});
+      expect(older).toMatchObject({
+        outcome: { _tag: "Failure", failure: PeerMcpClient.nextRunUnsupported },
+        requests: [],
+        expiries: 0,
+      });
+      const current = yield* asked({ nextRunWait: true });
+      expect(current.outcome._tag).toBe("Success");
+      // The handshake is authenticated too, so each request says it is a watch.
+      expect(current.requests).toEqual(["1", "1", "1"]);
+    }),
+  ),
+);

@@ -177,6 +177,7 @@ import {
   resolveMessageDispatchIntent,
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
+import { owesStopThere } from "./remoteDelegatedTask.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
@@ -12584,6 +12585,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Parent run ${command.parentRunId} is not active.`,
       });
     }
+    const { continues } = command;
+    if (
+      continues !== undefined &&
+      !parentProjection.subagents.some(
+        (task) =>
+          task.id === continues.taskId &&
+          task.remoteChild?.followsAfterRunId === continues.followsAfterRunId &&
+          !owesStopThere(task),
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Delegated task ${continues.taskId} was stopped since its thread there was looked at.`,
+      });
+    }
     // A follow-up may bind to a run that was stopped and has ended, as one to a child here does.
     if (
       isActiveRun(parentRun) &&
@@ -12757,13 +12774,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (command.stoppedThere === undefined) {
         return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
       }
-      const owesStop =
-        task.status === "cancelled" ||
-        task.status === "interrupted" ||
-        task.remoteChild.stoppedThere === false;
       if (
         task.remoteChild.stoppedThere === true ||
-        (owesStop && command.stoppedThere !== "stopped")
+        (owesStopThere(task) && command.stoppedThere !== "stopped")
       )
         return;
       const now = yield* DateTime.now;
@@ -12777,7 +12790,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: task.id,
         driver: task.driver,
         occurredAt: now,
-        payload: { ...task, remoteChild, updatedAt: now },
+        payload: {
+          ...task,
+          remoteChild:
+            command.stoppedThere === "stopped"
+              ? { ...remoteChild, followsAfterRunId: command.followsAfterRunId }
+              : remoteChild,
+          updatedAt: now,
+        },
       });
       return;
     }
@@ -12794,7 +12814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })).subagents[0];
     const now = yield* DateTime.now;
-    const followsAfterRunId = command.endedRunId ?? remoteChild.runId;
+    const followsAfterRunId = command.followsAfterRunId ?? remoteChild.runId;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
       remoteChild: {

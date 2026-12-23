@@ -78,8 +78,8 @@ export class PeerForwarding extends Context.Service<
       questionCursor?: string,
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
     /**
-     * Waits there for the next run a message starts after `runId`. Times out without one, and
-     * an older peer answers with `runId` at once.
+     * Waits there for the next run that continues the work after `runId`. Times out without one,
+     * and fails with `PeerMcpClient.nextRunUnsupported` on an older peer.
      */
     readonly waitForNextRun: (
       scope: Scope,

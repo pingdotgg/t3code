@@ -1186,8 +1186,9 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    */
   stopCount: Schema.optional(NonNegativeInt),
   /**
-   * Set once the task has its result: the run there that ended it. The next run a message
-   * starts there after this one is a new task here. Absent on tasks finished before it was kept.
+   * Set once the task has its result: the run there that gave it, or the last one a later stop
+   * covered. The next run that continues the work there is a new task here. Absent when that run
+   * is not known, so nothing there continues the task.
    */
   followsAfterRunId: Schema.optional(RunId),
 });
@@ -4353,6 +4354,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
+    /**
+     * The finished task whose watch found this run, and the `followsAfterRunId` it looked after.
+     * Refused once a stop has changed that, since the stop may cover the run.
+     */
+    continues: Schema.optional(Schema.Struct({ taskId: NodeId, followsAfterRunId: RunId })),
   }),
   /** The queued run there of a pending remote task started: the task runs. */
   Schema.Struct({
@@ -4376,8 +4382,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
     remoteResultRunId: Schema.optional(RunId),
-    /** The task's own run there as it ended, after restarts; absent when that is not known. */
-    endedRunId: Schema.optional(RunId),
+    /** The last run there this report covers; see `remoteChild.followsAfterRunId`. */
+    followsAfterRunId: Schema.optional(RunId),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already

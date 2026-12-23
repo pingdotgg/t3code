@@ -16,6 +16,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -334,7 +335,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           status: "completed",
           result,
           stoppedThere: "ran-out",
-          endedRunId: RunId.make("run:on-the-box"),
+          followsAfterRunId: RunId.make("run:on-the-box"),
         });
       yield* complete("All 412 tests pass on the box.");
       // A second report is refused, so the first result stands.
@@ -391,7 +392,10 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
       const parent = yield* seedLiveThread("stopped");
-      const runTask = Effect.fnUntraced(function* (name: string) {
+      const runTask = Effect.fnUntraced(function* (
+        name: string,
+        continues?: { readonly taskId: NodeId; readonly followsAfterRunId: RunId },
+      ) {
         const recorded = yield* orchestrator.dispatch({
           type: "delegated_task.remote.request",
           commandId: CommandId.make(`command:remote-delegate:stopped:${name}`),
@@ -403,6 +407,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           modelSelection,
           remoteChild: { ...remoteChild, runId: RunId.make(`run:box:${name}`) },
           completionWake: "always",
+          ...(continues === undefined ? {} : { continues }),
         });
         const taskId = recorded.storedEvents.flatMap(({ event }) =>
           event.type === "subagent.updated" ? [event.payload.id] : [],
@@ -419,7 +424,10 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         const { subagents } = yield* orchestrator.getThreadProjection(parent.threadId);
         return subagents.find((task) => task.id === taskId);
       });
-      yield* runTask("first");
+      const first = (yield* runTask("first"))!;
+      // The watch looked after the first run, and a reply it has not seen yet came before Stop.
+      const looked = { taskId: first.id, followsAfterRunId: RunId.make("run:box:first") };
+      assert.equal(first.remoteChild?.followsAfterRunId, looked.followsAfterRunId);
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("command:stop:stopped"),
@@ -440,7 +448,32 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           },
         ],
       });
-      assert.equal((yield* runTask("second"))?.completionDelivery?.state, "claimed");
+      const dispositionNow = orchestrator
+        .getThreadProjection(parent.threadId)
+        .pipe(Effect.map(({ runs }) => runs[0]?.delegatedCompletion?.disposition));
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.stop",
+        commandId: CommandId.make("command:remote-stop:stopped"),
+        parentThreadId: parent.threadId,
+        taskId: first.id,
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runTask("before-stop", looked))));
+      const covered = RunId.make("run:box:before-stop");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:remote-stopped:stopped"),
+        parentThreadId: parent.threadId,
+        taskId: first.id,
+        status: "completed",
+        result: "first done",
+        stoppedThere: "stopped",
+        stopCount: 1,
+        followsAfterRunId: covered,
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runTask("before-stop-late", looked))));
+      assert.equal(yield* dispositionNow, "stopped");
+      const second = yield* runTask("second", { taskId: first.id, followsAfterRunId: covered });
+      assert.equal(second?.completionDelivery?.state, "claimed");
     }),
   );
 });

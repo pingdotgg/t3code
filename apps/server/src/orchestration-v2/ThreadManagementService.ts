@@ -225,8 +225,8 @@ export interface ThreadManagementWaitInput {
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
   /**
-   * Wait instead for the first run a message started after `runId` did, as a follow-up to a
-   * delegated task does. The other options are then not used.
+   * Wait instead for the first run after `runId` that would be a follow-up to a delegated task,
+   * started by a message or a wake. The other options are then not used.
    */
   readonly nextRun?: boolean;
 }
@@ -1278,6 +1278,20 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const hasReport = Effect.fnUntraced(function* (
+    input: ThreadManagementWaitInput,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.output !== undefined) return true;
+    const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+      turnItemTypes: ["assistant_message"],
+      turnItemRunIds: [run.id],
+    });
+    return turnItems.some(
+      (item) => item.type === "assistant_message" && item.text.trim().length > 0,
+    );
+  });
+
   const waitForNextRun = Effect.fn("ThreadManagementService.waitForNextRun")(function* (
     input: ThreadManagementWaitInput & { readonly runId: RunId },
   ) {
@@ -1319,23 +1333,32 @@ const make = Effect.gen(function* () {
         messageIds: later.map((run) => run.userMessageId),
       });
       const messagesById = new Map(messages.map((message) => [message.id, message]));
-      const next = later.find((run) => {
+      for (const run of later) {
         const message = messagesById.get(run.userMessageId);
-        // A wake continues the work of the run it reports to, whose own wait covers it.
-        return (
-          message !== undefined &&
-          message.notification === undefined &&
-          (message.createdBy === "user" ||
-            run.usageLimitContinuationOfRunId !== undefined ||
-            message.senderThreadId !== input.threadId) &&
-          Orchestrator.mayStartSubagentFollowup({
+        if (
+          message === undefined ||
+          (message.notification === undefined &&
+            message.createdBy !== "user" &&
+            run.usageLimitContinuationOfRunId === undefined &&
+            message.senderThreadId === input.threadId) ||
+          !Orchestrator.mayStartSubagentFollowup({
             ...message,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
             usageLimitContinuationOfRunId: run.usageLimitContinuationOfRunId,
           })
-        );
-      });
-      return { after, next };
+        )
+          continue;
+        // A settled wait names the run that reported before a wake that said nothing, so such a
+        // wake may already be part of the result, and has nothing to add to it.
+        if (
+          message.notification !== undefined &&
+          run.status === "completed" &&
+          !(yield* hasReport(input, run))
+        )
+          continue;
+        return { after, next: run };
+      }
+      return { after, next: undefined };
     });
     const found = yield* read;
     if (found.next !== undefined) {
@@ -1582,23 +1605,17 @@ const make = Effect.gen(function* () {
         // A message steered into the wake asks something of it.
         return own.length > 0 && own.every((message) => message.notification !== undefined);
       });
-      const hasReport = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-        if (run.output !== undefined) return true;
-        const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-          turnItemTypes: ["assistant_message"],
-          turnItemRunIds: [run.id],
-        });
-        return turnItems.some(
-          (item) => item.type === "assistant_message" && item.text.trim().length > 0,
-        );
-      });
       // Callers read only the named run, so a wake that ended without a reply names the run that
       // reported before it. Looking back stops at a turn that was asked something and said nothing.
       const reportingRun = Effect.fnUntraced(function* (last: OrchestrationV2Run) {
-        if (last.status !== "completed" || !(yield* isWake(last)) || (yield* hasReport(last)))
+        if (
+          last.status !== "completed" ||
+          !(yield* isWake(last)) ||
+          (yield* hasReport(input, last))
+        )
           return last;
         for (const earlier of delegatedTaskReportRuns(records, last)) {
-          if (yield* hasReport(earlier)) return earlier;
+          if (yield* hasReport(input, earlier)) return earlier;
           if (!(yield* isWake(earlier))) break;
         }
         return last;
