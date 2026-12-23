@@ -491,7 +491,7 @@ function nextListCursor(
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
-    if (resumeAfter === undefined) return null;
+    if (resumeAfter === undefined && cursorAdvance === 0) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
     return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
@@ -1916,7 +1916,7 @@ const make = Effect.gen(function* () {
       }
     };
 
-    // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
+    // Filters a host cannot apply, or finished reviews, thin out its slices, so a repository keeps
     // reading until it has a page's worth or runs out. The reads are bounded: a filter that
     // matches nothing would otherwise walk the repository's whole history in one request.
     const readRepository = (
@@ -1926,7 +1926,7 @@ const make = Effect.gen(function* () {
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
-          input.filters === undefined ||
+          (input.filters === undefined && involvement !== "reviewing") ||
           cursor === null ||
           batch.errors.length > 0 ||
           batch.entries.length >= limit ||

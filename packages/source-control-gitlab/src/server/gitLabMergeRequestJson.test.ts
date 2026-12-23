@@ -494,7 +494,7 @@ describe("decodeListStatesJson", () => {
     },
   ])("reads $reading as $decision", ({ enterprise, approval, decision }) => {
     expect([...statesOf(enterprise, [{ iid: "7", ...approval }])]).toEqual([
-      [7, expect.objectContaining({ reviewDecision: decision, checksState: null })],
+      [7, { reviewDecision: decision, checksState: null }],
     ]);
   });
 
@@ -606,7 +606,7 @@ describe("decodeMergeRequestGraphqlListJson", () => {
         state: "open",
         isDraft: true,
         mergeability: "conflicting",
-        reviewRequestLogins: ["sam"],
+        reviewRequestLogins: ["julius", "theo", "sam"],
         labels: [{ name: "bug", color: "#E24329", description: null }],
       }),
     ]);
@@ -616,7 +616,7 @@ describe("decodeMergeRequestGraphqlListJson", () => {
         {
           reviewDecision: "changes-requested",
           checksState: "failing",
-          reviewRequestLogins: ["sam"],
+          reviewedLogins: ["julius", "theo"],
         },
       ],
     ]);

@@ -345,15 +345,17 @@ export const make = Effect.gen(function* () {
             Effect.map((states) => ({
               ...batch,
               // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
-              items: batch.items
-                .map((item) => withListState(item, states))
-                .filter(
-                  (item) =>
-                    input.involvement !== "reviewing" ||
-                    item.reviewRequestLogins.some(
-                      (login) => login.toLowerCase() === input.viewer.toLowerCase(),
-                    ),
-                ),
+              items: (input.involvement === "reviewing"
+                ? batch.items.filter(
+                    (item) =>
+                      !states
+                        .get(item.number)
+                        ?.reviewedLogins?.some(
+                          (login) => login.toLowerCase() === input.viewer.toLowerCase(),
+                        ),
+                  )
+                : batch.items
+              ).map((item) => withListState(item, states)),
               continues: true,
             })),
           ),
@@ -758,10 +760,20 @@ export const make = Effect.gen(function* () {
   return provider;
 });
 
-function withListState<Item extends { readonly number: number }>(
+function withListState<
+  Item extends { readonly number: number; readonly reviewRequestLogins: ReadonlyArray<string> },
+>(
   item: Item,
   states: ReadonlyMap<number, GitLabMergeRequestListState>,
-): Item & Partial<GitLabMergeRequestListState> {
-  const state = states.get(item.number);
-  return state === undefined ? item : { ...item, ...state };
+): Item & Partial<Omit<GitLabMergeRequestListState, "reviewedLogins">> {
+  const found = states.get(item.number);
+  if (found === undefined) return item;
+  const { reviewedLogins = [], ...state } = found;
+  return {
+    ...item,
+    ...state,
+    reviewRequestLogins: item.reviewRequestLogins.filter(
+      (login) => !reviewedLogins.includes(login),
+    ),
+  };
 }

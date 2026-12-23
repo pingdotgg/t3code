@@ -1738,11 +1738,11 @@ export interface GitLabMergeRequestListState {
   /** Absent when the approval state can't be judged. */
   readonly reviewDecision?: PullRequestReviewDecision | null;
   readonly checksState: PullRequestChecksState | null;
-  /** The reviewers still to answer; REST lists them all. Absent when GitLab left reviewers out. */
-  readonly reviewRequestLogins?: ReadonlyArray<string>;
+  /** Reviewers whose review is in. GitLab keeps them in `reviewers`. Absent when there are none. */
+  readonly reviewedLogins?: ReadonlyArray<string>;
 }
 
-// GitLab keeps a reviewer listed after they review. A new request resets them to `UNREVIEWED`.
+// A new review request resets the reviewer to `UNREVIEWED`.
 const ANSWERED_REVIEW_STATES: ReadonlySet<string> = new Set([
   "APPROVED",
   "REQUESTED_CHANGES",
@@ -1774,21 +1774,17 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
-  const reviewers = node.reviewers?.nodes;
+  const reviewedLogins = (node.reviewers?.nodes ?? []).flatMap((reviewer) => {
+    const login = trimmed(reviewer?.username);
+    const state = reviewer?.mergeRequestInteraction?.reviewState ?? "";
+    return login !== null && ANSWERED_REVIEW_STATES.has(state) ? [login] : [];
+  });
   const shared = {
     checksState: toChecksState(node.headPipeline?.status),
-    ...(reviewers == null
-      ? {}
-      : {
-          reviewRequestLogins: reviewers.flatMap((reviewer) => {
-            const login = trimmed(reviewer?.username);
-            const state = reviewer?.mergeRequestInteraction?.reviewState;
-            return login === null || ANSWERED_REVIEW_STATES.has(state ?? "") ? [] : [login];
-          }),
-        }),
+    ...(reviewedLogins.length === 0 ? {} : { reviewedLogins }),
   };
   if (
-    reviewers?.some(
+    node.reviewers?.nodes?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
     )
   ) {
@@ -1924,7 +1920,6 @@ export function decodeMergeRequestGraphqlListJson(
     const number = Number(node.iid);
     if (!Number.isSafeInteger(number)) continue;
     const avatarUrl = trimmed(node.author?.avatarUrl);
-    const listState = toListState(node, enterprise);
     items.push({
       number,
       title: node.title,
@@ -1952,14 +1947,17 @@ export function decodeMergeRequestGraphqlListJson(
       deletions: 0,
       createdAt: node.createdAt,
       updatedAt: node.updatedAt,
-      reviewRequestLogins: listState.reviewRequestLogins ?? [],
+      reviewRequestLogins: (node.reviewers?.nodes ?? []).flatMap((reviewer) => {
+        const login = trimmed(reviewer?.username);
+        return login === null ? [] : [login];
+      }),
       labels: toLabels(
         (node.labels?.nodes ?? []).flatMap((label) =>
           label ? [{ name: label.title, color: label.color, description: label.description }] : [],
         ),
       ),
     });
-    states.set(number, listState);
+    states.set(number, toListState(node, enterprise));
   }
   return Result.succeed({
     items,
