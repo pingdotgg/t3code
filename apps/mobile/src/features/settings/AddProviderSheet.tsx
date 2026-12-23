@@ -75,14 +75,26 @@ import { AccentSwatches } from "./SettingsProviderRouteScreen";
 type Step = "environments" | "agent" | "details" | "sign-in";
 type DetailsScroller = ReturnType<typeof detailsScroller>;
 
-/** Tells a save that finishes late whether its sheet is still there to say so. */
+type SaveOutcome = Awaited<ReturnType<typeof addProviderTo>>;
+
+/** Finds the save that ends after its sheet was closed, or while closing it is being confirmed. */
 function sheetClosing() {
   let closed = false;
+  let sinceAsked: SaveOutcome | null = null;
   return {
-    close: () => {
-      closed = true;
+    asked: () => {
+      sinceAsked = null;
     },
-    isClosed: () => closed,
+    /** What was saved since the question, which the sheet no longer gets to show. */
+    close: (): SaveOutcome | null => {
+      closed = true;
+      return sinceAsked;
+    },
+    /** Whether the sheet is still there to show the outcome. */
+    settled: (outcome: SaveOutcome): boolean => {
+      sinceAsked = outcome;
+      return !closed;
+    },
   };
 }
 
@@ -158,6 +170,10 @@ export function AddProviderSheet(props: {
         "sign-in",
       ];
     });
+  const reportFailure = (outcome: SaveOutcome, title: string) => {
+    const failure = newProviderLateFailure(outcome, title, m);
+    if (failure !== null) Dialog.alert(failure.title, failure.message);
+  };
   const save = async (current: NewProviderView) => {
     Keyboard.dismiss();
     if (saving) return;
@@ -197,9 +213,8 @@ export function AddProviderSheet(props: {
           { reportFailure: false, reportDefect: false },
         ),
     );
-    if (closing.isClosed()) {
-      const failure = newProviderLateFailure(outcome, current.title, m);
-      if (failure !== null) Dialog.alert(failure.title, failure.message);
+    if (!closing.settled(outcome)) {
+      reportFailure(outcome, current.title);
       return;
     }
     setForm((latest) => ({
@@ -377,18 +392,21 @@ export function AddProviderSheet(props: {
   const askToClose =
     question === null
       ? undefined
-      : () =>
+      : () => {
+          closing.asked();
           Dialog.alert(m(question.title), m(question.message), [
             { text: m(question.stay), style: "cancel" },
             {
               text: m(question.leave),
               style: "destructive",
               onPress: () => {
-                closing.close();
+                const missed = closing.close();
                 setDiscarded(true);
+                if (missed !== null && view !== null) reportFailure(missed, view.title);
               },
             },
           ]);
+        };
   const { featured, more, agents } = newProviderOptions(environments);
 
   return (
