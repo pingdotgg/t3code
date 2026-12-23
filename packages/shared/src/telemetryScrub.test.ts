@@ -182,10 +182,25 @@ describe("extractAppStackFrames", () => {
       "apps/server/src/ws.ts:120",
       "apps/server/src/bin.ts:8",
     ]);
-    // Where T3 Code runs from is unknown: only the frames after the last such frame count.
-    expect(extractAppStackFrames(failure(stack), 8, undefined)).toEqual([
+    // Where T3 Code runs from is unknown: nothing at or above the last such frame counts, and a
+    // bare async location is such a frame.
+    expect(extractAppStackFrames(failure(stack), 8, undefined)).toEqual([]);
+    const awaited = [
+      "Error: failed",
+      "    at async /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3",
+      "    at handler (file:///Users/sam/Code/t3code/apps/server/src/ws.ts:120:14)",
+      "    at async file:///Users/sam/Code/t3code/apps/server/src/bin.ts:8:1",
+    ].join("\n");
+    expect(extractAppStackFrames(failure(awaited), 8, root)).toEqual([
+      "apps/server/src/ws.ts:120",
       "apps/server/src/bin.ts:8",
     ]);
+    expect(extractAppStackFrames(failure(awaited), 8, undefined)).toEqual([]);
+    const quotedAsync = "Error: failed\n    at async /home/test/apps/acme/src/plan.ts:1:1";
+    for (const message of ["failed", ""]) {
+      const error = Object.assign(new Error(message), { stack: quotedAsync });
+      expect(extractAppStackFrames(error, 8, root)).toEqual([]);
+    }
     const safari = [
       "parse@[native code]",
       "read@https://app.t3.codes/assets/index-Ab12.js:1:9920",
@@ -206,6 +221,20 @@ describe("extractAppStackFrames", () => {
     const [frame, ...rest] = extractAppStackFrames(error);
     expect(frame).toMatch(/^packages\/shared\/src\/telemetryScrub\.test\.ts:\d+$/u);
     expect(rest.join()).not.toContain("quarterly");
+  });
+
+  it("keeps a quoted path out of a real stack that ends in a bare async location", async () => {
+    const quoted = "    at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3";
+    const fail = async () => {
+      await Promise.resolve();
+      throw new Error(`failed\n${quoted}`);
+    };
+    const error = await (async () => await fail())().catch((cause: Error) => cause);
+    expect(error.stack).toMatch(/\n\s+at async \S+$/u);
+    error.message = "failed";
+    const frames = extractAppStackFrames(error);
+    expect(frames[0]).toMatch(/^packages\/shared\/src\/telemetryScrub\.test\.ts:\d+$/u);
+    expect(frames.join()).not.toContain("quarterly");
   });
 });
 

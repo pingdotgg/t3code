@@ -172,6 +172,9 @@ const STACK_LOCATION = /^(?:at (?:async )?(?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?:
 const FILELESS_FRAME =
   /^(?:at (?:.+ \()?(?:<anonymous>|native|index \d+)\)?|[^\s@]*@\[native code\])$/u;
 const isFrame = (line: string) => STACK_LOCATION.test(line) || FILELESS_FRAME.test(line);
+// The frames main read without a check. `at async <location>` was not one of them and stays out.
+const isTrustedLocation = (line: string) =>
+  STACK_LOCATION.test(line) && !/^at async \S+$/u.test(line);
 // The shapes ingest keeps: a workspace source file or a bundle chunk.
 const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
@@ -217,7 +220,7 @@ export function extractAppStackFrames(
   }
   const lines = stack.split("\n").map((line) => line.trim().replaceAll("\\", "/"));
   while (lines.at(-1) === "") lines.pop();
-  const trusted = lines.findLastIndex((line) => !STACK_LOCATION.test(line)) + 1;
+  const trusted = lines.findLastIndex((line) => !isTrustedLocation(line)) + 1;
   let first = trusted;
   if (appRoot !== undefined) while (first > 0 && isFrame(lines[first - 1]!)) first--;
   const frames: Array<string> = [];
