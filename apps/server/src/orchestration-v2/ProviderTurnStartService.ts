@@ -2015,6 +2015,7 @@ export const layer: Layer.Layer<
               reply !== undefined &&
               eligibleReply(reply) &&
               (!reply.id.startsWith("async-answer:") ||
+                reply.askingProviderThreadId === previous.providerThreadId ||
                 turnItems.some(
                   (item) =>
                     item.type === "user_input_request" &&
