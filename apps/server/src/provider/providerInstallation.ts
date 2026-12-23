@@ -1,14 +1,11 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
+  ProviderSetupError,
+} from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server/database";
 import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import { resolveCommandPath } from "@t3tools/shared/shell";

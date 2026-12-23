@@ -3,9 +3,9 @@ import {
   type PullRequestActivity,
   type PullRequestActor,
   type PullRequestComment,
-  type SourceControlProviderKind,
   type PullRequestConversationThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 export interface ActivityFilter {
   readonly kind: "all" | "comments" | "commits";

@@ -1,14 +1,6 @@
-import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  isProviderDriverKind,
-  ProviderDriverKind,
-  type ProviderInstallState,
-  type ProviderInstanceConfig,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
@@ -96,42 +88,5 @@ export function resolveModelShortName(
   return modelShortName(model.name, families ?? []);
 }
 
-export function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate ||
-    (provider.setup?.canInstall && (!provider.enabled || !provider.installed)) ||
-    (provider.driver === "acpRegistry" && provider.installed),
-  );
-}
-
 export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
   state?.phase === "downloading" || state?.phase === "extracting" || state?.phase === "verifying";
-
-/** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
-export function turnedOnInstance(instance: ProviderInstanceConfig): ProviderInstanceConfig {
-  const { config } = instance;
-  const configOff =
-    typeof config === "object" &&
-    config !== null &&
-    "enabled" in config &&
-    config.enabled === false;
-  return {
-    ...instance,
-    enabled: true,
-    ...(configOff ? { config: { ...config, enabled: true } } : {}),
-  };
-}
-
-export function turnOnProviderInput(
-  { instanceId, driver }: ServerProvider,
-  settings: Pick<ServerSettings, "providerInstances">,
-) {
-  return {
-    patch: {},
-    providerInstanceMutation: {
-      operation: "upsert" as const,
-      instanceId,
-      instance: turnedOnInstance(settings.providerInstances[instanceId] ?? { driver }),
-    },
-  };
-}

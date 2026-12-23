@@ -1,11 +1,8 @@
 import * as NodeUtil from "node:util";
 
 import type { Form, Integration } from "@opencode/client/effect";
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Deferred from "effect/Deferred";
