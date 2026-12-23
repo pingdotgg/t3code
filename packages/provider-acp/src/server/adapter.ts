@@ -3064,6 +3064,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
         });
+        const clearAgentWork = () => {
+          agentWork = null;
+          agentBackgroundWork = null;
+          rootForegroundWork = undefined;
+          agentRequests.clear();
+          nativeChildren.clear();
+        };
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
@@ -3078,11 +3085,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.deferFinalizeForBackgroundWork,
             setup.initializeResult,
           );
-          agentWork = null;
-          agentBackgroundWork = null;
-          rootForegroundWork = undefined;
-          agentRequests.clear();
-          nativeChildren.clear();
+          clearAgentWork();
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -9564,6 +9567,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
 
         const forgetActiveSession = Effect.gen(function* () {
+          clearAgentWork();
           yield* Ref.set(activeSessionId, null);
           yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
           yield* Ref.set(activeSessionSetup, null);

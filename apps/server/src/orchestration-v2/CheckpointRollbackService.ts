@@ -503,6 +503,7 @@ export const layer: Layer.Layer<
                   ...providerThread,
                   nativeThreadRef: null,
                   nativeConversationHeadRef: null,
+                  status: "idle" as const,
                 },
               }
             : yield* session.rollbackThread({
