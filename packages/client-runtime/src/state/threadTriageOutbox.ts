@@ -425,3 +425,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
 /** Thread ids with a change queued on the device. */
 export const queuedThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
   new Set(entries.map((entry) => entry.threadId));
+
+/** Threads whose queued settle `cancelQueued` can drop without asking the server. */
+export const cancellableSettleThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
+  queuedThreadIds(
+    entries.filter((entry) => entry.action.type === "settle" && entry.attempted === false),
+  );

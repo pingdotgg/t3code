@@ -2034,11 +2034,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const unsettleLast = useStableCallback((event: KeyboardEvent) => {
-    if (event.repeat) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
+    // Also with nothing to restore: macOS makes a sticky note from selected text on Cmd+Shift+Y.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
     const matches = isSearchingThreads ? new Set(searchResultKeys) : null;
     // A second press can arrive before the list drops the thread the first one restored.
     const thread = settledThreads.find((candidate) => {
@@ -2047,17 +2046,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !unsettlingThreadKeysRef.current.has(threadKey) &&
         (matches === null || matches.has(threadKey)) &&
         serverConfigs.has(candidate.environmentId) &&
-        // Offline, only a settle still queued on this device can be taken back.
+        // Offline, only a queued settle that was never sent can be taken back.
         (connectedEnvironmentIds.includes(candidate.environmentId) ||
           appAtomRegistry
-            .get(threadEnvironment.pendingSyncAtom(candidate.environmentId))
+            .get(threadEnvironment.cancellableSettlesAtom(candidate.environmentId))
             .has(candidate.id)) &&
         threadTriagePermitted(candidate.environmentId)
       );
     });
-    if (!thread) return false;
-    event.preventDefault();
-    event.stopPropagation();
+    if (!thread) return;
     attemptUnsettle(scopeThreadRef(thread.environmentId, thread.id));
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the shell shortcut with the sidebar's live settled order
