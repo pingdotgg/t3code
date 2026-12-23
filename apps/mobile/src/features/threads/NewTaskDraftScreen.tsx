@@ -394,14 +394,21 @@ export function NewTaskDraftScreen(props: {
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
-  const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
+  const {
+    environments,
+    machineLocked,
+    selectedEnvironmentId,
+    switchEnvironment,
+    switchingToEnvironmentId,
+  } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
     const next = nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
     if (next !== null) void switchEnvironment(next);
     return true;
   };
-  const cycleEnvironmentCommands = environments.length > 1 ? (["cycleHost"] as const) : [];
+  const cycleEnvironmentCommands =
+    environments.length > 1 && !machineLocked ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
@@ -780,6 +787,7 @@ export function NewTaskDraftScreen(props: {
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
+      locked={machineLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
@@ -922,6 +930,8 @@ export function NewTaskDraftScreen(props: {
           )}
           label={selectedEnvironmentLabel}
           maxWidth="100%"
+          static={machineLocked}
+          showChevron={!machineLocked}
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
             connectionState === "connected" ? null : (

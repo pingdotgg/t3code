@@ -1,3 +1,4 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -2318,11 +2319,20 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
     : null;
 }
 
+/** Returns false, leaving the draft as it was, when it holds a secret only its machine saved. */
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
-): void {
+): boolean {
+  const { project: source, text } = getComposerDraftSnapshot(draftKey);
+  if (
+    source !== undefined &&
+    source.environmentId !== project.environmentId &&
+    pastedSecretReferenceFiles(text).length > 0
+  ) {
+    return false;
+  }
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
     const stamp = existing?.project;
@@ -2371,9 +2381,10 @@ export function retargetNewTaskDraft(
       },
     };
   });
+  return true;
 }
 
-/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/** Retargets a saved draft after loading. Returns false if absent, cancelled or tied to its machine. */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
@@ -2382,8 +2393,7 @@ export async function retargetSavedNewTaskDraft(
   await waitForComposerDraftsLoaded();
   if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
     return false;
-  retargetNewTaskDraft(draftKey, project);
-  return true;
+  return retargetNewTaskDraft(draftKey, project);
 }
 
 export function findNewTaskDraftKeys(

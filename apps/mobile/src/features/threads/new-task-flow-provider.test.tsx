@@ -227,9 +227,10 @@ function setup() {
     write(key, { project: target });
     return key;
   });
-  mocks.retargetDraft.mockImplementation((key, target) =>
-    write(key, { project: target, workspaceSelection: undefined }),
-  );
+  mocks.retargetDraft.mockImplementation((key, target) => {
+    write(key, { project: target, workspaceSelection: undefined });
+    return true;
+  });
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
