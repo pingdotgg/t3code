@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  threadErrorText,
-  type ThreadSyncError,
-  visibilityParentKey,
-} from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -21,6 +17,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
+import { useBlockedWhileHiding } from "../hooks/useBlockedWhileHiding";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -153,26 +150,10 @@ export function ThreadRouteView({
   if (nextListedKey !== listedKey) setListedKey(nextListedKey);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
-  const unlistedParentKey =
-    unlistedThreadRef === null || unlistedThread === null
-      ? null
-      : visibilityParentKey(unlistedThreadRef.environmentId, unlistedThread);
-  const unlistedParentShell = useQuietThreadShell(
-    unlistedParentKey === null ? null : parseThreadKey(unlistedParentKey),
-  );
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
-  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
-  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
-  const offShellBlocked =
-    hidingAnywhere &&
-    unlistedThreadRef !== null &&
-    !(
-      unlistedParentKey !== null &&
-      unlistedParentShell !== null &&
-      !hiddenKeys.has(unlistedParentKey)
-    );
+  const offShellBlocked = useBlockedWhileHiding(unlistedThreadRef, unlistedThread);
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,

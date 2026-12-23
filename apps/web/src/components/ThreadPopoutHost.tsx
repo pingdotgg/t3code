@@ -11,6 +11,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
+import { useBlockedWhileHiding } from "../hooks/useBlockedWhileHiding";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
@@ -20,7 +21,7 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
-import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
+import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -133,8 +134,10 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
-  // Tag hiding knows listed threads only, so while any tag hides, an archived thread closes too.
-  const hidingAnywhere = useAnyEnvironmentHiding();
+  const blockedWhileHiding = useBlockedWhileHiding(
+    shell === null ? threadRef : null,
+    unlistedThread ?? null,
+  );
   const live = isThreadRouteSnapshotAuthoritative(shellStatus);
   // Archiving the thread closes its window. A window opened from an archived thread stays.
   const [listed, setListed] = useState(false);
@@ -142,7 +145,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
-    (hidingAnywhere && unlistedThread != null && unlistedThread.archivedAt !== null) ||
+    (blockedWhileHiding && unlistedThread != null && unlistedThread.archivedAt !== null) ||
     resolveThreadRouteRenderState({
       bootstrapComplete: live,
       serverThreadExists: shell !== null,
