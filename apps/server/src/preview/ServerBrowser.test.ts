@@ -1,9 +1,12 @@
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real browser loads the file from a real listener.
+import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Playwright download mocks perform real file operations outside the Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
@@ -24,6 +27,8 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -34,6 +39,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
@@ -4349,4 +4357,59 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a server tab loads a workspace file whose link uses an origin only the client reaches",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+        yield* HttpServer.serveEffect(
+          Effect.succeed(HttpServerResponse.html("<title>report</title><h1>report</h1>")),
+        );
+        const signer = yield* AssetSigner.AssetSigner;
+        const payload = base64UrlEncode(
+          JSON.stringify({
+            version: 1,
+            kind: "workspace-file",
+            workspaceRoot: "/workspace",
+            baseRelativePath: "",
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          }),
+        );
+        const token = `${payload}.${yield* signer.sign(payload)}`;
+        const manager = yield* Manager.PreviewManager;
+        const events = yield* manager.subscribeEvents;
+        yield* manager.open({
+          threadId: scope.thread.threadId,
+          runtime: "server",
+          url: `https://unreachable.invalid/api/assets/${token}/report.html`,
+        });
+        let settled = yield* PubSub.take(events);
+        while (
+          settled.type !== "failed" &&
+          (settled.type !== "navigated" || settled.snapshot.navStatus._tag === "Loading")
+        )
+          settled = yield* PubSub.take(events);
+        expect(settled).toMatchObject({
+          type: "navigated",
+          snapshot: { navStatus: { _tag: "Success", title: "report" } },
+        });
+      }),
+    ).pipe(
+      Effect.provide(
+        ServerBrowser.layer.pipe(
+          Layer.provideMerge(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" }),
+          ),
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    ),
 );
