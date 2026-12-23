@@ -855,7 +855,9 @@ function undoOf(
     summary,
     threads.map((thread) => ({
       thread: thread.ref,
-      steps: toUndoSteps(planThreadUndo(action, undoInput(thread, ctx.derived.now))),
+      steps: toUndoSteps(
+        planThreadUndo(action, undoInput(thread, ctx.derived.now), { now: ctx.derived.now }),
+      ),
     })),
   );
 }
@@ -1025,6 +1027,7 @@ export const runUndo = SidebarDef.update(($) => {
   }
   const events: SidebarEvents[] = [];
   const operations: SidebarOperation[] = [];
+  const now = ctxFor($).derived.now;
   for (const entry of undo.entries) {
     for (const step of entry.steps) {
       switch (step.action) {
@@ -1065,7 +1068,13 @@ export const runUndo = SidebarDef.update(($) => {
           }
           break;
         case "snooze":
-          if (step.snoozedUntil) {
+          // apps/web's restoreSnooze: a wake time that passed leaves the thread due. Undoing a
+          // snooze then wakes it; after any other undo, the action already cleared the snooze.
+          if (step.snoozedUntil && Date.parse(step.snoozedUntil) <= Date.parse(now)) {
+            if (step === entry.steps[0]) {
+              events.push(SidebarEvents.RequestedUnsnoozeThread({ thread: entry.thread }));
+            }
+          } else if (step.snoozedUntil) {
             operations.push(
               SidebarOperation.SnoozeUntil({
                 thread: entry.thread,
