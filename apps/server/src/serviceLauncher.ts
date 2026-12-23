@@ -812,6 +812,7 @@ async function startOnlineDatabaseBackup(
     // The space check only covers a clone, so a failed one must not become a full copy here.
     await copyWithoutOpening(dbPath, mainCopy, signal, clone ? ["--reflink=always"] : []);
     await syncFile(mainCopy);
+    signal.throwIfAborted();
     log(
       `[service-launcher] Copied the database in ${((performance.now() - startedAt) / 1000).toFixed(1)}s. Stopping the server to finish the update.\n`,
     );
