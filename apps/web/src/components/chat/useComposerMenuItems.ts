@@ -255,7 +255,9 @@ export function useComposerMenuItems({
         ...matchComposerBrowserTabItems(
           {
             tabs: Object.values(previewState.sessions).filter(
-              (session) => !isHiddenFromPanel(session, previewState.closingTabIds),
+              (session) =>
+                session.runtime === "server" &&
+                !isHiddenFromPanel(session, previewState.closingTabIds),
             ),
             query: composerTrigger.query,
           },

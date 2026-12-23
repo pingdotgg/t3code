@@ -4620,11 +4620,25 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         addTargetContexts: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
-          const existingIds = new Set(
-            (get().draftsByThreadKey[threadKey]?.targetContexts ?? []).map(
-              (record) => record.contextId,
-            ),
+          const attached = get().draftsByThreadKey[threadKey]?.targetContexts ?? [];
+          const existingIds = new Set(attached.map((record) => record.contextId));
+          // A tab keeps its contextId as it navigates, so attaching it again updates its title and url.
+          const refreshed = attached.map((entry) =>
+            entry.kind === "browser-tab"
+              ? (records.find((record) => record.contextId === entry.contextId) ?? entry)
+              : entry,
           );
+          if (refreshed.some((record, index) => record !== attached[index])) {
+            set((state) => ({
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...(state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft()),
+                  targetContexts: refreshed,
+                },
+              },
+            }));
+          }
           const incoming = records.filter((record) => {
             if (existingIds.has(record.contextId)) return false;
             existingIds.add(record.contextId);

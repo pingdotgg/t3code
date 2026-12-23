@@ -768,11 +768,12 @@ export function useComposerCommandMenu({
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
-      if (!alreadyAttached) {
-        const draft = getComposerDraftSnapshot(ownerKey);
+      // A tab that navigated since it was attached gets its current title and url.
+      if (!alreadyAttached || record.kind === "browser-tab") {
+        const records = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
         setComposerDraftContext(ownerKey, {
           version: 1,
-          records: [...(draft.context?.records ?? []), record],
+          records: [...records.filter((entry) => entry.contextId !== record.contextId), record],
         });
       }
       setSelection({ start: result.cursor, end: result.cursor });

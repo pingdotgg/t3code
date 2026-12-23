@@ -27,6 +27,8 @@ Configure defaults in **Settings → Browser**:
 
 Type `@` and part of the tab's title or address in the composer, drag the tab there from the right panel, or right-click it and choose **Add to chat**, so your agent works in that tab instead of opening another one. Select several tabs first to add them together. On mobile, open the tab's **⋯** menu and tap **Add to chat**.
 
+Tabs that the desktop app loads itself over the [preview tunnel](./remote-access.md#browser-on-a-remote-environment) can't be added, because agents can't control them.
+
 ## Agent browser access
 
 Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using T3 Code's `preview_*` tools.

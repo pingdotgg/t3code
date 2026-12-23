@@ -1575,7 +1575,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ? previewTabIdOf(surface, props.previewSessions)
         : null;
       const session = tabId === null ? undefined : props.previewSessions[tabId];
-      return session ? [browserTabContextRecord(session)] : [];
+      // Agents drive the environment's browser and cannot reach tabs the desktop app runs itself.
+      return session?.runtime === "server" ? [browserTabContextRecord(session)] : [];
     });
   // The composer is found by hit-testing the main window, so a popped-out panel uses the menu.
   const onDropOnChat = view === window ? props.onAddBrowserTabsToChat : undefined;
@@ -1607,7 +1608,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
       if (props.onAddBrowserTabsToChat) {
-        items.push({ id: "add-to-chat", label: gt`Add to chat`, disabled: !menuPreviewTabId });
+        items.push({
+          id: "add-to-chat",
+          label: gt`Add to chat`,
+          disabled: chatTabsOf([surface.id]).length === 0,
+        });
       }
       items.push({
         id: "duplicate",

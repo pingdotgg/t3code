@@ -103,6 +103,8 @@ function isCurrencyAmountQuery(query: string): boolean {
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 function isLineReferenceQuery(query: string): boolean {
+  // `@localhost:5173` names an open browser tab's port.
+  if (/^(?:https?:\/\/|localhost:|\d+(?:\.\d+){3}:)/iu.test(query)) return false;
   return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
