@@ -42,6 +42,11 @@ export function normalizeSearchQuery(
     : trimmed.toLowerCase();
 }
 
+/** Normalize a file path search while preserving the field's casing. */
+export function normalizeFileSearchQuery(input: string): string {
+  return input.trim().replace(/^(?:\.\/|\/)+/, "");
+}
+
 function isSurrogatePairAt(value: string, index: number, unit: number): boolean {
   return unit >= 0xd800 && unit <= 0xdbff && (value.charCodeAt(index + 1) & 0xfc00) === 0xdc00;
 }

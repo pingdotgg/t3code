@@ -2,9 +2,21 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   insertRankedSearchResult,
+  normalizeFileSearchQuery,
   scoreQueryMatch,
   scoreSubsequenceMatch,
 } from "./searchRanking.ts";
+
+describe("normalizeFileSearchQuery", () => {
+  it.each([
+    ["  ./src/index.ts  ", "src/index.ts"],
+    ["  /src/index.ts  ", "src/index.ts"],
+    ["  .env  ", ".env"],
+    ["  ../  ", "../"],
+  ])("normalizes %j to %j", (input, expected) => {
+    expect(normalizeFileSearchQuery(input)).toBe(expected);
+  });
+});
 
 describe("scoreQueryMatch", () => {
   it("treats boundary matches as stronger than generic contains matches", () => {

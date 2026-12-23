@@ -12,6 +12,7 @@ import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { normalizeFileSearchQuery } from "@t3tools/shared/searchRanking";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -75,10 +76,6 @@ interface FileBrowserPanelProps {
 
 function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
-}
-
-function normalizeSearchQuery(query: string): string {
-  return query.trim().replace(/^(?:\.\/|\/)+/, "");
 }
 
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
@@ -213,7 +210,7 @@ export default function FileBrowserPanel({
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
   const [query, setQuery] = useState("");
-  const normalizedQuery = normalizeSearchQuery(query);
+  const normalizedQuery = normalizeFileSearchQuery(query);
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
@@ -537,7 +534,7 @@ export default function FileBrowserPanel({
     followedRevealRef.current = null;
   };
   const handleSearchValueChange = (value: string) => {
-    const normalizedValue = normalizeSearchQuery(value);
+    const normalizedValue = normalizeFileSearchQuery(value);
     if (normalizedValue.trim().length === 0) search.close();
     else search.setValue(normalizedValue);
     setQuery(value);

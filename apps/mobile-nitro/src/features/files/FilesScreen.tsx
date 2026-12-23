@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
+import { normalizeFileSearchQuery } from "@t3tools/shared/searchRanking";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -235,7 +236,7 @@ function ThreadFilesBrowser(props: {
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
-  const search = query.trim().slice(0, 256);
+  const search = normalizeFileSearchQuery(query).slice(0, 256);
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 

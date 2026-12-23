@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => {
       readonly signal?: AbortSignal;
       readonly resolve: (result: Result) => void;
     }[],
+    searchQueries: [] as Query[],
     responseTimestamp: 0,
     reconnect: () => {},
     rootQuery: null as unknown as QueryState,
@@ -72,7 +73,10 @@ vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => 
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
     listEntries: (query: Query) => query,
-    searchEntries: (query: Query) => query,
+    searchEntries: (query: Query) => {
+      mocks.state.searchQueries.push(query);
+      return query;
+    },
   },
 }));
 vi.mock("../../connection/catalog", () => ({
@@ -235,6 +239,7 @@ function setup(withBrowser = false) {
   };
   return {
     requests,
+    searchQueries: state.searchQueries,
     rootQuery,
     searchQuery,
     get searchSuccess() {
@@ -302,6 +307,15 @@ function setup(withBrowser = false) {
 }
 
 describe("file tree workspace state", () => {
+  it.each([
+    ["  ./src/index.ts  ", "src/index.ts"],
+    ["  /src/index.ts  ", "src/index.ts"],
+  ])("normalizes a pasted path before searching: %j", (searchQuery, expected) => {
+    using screen = setup();
+    screen.render({ searchQuery });
+    expect(screen.searchQueries.at(-1)?.input.query).toBe(expected);
+  });
+
   it("publishes immutable loading and loaded snapshots", async () => {
     using screen = setup();
     screen.render();
