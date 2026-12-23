@@ -93,6 +93,10 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
+- Saved threads have a byte budget per environment on every client, and the least recently
+  saved go first. The trim runs detached after a save, never inside it: a save sits on turn end
+  and on leaving a thread, and on web a write transaction holds up thread opens. A thread whose
+  copy was trimmed opens from a server snapshot.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

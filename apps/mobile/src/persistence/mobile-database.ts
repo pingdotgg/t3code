@@ -11,6 +11,7 @@ import { decompressText } from "../native/textCompression";
 
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 2;
+const THREAD_TRIM_BATCH_ROWS = 32;
 
 export const ClientCacheKind = Schema.Literals([
   "shell",
@@ -52,6 +53,7 @@ const MobileDatabaseOperation = Schema.Literals([
   "list-cache",
   "save-cache",
   "remove-cache",
+  "trim-thread-cache",
   "clear-cache-kind",
   "clear-environment-cache",
   "clear-all-caches",
@@ -98,6 +100,11 @@ export class MobileDatabase extends Context.Service<
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
       cacheKey: string,
+    ) => Effect.Effect<void, MobileDatabaseError>;
+    /** Deletes the environment's least recently saved threads beyond `maxBytes`. */
+    readonly trimThreadCache: (
+      environmentId: EnvironmentId,
+      maxBytes: number,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly clearCacheKind: (
       environmentId: EnvironmentId,
@@ -302,6 +309,32 @@ const makeLazy = Effect.gen(function* () {
             cacheKey,
           ),
         ).pipe(Effect.asVoid),
+      ),
+      trimThreadCache: Effect.fn("MobileDatabase.trimThreadCache")((environmentId, maxBytes) =>
+        withDatabase("trim-thread-cache", async (database) => {
+          // In batches, oldest first, so a thread open is not queued behind the one statement
+          // that empties a cache saved before the budget existed.
+          let deleted = THREAD_TRIM_BATCH_ROWS;
+          while (deleted === THREAD_TRIM_BATCH_ROWS) {
+            const result = await database.runAsync(
+              `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'thread'
+                 AND cache_key IN (
+                   SELECT cache_key FROM (
+                     SELECT cache_key, updated_at,
+                       SUM(octet_length(payload)) OVER (
+                         ORDER BY updated_at DESC, cache_key
+                       ) AS total_bytes
+                     FROM client_cache WHERE environment_id = ? AND kind = 'thread'
+                   ) WHERE total_bytes > ? ORDER BY updated_at, cache_key DESC LIMIT ?
+                 )`,
+              environmentId,
+              environmentId,
+              maxBytes,
+              THREAD_TRIM_BATCH_ROWS,
+            );
+            deleted = result.changes;
+          }
+        }),
       ),
       clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
         withDatabase("clear-cache-kind", (database) =>

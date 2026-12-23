@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { vi } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import * as ConnectionStorage from "./storage";
@@ -40,6 +41,65 @@ describe("IndexedDB thread cache", () => {
       yield* cache.saveThread(environmentId, { snapshotSequence: 12, projection });
       expect(yield* sequenceAfter(11)).toEqual(Option.some(12));
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
+      yield* cache.clear(environmentId);
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("drops the least recently saved threads once an environment exceeds its budget", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-budget");
+      const projection = makeThreadProjectionFixture();
+      // Opens the database, so the rows below can be written beside the store's own.
+      yield* cache.clear(environmentId);
+      const savedKeys = () =>
+        new Promise<ReadonlyArray<IDBValidKey>>((resolve, reject) => {
+          const open = indexedDB.open("t3code:connection-runtime");
+          open.addEventListener("error", () => reject(open.error));
+          open.addEventListener("success", () => {
+            const keys = open.result
+              .transaction("thread")
+              .objectStore("thread")
+              .getAllKeys(IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`));
+            keys.addEventListener("success", () => {
+              open.result.close();
+              resolve(keys.result);
+            });
+          });
+        });
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const open = indexedDB.open("t3code:connection-runtime");
+            open.addEventListener("error", () => reject(open.error));
+            open.addEventListener("success", () => {
+              const transaction = open.result.transaction("thread", "readwrite");
+              const bytes = 12 * 1024 * 1024;
+              // The test clock stands at 0, so these are older than the save below.
+              for (const age of [1, 2, 3]) {
+                transaction
+                  .objectStore("thread")
+                  .put({ environmentId, updatedAt: -age, bytes }, `${environmentId}:age-${age}`);
+              }
+              transaction.addEventListener("complete", () => {
+                open.result.close();
+                resolve();
+              });
+            });
+          }),
+      );
+
+      yield* cache.saveThread(environmentId, { snapshotSequence: 1, projection });
+
+      yield* Effect.promise(() =>
+        vi.waitFor(async () =>
+          expect(await savedKeys()).toEqual([
+            `${environmentId}:age-1`,
+            `${environmentId}:age-2`,
+            `${environmentId}:${projection.thread.id}`,
+          ]),
+        ),
+      );
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );

@@ -273,6 +273,7 @@ function makeDatabase() {
         removed.push(id);
         values.delete(id);
       }),
+    trimThreadCache: () => Effect.void,
     clearCacheKind: (environmentId, kind) =>
       Effect.sync(() => {
         for (const key of values.keys()) {

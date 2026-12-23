@@ -6,8 +6,10 @@ import {
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
+  makeThreadCacheTrimSchedule,
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
+  THREAD_CACHE_MAX_BYTES,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -160,6 +162,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
     );
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const threadTrimSchedule = makeThreadCacheTrimSchedule((environmentId) =>
+    database.trimThreadCache(environmentId, THREAD_CACHE_MAX_BYTES),
+  );
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -238,13 +243,15 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
           yield* Option.match(payload, {
             onNone: () => database.removeCache(environmentId, "thread", threadId),
             onSome: (encoded) =>
-              database.saveCache(
-                environmentId,
-                "thread",
-                threadId,
-                COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-                encoded,
-              ),
+              database
+                .saveCache(
+                  environmentId,
+                  "thread",
+                  threadId,
+                  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                  encoded,
+                )
+                .pipe(Effect.andThen(threadTrimSchedule.afterSave(environmentId))),
           }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
         }),
       );
@@ -278,6 +285,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
             payload.value,
           )
           .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        yield* threadTrimSchedule.afterSave(environmentId);
         return true;
       },
     ),
@@ -367,6 +375,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      threadTrimSchedule.clearEnvironment(environmentId);
       serverConfigReuse.forget(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),

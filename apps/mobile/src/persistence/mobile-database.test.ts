@@ -149,6 +149,38 @@ describe("offline pull request cache", () => {
       }),
   );
 
+  it.effect("trims saved threads to a byte budget, least recently saved first", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      const insert = sqlite.prepare(
+        `INSERT INTO client_cache (environment_id, kind, cache_key, schema_version, payload, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?)`,
+      );
+      // More rows than one delete batch, as a cache saved before the budget existed has.
+      for (let index = 0; index < 100; index += 1) {
+        insert.run(environmentId, "thread", `thread-${index}`, new Uint8Array(1024), index);
+      }
+      insert.run(environmentId, "pull-request", "other-kind", "x".repeat(4096), 0);
+      insert.run(otherEnvironment, "thread", "other-environment", new Uint8Array(4096), 0);
+
+      yield* database.trimThreadCache(environmentId, 3 * 1024);
+
+      expect(
+        sqlite
+          .prepare("SELECT environment_id, cache_key FROM client_cache ORDER BY updated_at DESC")
+          .all()
+          .map((row) => `${row.environment_id}:${row.cache_key}`),
+      ).toEqual([
+        `${environmentId}:thread-99`,
+        `${environmentId}:thread-98`,
+        `${environmentId}:thread-97`,
+        `${environmentId}:other-kind`,
+        `${otherEnvironment}:other-environment`,
+      ]);
+    }),
+  );
+
   it.effect("skips schema migration on reopen once user_version is current", () =>
     Effect.gen(function* () {
       const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));

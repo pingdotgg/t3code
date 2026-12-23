@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
+import { createThreadFiles } from "./threadFiles.ts";
 
 describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
@@ -151,4 +152,68 @@ describe("createImageStore", () => {
     await open().load("m");
     expect(stored().sort().join("")).toBe("ghijklm");
   });
+});
+
+describe("createThreadFiles", () => {
+  const environmentId = EnvironmentId.make("env-a");
+  const MIB = 1024 * 1024;
+
+  function makeFiles() {
+    const files = new Map<string, string>();
+    const sizes = new Map<string, number>();
+    const under = (path: string) => [...files.keys()].filter((key) => key.startsWith(`${path}/`));
+    const threadFiles = () =>
+      createThreadFiles({
+        readFile: async (path) => files.get(path),
+        writeFile: async (path, contents) => void files.set(path, contents),
+        writeCompressedFile: async (path, contents) => void files.set(path, contents),
+        removeFiles: async (path) => {
+          files.delete(path);
+          for (const key of under(path)) files.delete(key);
+        },
+        filesSize: async (path) =>
+          under(path).reduce((total, key) => total + (sizes.get(key) ?? 0), 0),
+      });
+    return { files, sizes, threadFiles };
+  }
+
+  it.effect("keeps the newer copies when a folder fills, across an app start", () =>
+    Effect.promise(async () => {
+      const { files, sizes, threadFiles } = makeFiles();
+      const first = threadFiles();
+      await first.write(environmentId, "a", "a1");
+      await first.write(environmentId, "b", "b1");
+      await first.trim(environmentId);
+      expect([...files.keys()]).toEqual(["env-a/threads/a.json", "env-a/threads/b.json"]);
+
+      sizes.set("env-a/threads/a.json", 17 * MIB);
+      await first.trim(environmentId);
+      await first.write(environmentId, "a", "a2");
+
+      const reopened = threadFiles();
+      expect(await reopened.read(environmentId, "a")).toBe("a2");
+      expect(await reopened.read(environmentId, "b")).toBe("b1");
+
+      sizes.set("env-a/threads-1/a.json", 17 * MIB);
+      await reopened.trim(environmentId);
+      expect(await reopened.read(environmentId, "a")).toBe("a2");
+      expect(await reopened.read(environmentId, "b")).toBeUndefined();
+
+      await reopened.remove(environmentId, "a");
+      expect(await reopened.read(environmentId, "a")).toBeUndefined();
+    }),
+  );
+
+  it.effect("drops a folder saved before the budget that exceeds all of it", () =>
+    Effect.promise(async () => {
+      const { files, sizes, threadFiles } = makeFiles();
+      files.set("env-a/threads/old.json", "old");
+      sizes.set("env-a/threads/old.json", 900 * MIB);
+      const store = threadFiles();
+      await store.trim(environmentId);
+      expect(await store.read(environmentId, "old")).toBeUndefined();
+      await store.write(environmentId, "new", "new");
+      expect([...files.keys()]).toEqual(["env-a/threads-newer", "env-a/threads-1/new.json"]);
+    }),
+  );
 });
