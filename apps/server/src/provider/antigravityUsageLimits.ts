@@ -177,8 +177,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         email: string | undefined;
       }
     | undefined;
-  // agy saves the access token it refreshes into the copy. Keep it in memory, never on disk, so
-  // the next read skips another refresh until the instance's sign-in changes.
+  // agy saves the token it refreshes into the throwaway copy. Keep it in memory so the next read
+  // skips another refresh. Each read takes it and only a usable reading puts it back, so a bad
+  // token is never tried twice.
   let refreshed: { token: string; fingerprint: string; text: string } | undefined;
 
   // Older builds left a copy in the persistent usage home.
@@ -195,12 +196,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     yield* removeOldCopy;
+    const previous = refreshed;
+    refreshed = undefined;
     const token = yield* activeToken;
     // Sessions force profile-local file token storage, so a missing profile token must not fall
     // through to the host Keychain or a terminal login.
     if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
-      refreshed = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -227,8 +229,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* fs.chmod(copy, 0o600);
     if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
     const stored = yield* tokenIdentity(copy);
-    if (refreshed?.token === token && refreshed.fingerprint === stored.fingerprint) {
-      yield* fs.writeFileString(copy, refreshed.text);
+    if (previous?.token === token && previous.fingerprint === stored.fingerprint) {
+      yield* fs.writeFileString(copy, previous.text);
     }
     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
@@ -258,12 +260,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
     ) {
       lastRead = undefined;
-      refreshed = undefined;
       return yield* Effect.fail("credentialChanged" as const);
     }
     if (Number(exitCode) === 0) {
-      const text = yield* fs.readFileString(copy).pipe(Effect.orElseSucceed(() => undefined));
-      refreshed = text ? { token, fingerprint: stored.fingerprint, text } : undefined;
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (!limits.windows.length) return limits;
 
@@ -275,12 +274,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
         )?.[1] ?? stored.email;
+      const text = yield* fs.readFileString(copy).pipe(Effect.orElseSucceed(() => undefined));
+      if (text) refreshed = { token, fingerprint: stored.fingerprint, text };
       lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
-      refreshed = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",

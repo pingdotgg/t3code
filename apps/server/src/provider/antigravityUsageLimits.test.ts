@@ -151,20 +151,25 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reuses the token agy refreshed until sign-out or a new sign-in", () =>
+    it.effect("reuses the token agy refreshed until a failed read, sign-out or a new sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           script: [
             'token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"',
             'printf \'%s\\n\' "$(cat "$token")" >> "$(dirname "$0")/seen"',
+            '[ ! -e "$(dirname "$0")/fail" ] || exit 1',
             'echo refreshed-token > "$token"',
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const fail = path.join(usage.profileDirectory, "..", "fail");
         yield* usage.probe;
+        yield* fs.writeFileString(fail, "");
+        yield* usage.probe;
+        yield* fs.remove(fail);
         yield* usage.probe;
         yield* usage.clear;
         yield* usage.probe;
@@ -177,6 +182,7 @@ describe("Antigravity usage limits", () => {
         expect(seen.trim().split("\n")).toEqual([
           "instance-token",
           "refreshed-token",
+          "instance-token",
           "instance-token",
           "other-account-token",
         ]);
