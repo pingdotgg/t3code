@@ -103,6 +103,12 @@ describe("delimited file previews", () => {
     ["comma file with a tab in a cell", ",", "name,notes\nAlice,a\tb"],
     ["comma file with a tab in every record", ",", "a,b\tc\n1,2\t3"],
     ["comma file under a tabbed preamble", ",", "Export\t2026\nName,City,Sales\nAl,Austin,1"],
+    ["comma file with a tab after every cell", ",", "ID\t,Phone\t,Sum\t\n10\t,555\t,12\t"],
+    ["comma file with a tab after every quoted cell", ",", '"ID"\t,"Phone"\t\n"10"\t,"555"\t'],
+    ["comma file with a tab before every cell", ",", "\tID,\tPhone\n\t10,\t555"],
+    ["semicolon file with a tab after every cell", ";", "ID\t;Phone\t\n10\t;555\t"],
+    ["semicolon file with tabs after quoted data", ";", 'ID;Phone\n"10"\t;"555"\t'],
+    ["single column with a tab after every cell", ",", "ID\t\n10\t"],
     ["semicolon file with a tab in every record", ";", "a;b\tc\n1;2\t3"],
   ])("detects the delimiter at any chunk split: %s", (_, expected, text, complete = true) => {
     for (let split = 0; split < text.length; split++) {

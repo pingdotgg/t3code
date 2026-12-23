@@ -120,82 +120,56 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
-type CsvDelimiter = "," | ";" | "\t";
-
-// Push text until a delimiter is returned, or finish at the end of the sample. A delimiter stays
-// viable while every record holds as many as the header. If several do, a quoted field can break
-// the tie.
+// Push text until a delimiter is returned, or finish at the end of the sample. Records are
+// compared with the header. If both counts stay consistent, a quoted field can break the tie.
+// Tabs win when they lead the header and the first data record holds one too.
 export function createCsvPreviewDetector({ stripBom = true } = {}) {
-  // Counts outside quotes. A header count drops to zero once a record rules the delimiter out.
   let headerCommas = 0;
   let headerSemicolons = 0;
-  let headerTabs = 0;
   let commas = 0;
   let semicolons = 0;
-  let tabs = 0;
+  let headerTabs = 0;
+  let tabPending = false;
+  let tabLed = false;
   let inHeader = true;
   let dataRecords = 0;
   let hasContent = false;
   let quote: "plain" | "quoted" | "closed" = "plain";
-  let fieldSeparator: CsvDelimiter | undefined;
-  const quotedDelimiters = new Set<CsvDelimiter>();
+  let fieldSeparator: "," | ";" | "\t" | undefined;
+  let quotedDelimiter: "," | ";" | undefined;
   let afterCr = false;
   let first = true;
   let prefix = "";
 
-  function endRecord(): CsvDelimiter | undefined {
-    if (!hasContent) return;
+  const tabsLead = () => headerTabs > commas && headerTabs > semicolons;
+
+  function endRecord(): "," | ";" | undefined {
+    const content = hasContent;
+    if (content && inHeader) tabLed = tabsLead();
     const recordCommas = commas;
     const recordSemicolons = semicolons;
-    const recordTabs = tabs;
     hasContent = false;
     commas = 0;
     semicolons = 0;
-    tabs = 0;
+    if (!content) return;
     if (inHeader) {
       inHeader = false;
       headerCommas = recordCommas;
       headerSemicolons = recordSemicolons;
-      headerTabs = recordTabs;
-      return headerSemicolons === 0 && headerTabs === 0 ? "," : undefined;
+      return headerSemicolons === 0 && !tabLed ? "," : undefined;
     }
     dataRecords++;
-    const commaFits = headerCommas > 0 && recordCommas === headerCommas;
-    const semicolonFits = headerSemicolons > 0 && recordSemicolons === headerSemicolons;
-    const tabFits = headerTabs > 0 && recordTabs === headerTabs;
-    if (commaFits || semicolonFits || tabFits) {
-      if (!semicolonFits && !tabFits) return ",";
-      if (!commaFits && !tabFits) return ";";
-      if (!commaFits && !semicolonFits) return "\t";
-      if (!commaFits) headerCommas = 0;
-      if (!semicolonFits) headerSemicolons = 0;
-      if (!tabFits) headerTabs = 0;
-      return;
-    }
-    // Quoted evidence counts only for tabs here, so a ragged comma file holding semicolons stays comma.
-    if (dataRecords > 1) return quotedViable() === "\t" ? "\t" : bestViable();
-    // Tab-separated cells often hold commas or semicolons, so those don't rule out a ragged tab file.
-    if (recordTabs > 0 && tabsLead(headerCommas, headerSemicolons, headerTabs)) return "\t";
+    // A data record that reaches its end holds no tab, so the header's tabs were not separators.
+    tabLed = false;
+    if (headerSemicolons === 0) return ",";
     // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
-    return headerCommas === 0 && recordCommas === 0 && headerSemicolons > 0 && recordSemicolons > 0
-      ? ";"
-      : ",";
-  }
-
-  function quotedViable(): CsvDelimiter | undefined {
-    for (const d of quotedDelimiters) {
-      if ((d === "," ? headerCommas : d === ";" ? headerSemicolons : headerTabs) > 0) return d;
-    }
-  }
-
-  // Only for use after a data record left several delimiters viable.
-  function bestViable(): CsvDelimiter {
-    if (tabsLead(headerCommas, headerSemicolons, headerTabs)) return "\t";
-    return headerCommas > 0 ? "," : ";";
+    if (recordSemicolons !== headerSemicolons)
+      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+    if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
   return {
-    push(text: string): CsvDelimiter | undefined {
+    push(text: string): "," | ";" | "\t" | undefined {
       if (text.length === 0) return;
       let start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
       first = false;
@@ -207,9 +181,8 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       const remaining = '"sep=;"\n'.length - prefix.length;
       if (remaining > 0) {
         prefix += text.slice(start, start + remaining);
-        const match = /^(?:sep=([;\t])|"sep=([;\t])")[\r\n]/i.exec(prefix);
-        const directive = match?.[1] ?? match?.[2];
-        if (directive === ";" || directive === "\t") return directive;
+        if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
+        if (/^(?:sep=\t|"sep=\t")[\r\n]/i.test(prefix)) return "\t";
       }
       for (let index = start; index < text.length; index++) {
         if (quote === "quoted") {
@@ -218,14 +191,6 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           if (next === -1) return;
           quote = "closed";
           index = next;
-          continue;
-        }
-        // Skip ordinary text quickly: only ";" sorts after "," among the characters handled below.
-        const code = text.charCodeAt(index);
-        if (quote === "plain" && code > 44 && code !== 59) {
-          afterCr = false;
-          hasContent = true;
-          fieldSeparator = undefined;
           continue;
         }
         const char = text[index];
@@ -239,10 +204,13 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
             continue;
           }
           quote = "plain";
-          // A record's first field is quoted under any delimiter, so what follows its close decides.
-          if (!fieldSeparator && (char === "," || char === ";" || char === "\t")) return char;
-          if (fieldSeparator && (char === fieldSeparator || char === "\r" || char === "\n")) {
-            quotedDelimiters.add(fieldSeparator);
+          // A record's first field is quoted under either delimiter, so what follows its close decides.
+          if (!fieldSeparator && (char === "," || char === ";")) return char;
+          if (
+            fieldSeparator !== "\t" &&
+            (char === fieldSeparator || char === "\r" || char === "\n")
+          ) {
+            quotedDelimiter ??= fieldSeparator;
           }
         }
         if (char === "\n" || char === "\r") {
@@ -250,53 +218,42 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           if (delimiter !== undefined) return delimiter;
           afterCr = char === "\r";
           fieldSeparator = undefined;
+          tabPending = false;
           continue;
         }
         const recordStart = !hasContent;
         hasContent = true;
+        if (tabPending && char !== "," && char !== ";") headerTabs++;
+        tabPending = false;
         if (char === '"' && (recordStart || fieldSeparator)) {
           quote = "quoted";
           continue;
         }
-        if (char === ",") commas++;
-        else if (char === ";") semicolons++;
-        else if (char === "\t") tabs++;
-        else {
-          fieldSeparator = undefined;
+        if (char === "\t") {
+          if (tabLed) return "\t";
+          // Some exporters pad every cell with a tab to keep Excel from reformatting it. A tab at
+          // either end of the header or beside a comma or semicolon is padding, not a separator.
+          tabPending = inHeader && !recordStart && fieldSeparator !== "," && fieldSeparator !== ";";
+          fieldSeparator = inHeader ? "\t" : undefined;
           continue;
         }
-        fieldSeparator = char;
+        if (char === ",") commas++;
+        else if (char === ";") semicolons++;
+        fieldSeparator = char === "," || char === ";" ? char : undefined;
       }
     },
-    finish(inputComplete: boolean): CsvDelimiter {
+    finish(inputComplete: boolean): "," | ";" | "\t" {
       if (inputComplete && (inHeader || hasContent) && quote !== "quoted") {
-        if (quote === "closed" && fieldSeparator) quotedDelimiters.add(fieldSeparator);
+        if (quote === "closed" && fieldSeparator !== "\t") quotedDelimiter ??= fieldSeparator;
         const delimiter = endRecord();
         if (delimiter !== undefined) return delimiter;
       }
-      if (dataRecords > 0) return quotedViable() ?? bestViable();
-      const [quoted] = quotedDelimiters;
-      if (inHeader) return quoted ?? (tabsLead(commas, semicolons, tabs) ? "\t" : ",");
-      // Comma is the fallback, so a partial first data record can pick it without the header.
-      const evidence = quoted === "," ? quoted : quotedViable();
-      if (evidence !== undefined) return evidence;
-      // Trust the header unless the partial record already rules it out.
-      if (
-        tabsLead(headerCommas, headerSemicolons, headerTabs) &&
-        (inputComplete || tabs <= headerTabs)
-      )
-        return "\t";
-      if (
-        headerSemicolons > headerCommas &&
-        (inputComplete || (headerCommas === 0 && semicolons <= headerSemicolons))
-      )
-        return ";";
-      return ",";
+      if (tabLed || (inHeader && tabsLead())) return "\t";
+      if (dataRecords > 0) return quotedDelimiter ?? ",";
+      if (inHeader) return quotedDelimiter ?? ",";
+      if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
+      // Trust a comma-free header unless the partial record already rules it out.
+      return quotedDelimiter ?? (headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",");
     },
   };
-}
-
-// Tabs rarely appear inside cells, so they win a tie only when they outnumber the other delimiters.
-function tabsLead(commas: number, semicolons: number, tabs: number) {
-  return tabs > commas && tabs > semicolons;
 }
