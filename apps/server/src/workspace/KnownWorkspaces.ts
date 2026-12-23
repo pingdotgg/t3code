@@ -13,7 +13,11 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isFilesystemRoot, managedWorktreesDirectories } from "../worktreesDirectory.ts";
+import {
+  isFilesystemRoot,
+  managedWorktreesDirectories,
+  trustedSiblingWorktreesDirectory,
+} from "../worktreesDirectory.ts";
 
 export class UnknownWorkspaceError extends Schema.TaggedError<UnknownWorkspaceError>()(
   "UnknownWorkspaceError",
@@ -89,6 +93,12 @@ export const make = Effect.gen(function* () {
       const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
       for (const project of projects) {
         if (within(yield* resolveRoot(project.workspaceRoot))) return true;
+        const sibling = yield* trustedSiblingWorktreesDirectory(
+          project.workspaceRoot,
+          fileSystem,
+          path,
+        );
+        if (sibling !== null && within(yield* resolveRoot(sibling))) return true;
       }
       // After every project folder: most tracked folders sit inside one and need no lookup.
       for (const project of projects) {

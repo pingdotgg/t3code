@@ -63,7 +63,11 @@ import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
+import {
+  isFilesystemRoot,
+  managedWorktreesDirectories,
+  trustedSiblingWorktreesDirectory,
+} from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
@@ -1498,14 +1502,23 @@ const make = Effect.gen(function* () {
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
       (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
-    for (const directory of isWorktreeDevHome
-      ? [config.worktreesDir]
-      : managedWorktreesDirectories(
-          serverSettings,
-          config.worktreesDir,
-          path,
-          yield* HostProcess.HomeDirectory,
-        )) {
+    const directories = new Set([config.worktreesDir]);
+    if (!isWorktreeDevHome) {
+      for (const directory of managedWorktreesDirectories(
+        serverSettings,
+        config.worktreesDir,
+        path,
+        yield* HostProcess.HomeDirectory,
+      ))
+        directories.add(directory);
+      for (const { workspaceRoot } of yield* projectStore.list({ includeDeleted: true })) {
+        // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
+        if (isWslSharePath(workspaceRoot)) continue;
+        const sibling = yield* trustedSiblingWorktreesDirectory(workspaceRoot, fs, path);
+        if (sibling !== null) directories.add(sibling);
+      }
+    }
+    for (const directory of directories) {
       const root = yield* fs.exists(directory).pipe(
         Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
         Effect.orElseSucceed(() => null),

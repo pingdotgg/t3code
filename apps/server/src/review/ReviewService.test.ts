@@ -203,6 +203,26 @@ describe("ReviewService", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "rejects the target of a link in place of a project's worktrees folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const enclosing = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-enclosing-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+        const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-outside-" });
+        const workspaceRoot = `${enclosing}/sub`;
+        yield* fs.makeDirectory(workspaceRoot);
+        yield* fs.symlink(outsideRoot, `${workspaceRoot}.worktrees`);
+
+        const error = yield* Effect.gen(function* () {
+          const review = yield* ReviewService.ReviewService;
+          return yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip);
+        }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, projectRoots: [workspaceRoot] })));
+        assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("allows registered project roots outside the server cwd", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -223,6 +243,12 @@ describe("ReviewService", () => {
 
       assert.strictEqual((yield* review(projectRoot, [projectRoot])).cwd, projectRoot);
       assert.strictEqual((yield* review(projectChild, [projectRoot])).cwd, projectChild);
+      const beside = `${projectRoot}.worktrees/feature`;
+      yield* fs.makeDirectory(beside, { recursive: true });
+      yield* Effect.addFinalizer(() =>
+        fs.remove(`${projectRoot}.worktrees`, { recursive: true }).pipe(Effect.ignore),
+      );
+      assert.strictEqual((yield* review(beside, [projectRoot])).cwd, beside);
       const dottedChild = `${projectRoot}/..feature`;
       yield* fs.makeDirectory(dottedChild);
       assert.strictEqual((yield* review(dottedChild, [projectRoot])).cwd, dottedChild);
