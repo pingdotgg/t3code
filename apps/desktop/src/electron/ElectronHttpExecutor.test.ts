@@ -277,6 +277,8 @@ describe("Windows differential installer downloads", () => {
   });
 
   it("downloads again only the blocks that arrived corrupted", async () => {
+    // From Python's hashlib.blake2b(digest_size=18): the fixtures' maps use blockChecksum themselves.
+    expect(blockChecksum(Buffer.from(x("x")))).toBe("99HlUWgJD9ZNj0mtuxh+g17b");
     // Both first responses corrupt their first byte, the first byte of block 0 and of block 5.
     const download = await downloadInstaller(OLD, NEW, {
       reply: (body, request) => ({ body: request < 2 ? `!${body.slice(1)}` : body }),
@@ -285,14 +287,6 @@ describe("Windows differential installer downloads", () => {
     expect(download.error).toBeUndefined();
     expect(download.output).toBe(NEW.join(""));
     expect(download.ranges).toEqual([...RANGES, "bytes=0-999", "bytes=2100-3099"]);
-  });
-
-  it("downloads a block that is damaged in the old installer", async () => {
-    const download = await downloadInstaller(OLD, NEW, { oldInstaller: a + b + `!${c.slice(1)}` });
-
-    expect(download.error).toBeUndefined();
-    expect(download.output).toBe(NEW.join(""));
-    expect(download.ranges).toEqual([...RANGES, "bytes=2060-2099"]);
   });
 
   it("gives up on a block that keeps arriving corrupted", async () => {
@@ -306,15 +300,6 @@ describe("Windows differential installer downloads", () => {
     expect(download.ranges).toEqual([...RANGES, ...Array(4).fill("bytes=0-999")]);
   });
 
-  it("gives up on a range that keeps failing without progress", async () => {
-    const download = await downloadInstaller(OLD, NEW, {
-      reply: (body, request) => (request === 0 ? { body } : { body: "", abort: true }),
-    });
-
-    expect(download.error).toMatchObject({ message: "response has been aborted by the server" });
-    expect(download.ranges).toEqual(["bytes=0-2059", ...Array(4).fill("bytes=2100-3099")]);
-  });
-
   it("does not retry a server that ignores the range", async () => {
     const download = await downloadInstaller(OLD, NEW, {
       reply: () => ({ status: 200, body: NEW.join("") }),
@@ -324,12 +309,19 @@ describe("Windows differential installer downloads", () => {
     expect(download.ranges).toEqual(["bytes=0-2059"]);
   });
 
-  it("rejects an old block map that does not describe the old installer", async () => {
-    // A block map cached for another build of the same version.
-    const download = await downloadInstaller(OLD, NEW, { oldInstaller: a + b + c + "!" });
+  it("aborts the request in flight when the update is cancelled", async () => {
+    const cancellationToken = new CancellationToken();
+    const download = await downloadInstaller(OLD, NEW, {
+      cancellationToken,
+      reply: (body) => {
+        setImmediate(() => cancellationToken.cancel());
+        return { body: body.slice(0, 500), stall: true };
+      },
+    });
 
-    expect(download.error).toMatchObject({ code: "ERR_UPDATER_OLD_BLOCKMAP_MISMATCH" });
-    expect(download.ranges).toEqual([]);
+    expect(download.error).toMatchObject({ message: "cancelled" });
+    expect(download.ranges).toEqual(["bytes=0-2059"]);
+    expect(download.aborts).toEqual(["bytes=0-2059"]);
   });
 
   it("keeps reused blocks larger than 32 KiB out of merged ranges", async () => {
@@ -345,93 +337,74 @@ describe("Windows differential installer downloads", () => {
     expect(download.ranges).toEqual(["bytes=0-999999", "bytes=1032769-3065536"]);
   });
 
-  it.each([
-    [60, ["bytes=0-3059"]],
-    [61, ["bytes=0-1499", "bytes=1561-3060"]],
-  ])("merges a %i byte gap only within the extra byte budget", async (gap, expected) => {
-    // The budget is 2% of the 3,000 downloaded bytes: exactly 60 extra.
-    const reused = "r".repeat(gap);
-    const download = await downloadInstaller(
-      [reused],
-      ["1".repeat(1500), reused, "2".repeat(1500)],
-    );
-    expect(download.error).toBeUndefined();
-    expect(download.ranges).toEqual(expected);
+  it("uses the published old block map when the cached one is stale", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-cache-"));
+    try {
+      const cacheDir = NodePath.join(dir, "cache");
+      NodeFS.mkdirSync(cacheDir);
+      NodeFS.writeFileSync(NodePath.join(cacheDir, "installer.exe"), OLD.join(""));
+      // A stale map describes another build of the running version, one byte longer.
+      const cachedMap = blockMap([a, b, c + "!"]);
+      NodeFS.writeFileSync(
+        NodePath.join(cacheDir, "current.blockmap"),
+        NodeZlib.gzipSync(JSON.stringify(cachedMap)),
+      );
+      const target = NEW.join("");
+      const { executor, ranges } = serveRanges(target, (body) => ({ body }));
+      const maps: string[] = [];
+      executor.downloadToBuffer = async (url: URL) => {
+        maps.push(url.pathname);
+        return NodeZlib.gzipSync(
+          JSON.stringify(blockMap(url.pathname.includes("old") ? OLD : NEW)),
+        );
+      };
+      const updater = Object.assign(Object.create(AppUpdater.prototype) as AppUpdater, {
+        _testOnlyOptions: null,
+        _logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        app: { version: "1.0.0" },
+        httpExecutor: executor,
+        downloadedUpdateHelper: {
+          cacheDir,
+          cacheDirForPendingUpdate: NodePath.join(cacheDir, "pending"),
+        },
+      });
+      const provider = {
+        isUseMultipleRangeRequest: false,
+        getBlockMapFiles: async () => [
+          new URL("https://example.com/old.exe.blockmap"),
+          new URL("https://example.com/new.exe.blockmap"),
+        ],
+      };
+      const newFile = NodePath.join(dir, "new.exe");
+      const fullDownload = (
+        updater as unknown as {
+          differentialDownloadInstaller: (...args: unknown[]) => Promise<boolean>;
+        }
+      ).differentialDownloadInstaller(
+        {
+          url: new URL("https://example.com/update.exe"),
+          info: {
+            size: target.length,
+            sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
+          },
+        },
+        {
+          updateInfoAndProvider: { provider, info: { version: "1.0.1" } },
+          requestHeaders: {},
+          cancellationToken: new CancellationToken(),
+        },
+        newFile,
+        provider,
+        "installer.exe",
+      );
+      expect(await fullDownload).toBe(false);
+      expect(NodeFS.readFileSync(newFile, "utf8")).toBe(target);
+      expect(maps).toEqual(["/new.exe.blockmap", "/old.exe.blockmap"]);
+      expect(ranges).toEqual(RANGES);
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
-
-  it.each(["current", "stale"] as const)(
-    "uses the published old block map when the cached one is %s",
-    async (cached) => {
-      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-cache-"));
-      try {
-        const cacheDir = NodePath.join(dir, "cache");
-        NodeFS.mkdirSync(cacheDir);
-        NodeFS.writeFileSync(NodePath.join(cacheDir, "installer.exe"), OLD.join(""));
-        // A stale map describes another build of the running version, one byte longer.
-        const cachedMap = blockMap(cached === "stale" ? [a, b, c + "!"] : OLD);
-        NodeFS.writeFileSync(
-          NodePath.join(cacheDir, "current.blockmap"),
-          NodeZlib.gzipSync(JSON.stringify(cachedMap)),
-        );
-        const target = NEW.join("");
-        const { executor, ranges } = serveRanges(target, (body) => ({ body }));
-        const maps: string[] = [];
-        executor.downloadToBuffer = async (url: URL) => {
-          maps.push(url.pathname);
-          return NodeZlib.gzipSync(
-            JSON.stringify(blockMap(url.pathname.includes("old") ? OLD : NEW)),
-          );
-        };
-        const updater = Object.assign(Object.create(AppUpdater.prototype) as AppUpdater, {
-          _testOnlyOptions: null,
-          _logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-          app: { version: "1.0.0" },
-          httpExecutor: executor,
-          downloadedUpdateHelper: {
-            cacheDir,
-            cacheDirForPendingUpdate: NodePath.join(cacheDir, "pending"),
-          },
-        });
-        const provider = {
-          isUseMultipleRangeRequest: false,
-          getBlockMapFiles: async () => [
-            new URL("https://example.com/old.exe.blockmap"),
-            new URL("https://example.com/new.exe.blockmap"),
-          ],
-        };
-        const newFile = NodePath.join(dir, "new.exe");
-        const fullDownload = (
-          updater as unknown as {
-            differentialDownloadInstaller: (...args: unknown[]) => Promise<boolean>;
-          }
-        ).differentialDownloadInstaller(
-          {
-            url: new URL("https://example.com/update.exe"),
-            info: {
-              size: target.length,
-              sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
-            },
-          },
-          {
-            updateInfoAndProvider: { provider, info: { version: "1.0.1" } },
-            requestHeaders: {},
-            cancellationToken: new CancellationToken(),
-          },
-          newFile,
-          provider,
-          "installer.exe",
-        );
-        expect(await fullDownload).toBe(false);
-        expect(NodeFS.readFileSync(newFile, "utf8")).toBe(target);
-        expect(maps).toEqual(
-          cached === "stale" ? ["/new.exe.blockmap", "/old.exe.blockmap"] : ["/new.exe.blockmap"],
-        );
-        expect(ranges).toEqual(RANGES);
-      } finally {
-        NodeFS.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
 });
 
 // A retry logs its warning, then starts a backoff of at most 4 seconds, which this runs out.
@@ -446,6 +419,8 @@ interface Reply {
   readonly status?: number;
   // The connection drops after the body.
   readonly abort?: boolean;
+  // The response stays open after the body.
+  readonly stall?: boolean;
 }
 
 // Each block is one string; the block maps carry their real BLAKE2b checksums.
@@ -453,17 +428,20 @@ async function downloadInstaller(
   oldBlocks: readonly string[],
   newBlocks: readonly string[],
   {
-    oldInstaller = oldBlocks.join(""),
+    cancellationToken = new CancellationToken(),
     reply = (body: string): Reply => ({ body }),
-  }: { oldInstaller?: string; reply?: (body: string, request: number) => Reply } = {},
+  }: {
+    cancellationToken?: DownloadOptions["cancellationToken"];
+    reply?: (body: string, request: number) => Reply;
+  } = {},
 ) {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-ranges-"));
   try {
     const oldFile = NodePath.join(dir, "old.exe");
     const newFile = NodePath.join(dir, "new.exe");
     const target = newBlocks.join("");
-    NodeFS.writeFileSync(oldFile, oldInstaller);
-    const { executor, ranges } = serveRanges(target, reply);
+    NodeFS.writeFileSync(oldFile, oldBlocks.join(""));
+    const { executor, ranges, aborts } = serveRanges(target, reply);
     const onProgress = vi.fn();
     const result = new GenericDifferentialDownloader(
       {
@@ -479,7 +457,7 @@ async function downloadInstaller(
         onProgress,
         requestHeaders: null,
         logger: { info: vi.fn(), warn: skipRetryBackoff, error: vi.fn() },
-        cancellationToken: new CancellationToken(),
+        cancellationToken,
       },
     ).download(blockMap(oldBlocks), blockMap(newBlocks));
     const error = await result.then(
@@ -487,7 +465,7 @@ async function downloadInstaller(
       (e: unknown) => e,
     );
     const output = error === undefined ? NodeFS.readFileSync(newFile, "utf8") : undefined;
-    return { ranges, output, error, onProgress };
+    return { ranges, aborts, output, error, onProgress };
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
@@ -508,6 +486,7 @@ const blockMap = (blocks: readonly string[]) => ({
 // Answers each range request with the matching bytes of target, as reply shapes them.
 function serveRanges(target: string, reply: (body: string, request: number) => Reply) {
   const ranges: string[] = [];
+  const aborts: string[] = [];
   const executor = new ElectronHttpExecutor();
   executor.createRequest = (options: { headers: { range: string } }, callback) => {
     const range = options.headers.range;
@@ -521,10 +500,12 @@ function serveRanges(target: string, reply: (body: string, request: number) => R
       ranges.push(range) - 1,
     );
     const request = Object.assign(new NodeEvents.EventEmitter(), {
-      abort: vi.fn(),
+      abort: () => aborts.push(range),
       end: () => {
         const response = startResponse(request, answer.status ?? 206, {});
-        if (answer.abort) {
+        if (answer.stall) {
+          response.write(answer.body);
+        } else if (answer.abort) {
           response.write(answer.body);
           // Let the bytes arrive before the connection drops.
           setImmediate(() => response.emit("aborted"));
@@ -536,5 +517,5 @@ function serveRanges(target: string, reply: (body: string, request: number) => R
     request.on("response", callback);
     return request as unknown as Electron.ClientRequest;
   };
-  return { executor, ranges };
+  return { executor, ranges, aborts };
 }

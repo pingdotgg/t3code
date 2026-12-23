@@ -383,10 +383,10 @@ index d6d5debc7943011135e97124b755a41268199313..b62463d651f1281ffd0a6e040bc92aa6
          catch (e) {
 diff --git a/out/differentialDownloader/installerDownload.js b/out/differentialDownloader/installerDownload.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78cee3f7f89
+index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4e5d2c656
 --- /dev/null
 +++ b/out/differentialDownloader/installerDownload.js
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,455 @@
 +"use strict";
 +Object.defineProperty(exports, "__esModule", { value: true });
 +exports.canDownloadInstaller = canDownloadInstaller;
@@ -405,7 +405,7 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +const RANGE_RETRIES = 3;
 +const TOTAL_RETRIES = 20;
 +// Checking blocks yields to the event loop after each slice, keeping the main process responsive.
-+const HASH_SLICE = 4 * 1024 * 1024;
++const HASH_SLICE = 1024 * 1024;
 +/**
 + * Covers a single-file block map (an NSIS installer) downloaded one range per request, which is
 + * how GitHub and the generic provider serve Windows updates.
@@ -568,6 +568,8 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +    }
 +    const out = streams[0];
 +    const closed = new Promise(resolve => fileOut.once("close", resolve));
++    // Also cancelled when a stream fails, so the request in flight does not outlive the download.
++    const cancellationToken = new builder_util_runtime_1.CancellationToken(options.cancellationToken);
 +    try {
 +        for (const operation of operations) {
 +            if (operation.kind === downloadPlanBuilder_1.OperationKind.COPY) {
@@ -576,7 +578,7 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +            }
 +            else {
 +                progress === null || progress === void 0 ? void 0 : progress.beginRangeDownload();
-+                await Promise.race([downloadRange(downloader, state, { offset: operation.start }, operation.end, () => streamTo(out)), failure]);
++                await Promise.race([downloadRange(downloader, state, cancellationToken, { offset: operation.start }, operation.end, () => streamTo(out)), failure]);
 +                progress === null || progress === void 0 ? void 0 : progress.endRangeDownload();
 +            }
 +        }
@@ -584,9 +586,13 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +        await Promise.race([closed, failure]);
 +    }
 +    catch (e) {
++        cancellationToken.cancel();
 +        fileOut.destroy();
 +        await closed;
 +        throw e;
++    }
++    finally {
++        cancellationToken.dispose();
 +    }
 +    return digest;
 +}
@@ -629,7 +635,7 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +            while (end < bad.length && bad[end] === bad[end - 1] + 1) {
 +                end++;
 +            }
-+            await downloadRange(downloader, state, { offset: newOffsets[bad[k]], block: bad[k] }, newOffsets[bad[end - 1] + 1], () => verifyInto(fd, newFile, newOffsets));
++            await downloadRange(downloader, state, options.cancellationToken, { offset: newOffsets[bad[k]], block: bad[k] }, newOffsets[bad[end - 1] + 1], () => verifyInto(fd, newFile, newOffsets));
 +            k = end;
 +        }
 +    }
@@ -706,46 +712,55 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +    });
 +}
 +/** Downloads one range, resuming where it stopped after a failure. */
-+async function downloadRange(downloader, state, position, end, createConsumer) {
-+    const { logger, options } = downloader;
++async function downloadRange(downloader, state, cancellationToken, position, end, createConsumer) {
++    const { logger } = downloader;
 +    let failures = 0;
++    let refreshed = false;
 +    while (position.offset < end) {
 +        if (state.requests > 0 && state.requests % 100 === 0) {
-+            await sleep(1000, options.cancellationToken);
++            await sleep(1000, cancellationToken);
 +        }
 +        state.requests++;
 +        const before = position.offset;
 +        try {
-+            await requestRange(downloader, state, position, end, createConsumer());
++            await requestRange(downloader, state, cancellationToken, position, end, createConsumer());
 +        }
 +        catch (e) {
-+            failures = position.offset > before ? 1 : failures + 1;
-+            const retry = failures <= RANGE_RETRIES && ++state.retries <= TOTAL_RETRIES && isRetryable(e, state);
-+            if (!retry) {
++            if (e instanceof builder_util_runtime_1.CancellationError) {
 +                throw e;
 +            }
++            if (position.offset >= end) {
++                // The connection dropped after the last byte.
++                return;
++            }
++            if (position.offset > before) {
++                failures = 0;
++                refreshed = false;
++            }
++            if (++failures > RANGE_RETRIES || ++state.retries > TOTAL_RETRIES) {
++                throw e;
++            }
++            if (!isRetryable(e)) {
++                // A signed redirect URL can expire during a long download: ask the original URL again, once.
++                if (!(e instanceof builder_util_runtime_1.HttpError) || state.redirect == null || refreshed) {
++                    throw e;
++                }
++                state.redirect = null;
++                refreshed = true;
++            }
 +            logger.warn(`Range ${before}-${end - 1} stopped at byte ${position.offset} (${e.message}), retrying from there`);
-+            await sleep(1000 * 2 ** (failures - 1), options.cancellationToken);
++            await sleep(1000 * 2 ** (failures - 1), cancellationToken);
 +        }
 +    }
 +}
-+function isRetryable(error, state) {
-+    if (error instanceof builder_util_runtime_1.CancellationError || error.code === "ERR_UPDATER_RANGE_NOT_SUPPORTED") {
-+        return false;
++function isRetryable(error) {
++    if (error instanceof builder_util_runtime_1.HttpError) {
++        return error.statusCode >= 500 || error.statusCode === 408 || error.statusCode === 429;
 +    }
-+    const status = error instanceof builder_util_runtime_1.HttpError ? error.statusCode : null;
-+    if (status == null || status >= 500 || status === 408 || status === 429) {
-+        return true;
-+    }
-+    if (state.redirect != null) {
-+        // A signed redirect URL can expire during a long download: ask the original URL again.
-+        state.redirect = null;
-+        return true;
-+    }
-+    return false;
++    return error.code !== "ERR_UPDATER_RANGE_NOT_SUPPORTED";
 +}
 +/** Requests bytes position.offset to end - 1, handing each chunk to consume, which advances position. */
-+function requestRange(downloader, state, position, end, consume) {
++function requestRange(downloader, state, cancellationToken, position, end, consume) {
 +    const { httpExecutor } = downloader;
 +    return new Promise((resolve, reject) => {
 +        const requestOptions = downloader.createRequestOptions();
@@ -761,6 +776,7 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +                return;
 +            }
 +            settled = true;
++            cancellationToken.removeListener("cancel", cancel);
 +            if (error == null) {
 +                resolve();
 +                return;
@@ -773,6 +789,11 @@ index 0000000000000000000000000000000000000000..6cc73fa1728f137ebe8eccfdcbb9b78c
 +            }
 +            reject(error);
 +        };
++        const cancel = () => settle(new builder_util_runtime_1.CancellationError());
++        cancellationToken.onCancel(cancel);
++        if (settled) {
++            return;
++        }
 +        request = httpExecutor.createRequest(requestOptions, response => {
 +            if (settled) {
 +                return;
