@@ -433,7 +433,7 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect("adds unstarted same-repository workflow runs as pending, not as approvals", () =>
+it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
     const detail = yield* provider.getChangeRequest({
@@ -452,6 +452,12 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
       },
+      {
+        name: "deploy",
+        status: "action-required",
+        description: "This job is waiting for its environment's reviewers.",
+        url: "https://github.com/acme/web/actions/runs/203/job/9",
+      },
     ]);
   }).pipe(
     Effect.provide(
@@ -459,7 +465,8 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
-        // Run 201 is represented by its running job; run 202 is queued before any job exists.
+        // Run 201 is represented by its running job; run 202 is queued before any job exists; run
+        // 203 has a job held by its environment.
         listUnfinishedWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -467,12 +474,21 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
               id: 201,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
+              status: "pending",
             },
             {
               pullRequestNumbers: [],
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+              status: "pending",
+            },
+            {
+              pullRequestNumbers: [],
+              id: 203,
+              name: "deploy",
+              url: "https://github.com/acme/web/actions/runs/203/job/9",
+              status: "action-required",
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
