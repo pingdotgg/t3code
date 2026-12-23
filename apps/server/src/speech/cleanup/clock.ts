@@ -89,13 +89,14 @@ function clockTime(beforeLead: string, lead: string, word: string, ahead: Readon
   if (!found) return undefined;
   if (!/^[0-9]+$/.test(found[2]!)) return undefined;
   const hour = Number(found[2]);
-  if (hour < 1 || hour > 23) return undefined;
+  if (hour > 23) return undefined;
   const minute = found[3]!;
   const meridiem = found[4] ?? "";
   const trail = found[5]!;
   const follows = trail === "" ? norm(next) : "";
   if (isAmountWord(follows) || AMOUNT_FOLLOWERS.includes(follows)) return undefined;
   const timed = meridiem !== "" || MERIDIEMS.includes(follows) || follows === "o'clock";
+  if (hour === 0 && (found[2] !== "00" || timed)) return undefined;
   const bareLead = norm(lead);
   const anchored =
     trail === "" &&
