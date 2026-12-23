@@ -1419,7 +1419,31 @@ function WorkRowDetail(props: {
       ))}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
+      {shown.type === "command_execution" && shown.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shown.savedOutputPath} />
+      ) : null}
       {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+    </View>
+  );
+}
+
+function CommandOutputNotice({ path }: { path: string | null }) {
+  const m = useMessages();
+  const [copied, setCopied] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+      <DetailText text={m(msg("Output truncated"))} />
+      {path ? (
+        <Button
+          tone="text"
+          label={copied ? m(msg("Copied")) : m(msg("Copy log path"))}
+          onPress={() => {
+            copyText(path);
+            setCopied(true);
+            setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

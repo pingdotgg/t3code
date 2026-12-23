@@ -90,12 +90,13 @@ export function startThreadNotifications(
       visitedAtMs: number;
     }
   >();
+  const badged = new Set<string>();
+  const macDesktop = window.desktopBridge?.getClientPlatform() === "darwin";
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
     scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
-  const unread = new Set<string>();
   const notifiedUsageLimits = new Map<
     string,
     {
@@ -105,32 +106,19 @@ export function startThreadNotifications(
       notifiedAt: number;
     }
   >();
-  const activeTag = () => {
-    const params = router.state.matches.at(-1)?.params as
-      | { environmentId?: EnvironmentId; threadId?: ThreadId }
-      | undefined;
-    return params?.environmentId && params.threadId
-      ? threadNotificationTag(params.environmentId, params.threadId)
-      : null;
-  };
-  const dismissViewed = () => {
-    if (!document.hasFocus() || document.visibilityState !== "visible") return;
-    const tag = activeTag();
-    if (tag === null) return;
-    pending.get(tag)?.notification.close();
-    pending.delete(tag);
-    unread.delete(tag);
-    setNotificationBadge(unread.size);
-    closeOpenedThreadToasts();
-  };
-  const clearBadge = () => {
-    unread.clear();
-    setNotificationBadge(0);
-    dismissViewed();
-  };
 
+  const activeThread = () =>
+    (router.state.matches.at(-1)?.params ?? {}) as {
+      environmentId?: EnvironmentId;
+      threadId?: ThreadId;
+    };
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  const forgetNotification = (tag: string, notification: Notification) => {
+    if (pending.get(tag)?.notification !== notification) return;
+    pending.delete(tag);
+    if (badged.delete(tag)) setNotificationBadge(badged.size);
+  };
   const trackNotification = (
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
@@ -144,18 +132,29 @@ export function startThreadNotifications(
       notification,
       visitedAtMs: visitedAtMs(thread),
     });
-    unread.add(tag);
-    setNotificationBadge(unread.size);
+    badged.add(tag);
+    setNotificationBadge(badged.size);
+    if (macDesktop) {
+      notification.addEventListener("close", () => forgetNotification(tag, notification));
+    }
   };
-  // Visits are only recorded while a window is focused, so a later visit means another client read it.
   const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
     const tag = threadNotificationTag(environmentId, thread.id);
     const entry = pending.get(tag);
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
+    // Refocusing the already-open thread also marks it visited.
+    if (macDesktop) {
+      const active = activeThread();
+      if (
+        (document.hasFocus() &&
+          active.environmentId === environmentId &&
+          active.threadId === thread.id) ||
+        isThreadPopoutFocused(entry)
+      )
+        return;
+    }
     entry.notification.close();
-    pending.delete(tag);
-    unread.delete(tag);
-    setNotificationBadge(unread.size);
+    forgetNotification(tag, entry.notification);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
@@ -171,16 +170,37 @@ export function startThreadNotifications(
       openToasts.delete(key);
     }
   };
-  const activeThread = () =>
-    (router.state.matches.at(-1)?.params ?? {}) as {
-      environmentId?: EnvironmentId;
-      threadId?: ThreadId;
-    };
-  const closeOpenedThreadToasts = () => {
+  const closeMatchingNotifications = (shouldClose: (key: string) => boolean) => {
+    closeToasts(shouldClose);
+    const count = badged.size;
+    for (const [tag, entry] of pending) {
+      if (!shouldClose(threadKey(entry))) continue;
+      entry.notification.close();
+      pending.delete(tag);
+      badged.delete(tag);
+    }
+    if (count !== badged.size) setNotificationBadge(badged.size);
+  };
+  const dismissViewed = (opened: boolean) => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
-    const opened = threadKey({ environmentId, threadId });
-    closeToasts((key) => key === opened);
+    const viewing = document.hasFocus() && document.visibilityState === "visible";
+    const viewed = threadKey({ environmentId, threadId });
+    if (viewing) closeToasts((key) => key === viewed);
+    const tag = threadNotificationTag(environmentId, threadId);
+    const entry = pending.get(tag);
+    // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
+    // leaves an empty banner with no click target, so only opening a seen thread closes it.
+    const close = macDesktop ? opened && !badged.has(tag) : viewing;
+    if (entry === undefined || !close) return;
+    entry.notification.close();
+    forgetNotification(tag, entry.notification);
+  };
+  const dismissOnFocus = () => dismissViewed(false);
+  const clearBadge = () => {
+    badged.clear();
+    setNotificationBadge(0);
+    dismissOnFocus();
   };
   // A notification shown before the tag filter turned on must not stay on screen. While hiding,
   // one whose thread left the live list (archived) cannot be judged, so it closes too.
@@ -198,20 +218,12 @@ export function startThreadNotifications(
         (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
       );
     };
-    closeToasts(shouldClose);
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
-      entry.notification.close();
-      pending.delete(tag);
-      unread.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(unread.size);
+    closeMatchingNotifications(shouldClose);
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    unread.clear();
+    badged.clear();
     setNotificationBadge(0);
   };
 
@@ -338,9 +350,8 @@ export function startThreadNotifications(
     try {
       const notification = new Notification(title, {
         body: thread.title,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
-        // trackNotification closes the thread's previous one instead.
-        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
+        // Closing the previous banner must not withdraw its replacement with the same native ID.
+        tag: windows || macDesktop ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
@@ -348,6 +359,7 @@ export function startThreadNotifications(
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();
+        forgetNotification(tag, notification);
         if (revealThreadPopout(threadRef)) return;
         if (window.desktopBridge?.focusWindow) {
           void window.desktopBridge.focusWindow().catch(() => window.focus());
@@ -547,15 +559,7 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeToasts((key) => !activeIds.has(parseThreadKey(key).environmentId));
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (activeIds.has(entry.environmentId)) continue;
-      entry.notification.close();
-      pending.delete(tag);
-      unread.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(unread.size);
+    closeMatchingNotifications((key) => !activeIds.has(parseThreadKey(key).environmentId));
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -633,9 +637,9 @@ export function startThreadNotifications(
       syncEnvironments();
     },
   );
-  window.addEventListener("focus", dismissViewed);
-  document.addEventListener("visibilitychange", dismissViewed);
-  const unsubscribeViewedRoute = router.subscribe?.("onResolved", dismissViewed);
+  window.addEventListener("focus", dismissOnFocus);
+  document.addEventListener("visibilitychange", dismissOnFocus);
+  const unsubscribeViewedRoute = router.subscribe?.("onResolved", () => dismissViewed(true));
   const unsubscribeHidden = [
     registry.subscribe(environmentThreadShells.hiddenThreadKeysAtom, closeHiddenPending),
     registry.subscribe(environmentThreadShells.anyEnvironmentHidingAtom, closeHiddenPending),
@@ -645,8 +649,8 @@ export function startThreadNotifications(
 
   return () => {
     unsubscribeViewedRoute?.();
-    window.removeEventListener("focus", dismissViewed);
-    document.removeEventListener("visibilitychange", dismissViewed);
+    window.removeEventListener("focus", dismissOnFocus);
+    document.removeEventListener("visibilitychange", dismissOnFocus);
     closeToasts(() => true);
     unsubscribeSettings();
     unsubscribeProjectScope();

@@ -63,6 +63,7 @@ const state = vi.hoisted(() => ({
   >,
   approve: vi.fn(),
   answer: vi.fn(),
+  dismiss: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
   question: {
@@ -221,6 +222,7 @@ vi.mock("./threads", async () => {
     threadEnvironment: {
       respondToApproval: state.approve,
       respondToUserInput: state.answer,
+      dismissUserInput: state.dismiss,
       uploadFeedback: state.feedback,
       editQueuedRun: state.editQueuedRun,
     },
@@ -334,6 +336,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
+  state.dismiss.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
   state.editQueuedRun.mockResolvedValue(AsyncResult.success(undefined));
 });
@@ -832,10 +835,14 @@ describe("mobile task permissions", () => {
     },
   );
 
-  it.each(["cancelled", "expired"] as const)(
-    "returns a typed custom answer to the thread draft when its question is %s",
-    (status) => {
-      const requestId = RuntimeRequestId.make(`unsent-${status}`);
+  it.each([
+    { closed: "cancelled", status: "cancelled" },
+    { closed: "expired", status: "expired" },
+    { closed: "dismissed", status: "resolved" },
+  ] as const)(
+    "returns a typed custom answer to the thread draft when its question is $closed",
+    async ({ closed, status }) => {
+      const requestId = RuntimeRequestId.make(`unsent-${closed}`);
       const environmentId = EnvironmentId.make("secondary");
       const threadId = ThreadId.make("thread");
       state.draft.text = "";
@@ -858,6 +865,11 @@ describe("mobile task permissions", () => {
         typed,
       );
 
+      if (closed === "dismissed") {
+        state.grantedEnvironments.add(environmentId);
+        await useSelectedThreadRequests().onDismissUserInput();
+        expect(state.dismiss).toHaveBeenCalledOnce();
+      }
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
       announce([{ id: requestId, status }]);

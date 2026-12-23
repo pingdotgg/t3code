@@ -154,6 +154,10 @@ export function SidebarSectionHeader(props: {
         : props.marker === "snoozed-header"
           ? "snoozed"
           : "settled";
+  const empty =
+    typeof props.count === "number"
+      ? props.count === 0
+      : props.count.working + props.count.waiting === 0;
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -161,8 +165,8 @@ export function SidebarSectionHeader(props: {
       className={cn("mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={`shelf:${shelf}`}
-        onClick={props.toggle.onToggle}
+        data-sidebar-row={empty ? undefined : `shelf:${shelf}`}
+        onClick={empty ? undefined : props.toggle.onToggle}
         onContextMenu={
           props.onContextMenu
             ? (event) => {
@@ -188,9 +192,9 @@ export function SidebarSectionHeader(props: {
               }
             : undefined
         }
-        expanded={props.toggle.expanded}
+        expanded={empty ? undefined : props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
-        data-testid={`sidebar-${shelf}-shelf-toggle`}
+        data-testid={empty ? undefined : `sidebar-${shelf}-shelf-toggle`}
         accessory={
           typeof props.count === "number" ? (
             <span className="font-normal tabular-nums">{props.count}</span>
