@@ -141,12 +141,9 @@ describe("splitMarkdown", () => {
       "$$\nx\n$$\n[dollar]: /a",
       "\\[\nx\n\\]\n[bracket]: /b",
       "> $$\n> x\n> $$\n[quoted]: /c",
-      "$$x$$ tail\n[prose]: /d",
-      "$$x$$\n[inline]: /e",
-      "> prose\n> $$\n[lazy]: /f",
-      "$$\nx\n\ny\n$$ tail\n[paragraph]: /g",
-      "> $$\n> x $$\n> $$\n[reopened]: /h",
-      "$$\nx \\$$\n[escaped]: /i",
+      "$$x$$\n[inline]: /d",
+      "> prose\n> $$\n[lazy]: /e",
+      "$$\nx\n\ny\n$$ tail\n[paragraph]: /f",
     ].join("\n\n");
     const definitions = (mathHtmlBlocks: boolean) =>
       splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;

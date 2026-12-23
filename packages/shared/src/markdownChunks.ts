@@ -1711,10 +1711,10 @@ function splitMarkdownBlocks(
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : blockCloser(line, math);
-          // An undefined closer means this line holds no fence or spanning opener.
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
           const opensDisplayMath: boolean = Boolean(closer) && math && mathHtmlBlocks;
           openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+          // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
             openedDollarMath ||
