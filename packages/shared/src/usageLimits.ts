@@ -1110,18 +1110,21 @@ const compareReadings = (a: CreditReading, b: CreditReading) =>
 function mergeHubCopies(a: PooledUsageLimitSource, b: PooledUsageLimitSource) {
   const [hub, other] = compareReadings(a, b) <= 0 ? [a, b] : [b, a];
   const accounts = hub.accounts.map((account) => {
+    const { credentialFingerprint, unavailable } = account.usageLimits;
     const usageLimits = other.accounts.find(
       (candidate) =>
-        // Auth file names can be reused, so the login must match too.
+        // Auth file names can be reused, so a known login must match too.
+        (account.email ?? account.workspaceId ?? credentialFingerprint) !== undefined &&
         candidate.id === account.id &&
         candidate.driver === account.driver &&
         candidate.email === account.email &&
         candidate.workspaceId === account.workspaceId &&
-        candidate.usageLimits.credentialFingerprint === account.usageLimits.credentialFingerprint,
+        candidate.usageLimits.credentialFingerprint === credentialFingerprint,
     )?.usageLimits;
     return usageLimits &&
       !limitsNotice(usageLimits) &&
-      compareReadings(usageLimits, account.usageLimits) < 0
+      (unavailable?.reason === "probeFailed" ||
+        compareReadings(usageLimits, account.usageLimits) < 0)
       ? { ...account, usageLimits }
       : account;
   });
@@ -1345,7 +1348,8 @@ export function collectProviderUsageLimits(
     );
     const own = ownHub && newer(ownHub.limits, credits?.limits) ? ownHub.limits : credits?.limits;
     const otherHub = otherCredits(key, own);
-    const hubCredits = otherHub ?? ownHub;
+    // The login can be read after another server found this hub's credit spent.
+    const hubCredits = otherHub ?? (otherCredits(key, ownHub?.limits) ? undefined : ownHub);
     const hubCreditId = hubCredits?.limits.resetCredits?.nextCreditId;
     const shownCredits = (otherHub?.limits ?? own)?.resetCredits;
     const orderedLimits = withOrderedWindows(provider.driver, limits);
@@ -1387,8 +1391,9 @@ export function collectProviderUsageLimits(
       // A row that shows another hub's credit is named after the hub that redeems it.
       const payer = other && resetCredits?.nextCreditId ? other : { source, account };
       accounts.push({
-        // Ids are free-form, so an owned hub needs a separator no local id holds.
-        id: `${source.ownerId ? `${source.ownerId}\0` : ""}${source.id}:${account.id}`,
+        // Ids are free-form, so an owned hub needs a separator no local id holds. Its server can
+        // change while a confirmation is open, so the hub itself names the row.
+        id: `${source.ownerId ? `${hubIdentity(source.ownerId, source)}\0` : source.id}:${account.id}`,
         driver: account.driver,
         label: `${payer.source.label} · ${hubAccountName(payer.account)}`,
         sourceLabel: "CLI Proxy",
