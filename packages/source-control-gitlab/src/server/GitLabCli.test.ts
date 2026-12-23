@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
+import * as GitLabIssueTracker from "./GitLabIssueTracker.ts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 const layer = it.layer(
@@ -363,5 +364,47 @@ layer("GitLabCli.layer", (it) => {
 
         assert.deepStrictEqual(environments, [withheld]);
       }),
+  );
+
+  it.effect.each([
+    { saved: "with and without its port", exactToken: "exact", host: "gitlab.example.com:8080" },
+    { saved: "without its port", exactToken: "", host: "gitlab.example.com" },
+  ])("uses the login saved $saved and withholds the default host's token", ({ exactToken, host }) =>
+    Effect.gen(function* () {
+      const environments: Array<unknown> = [];
+      const config = JSON.stringify({
+        hosts: {
+          "gitlab.example.com:8080": { token: exactToken },
+          "gitlab.example.com": { token: "portless", api_host: "gitlab.example.com:8080" },
+        },
+      });
+      const cli = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.merge(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) => {
+                  environments.push(input.env);
+                  return Effect.succeed(processOutput(JSON.stringify({ username: "octocat" })));
+                },
+              },
+            }),
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed(config) }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, {
+          GITLAB_HOST: "gitlab.example.com",
+          GITLAB_TOKEN: "default-host-token",
+        }),
+      );
+      const tracker = yield* GitLabIssueTracker.make.pipe(
+        Effect.provideService(GitLabCli.GitLabCli, cli),
+      );
+      yield* tracker.getViewer({ cwd: "/repo", host: "gitlab.example.com:8080" });
+
+      assert.deepStrictEqual(environments, [
+        { GITLAB_HOST: host, GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+      ]);
+    }),
   );
 });

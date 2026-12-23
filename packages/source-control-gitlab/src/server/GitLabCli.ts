@@ -522,14 +522,20 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
-const SavedLogin = Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown));
+const SavedLogin = Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSavedLogin = Schema.decodeUnknownEffect(SavedLogin);
 const decodeSavedLogins = Schema.decodeUnknownEffect(
-  Schema.Struct({ hosts: Schema.Record(Schema.String, SavedLogin) }),
+  Schema.Struct({ hosts: Schema.Record(Schema.String, Schema.Unknown) }),
 );
 
 /** `glab auth logout` keeps the entry and its `api_host`, and drops these. */
-const isLoggedIn = (login: typeof SavedLogin.Type | undefined) =>
-  Boolean(login?.token || login?.job_token || String(login?.use_keyring) === "true");
+const isLoggedIn = (login: typeof SavedLogin.Type) =>
+  Boolean(
+    login?.token ||
+    login?.job_token ||
+    login?.use_keyring === true ||
+    login?.use_keyring === "true",
+  );
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -541,16 +547,22 @@ export const make = Effect.gen(function* () {
   const home = yield* HostProcess.HomeDirectory;
   const platform = yield* HostProcess.Platform;
 
-  // Where glab looks for its config, in its order.
+  // Where glab looks for its config, in its order. It runs in the checkout, so a relative
+  // folder is a different one there.
   const platformConfigHome =
     platform === "darwin"
       ? `${home}/Library/Application Support`
       : platform === "win32"
         ? environment.LOCALAPPDATA || `${home}/AppData/Local`
         : `${home}/.config`;
-  const configDirectories = environment.GLAB_CONFIG_DIR
-    ? [environment.GLAB_CONFIG_DIR]
-    : [`${home}/.config/glab-cli`, `${environment.XDG_CONFIG_HOME || platformConfigHome}/glab-cli`];
+  const configDirectories = (
+    environment.GLAB_CONFIG_DIR
+      ? [environment.GLAB_CONFIG_DIR]
+      : [
+          `${home}/.config/glab-cli`,
+          `${environment.XDG_CONFIG_HOME || platformConfigHome}/glab-cli`,
+        ]
+  ).filter((directory) => /^([a-z]:)?[\\/]/i.test(directory));
 
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
   // The file holds tokens, so its errors are dropped unread.
@@ -558,7 +570,7 @@ export const make = Effect.gen(function* () {
     function* (host: string) {
       const hostname = host.replace(/:\d+$/, "");
       const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
-      if (hostname === host || usesEnvironmentToken) return host;
+      if (hostname === host || usesEnvironmentToken || configDirectories.length === 0) return host;
       const text = yield* Effect.firstSuccessOf(
         configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
       );
@@ -568,9 +580,10 @@ export const make = Effect.gen(function* () {
         catch: () => "unreadable config" as const,
       });
       const { hosts } = yield* decodeSavedLogins(saved);
-      const login = hosts[hostname];
-      const reachesHost = hostOf(String(login?.api_host ?? "")) === host;
-      return !isLoggedIn(hosts[host]) && isLoggedIn(login) && reachesHost ? hostname : host;
+      const exact = yield* decodeSavedLogin(hosts[host]);
+      const login = yield* decodeSavedLogin(hosts[hostname]);
+      const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
+      return !isLoggedIn(exact) && isLoggedIn(login) && reachesHost ? hostname : host;
     },
     (effect, host) => Effect.orElseSucceed(effect, () => host),
   );
