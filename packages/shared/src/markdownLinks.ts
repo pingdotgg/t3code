@@ -1105,8 +1105,10 @@ const FOLDER_ROOT =
 const EXTENSION = /\.(?=[\w-]*[a-z])[\w-]+(?::\d+(?:[:-]\d+)?)?$/i;
 const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
 const NOT_ONE_PATH = [
-  // After a space: a path, URL or address of its own (not `Shot 10.15@2x.png`), or an option.
-  / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?: |$)|-+\p{L})/iu,
+  // After a space: a path or URL of its own, or an option.
+  / (?:(?:~|\.{1,2}|[a-z]:)?[\\/]|[a-z]+:\/\/|-+\p{L})/iu,
+  // A web or mail address, which links by itself today (not `Shot 10.15@2x.png`).
+  /(?:^|[ (])(?:www\.|[\w.+-]+@(?!\dx\.)[\w.-]+(?:[ \\/]|$))/i,
   // A file and more text, which today links the file: `/tmp/a.ts Sources/b.ts`. A folder can have
   // that shape too (`Next.js App/a.ts`) and stays as written.
   /\.\d?[a-z][\w-]*(?::[\d:-]*\d)?[,;:]* /i,
@@ -1168,15 +1170,15 @@ function isHidden(markdown: string, hrefStart: number): boolean {
   return HIDDEN.test(hrefStart > 200 ? `x${before}` : before);
 }
 const TITLE_END = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')[ \t]*\)/y;
-// The rest of an enclosing link's label: `[outer [x](/a b.ts) and [1]](/c.md)`. Bounded, so a line
-// of many links stays linear.
-const INSIDE_LINK = /(?:(?!\n[ \t]*\n)[^[\]]|\[[^[\]]*\]){0,200}\][([]/y;
 
 /**
  * CommonMark ends a bare destination at its first space, so `[a](C:/My Dir/a.ts)` is text. Where
  * such a local path ends, and the end of its link. Stopping at the next `](` keeps scans linear.
  */
-function spacedPathDestination(markdown: string, hrefStart: number, outermost: boolean) {
+function spacedPathDestination(markdown: string, start: number) {
+  if (markdown[start] !== "(") return null;
+  let hrefStart = start + 1;
+  while (markdown[hrefStart] === " " || markdown[hrefStart] === "\t") hrefStart++;
   // A byte order mark hides a first list item from the line scan, so such a text stays as written.
   if (markdown.startsWith("\uFEFF")) return null;
   const windows = hasWindowsRoot(markdown.slice(hrefStart, hrefStart + 3));
@@ -1201,8 +1203,6 @@ function spacedPathDestination(markdown: string, hrefStart: number, outermost: b
     // Judged as the parser reads it: `shot \(1\).png` is `shot (1).png`, but not after `C:\`.
     const read = windows ? path : path.replace(/\\\(([^()\\]*)\\\)/g, "($1)");
     if (!isSpacedPath(read) || isHidden(markdown, hrefStart)) return null;
-    INSIDE_LINK.lastIndex = end;
-    if (!outermost && INSIDE_LINK.test(markdown)) return null;
     return { hrefStart, hrefEnd: hrefStart + path.length, end, spaced: true };
   }
   return null;
@@ -1214,8 +1214,7 @@ export function markdownLinkDestinationScanner(markdown: string) {
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
-  // `outermost` says no open bracket before the link can make it part of another's label.
-  return (start: number, outermost = false) => {
+  return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
@@ -1226,12 +1225,9 @@ export function markdownLinkDestinationScanner(markdown: string) {
       }
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    const end = hrefEnd === null ? null : bareTail(hrefEnd);
-    if (hrefEnd !== null && end !== null) return { hrefStart, hrefEnd, end };
-    // A path with spaces must start on the line of its bracket.
-    return /[\r\n]/.test(markdown.slice(start, hrefStart))
-      ? null
-      : spacedPathDestination(markdown, hrefStart, outermost);
+    if (hrefEnd === null) return null;
+    const end = bareTail(hrefEnd);
+    return end === null ? null : { hrefStart, hrefEnd, end };
   };
 }
 
@@ -1265,14 +1261,12 @@ const labelKey = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCas
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (
-    href: string,
-    destination: ScannedLink["destination"],
-    start: number,
-    image: boolean,
-  ) => void,
   visitCode?: (start: number, end: number) => void,
-) {
+): ScannedLink[] {
+  const links: ScannedLink[] = [];
+  // Links with spaced paths, which stay text when a link around them turns out to be valid.
+  const spacedLinks: ScannedLink[] = [];
+  const enclosed = new Set<ScannedLink>();
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1317,9 +1311,15 @@ function visitLinkTails(
       const opener = openers.pop()!;
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
-      const destination = scanDestination(match.index + 1, image || openers.length === 0);
-      if (!destination || destination.end > nextBoundary) continue;
-      if ("spaced" in destination) {
+      const destination =
+        scanDestination(match.index + 1) ?? spacedPathDestination(markdown, match.index + 1);
+      const valid = destination !== null && destination.end <= nextBoundary;
+      if (!image && (valid || markdown[match.index + 1] === "[")) {
+        while ((spacedLinks.at(-1)?.start ?? -1) > opener.start) enclosed.add(spacedLinks.pop()!);
+      }
+      if (!valid) continue;
+      const spaced = "spaced" in destination;
+      if (spaced) {
         // `[a](/b c.md)` where `[a]:` is defined is a reference today.
         defined ??= new Set(
           Array.from(markdown.matchAll(DEFINITION), ([, label]) => labelKey(label!)),
@@ -1328,12 +1328,15 @@ function visitLinkTails(
           continue;
       }
       // Deactivate older links without dropping enclosing image labels.
-      if (!image) generation++;
+      if (!image && !spaced) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, destination, opener.start, image);
+      const link = { href, destination, start: opener.start, image };
+      links.push(link);
+      if (!image && spaced) spacedLinks.push(link);
     }
   }
+  return enclosed.size > 0 ? links.filter((link) => !enclosed.has(link)) : links;
 }
 
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
@@ -1341,7 +1344,7 @@ export function maskMultilineCodeSpans(text: string): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
   let cursor = 0;
-  visitLinkTails(text, undefined, (start, end) => {
+  visitLinkTails(text, (start, end) => {
     const span = text.slice(start, end);
     if (!span.includes("\n")) return;
     masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
@@ -1354,16 +1357,16 @@ interface ScannedLink {
   readonly href: string;
   readonly start: number;
   readonly image: boolean;
-  readonly destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>;
+  readonly destination: NonNullable<
+    | ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>
+    | ReturnType<typeof spacedPathDestination>
+  >;
 }
 // Web lists the links and code spans of a text and then renders it, so all share one scan.
 let lastScan: { readonly text: string; readonly links: readonly ScannedLink[] } | undefined;
 function scanLinks(text: string): readonly ScannedLink[] {
   if (lastScan?.text === text) return lastScan.links;
-  const links: ScannedLink[] = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, destination, start, image) => {
-    links.push({ href, destination, start, image });
-  });
+  const links = visitLinkTails(normalizeLoneCarriageReturns(text));
   lastScan = { text, links };
   return links;
 }
@@ -1373,7 +1376,9 @@ const MAY_HOLD_SPACED_PATH = /\]\([ \t]*(?!<)(?:[^\s()\\]|\\[()]?)*(?: (?!")|\()
 
 /** Where `text` has a link or image whose bare local path has spaces, which parsers read as text. */
 export function spacedLinkPaths(text: string) {
-  if (!text.includes("](") || !MAY_HOLD_SPACED_PATH.test(text)) return [];
+  if (lastScan?.text !== text && !(text.includes("](") && MAY_HOLD_SPACED_PATH.test(text))) {
+    return [];
+  }
   return scanLinks(text).flatMap(({ destination }) => ("spaced" in destination ? destination : []));
 }
 

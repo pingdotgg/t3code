@@ -251,6 +251,8 @@ function tokenize(
   offsetOf: (byte: number) => number,
   rawBreakTag?: string,
 ): Tokenized {
+  // The `data-sourcepos` of one tag at a time.
+  const positions: string[] = [];
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
   const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
@@ -394,7 +396,7 @@ function tokenize(
       const at = link ? stack.indexOf(link) : -1;
       if (at > 0) stack.length = at;
     }
-    const positions: string[] = [];
+    positions.length = 0;
     const element: Element = {
       type: "element",
       // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
