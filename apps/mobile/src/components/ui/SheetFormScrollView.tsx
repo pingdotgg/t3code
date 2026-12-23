@@ -20,58 +20,42 @@ export interface SheetFormHandle {
 }
 
 /**
- * Keeps the form within its scroll range on iOS. With `scrollToOverflowEnabled` nothing else does:
- * React Native moves the content for the keyboard, and a fold changes the sheet's size and bar
- * under it, which can leave the form out of view until it is dragged.
+ * Brings a form back that was left beyond its end on iOS: React Native moves the content for the
+ * keyboard, and unfolding with it open can leave the form out of view until it is dragged. A page
+ * at rest is at or above 0, under the bar, so one that just opened is never moved.
  */
 function sheetScroll() {
   let view: ScrollViewInstance | null = null;
-  let safeArea = { top: EXPECTED_BAR_HEIGHT, bottom: 0 };
-  let offset = -EXPECTED_BAR_HEIGHT;
-  let keyboardInset = 0;
+  let barHeight = EXPECTED_BAR_HEIGHT;
+  let offset = 0;
+  let bottomInset = 0;
   let contentHeight = 0;
   let viewportHeight = 0;
-  let atTop = true;
-  const settle = () => {
-    if (Platform.OS !== "ios" || contentHeight === 0 || viewportHeight === 0) return;
-    const start = -safeArea.top;
-    const end = Math.max(start, contentHeight + keyboardInset + safeArea.bottom - viewportHeight);
-    // With the keyboard open, iOS may be scrolling to the focused field, so it's only kept in range.
-    const resting = atTop && keyboardInset === 0 ? start : Math.min(end, Math.max(start, offset));
-    if (Math.abs(resting - offset) > 1) view?.scrollTo({ y: resting, animated: false });
+  const returnFromBeyondEnd = () => {
+    if (Platform.OS !== "ios" || offset <= 0 || contentHeight === 0 || viewportHeight === 0) return;
+    const end = Math.max(-barHeight, contentHeight + bottomInset - viewportHeight);
+    if (offset > end + 1) view?.scrollTo({ y: end, animated: false });
   };
   return {
     attach: (next: ScrollViewInstance | null) => {
       view = next;
     },
-    scrollToSection: (top: number) => view?.scrollTo({ y: top - safeArea.top }),
+    scrollToSection: (top: number) => view?.scrollTo({ y: top - barHeight }),
     scrolled: ({ contentOffset, contentInset }: NativeScrollEvent) => {
       offset = contentOffset.y;
-      keyboardInset = contentInset.bottom;
-    },
-    /** Only where the user or the form stopped counts as a place to return to. */
-    stopped: ({ contentOffset }: NativeScrollEvent) => {
-      offset = contentOffset.y;
-      atTop = offset <= 1 - safeArea.top;
+      bottomInset = contentInset.bottom;
     },
     contentResized: (height: number) => {
-      const shrank = height < contentHeight;
       contentHeight = height;
-      if (shrank) settle();
     },
     viewportResized: (height: number) => {
       viewportHeight = height;
-      settle();
+      returnFromBeyondEnd();
     },
-    safeAreaChanged: (next: { readonly top: number; readonly bottom: number }) => {
-      safeArea = { top: next.top, bottom: next.bottom };
-      settle();
+    barMeasured: (height: number) => {
+      barHeight = height;
     },
-    keyboardMoved: settle,
-    keyboardHidden: () => {
-      keyboardInset = 0;
-      settle();
-    },
+    keyboardMoved: returnFromBeyondEnd,
   };
 }
 
@@ -89,7 +73,7 @@ export function SheetFormScrollView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the native offset once the keyboard has moved it
   useEffect(() => {
     const moved = Keyboard.addListener("keyboardDidChangeFrame", scroll.keyboardMoved);
-    const hidden = Keyboard.addListener("keyboardDidHide", scroll.keyboardHidden);
+    const hidden = Keyboard.addListener("keyboardDidHide", scroll.keyboardMoved);
     return () => {
       moved.remove();
       hidden.remove();
@@ -112,14 +96,12 @@ export function SheetFormScrollView({
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent }) => scroll.scrolled(nativeEvent)}
-        onScrollEndDrag={({ nativeEvent }) => scroll.stopped(nativeEvent)}
-        onMomentumScrollEnd={({ nativeEvent }) => scroll.stopped(nativeEvent)}
         onContentSizeChange={(_width, height) => scroll.contentResized(height)}
         onLayout={({ nativeEvent }) => scroll.viewportResized(nativeEvent.layout.height)}
       >
         {children}
       </ScrollView>
-      <NativeLayoutObserver onChange={({ safeArea }) => scroll.safeAreaChanged(safeArea)} />
+      <NativeLayoutObserver onChange={({ safeArea }) => scroll.barMeasured(safeArea.top)} />
     </View>
   );
 }
