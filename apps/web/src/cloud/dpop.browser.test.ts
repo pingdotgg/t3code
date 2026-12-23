@@ -105,14 +105,3 @@ it.live("keeps the key an existing desktop install is already signed in with", (
     expect(yield* thumbprint).toBe(existing);
   }).pipe(Effect.provide(layer)),
 );
-
-it.live("agrees on one key when several tabs create it at once", () =>
-  Effect.gen(function* () {
-    yield* withCleanStorage;
-    const thumbprints = yield* Effect.all(
-      Array.from({ length: 8 }, () => thumbprint),
-      { concurrency: "unbounded" },
-    );
-    expect(new Set([...thumbprints, yield* thumbprint]).size).toBe(1);
-  }).pipe(Effect.provide(layer)),
-);

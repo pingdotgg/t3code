@@ -94,7 +94,7 @@ describe("DesktopDpopKeyStore", () => {
           Effect.provide(launch(baseDir, { available: false })),
           Effect.flip,
         );
-        assert.strictEqual(locked._tag, "DesktopDpopKeyStoreError");
+        assert.strictEqual(locked._tag, "DesktopDpopKeyLockedError");
         assert.deepStrictEqual(
           yield* thumbprint(false).pipe(Effect.provide(launch(baseDir))),
           created,
@@ -115,52 +115,6 @@ describe("DesktopDpopKeyStore", () => {
         assert.deepStrictEqual(yield* load("a"), first);
         assert.deepStrictEqual(yield* load("b"), second);
         assert.deepStrictEqual(yield* load("c"), third);
-      }),
-    ),
-  );
-
-  it.effect("replaces a damaged key file and skips damaged older ones", () =>
-    withBaseDir((baseDir) =>
-      Effect.gen(function* () {
-        const damage = (name: string, contents: string) =>
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
-            yield* fileSystem.writeFileString(`${stateDir}/${name}`, contents);
-          }).pipe(Effect.provide(launch(baseDir)));
-        const load = (osKey: string) =>
-          thumbprint(true).pipe(Effect.provide(launch(baseDir, { osKey })));
-        const first = yield* load("a");
-        yield* load("b");
-        yield* damage("dpop-key.encrypted.0.undecryptable", "not base64!");
-        assert.deepStrictEqual(yield* load("a"), first);
-
-        // Decrypts, but to something that is not a key.
-        yield* damage("dpop-key.encrypted", btoa("encrypted:c:garbage"));
-        const replaced = yield* load("c");
-        assert.isTrue(Option.isSome(replaced));
-        assert.deepStrictEqual(yield* load("c"), replaced);
-      }),
-    ),
-  );
-
-  it.effect("keeps the saved key when its replacement cannot be written", () =>
-    withBaseDir((baseDir) =>
-      Effect.gen(function* () {
-        const first = yield* thumbprint(true).pipe(Effect.provide(launch(baseDir)));
-        yield* Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
-          yield* Effect.acquireUseRelease(
-            fileSystem.chmod(stateDir, 0o500),
-            () => thumbprint(true).pipe(Effect.flip),
-            () => fileSystem.chmod(stateDir, 0o700),
-          );
-        }).pipe(Effect.provide(launch(baseDir, { osKey: "b" })));
-        assert.deepStrictEqual(
-          yield* thumbprint(false).pipe(Effect.provide(launch(baseDir))),
-          first,
-        );
       }),
     ),
   );

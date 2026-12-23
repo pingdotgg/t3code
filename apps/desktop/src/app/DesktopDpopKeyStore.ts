@@ -37,6 +37,25 @@ export class DesktopDpopKeyStoreError extends Schema.TaggedError<DesktopDpopKeyS
   }
 }
 
+/** A locked keyring can come back, so this must not look like a missing key. */
+export class DesktopDpopKeyLockedError extends Schema.TaggedError<DesktopDpopKeyLockedError>()(
+  "DesktopDpopKeyLockedError",
+  { keyPath: Schema.String },
+) {
+  override get message(): string {
+    return `OS encryption is unavailable, so the desktop DPoP key at ${this.keyPath} cannot be read.`;
+  }
+}
+
+export class DesktopDpopKeyMissingError extends Schema.TaggedError<DesktopDpopKeyMissingError>()(
+  "DesktopDpopKeyMissingError",
+  { keyPath: Schema.String },
+) {
+  override get message(): string {
+    return `No desktop DPoP key is saved at ${this.keyPath}.`;
+  }
+}
+
 interface LoadedKey {
   readonly privateKey: NodeCrypto.KeyObject;
   readonly publicJwk: DpopPublicJwk;
@@ -48,9 +67,17 @@ export class DesktopDpopKeyStore extends Context.Service<
     /** None when no key is saved and `create` is false, or when the OS cannot protect a new one. */
     readonly publicJwk: (
       create: boolean,
-    ) => Effect.Effect<Option.Option<DpopPublicJwk>, DesktopDpopKeyStoreError>;
+    ) => Effect.Effect<
+      Option.Option<DpopPublicJwk>,
+      DesktopDpopKeyStoreError | DesktopDpopKeyLockedError
+    >;
     /** The raw `r‖s` ES256 signature. */
-    readonly sign: (input: Uint8Array) => Effect.Effect<Uint8Array, DesktopDpopKeyStoreError>;
+    readonly sign: (
+      input: Uint8Array,
+    ) => Effect.Effect<
+      Uint8Array,
+      DesktopDpopKeyStoreError | DesktopDpopKeyLockedError | DesktopDpopKeyMissingError
+    >;
   }
 >()("@t3tools/desktop/app/DesktopDpopKeyStore") {}
 
@@ -75,7 +102,7 @@ export const make = Effect.gen(function* () {
     });
     const publicJwk = yield* decodePublicJwk(
       NodeCrypto.createPublicKey(privateKey).export({ format: "jwk" }),
-    );
+    ).pipe(Effect.mapError(failed("load")));
     return { privateKey, publicJwk } satisfies LoadedKey;
   });
 
@@ -113,23 +140,26 @@ export const make = Effect.gen(function* () {
   });
 
   const readKey = Effect.gen(function* () {
-    const contents = yield* readFile(keyPath);
+    const contents = yield* readFile(keyPath).pipe(Effect.mapError(failed("load")));
     if (Option.isNone(contents)) return Option.none<LoadedKey>();
-    // A locked keyring can come back, so an unavailable one must not look like a missing key.
-    if (!(yield* safeStorage.isEncryptionAvailable)) {
-      return yield* failed("load")(new Error("OS encryption is unavailable."));
-    }
+    const available = yield* safeStorage.isEncryptionAvailable.pipe(
+      Effect.mapError(failed("load")),
+    );
+    if (!available) return yield* new DesktopDpopKeyLockedError({ keyPath });
     const key = yield* decryptKey(contents.value);
     if (Option.isSome(key)) return key;
     // Chromium caches the OS key, so trying again cannot help: this launch has another OS key, or
     // the file is damaged. Linux can make a new OS key while the old one is only locked, which is
     // why `createKey` keeps the file it replaces.
     yield* Effect.logWarning("The desktop DPoP key can no longer be decrypted.", { keyPath });
-    return yield* readReplacedKey;
-  }).pipe(Effect.mapError(failed("load")));
+    return yield* readReplacedKey.pipe(Effect.mapError(failed("load")));
+  });
 
   const createKey = Effect.gen(function* () {
-    if (!(yield* safeStorage.isEncryptionAvailable)) return Option.none<LoadedKey>();
+    const available = yield* safeStorage.isEncryptionAvailable.pipe(
+      Effect.mapError(failed("create")),
+    );
+    if (!available) return Option.none<LoadedKey>();
     const pem = yield* Effect.try({
       try: () =>
         NodeCrypto.generateKeyPairSync("ec", {
@@ -140,22 +170,22 @@ export const make = Effect.gen(function* () {
       catch: failed("create"),
     });
     const key = yield* parseKey(pem);
-    const undecryptable = yield* readFile(keyPath);
+    const undecryptable = yield* readFile(keyPath).pipe(Effect.mapError(failed("create")));
     if (Option.isSome(undecryptable)) {
       const digest = NodeCrypto.createHash("sha256").update(undecryptable.value).digest("hex");
       yield* writeFileStringAtomically({
         filePath: `${keyPath}.${digest}${REPLACED_SUFFIX}`,
         contents: undecryptable.value,
-      }).pipe(Effect.provideContext(context));
+      }).pipe(Effect.provideContext(context), Effect.mapError(failed("create")));
     }
-    const encrypted = yield* safeStorage.encryptString(pem);
+    const encrypted = yield* safeStorage.encryptString(pem).pipe(Effect.mapError(failed("create")));
     // Used only once it is on disk: a sign-in must never be bound to a key a restart would lose.
     yield* writeFileStringAtomically({
       filePath: keyPath,
       contents: `${Base64.encode(encrypted)}\n`,
-    }).pipe(Effect.provideContext(context));
+    }).pipe(Effect.provideContext(context), Effect.mapError(failed("create")));
     return Option.some(key);
-  }).pipe(Effect.mapError(failed("create")));
+  });
 
   const load = Effect.fn("desktop.dpopKeyStore.load")(function* (create: boolean) {
     const cached = yield* Ref.get(loaded);
@@ -172,7 +202,7 @@ export const make = Effect.gen(function* () {
     }),
     sign: Effect.fn("desktop.dpopKeyStore.sign")(function* (input) {
       const key = yield* load(false);
-      if (Option.isNone(key)) return yield* failed("sign")(new Error("No key is saved."));
+      if (Option.isNone(key)) return yield* new DesktopDpopKeyMissingError({ keyPath });
       const { privateKey } = key.value;
       return yield* Effect.try({
         try: () =>

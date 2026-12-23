@@ -8,6 +8,7 @@ import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 export interface BrowserDpopKey {
   readonly privateKey: CryptoKey;
@@ -188,8 +189,10 @@ const loadBrowserProofKey = Effect.fn("dpop.loadBrowserProofKey")(function* (
     browserKey.privateKey,
   ).pipe(Effect.mapError((cause) => dpopError(msg("Could not load DPoP proof key."), cause)));
   // The browser can delete this storage while the app runs. Saved sign-ins still need this key
-  // after a restart, so put it back while it is still in memory.
+  // after a restart, so put it back while it is still in memory. A burst of requests shares one check.
+  const restoring = yield* Semaphore.make(1);
   const restoreStoredKey = storeBrowserDpopKeyIfMissing(browserKey).pipe(
+    restoring.withPermitsIfAvailable(1),
     Effect.ignore({ log: true }),
   );
   return {
