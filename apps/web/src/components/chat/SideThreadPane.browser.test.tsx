@@ -18,10 +18,13 @@ vi.mock(import("~/state/shell"), async (original) => ({
   ...(await original()),
   useEnvironmentShellStatus: () => "live" as const,
 }));
-vi.mock(import("~/state/threads"), async (original) => ({
-  ...(await original()),
-  useEnvironmentThread: () => ({ status: "deleted" }) as never,
-}));
+vi.mock(import("~/state/threads"), async (original) => {
+  const { EMPTY_ENVIRONMENT_THREAD_STATE } = await import("@t3tools/client-runtime/state/threads");
+  return {
+    ...(await original()),
+    useEnvironmentThread: () => ({ ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" }),
+  };
+});
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useQuietThreadShell: () => state.shell as never,
