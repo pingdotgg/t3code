@@ -1,24 +1,19 @@
-import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { openApp } from "../../test/openApp";
 
 // A 1x1 PNG: screenshots go through image intake, which decodes them.
 const PNG_BYTES = Uint8Array.from(
@@ -60,10 +55,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
+
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
@@ -75,36 +67,39 @@ vi.mock(import("~/previewStateStore"), async (original) => {
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
-    useThreadPreviewState: ((ref: { threadId: string }) => ({
-      ...actual.useThreadPreviewState(ref as never),
-      activeTabId: "tab-1",
-      desktopByTabId: {
-        "tab-1": {
-          hasWebContents: true,
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          loading: false,
-          zoomFactor: 1,
-          pictureInPicture: false,
-          colorScheme: "system",
-          audioMuted: false,
-          audible: false,
-          controller: "none",
+    useThreadPreviewState: ((ref: { threadId: string } | null | undefined) => {
+      if (!ref) return actual.useThreadPreviewState(ref as never);
+      return {
+        ...actual.useThreadPreviewState(ref as never),
+        activeTabId: "tab-1",
+        desktopByTabId: {
+          "tab-1": {
+            hasWebContents: true,
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            loading: false,
+            zoomFactor: 1,
+            pictureInPicture: false,
+            colorScheme: "system",
+            audioMuted: false,
+            audible: false,
+            controller: "none",
+          },
         },
-      },
-      sessions: {
-        "tab-1": {
-          threadId: ref.threadId,
-          tabId: "tab-1",
-          runtime: "desktop",
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          updatedAt: "2026-07-13T00:00:00.000Z",
+        sessions: {
+          "tab-1": {
+            threadId: ref.threadId,
+            tabId: "tab-1",
+            runtime: "desktop",
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            updatedAt: "2026-07-13T00:00:00.000Z",
+          },
         },
-      },
-    })) as never,
+      };
+    }) as never,
   };
 });
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
@@ -149,21 +144,13 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
   stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
-  );
-  await router.load();
-  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${threads[0]!.id}`));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
-  return { app: stack.move(), router, threads };
+  return { app: stack.move(), threads };
 }
 
 const draftOf = (threadId: string) =>

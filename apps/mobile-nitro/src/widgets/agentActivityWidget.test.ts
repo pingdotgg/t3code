@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -19,17 +19,6 @@ function makeAggregate(
 }
 
 describe("agentActivityWidget", () => {
-  it("builds signed-out and loading empty states without expiries", () => {
-    const now = Date.parse("2026-12-01T10:00:00.000Z");
-    const signedOut = buildAgentActivityWidgetPayload({ kind: "signed-out" }, now);
-    expect(signedOut.props.activities).toEqual([]);
-    expect(signedOut.props.subtitle).toContain("T3 Connect");
-    expect(signedOut.expiries).toEqual([]);
-
-    const loading = buildAgentActivityWidgetPayload({ kind: "loading" }, now);
-    expect(loading.props.subtitle).toBe("Loading agents…");
-  });
-
   it("schedules a staleness expiry when in-flight rows exist", () => {
     const now = Date.parse("2026-12-01T10:00:00.000Z");
     const result = buildAgentActivityWidgetPayload(

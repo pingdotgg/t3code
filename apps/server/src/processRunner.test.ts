@@ -14,9 +14,12 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
@@ -40,7 +43,7 @@ function makeHandle(input: {
   readonly stderr?: string | Stream.Stream<Uint8Array>;
   readonly code?: number;
   readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
-  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
 }) {
   const exitCode = input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(input.code ?? 0));
   return ChildProcessSpawner.makeHandle({
@@ -131,6 +134,24 @@ describe("runProcess", () => {
     );
   });
 
+  it.effect("hands a shell-mode command line to cmd.exe unquoted", () => {
+    const line = 'node -e "process.exit(0)" && echo "done"';
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.command).toBe(line);
+        expect(command.args).toEqual([]);
+        expect(command.options.shell).toBe("C:\\Windows\\System32\\cmd.exe");
+        return makeHandle({ stdout: "" });
+      }),
+    );
+
+    return runWith(spawner)({ command: "cmd.exe", args: [line], shell: true }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { PATH: "C:\\Windows\\System32" }),
+      Effect.provideService(SpawnExecutableResolution, () => "C:\\Windows\\System32\\cmd.exe"),
+    );
+  });
+
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
       const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "x".repeat(2048) })));
@@ -201,6 +222,109 @@ describe("runProcess", () => {
 
       expect(result.stdout).toBe("stdin payload");
       expect(result.code).toBe(0);
+    }),
+  );
+
+  it.effect("still reports ProcessStdinError when stdin write and exitCode both fail", () =>
+    Effect.gen(function* () {
+      const spawner = makeSpawner(() =>
+        Effect.succeed(
+          makeHandle({
+            stdin: Sink.fail(
+              PlatformError.systemError({ _tag: "Unknown", module: "Stream", method: "write" }),
+            ),
+            exitCode: Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "exitCode",
+              }),
+            ),
+          }),
+        ),
+      );
+
+      const error = yield* runWith(spawner)({
+        command: "fake",
+        args: ["stdin-broken"],
+        stdin: "payload",
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("ProcessStdinError");
+    }),
+  );
+
+  it.effect("waits for a healthy process-table poll before taking a fresh snapshot", () =>
+    Effect.gen(function* () {
+      const finish = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = makeSpawner(() =>
+        Effect.sync(() => {
+          spawns += 1;
+          return spawns === 1
+            ? makeHandle({
+                stdout: "idle",
+                exitCode: Deferred.await(finish).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              })
+            : makeHandle({ stdout: "active" });
+        }),
+      );
+      const run = runWith(spawner);
+      const input = { command: "ps", args: [], pollSemaphore: yield* Semaphore.make(1) };
+      const poll = yield* run(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      const check = yield* run({ ...input, timeout: "1 second" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust(0);
+      expect(check.pollUnsafe()).toBeUndefined();
+      expect(spawns).toBe(1);
+      yield* Deferred.succeed(finish, undefined);
+      expect((yield* Fiber.join(poll)).stdout).toBe("idle");
+      expect((yield* Fiber.join(check)).stdout).toBe("active");
+    }),
+  );
+
+  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
+  it.effect("returns on timeout but does not repeat a poll until the killed child exits", () =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
+      );
+      const run = runWith(spawner);
+      const poll = {
+        command: "lsof",
+        args: [],
+        timeout: "1 second",
+        pollSemaphore: yield* Semaphore.make(1),
+      } satisfies ProcessRunner.ProcessRunInput;
+      const fiber = yield* run(poll).pipe(Effect.flip, Effect.forkDetach);
+      yield* TestClock.adjust("30 seconds");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit, "run returned within its timeout").toBeDefined();
+      expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+      const retry = yield* run({ ...poll, timeoutBehavior: "timedOutResult" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(retry)).timedOut).toBe(true);
+      expect(spawns).toBe(1);
+      expect((yield* run({ ...poll, pollSemaphore: yield* Semaphore.make(1) })).timedOut).toBe(
+        false,
+      );
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(3);
     }),
   );
 });
@@ -398,5 +522,21 @@ describe("ProcessRunner.layer", () => {
 
         expect(result.stdout.trim()).toBe("still launching");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reports exit code and stderr when a child exits before reading stdin",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({
+          command: "sh",
+          args: ["-c", "echo boom >&2; exit 3"],
+          stdin: "x".repeat(256 * 1024),
+        });
+
+        expect(result.code).toBe(3);
+        expect(result.stderr).toBe("boom\n");
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 });

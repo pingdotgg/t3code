@@ -3,14 +3,16 @@ import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { withI18nMessage } from "@t3tools/client-runtime/errors";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { readEnvironmentScope } from "./session";
+
+const denial = msg("This connection cannot change attachments.");
 
 function requireAttachmentWriteAccess<W extends { readonly environmentId: EnvironmentId }, A, E>(
   command: AtomCommand<W, A, E>,
@@ -22,10 +24,13 @@ function requireAttachmentWriteAccess<W extends { readonly environmentId: Enviro
         readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)
           ? command.run(registry, input)
           : Effect.fail(
-              new EnvironmentAuthorizationError({
-                message: m(msg("This connection cannot change attachments.")),
-                requiredScope: AuthOrchestrationOperateScope,
-              }),
+              withI18nMessage(
+                new EnvironmentAuthorizationError({
+                  message: denial,
+                  requiredScope: AuthOrchestrationOperateScope,
+                }),
+                denial,
+              ),
             ),
       ),
   };

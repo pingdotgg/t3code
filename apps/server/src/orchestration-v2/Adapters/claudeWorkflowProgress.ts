@@ -3,7 +3,7 @@ import type {
   OrchestrationV2WorkflowAgent,
   OrchestrationV2WorkflowPhase,
   OrchestrationV2WorkflowRunHandles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import { field, text } from "../unknownField.ts";
 
@@ -65,6 +65,12 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     index,
     label,
     state,
+    // A member the run's stop ended reports `error` too; only this reason tells them apart.
+    ...optional(
+      "stopped",
+      state === "failed" && field(entry, "endedWithRun") === "stopped" ? true : undefined,
+    ),
+    ...optional("cached", field(entry, "cached") === true ? true : undefined),
     ...optional("agentId", text(field(entry, "agentId"))),
     ...optional("phaseIndex", count(field(entry, "phaseIndex"))),
     ...optional("phaseTitle", text(field(entry, "phaseTitle"))),
@@ -75,7 +81,8 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     ...optional("durationMs", count(field(entry, "durationMs"))),
     ...optional("queuedAt", timestamp(field(entry, "queuedAt"))),
     ...optional("startedAt", startedAt),
-    // Execution duration excludes startup waits; terminal progress carries the end instant.
+    // Execution duration excludes startup waits. `lastProgressAt` is the last progress tick, the nearest
+    // end instant Claude reports: a stopped member can keep the tick it started with.
     ...optional(
       "completedAt",
       state === "completed" || state === "failed"
@@ -120,11 +127,25 @@ function parseClaudeWorkflowProgress(message: unknown): {
   return phases.length === 0 && agents.length === 0 ? null : { phases, agents };
 }
 
+const attemptKey = (agent: OrchestrationV2WorkflowAgent) => `${agent.index}:${agent.attempt ?? 1}`;
+
+/** The attempts that have failed so far, for `failedBeforeStop`. */
+export function failedClaudeWorkflowAttempts(
+  workflow: OrchestrationV2SubagentWorkflow,
+): ReadonlySet<string> {
+  return new Set(
+    workflow.agents.flatMap((agent) => (agent.state === "failed" ? [attemptKey(agent)] : [])),
+  );
+}
+
 /** Returns undefined without workflow evidence; progress frames omit task_type and ordinary subagents also emit usage. */
 export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
+  /** Set once a local Stop took effect: the attempts seen failed before it was requested.
+   * Claude versions that give no stop reason report the members it ended as plain failures. */
+  readonly failedBeforeStop?: ReadonlySet<string> | undefined;
   readonly message: unknown;
 }): OrchestrationV2SubagentWorkflow | undefined {
   const { previous } = input;
@@ -155,20 +176,33 @@ export function mergeClaudeWorkflowProgress(input: {
       (((prior?.state === "completed" || prior?.state === "failed") &&
         agent.state !== prior.state) ||
         (prior?.state === "running" && agent.state === "queued"));
-    agentsByIndex.set(
-      agent.index,
-      regressed
-        ? { ...agent, ...prior }
-        : {
-            ...(restarted
-              ? {
-                  ...optional("phaseIndex", prior.phaseIndex),
-                  ...optional("phaseTitle", prior.phaseTitle),
-                }
-              : prior),
-            ...agent,
-          },
-    );
+    const { stopped: _reported, ...merged } = regressed
+      ? { ...agent, ...prior }
+      : {
+          ...(restarted
+            ? {
+                ...optional("phaseIndex", prior.phaseIndex),
+                ...optional("phaseTitle", prior.phaseTitle),
+              }
+            : prior),
+          ...agent,
+        };
+    // Claude's own reason counts from the frame that carries it, with or without a local Stop.
+    const stopped =
+      merged.state === "failed" &&
+      (agent.stopped === true || (!restarted && prior?.stopped === true));
+    agentsByIndex.set(agent.index, stopped ? { ...merged, stopped } : merged);
+  }
+  // A Stop that took effect ended every attempt first seen failed after its request, on any frame.
+  // Arrival decides, not `completedAt`: a member the Stop ended can report a tick from before it.
+  for (const member of agentsByIndex.values()) {
+    if (
+      member.state === "failed" &&
+      member.stopped !== true &&
+      input.failedBeforeStop?.has(attemptKey(member)) === false
+    ) {
+      agentsByIndex.set(member.index, { ...member, stopped: true });
+    }
   }
   const runHandles =
     input.runHandles === undefined

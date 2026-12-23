@@ -1,4 +1,4 @@
-import type { PullRequestReviewPosition } from "@t3tools/contracts";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 
 import { HUNK_HEADER, headerPath } from "./pullRequestReviewGuideNormalize.ts";
 
@@ -7,36 +7,63 @@ export type ReviewLineSide = "new" | "old";
 
 export interface ReviewPatchPosition {
   readonly position: PullRequestReviewPosition;
-  /** Base path when the file was renamed; omitted otherwise. */
+  /** The file's path in the base, present only when the patch renames it. */
   readonly oldPath?: string;
 }
 
-/** Where a line of `path` sits in a unified patch, or null when the patch does not show it. */
-export function reviewPositionInPatch(
-  patch: string,
-  path: string,
-  line: number,
-  side: ReviewLineSide,
-): ReviewPatchPosition | null {
+interface ReviewTarget {
+  readonly path: string;
+  readonly line: number;
+  readonly startLine?: number | undefined;
+  readonly side?: ReviewLineSide | undefined;
+}
+
+type Lines = Map<number, ReviewPatchPosition | null>;
+
+/** Walks a patch once and finds where every requested line sits, or null when it does not show it. */
+export function reviewPositionsInPatch(patch: string, targets: ReadonlyArray<ReviewTarget>) {
+  const files = new Map<string, Record<ReviewLineSide, Lines>>();
+  for (const target of targets) {
+    let file = files.get(target.path);
+    if (file === undefined) {
+      file = { old: new Map(), new: new Map() };
+      files.set(target.path, file);
+    }
+    const lines = file[target.side ?? "new"];
+    lines.set(target.line, null);
+    if (target.startLine !== undefined) lines.set(target.startLine, null);
+  }
+
   let oldPath: string | null = null;
   let renamedFrom: string | undefined;
-  let inFile = false;
+  let file: Record<ReviewLineSide, Lines> | undefined;
   let inHunks = false;
   let oldLine = 0;
   let newLine = 0;
-  const located = (position: PullRequestReviewPosition): ReviewPatchPosition =>
-    renamedFrom === undefined ? { position } : { position, oldPath: renamedFrom };
-  for (const text of patch.split(/\r?\n/)) {
+  const fill = (lines: Lines, line: number, position: PullRequestReviewPosition) => {
+    if (lines.has(line) && lines.get(line) === null) {
+      lines.set(
+        line,
+        renamedFrom === undefined ? { position } : { position, oldPath: renamedFrom },
+      );
+    }
+  };
+  for (let start = 0, end = 0; start < patch.length; start = end + 1) {
+    const newline = patch.indexOf("\n", start);
+    end = newline === -1 ? patch.length : newline;
+    const text = patch.slice(start, newline !== -1 && patch[end - 1] === "\r" ? end - 1 : end);
     if (text.startsWith("diff --git ")) {
       oldPath = null;
       renamedFrom = undefined;
-      inFile = false;
+      file = undefined;
       inHunks = false;
     } else if (!inHunks && text.startsWith("--- ")) {
       oldPath = headerPath(text, "a/");
     } else if (!inHunks && text.startsWith("+++ ")) {
-      inFile = (headerPath(text, "b/") ?? oldPath) === path;
-      renamedFrom = inFile && oldPath !== null && oldPath !== path ? oldPath : undefined;
+      const path = headerPath(text, "b/") ?? oldPath;
+      file = path === null ? undefined : files.get(path);
+      renamedFrom =
+        file !== undefined && oldPath !== null && oldPath !== path ? oldPath : undefined;
     } else if (text.startsWith("@@")) {
       // Every file's hunks count, so another file's `+++ ` source line is never a header.
       const header = HUNK_HEADER.exec(text);
@@ -44,26 +71,21 @@ export function reviewPositionInPatch(
       inHunks = true;
       oldLine = Number(header[1]);
       newLine = Number(header[3]);
-    } else if (inFile && inHunks) {
+    } else if (file !== undefined && inHunks) {
       if (text.startsWith("+")) {
-        if (side === "new" && newLine === line) return located({ kind: "added", newLine });
+        fill(file.new, newLine, { kind: "added", newLine });
         newLine += 1;
       } else if (text.startsWith("-")) {
-        if (side === "old" && oldLine === line) return located({ kind: "deleted", oldLine });
+        fill(file.old, oldLine, { kind: "deleted", oldLine });
         oldLine += 1;
       } else if (text.startsWith(" ")) {
-        if ((side === "new" ? newLine : oldLine) === line) {
-          return located({
-            kind: "context",
-            oldLine,
-            newLine,
-            side: side === "new" ? "right" : "left",
-          });
-        }
+        fill(file.new, newLine, { kind: "context", oldLine, newLine, side: "right" });
+        fill(file.old, oldLine, { kind: "context", oldLine, newLine, side: "left" });
         oldLine += 1;
         newLine += 1;
       }
     }
   }
-  return null;
+  return (path: string, line: number, side: ReviewLineSide) =>
+    files.get(path)?.[side].get(line) ?? null;
 }

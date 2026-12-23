@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 
 export interface FileTreeNode {
   readonly path: string;
@@ -128,4 +128,25 @@ export function ancestorDirectories(
     ancestors.push(parts.slice(0, index).join("/"));
   }
   return ancestors;
+}
+
+/**
+ * Paths under `directory` whose branch a fresh listing of `directory` no longer shows as a folder.
+ * buildFileTree infers parents from child paths, so a removed folder must lose its whole branch.
+ */
+export function removedDirectoryBranches(
+  paths: Iterable<string>,
+  directory: string,
+  listing: ProjectListEntriesResult,
+): ReadonlySet<string> {
+  const prefix = directory === "" ? "" : `${directory}/`;
+  const children = new Map(listing.entries.map((entry) => [entry.path, entry.kind]));
+  const removed = new Set<string>();
+  for (const path of paths) {
+    if (!path.startsWith(prefix)) continue;
+    const end = path.indexOf("/", prefix.length);
+    const kind = children.get(end === -1 ? path : path.slice(0, end));
+    if (kind === "file" || (kind === undefined && !listing.truncated)) removed.add(path);
+  }
+  return removed;
 }
