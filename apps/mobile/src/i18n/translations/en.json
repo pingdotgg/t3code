@@ -3109,6 +3109,7 @@
   "26be4b5c77d7d068": "Instance ID must start with a letter and use only letters, digits, '-', or '_'.",
   "1353c99d1abbf66b": ["An instance named '", ["id"], "' already exists."],
   "169e08ba80f5ac2b": "This session can view providers but can't change their settings.",
+  "6f09460a39aa7994": "The details use a secret of another environment. Add the provider here separately.",
   "7e8b2685127adcda": [["provider"], " isn't installed. You can add it now, and it works once it is."],
   "3be8ce79df0ae6b8": [["provider"], " isn't installed on ", ["environments"], ". You can add it now, and it works there once it is."],
   "aa30d8b44a042e51": ["T3 Code checks whether ", ["provider"], " is installed once you add it."],

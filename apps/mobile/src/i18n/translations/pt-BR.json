@@ -3115,6 +3115,7 @@
   "26be4b5c77d7d068": "O ID da instância precisa começar com uma letra e usar só letras, dígitos, '-' ou '_'.",
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
   "169e08ba80f5ac2b": "Esta sessão pode ver os provedores, mas não pode alterar as configurações deles.",
+  "6f09460a39aa7994": "Os detalhes usam um segredo de outro ambiente. Adicione o provedor aqui separadamente.",
   "7e8b2685127adcda": [["provider"], " não está instalado. Você pode adicioná-lo agora, e ele funcionará quando estiver."],
   "3be8ce79df0ae6b8": [["provider"], " não está instalado em ", ["environments"], ". Você pode adicioná-lo agora, e ele funcionará lá quando estiver."],
   "aa30d8b44a042e51": ["O T3 Code verifica se ", ["provider"], " está instalado quando você o adiciona."],

@@ -8136,6 +8136,7 @@
   "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": ["Eine Instanz namens '", ["id"], "' existiert bereits."],
   "169e08ba80f5ac2b": "Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen nicht ändern.",
+  "6f09460a39aa7994": "Die Angaben verwenden ein Secret einer anderen Umgebung. Füge den Anbieter hier separat hinzu.",
   "b32fc56bbecf4451": [["provider"], "-Workspace"],
   "a9985abc10c7d5b5": "Programmdatei ist erforderlich.",
   "6d514bae93eaa6c6": "Wähle einen ACP oder konfiguriere einen manuell.",

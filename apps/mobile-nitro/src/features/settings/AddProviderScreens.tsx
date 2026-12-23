@@ -106,7 +106,7 @@ export function AddProviderScreen() {
   return editor === null ? <Closing /> : <ProviderChoices {...editor} />;
 }
 
-function ProviderChoices({ id, form, view, environments, change }: Editor) {
+function ProviderChoices({ id, form, view, environments, saving, change }: Editor) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const leave = useEffectEvent(() => {
@@ -129,6 +129,7 @@ function ProviderChoices({ id, form, view, environments, change }: Editor) {
       title={definition.label}
       {...(definition.badgeLabel ? { value: definition.badgeLabel } : {})}
       chevron
+      disabled={saving}
       onPress={() => {
         change((form) => chooseNewProvider(form, definition));
         navigation.push(environments.length > 1 ? "AddProviderEnvironments" : "AddProviderDetails");
@@ -317,7 +318,7 @@ function ProviderDetails(
         }}
       />
       <FieldRow
-        key={`color:${picks}`}
+        key={`color:${picks}:${fixed}`}
         label={m(msg("Hex color"))}
         placeholder="#2563eb"
         defaultValue={draft.accentColor}

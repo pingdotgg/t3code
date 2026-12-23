@@ -3115,6 +3115,7 @@
   "26be4b5c77d7d068": "L’ID d’instance doit commencer par une lettre et n’utiliser que des lettres, des chiffres, '-' ou '_'.",
   "1353c99d1abbf66b": ["Une instance nommée '", ["id"], "' existe déjà."],
   "169e08ba80f5ac2b": "Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres.",
+  "6f09460a39aa7994": "Les informations utilisent un secret d’un autre environnement. Ajoutez le fournisseur ici séparément.",
   "7e8b2685127adcda": [["provider"], " n’est pas installé. Vous pouvez l’ajouter maintenant ; il fonctionnera une fois installé."],
   "3be8ce79df0ae6b8": [["provider"], " n’est pas installé sur ", ["environments"], ". Vous pouvez l’ajouter maintenant ; il y fonctionnera une fois installé."],
   "aa30d8b44a042e51": ["T3 Code vérifie si ", ["provider"], " est installé une fois que vous l’avez ajouté."],

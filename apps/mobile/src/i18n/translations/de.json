@@ -3143,6 +3143,7 @@
   "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": ["Eine Instanz namens '", ["id"], "' existiert bereits."],
   "169e08ba80f5ac2b": "Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen nicht ändern.",
+  "6f09460a39aa7994": "Die Angaben verwenden ein Secret einer anderen Umgebung. Füge den Anbieter hier separat hinzu.",
   "7e8b2685127adcda": [["provider"], " ist nicht installiert. Du kannst es jetzt hinzufügen; es funktioniert, sobald es installiert ist."],
   "3be8ce79df0ae6b8": [["provider"], " ist auf ", ["environments"], " nicht installiert. Du kannst es jetzt hinzufügen; es funktioniert dort, sobald es installiert ist."],
   "aa30d8b44a042e51": ["T3 Code prüft nach dem Hinzufügen, ob ", ["provider"], " installiert ist."],

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
@@ -44,6 +45,7 @@ import {
   providerSecretSettings,
   settleProviderSecret,
 } from "./providerSecretForms.ts";
+import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
@@ -231,9 +233,44 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
   left.instanceId === right.instanceId &&
   JSON.stringify(left.instance) === JSON.stringify(right.instance);
 
+const configOf = ({ config }: ProviderInstanceConfig): Record<string, unknown> =>
+  config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
+
+/** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
+function holdsSentProvider(
+  held: ProviderInstanceConfig | undefined,
+  sent: ProviderInstanceConfig,
+): boolean {
+  if (
+    held === undefined ||
+    held.driver !== sent.driver ||
+    held.displayName !== sent.displayName ||
+    held.accentColor !== sent.accentColor
+  ) {
+    return false;
+  }
+  const definition = providerClients.get(sent.driver);
+  const secretKeys = new Set(
+    (definition === undefined ? [] : deriveProviderSettingsFields(definition))
+      .filter(({ secret }) => secret === true)
+      .map(({ key }) => key),
+  );
+  const [heldConfig, sentConfig] = [configOf(held), configOf(sent)];
+  const comparable = (variables: ProviderInstanceConfig["environment"] = []) =>
+    JSON.stringify(
+      variables.map(({ name, sensitive, value }) => [name, sensitive, sensitive ? null : value]),
+    );
+  return (
+    [...new Set([...Object.keys(heldConfig), ...Object.keys(sentConfig)])].every(
+      (key) =>
+        secretKeys.has(key) || JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
+    ) && comparable(held.environment) === comparable(sent.environment)
+  );
+}
+
 /**
  * The environments Add provider lists, and the ones its next save goes to. One whose reply was lost
- * counts as saved once it reports the instance: its ID was free when it was sent.
+ * counts as saved once it reports the instance as it was sent.
  */
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -241,21 +278,36 @@ function newProviderTargets(
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
-  const targets = environmentFormTargets({
-    environments,
-    choice,
-    landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
-      const now = environments.find((entry) => entry.environmentId === environmentId);
-      const { instanceId, instance } = attempt!.draft;
-      const added = now?.config?.settings.providerInstances[instanceId];
-      return added?.driver === instance.driver && added.displayName === instance.displayName
-        ? [environmentId]
-        : [];
-    }),
-    ready: isReady,
-    lock: (environment) => newProviderLock(environment, driver),
-    lists: () => true,
-  });
+  const targetsWith = (lock: (environment: ProvidersEnvironment) => Msg | string | null) =>
+    environmentFormTargets({
+      environments,
+      choice,
+      landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
+        const now = environments.find((entry) => entry.environmentId === environmentId);
+        const { instanceId, instance } = attempt!.draft;
+        return holdsSentProvider(now?.config?.settings.providerInstances[instanceId], instance)
+          ? [environmentId]
+          : [];
+      }),
+      ready: isReady,
+      lock,
+      lists: () => true,
+    });
+  let targets = targetsWith((environment) => newProviderLock(environment, driver));
+  if (targets.fixed && attempt !== null && containsSecretReference(attempt.draft.instance)) {
+    // The others would get the very same reference, which names a secret they don't have.
+    const { saved, failed } = attempt.outcome;
+    const owners = new Set([
+      ...choice.saved,
+      ...saved.map(({ environmentId }) => environmentId),
+      ...failed.map(({ environment }) => environment.environmentId),
+    ]);
+    targets = targetsWith((environment) =>
+      owners.has(environment.environmentId)
+        ? newProviderLock(environment, driver)
+        : msg("The details use a secret of another environment. Add the provider here separately."),
+    );
+  }
   const { listed } = targets;
   return {
     ...targets,
@@ -268,6 +320,21 @@ function newProviderTargets(
     stuck: targets.chosen.length === 0 && targets.waiting.length > 0,
   };
 }
+
+/** The form as it was sent, for once that can't change any more. */
+const sentEntry = ({ instance }: SentProvider): NewProviderEntry => ({
+  draft: {
+    driver: instance.driver,
+    label: instance.displayName ?? "",
+    accentColor: instance.accentColor ?? "",
+    instanceIdOverride: null,
+    config: configOf(instance),
+    environment: instance.environment,
+  },
+  texts: EMPTY_PROVIDER_DRAFT,
+  named: true,
+  secrets: {},
+});
 
 /** Adds the instance to each environment with a write of its own. */
 export function addProviderTo(
@@ -420,7 +487,8 @@ export function chooseNewProvider(
   definition: Pick<ProviderClientDefinition, "driverKind" | "label">,
 ): NewProviderForm {
   const driver = definition.driverKind;
-  if (form.driver === driver) return form;
+  // A save on its way belongs to the provider it was started for.
+  if (form.driver === driver || form.choice.saving.size > 0) return form;
   return {
     driver,
     drafts: {
@@ -600,7 +668,6 @@ export function newProviderView(
 ) {
   const entry = form.driver === null ? undefined : form.drafts[form.driver];
   if (entry === undefined) return null;
-  const { texts, secrets } = entry;
   const { driver } = entry.draft;
   const targets = newProviderTargets(environments, driver, form.choice);
   const { attempt } = form.choice;
@@ -608,17 +675,14 @@ export function newProviderView(
   const ready = picked.filter(isReady);
   // Once an environment has it, or may, the others get the very same one.
   const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
+  const shown = sentBefore === null ? entry : sentEntry(sentBefore);
+  const { texts, secrets } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
   const suggestedName = taken.has(defaultInstanceIdForDriver(driver)) ? "" : entry.draft.label;
   const draft: NewProviderDraft = {
-    ...entry.draft,
-    label:
-      sentBefore !== null
-        ? (sentBefore.instance.displayName ?? "")
-        : entry.named
-          ? entry.draft.label
-          : suggestedName,
+    ...shown.draft,
+    label: shown.named ? shown.draft.label : suggestedName,
   };
   const describe = (edited: NewProviderDraft) =>
     // An environment that is away doesn't take the details with it.

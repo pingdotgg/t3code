@@ -3128,6 +3128,7 @@
   "26be4b5c77d7d068": "Identyfikator instancji musi zaczynać się od litery i używać tylko liter, cyfr, „-” lub „_”.",
   "1353c99d1abbf66b": ["Instancja o nazwie '", ["id"], "' już istnieje."],
   "169e08ba80f5ac2b": "Ta sesja może wyświetlać dostawców, ale nie może zmieniać ich ustawień.",
+  "6f09460a39aa7994": "Te dane używają sekretu z innego środowiska. Dodaj tu dostawcę osobno.",
   "7e8b2685127adcda": [["provider"], " nie jest zainstalowany. Możesz dodać go teraz, a zadziała po instalacji."],
   "3be8ce79df0ae6b8": [["provider"], " nie jest zainstalowany w: ", ["environments"], ". Możesz dodać go teraz, a zadziała tam po instalacji."],
   "aa30d8b44a042e51": ["Po dodaniu T3 Code sprawdzi, czy ", ["provider"], " jest zainstalowany."],

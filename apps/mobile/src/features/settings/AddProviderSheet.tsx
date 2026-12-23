@@ -279,9 +279,14 @@ export function AddProviderSheet(props: {
       }
     >
       <SheetFormScrollView>
-        <ProviderChoices definitions={featured} onChoose={choose} />
+        <ProviderChoices definitions={featured} disabled={saving} onChoose={choose} />
         {more.length === 0 ? null : (
-          <ProviderChoices title={gt`More providers`} definitions={more} onChoose={choose} />
+          <ProviderChoices
+            title={gt`More providers`}
+            definitions={more}
+            disabled={saving}
+            onChoose={choose}
+          />
         )}
       </SheetFormScrollView>
     </Sheet>
@@ -291,6 +296,7 @@ export function AddProviderSheet(props: {
 function ProviderChoices(props: {
   readonly title?: string;
   readonly definitions: ReadonlyArray<NewProviderDefinition>;
+  readonly disabled: boolean;
   readonly onChoose: (definition: NewProviderDefinition) => void;
 }) {
   return (
@@ -302,6 +308,7 @@ function ProviderChoices(props: {
           title={definition.label}
           {...(definition.badgeLabel ? { value: definition.badgeLabel } : {})}
           chevron
+          disabled={props.disabled}
           onPress={() => props.onChoose(definition)}
         />
       ))}

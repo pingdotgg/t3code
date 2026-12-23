@@ -3109,6 +3109,7 @@
   "26be4b5c77d7d068": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
   "1353c99d1abbf66b": ["En instans med namnet '", ["id"], "' finns redan."],
   "169e08ba80f5ac2b": "Den här sessionen kan visa leverantörer men inte ändra deras inställningar.",
+  "6f09460a39aa7994": "Uppgifterna använder en hemlighet från en annan miljö. Lägg till leverantören här separat.",
   "7e8b2685127adcda": [["provider"], " är inte installerat. Du kan lägga till det nu, och det fungerar när det har installerats."],
   "3be8ce79df0ae6b8": [["provider"], " är inte installerat på ", ["environments"], ". Du kan lägga till det nu, och det fungerar där när det har installerats."],
   "aa30d8b44a042e51": ["T3 Code kontrollerar om ", ["provider"], " är installerat när du har lagt till det."],
