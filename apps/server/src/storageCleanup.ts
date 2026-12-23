@@ -1174,6 +1174,14 @@ const make = Effect.gen(function* () {
         const added = yield* run(["ls-files", "--others", "--exclude-standard"], env);
         if (changed.exitCode !== 0 || added.exitCode !== 0) return false;
         if (changed.stdout !== "" || added.stdout !== "") return false;
+        // The reset would write over an ignored file at a path the copied edits had deleted.
+        const others = yield* run(["ls-files", "--others", "--directory", "-z"], env);
+        const paths = others.stdout.split("\0").filter(Boolean);
+        if (others.exitCode !== 0 || others.stdoutTruncated || paths.length > 500) return false;
+        if (paths.length > 0) {
+          const restored = yield* run(["ls-tree", "--name-only", "HEAD", "--", ...paths]);
+          if (restored.exitCode !== 0 || restored.stdout !== "") return false;
+        }
         // With the copied files in the index, the reset removes those and leaves any other.
         for (const args of [
           ["read-tree", snapshot],
