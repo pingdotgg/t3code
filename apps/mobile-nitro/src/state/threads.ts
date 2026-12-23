@@ -245,6 +245,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
