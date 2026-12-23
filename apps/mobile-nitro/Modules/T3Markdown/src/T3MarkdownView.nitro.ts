@@ -22,8 +22,6 @@ export declare class T3MarkdownView extends View {
   hugsContent: boolean;
   /** `$…$` stays as typed instead of being typeset as math (a user's own message). */
   literalMath: boolean;
-  /** `~text~` strikes through as on GitHub (a file or forge body); in chat a single `~` is text. */
-  singleTildeStrikethrough: boolean;
   /** A line break inside a paragraph stays a line break, as typed (a user's own message). */
   preserveSoftBreaks: boolean;
   /**
@@ -48,11 +46,5 @@ export declare class T3MarkdownView extends View {
   /** Block slot frames as JSON (`[{ id, y, height }]`) whenever laid out slots change. */
   setOnBlockSlotsLayout(listener?: (layoutJson: string) => void): void;
   /** Pre-parses and pre-lays out a non-streaming document off the scroll critical path. */
-  prewarm(
-    markdown: string,
-    styleJson: string,
-    linksJson: string,
-    width: number,
-    singleTildeStrikethrough: boolean,
-  ): void;
+  prewarm(markdown: string, styleJson: string, linksJson: string, width: number): void;
 }

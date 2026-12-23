@@ -120,9 +120,6 @@ private constructor(
   // This renderer never typesets math, so the source already shows.
   override var literalMath: Boolean = false
 
-  // This renderer strikes through only `~~text~~`, in every document.
-  override var singleTildeStrikethrough: Boolean = false
-
   override var preserveSoftBreaks: Boolean = false
     set(value) {
       if (field == value) return
@@ -165,13 +162,7 @@ private constructor(
 
   override fun setOnBlockSlotsLayout(listener: Callback<(layoutJson: String) -> Unit>?) = Unit
 
-  override fun prewarm(
-    markdown: String,
-    styleJson: String,
-    linksJson: String,
-    width: Double,
-    singleTildeStrikethrough: Boolean,
-  ) {
+  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) {
     if (markdown.isEmpty()) return
     val metrics = AndroidHost.context.resources.displayMetrics
     val density = metrics.density

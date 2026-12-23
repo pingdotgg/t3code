@@ -105,6 +105,7 @@ export function markdownStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
   windowsDrivePaths?: boolean,
+  singleTildeStrikethrough?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -116,11 +117,13 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
+  // A file or forge body strikes through `~text~` as on GitHub; in chat a single `~` is text.
+  const githubTildes = singleTildeStrikethrough === true || variant === "forge";
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}:${githubTildes}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths, githubTildes);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -132,6 +135,7 @@ function buildStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
   windowsDrivePaths?: boolean,
+  singleTildeStrikethrough?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -301,6 +305,8 @@ function buildStyleJson(
     linkVariants: hostLinkVariants(linkColor),
     inlineCodeLinkPattern:
       variant === "forge" ? undefined : inlineCodeFileLinkRegexFor(windowsDrivePaths).source,
+    // The iOS renderer's parser rule; the Android renderer strikes through only `~~text~~`.
+    singleTildeStrikethrough: singleTildeStrikethrough ? true : undefined,
     labels: {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),

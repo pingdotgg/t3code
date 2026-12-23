@@ -27,7 +27,6 @@ interface NativeMarkdownProps extends SharedViewProps {
   hugsContent?: boolean;
   preserveSoftBreaks?: boolean;
   literalMath?: boolean;
-  singleTildeStrikethrough?: boolean;
   blockSlotsJson?: string;
   streaming?: boolean;
 }
@@ -54,9 +53,6 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
   literalMath: (view, literalMath) => {
     view.literalMath = literalMath ?? false;
-  },
-  singleTildeStrikethrough: (view, singleTildeStrikethrough) => {
-    view.singleTildeStrikethrough = singleTildeStrikethrough ?? false;
   },
   preserveSoftBreaks: (view, preserveSoftBreaks) => {
     view.preserveSoftBreaks = preserveSoftBreaks ?? false;
@@ -112,7 +108,7 @@ export function prewarmMarkdown(
       variant,
       windowsDrivePaths,
     );
-    host.prewarm(preparedText, styleJson, fileLinks, width, variant === "forge");
+    host.prewarm(preparedText, styleJson, fileLinks, width);
   };
   if (splitImages) {
     for (const part of markdownParts(text)) {
@@ -263,7 +259,14 @@ const MarkdownText = memo(function MarkdownText(props: {
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
-  const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
+  const styleJson = markdownStyleJson(
+    theme,
+    m,
+    typography,
+    props.variant,
+    props.windowsDrivePaths,
+    props.singleTildeStrikethrough,
+  );
   const { preparedText, fileLinks } = preparedForRenderer(
     props.text,
     theme,
@@ -346,9 +349,6 @@ const MarkdownText = memo(function MarkdownText(props: {
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
       preserveSoftBreaks={props.variant === "userBubble"}
       literalMath={props.variant === "userBubble"}
-      singleTildeStrikethrough={
-        props.singleTildeStrikethrough === true || props.variant === "forge"
-      }
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
       streaming={props.streaming ?? false}

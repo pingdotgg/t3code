@@ -196,6 +196,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @property (nonatomic, strong) StyleConfig *config;
 @property (nonatomic, strong, nullable) ENRMLinkRegexConfig *inlineCodeLinkRegex;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *labels;
+/** `~text~` strikes through as on GitHub (a file or forge body); off, a single `~` is text, as in chat. */
+@property (nonatomic, assign) BOOL singleTildeStrikethrough;
 /** The config with a document's link variants in front, by its links JSON. */
 @property (nonatomic, strong) NSCache<NSString *, StyleConfig *> *linkConfigs;
 /** Parsed + rendered segments for non-streaming documents, keyed by linksJSON + markdown. */
@@ -411,6 +413,10 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
                              : nil;
       return;
     }
+    if ([key isEqualToString:@"singleTildeStrikethrough"]) {
+      result.singleTildeStrikethrough = [value isKindOfClass:[NSNumber class]] && [value boolValue];
+      return;
+    }
     if ([key isEqualToString:@"labels"]) {
       if ([value isKindOfClass:[NSDictionary class]]) {
         [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(NSString *name, id text, BOOL *innerStop) {
@@ -548,8 +554,6 @@ static CGFloat sLastMeasuredWidth = 0;
 static NSString *const kT3SoftBreaksKeyMarker = @"\x1E";
 /** In front of the cache key of a document rendered with its math left as source. */
 static NSString *const kT3LiteralMathKeyMarker = @"\x1F";
-/** In front of the cache key of a file or forge document, where `~text~` strikes through. */
-static NSString *const kT3SingleTildeKeyMarker = @"\x1D";
 
 static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 {
@@ -680,7 +684,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _flags.latexMath = NO;
 #endif
     _flags.preserveWindowsPaths = YES;
-    // In chat a single `~` is text; `singleTildeStrikethrough` turns this off for files and forges.
+    // In chat a single `~` is text; a file or forge style turns this off (`singleTildeStrikethrough`).
     _flags.doubleTildeStrikethrough = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
@@ -1540,20 +1544,6 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   }
 }
 
-- (void)setSingleTildeStrikethrough:(BOOL)singleTildeStrikethrough
-{
-  if (_singleTildeStrikethrough == singleTildeStrikethrough) {
-    return;
-  }
-  _singleTildeStrikethrough = singleTildeStrikethrough;
-  _flags.doubleTildeStrikethrough = !singleTildeStrikethrough;
-  _recreateSegments = YES;
-  [self setNeedsRender];
-  if (self.onContentSizeInvalidated) {
-    self.onContentSizeInvalidated();
-  }
-}
-
 - (void)setLiteralMath:(BOOL)literalMath
 {
   if (_literalMath == literalMath) {
@@ -1658,6 +1648,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     _recreateSegments = YES;
   }
   _style = style;
+  // Each style keeps its own rendered segments, so the two tilde rules never share a cache entry.
+  _flags.doubleTildeStrikethrough = !style.singleTildeStrikethrough;
   [self updateLinkMenus];
   [self updateConfig];
 }
@@ -1716,13 +1708,9 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   // cached apart, under markers no other key starts with: a document that itself starts with one
   // is not cached.
   if (docKey != nil) {
-    if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
-        [docKey hasPrefix:kT3SingleTildeKeyMarker]) {
+    if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker]) {
       docKey = nil;
     } else {
-      if (_singleTildeStrikethrough) {
-        docKey = [kT3SingleTildeKeyMarker stringByAppendingString:docKey];
-      }
       if (_literalMath) {
         docKey = [kT3LiteralMathKeyMarker stringByAppendingString:docKey];
       }
@@ -2221,7 +2209,6 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
               styleJSON:(NSString *)styleJSON
               linksJSON:(NSString *)linksJSON
                   width:(CGFloat)width
-singleTildeStrikethrough:(BOOL)singleTildeStrikethrough
                  isIdle:(BOOL (^)(void))isIdle
 {
   (void)width;
@@ -2236,13 +2223,7 @@ singleTildeStrikethrough:(BOOL)singleTildeStrikethrough
   NSString *safeLinks = linksJSON ?: @"";
   NSString *docKey = T3DocumentCacheKey(markdown, safeLinks);
   if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
-      [docKey hasPrefix:kT3SingleTildeKeyMarker]) {
-    return;
-  }
-  if (singleTildeStrikethrough) {
-    docKey = [kT3SingleTildeKeyMarker stringByAppendingString:docKey];
-  }
-  if ([style.renderedSegments objectForKey:docKey] != nil || [style hasWarmEntryForKey:docKey]) {
+      [style.renderedSegments objectForKey:docKey] != nil || [style hasWarmEntryForKey:docKey]) {
     return;
   }
 
@@ -2297,7 +2278,7 @@ singleTildeStrikethrough:(BOOL)singleTildeStrikethrough
           bgSingleTildeFlags.doubleTildeStrikethrough = NO;
         });
         MarkdownASTNode *ast = [bgParser parseMarkdown:mdCopy
-                                                 flags:singleTildeStrikethrough ? bgSingleTildeFlags : bgFlags
+                                                 flags:style.singleTildeStrikethrough ? bgSingleTildeFlags : bgFlags
                                                  isGFM:YES
                                              linkRegex:textLinkRegex
                                    inlineCodeLinkRegex:inlineCodeLinkRegex

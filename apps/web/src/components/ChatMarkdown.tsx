@@ -324,6 +324,8 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
+// A fenced Markdown document is a file's source, so `~text~` strikes through as in a file preview.
+const FENCED_DOCUMENT_MARKDOWN: MarkdownExtensions = { singleTildeStrikethrough: true };
 const shownStreamingIds = new Set<string>();
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
@@ -2386,6 +2388,7 @@ function PreviewableMarkdownFence({
           headingLevelOffset={headingLevelOffset}
           onImageExpand={expandMedia}
           className="mt-1 border-t border-border/70 bg-background px-3 py-3"
+          extensions={FENCED_DOCUMENT_MARKDOWN}
         />
       ) : (
         children

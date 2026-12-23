@@ -81,14 +81,6 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
-  var singleTildeStrikethrough: Bool = false {
-    didSet {
-      guard singleTildeStrikethrough != oldValue else { return }
-      view.singleTildeStrikethrough = singleTildeStrikethrough
-      NLMarkDirty(layoutNode.ref)
-    }
-  }
-
   var preserveSoftBreaks: Bool = false {
     didSet {
       guard preserveSoftBreaks != oldValue else { return }
@@ -151,19 +143,12 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
-  func prewarm(
-    markdown: String,
-    styleJson: String,
-    linksJson: String,
-    width: Double,
-    singleTildeStrikethrough: Bool
-  ) throws {
+  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {
     T3NitroMarkdownView.prewarm(
       markdown: markdown,
       styleJSON: styleJson,
       linksJSON: linksJson,
       width: CGFloat(width),
-      singleTildeStrikethrough: singleTildeStrikethrough,
       isIdle: { ListScrollActivity.phase == nil }
     )
   }
