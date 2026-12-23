@@ -115,12 +115,12 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
   });
   const choices = server.withConnection(listIntegrations).pipe(
     Effect.mapError(
-      (cause) =>
+      () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- OpenCode's errors can repeat what the user entered, and causes end up in the trace file
         new ProviderSetupError({
           instanceId,
           operation: "methods",
           detail: "Could not read OpenCode's sign-in methods. Check that OpenCode 2 is running.",
-          cause,
         }),
     ),
     Effect.map((integrations) =>
@@ -411,7 +411,6 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
               instanceId,
               operation: "logout",
               detail: "Manage these accounts directly in OpenCode.",
-              cause,
             }),
       ),
       Effect.ensuring(options.onChanged),
