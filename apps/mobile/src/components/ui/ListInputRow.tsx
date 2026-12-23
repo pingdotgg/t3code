@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { SymbolView } from "./AppSymbol";
 import { AppText, AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./AppText";
 import { SecretTextInput } from "./SecretTextInput";
 
@@ -21,7 +22,13 @@ type ListInputRowProps = {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** The form is saving, after which a value that can be secret leaves the screen. */
+  readonly saving?: boolean;
   readonly multiline?: boolean;
+  /** Puts the cursor here as the row appears. Not for a value that can be secret. */
+  readonly autoFocus?: boolean;
+  /** Adds a remove button at the end of the row, for one of a list of values. */
+  readonly remove?: { readonly label: string; readonly onPress: () => void };
   readonly returnKeyType?: "next" | "done";
   readonly onSubmit?: (value: string) => void;
   /** Not called for a value that can be secret: its Android field doesn't report it. */
@@ -79,6 +86,7 @@ export function ListInputRow(props: ListInputRowProps) {
             value={props.value}
             onChangeText={change}
             placeholder={placeholder}
+            autoFocus={props.autoFocus}
             editable={!disabled}
             multiline={multiline}
             // The row grows with its text and the form scrolls.
@@ -115,6 +123,7 @@ export function ListInputRow(props: ListInputRowProps) {
             accessibilityLabel={accessibilityLabel}
             placeholder={placeholder}
             secret={props.secret}
+            saving={props.saving}
             value={props.value}
             onChangeText={change}
             editable={!disabled}
@@ -122,6 +131,18 @@ export function ListInputRow(props: ListInputRowProps) {
             onSubmitEditing={(value) => props.onSubmit?.(value)}
           />
         )}
+        {props.remove ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.remove.label}
+            disabled={disabled}
+            hitSlop={12}
+            onPress={props.remove.onPress}
+            className="size-6 items-center justify-center active:opacity-70"
+          >
+            <SymbolView name="xmark" size={15} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        ) : null}
       </View>
     </Pressable>
   );
