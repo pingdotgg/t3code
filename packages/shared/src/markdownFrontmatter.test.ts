@@ -16,4 +16,22 @@ describe("maskMarkdownFrontmatter", () => {
     expect(maskMarkdownFrontmatter("# A\n---\nb\n---\n")).toBe("# A\n---\nb\n---\n");
     expect(maskMarkdownFrontmatter("---\na: 1\n----\n")).toBe("---\na: 1\n----\n");
   });
+
+  it.each([
+    "---\n\n# Release 2.0\n\nUpgrade the database before you deploy.\n\n---\n\n## Changes\n",
+    "\uFEFF---\r\n\r\nSee https://example.com first.\r\n---\r\nBody",
+    "---\n\n- step: one\n\n---\n",
+  ])("keeps the section under a leading rule and blank line: %j", (markdown) => {
+    expect(maskMarkdownFrontmatter(markdown)).toBe(markdown);
+  });
+
+  it.each([
+    "---\n\ntitle: Draft\n#editorial\nauthor: Alice\n---\n\nBody",
+    "---\n\nlast edited: Tuesday\n---\n\nBody",
+    '---\n \n# comment\n\n"quoted key":\n  - a\n...\n\nBody',
+  ])("still hides a mapping that follows a blank line: %j", (markdown) => {
+    const masked = maskMarkdownFrontmatter(markdown);
+    expect(masked.trim()).toBe("Body");
+    expect(masked).toHaveLength(markdown.length);
+  });
 });

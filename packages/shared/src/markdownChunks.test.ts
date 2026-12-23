@@ -240,6 +240,13 @@ describe("splitMarkdown", () => {
     expect(starts(text)).toEqual(["---", "# Heading"]);
   });
 
+  it("cuts inside the section between a leading rule and a later rule", () => {
+    const section = ["---", "", "# Release", "", "Upgrade first.", "", "---", "", "# Changes"];
+    expect(starts(section.join("\n"))).toEqual(["---", "# Release", "Upgrade first.", "# Changes"]);
+    const mapping = ["---", "", "title: x", "", "# not a heading", "---", "", "# Heading"];
+    expect(starts(mapping.join("\n"))).toEqual(["---", "# Heading"]);
+  });
+
   it("cuts after a leading horizontal rule with no frontmatter closer", () => {
     const md =
       "---\n\n" +

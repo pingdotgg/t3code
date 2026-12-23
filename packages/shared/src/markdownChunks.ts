@@ -3,7 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { maskMarkdownFrontmatter, startsWithMarkdownRule } from "./markdownFrontmatter.ts";
 import { markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
@@ -1402,7 +1402,12 @@ function splitMarkdownBlocks(
       ) {
         knownLines.set(lineIndex + 1, "indented-code");
       }
-    } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
+    } else if (
+      first &&
+      FRONTMATTER_OPEN.test(line) &&
+      !startsWithMarkdownRule(text) &&
+      hasFrontmatterClose(sourceLines)
+    ) {
       closes = (next) => {
         openedStandaloneBlock = FRONTMATTER_CLOSE.test(next);
         return openedStandaloneBlock;
