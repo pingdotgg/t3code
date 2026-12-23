@@ -42,6 +42,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { lastRequestedBranch } from "./requestedBranch.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
 
 const threadId = ThreadId.make("thread:finalization");
@@ -390,6 +391,24 @@ it.live.each([
     commands: [{ input: "git checkout feature/b" }, { input: "git checkout feature/a" }],
   },
   { label: "failed to check it out", commands: [{ input: "git switch feature/b", exitCode: 1 }] },
+  {
+    label: "had its checkout declined",
+    commands: [
+      {
+        input: "/bin/bash -lc 'git checkout feature/b'",
+        status: "cancelled" as const,
+        toolNonExecutionKind: "declined",
+      },
+    ],
+  },
+  {
+    label: "was told its completed checkout did not run",
+    commands: [{ input: "git checkout feature/b", toolNonExecutionKind: "declined" }],
+  },
+  {
+    label: "wrote the checkout into a file",
+    commands: [{ input: "cat > README.md <<'EOF'\ngit checkout feature/b\nEOF" }],
+  },
 ])(
   "a project-folder thread keeps its branch when another thread moved the folder and its agent $label",
   ({ commands }) =>
@@ -445,22 +464,34 @@ it.live.each([
 );
 
 it.effect.each([
-  ["git checkout feature/b", "feature/b"],
-  ["git switch -c feature/b origin/main", "feature/b"],
-  ['/bin/zsh -lc "cd /repo && git fetch && git checkout -q feature/b 2>&1"', "feature/b"],
-  ["git -C /repo -c advice.detachedHead=false checkout 'feature/b'", "feature/b"],
-  ["git checkout feature/b && git checkout -", "-"],
-  ["git diff feature/b", null],
-  ["git log --oneline feature/b # then checkout", null],
-  ["git checkout feature/b -- README.md", null],
-  ["git checkout -p feature/b", null],
-  ["git switch --detach feature/b", null],
-  ["git checkout -b other feature/b", "other"],
-  ["git -C /elsewhere checkout feature/b", null],
-  ["cd /elsewhere && git checkout feature/b", null],
-  ["gh pr checkout 12", null],
-] as const)("reads the branch %s asks for", ([command, expected]) =>
+  [["git checkout feature/b"], "feature/b"],
+  [["git switch -c feature/b origin/main"], "feature/b"],
+  [['/bin/zsh -lc "cd /repo && git fetch && git checkout -q feature/b 2>&1"'], "feature/b"],
+  [["/bin/bash -lc 'git checkout feature/b'"], "feature/b"],
+  [["git -C /repo -c advice.detachedHead=false checkout 'feature/b'"], "feature/b"],
+  [["git stash; git checkout feature/b >/dev/null 2>&1 || git checkout -b feature/b"], "feature/b"],
+  [["git checkout feature/b", "git diff main", "git checkout feature/b -- README.md"], "feature/b"],
+  [["git checkout feature/b", "git checkout -p feature/a"], "feature/b"],
+  [["git checkout feature/b && git checkout -"], "-"],
+  [["git checkout -b other feature/b"], "other"],
+  [["git checkout feature/b", "git checkout feature/a"], "feature/a"],
+  [["git diff feature/b"], null],
+  [["git checkout feature/b -- README.md"], null],
+  [["cat > README.md <<'EOF'\ngit checkout feature/b\nEOF"], null],
+  [["echo 'run this:\ngit checkout feature/b'"], null],
+  [['git commit -m "docs; git checkout feature/b"'], null],
+  [["git checkout feature/b", "git log --oneline # then checkout"], null],
+  [["git checkout feature/b", "gh pr checkout 12"], null],
+  [["git checkout feature/b", "git switch --detach feature/a"], null],
+  [["git checkout feature/b", "cd sub && git checkout feature/a"], null],
+  [["git checkout feature/b", "(git checkout feature/a)"], null],
+  [['git checkout "$BRANCH"'], null],
+  [["git checkout $(git branch --show-current)"], null],
+  [["git -C /elsewhere checkout feature/b"], null],
+  [["cd /elsewhere && git checkout feature/b"], null],
+  [['bash -c "bash -c \'bash -c \\"git checkout feature/b\\"\'"'], null],
+] as const)("reads the branch %j last asks for", ([commands, expected]) =>
   Effect.sync(() => {
-    assert.equal(RunFinalization.requestedBranchSwitch(command, "/repo"), expected);
+    assert.equal(lastRequestedBranch(commands, "/repo"), expected);
   }),
 );

@@ -18,6 +18,7 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { lastRequestedBranch } from "./requestedBranch.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
@@ -128,64 +129,6 @@ export function shouldRefreshPullRequestStatus(input: {
   return true;
 }
 
-const SHELL = /(?:^|[\\/])(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
-const BRANCH_CREATING_FLAGS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create"]);
-const NOT_A_SWITCH_FLAGS = new Set(["-p", "--patch", "-d", "--detach"]);
-
-const isQuote = (character: string | undefined) => character === '"' || character === "'";
-function unquoted(word: string): string {
-  let start = 0;
-  let end = word.length;
-  while (start < end && isQuote(word[start])) start++;
-  while (end > start && isQuote(word[end - 1])) end--;
-  return word.slice(start, end);
-}
-
-/**
- * The ref the last `git checkout` or `git switch` in a shell command asks `cwd` to be on, or
- * null when it has none. A command that only mentions a branch (`git diff <branch>`,
- * `git checkout <branch> -- <file>`) names no target.
- */
-export function requestedBranchSwitch(command: string, cwd: string): string | null {
-  let target: string | null = null;
-  let elsewhere = false;
-  for (const segment of command.split(/[;|()\n]|&&|&(?=\s|$)/)) {
-    const raw = segment.split(/\s+/);
-    const words = raw
-      .filter((word, index) => !/^\d?[<>]/.test(word) && !/^\d?[<>]+$/.test(raw[index - 1] ?? ""))
-      .map(unquoted)
-      .filter((word) => word !== "");
-    let at = 0;
-    while (/^\w+=/.test(words[at] ?? "")) at++;
-    if (SHELL.test(words[at] ?? "")) {
-      at++;
-      while (words[at]?.startsWith("-")) at++;
-    }
-    if (words[at] === "cd" || words[at] === "pushd") {
-      elsewhere = words[at + 1] !== cwd && words[at + 1] !== ".";
-      continue;
-    }
-    if (words[at++] !== "git") continue;
-    let otherRepository = elsewhere;
-    while (words[at]?.startsWith("-")) {
-      const flag = words[at]!;
-      if (flag === "-C") otherRepository = words[at + 1] !== cwd && words[at + 1] !== ".";
-      if (flag.startsWith("--git-dir") || flag.startsWith("--work-tree")) otherRepository = true;
-      at += flag === "-C" || flag === "-c" ? 2 : 1;
-    }
-    if (otherRepository || (words[at] !== "checkout" && words[at] !== "switch")) continue;
-    const args = words.slice(at + 1);
-    const pathSeparator = args.indexOf("--");
-    if (pathSeparator !== -1 && pathSeparator < args.length - 1) continue;
-    if (args.some((arg) => NOT_A_SWITCH_FLAGS.has(arg))) continue;
-    const created = args.findIndex((arg) => BRANCH_CREATING_FLAGS.has(arg));
-    const refs = args.filter((arg) => arg === "-" || !arg.startsWith("-"));
-    if (created !== -1) target = args[created + 1] ?? null;
-    else if (refs.length === 1) target = refs[0]!;
-  }
-  return target;
-}
-
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -210,12 +153,10 @@ export const layerObserver = Layer.effect(
       }) {
         // Only the run's last request counts: after `git checkout b` then `git checkout a`, a
         // folder found on `b` was moved by someone else.
-        const requested = (yield* projections.getRunBranchSwitchCommands(
-          input.threadId,
-          input.runId,
-        ))
-          .map((command) => requestedBranchSwitch(command, input.cwd))
-          .findLast((target) => target !== null);
+        const requested = lastRequestedBranch(
+          yield* projections.getRunBranchSwitchCommands(input.threadId, input.runId),
+          input.cwd,
+        );
         if (requested !== input.to) return false;
         return yield* threadCommands.withLock(
           input.threadId,

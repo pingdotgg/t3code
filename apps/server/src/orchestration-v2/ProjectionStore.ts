@@ -907,7 +907,7 @@ export interface ProjectionStoreV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
-  /** The commands of a run that mention `checkout` or `switch` and did not fail, oldest first. */
+  /** The commands a run completed without failing that may mention `checkout` or `switch`, oldest first. */
   readonly getRunBranchSwitchCommands: (
     threadId: ThreadId,
     runId: RunId,
@@ -9916,16 +9916,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId,
       runId,
     ) =>
+      // The text match comes first so that only the few rows that can matter are parsed as JSON.
       sql<{ input: string }>`
-        SELECT input FROM (
-          SELECT ordinal,
-            json_extract(payload_json, '$.input') AS input,
-            json_extract(payload_json, '$.exitCode') AS exit_code
-          FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'command_execution'
-        )
-        WHERE (instr(input, 'checkout') > 0 OR instr(input, 'switch') > 0)
-          AND (exit_code IS NULL OR exit_code = 0)
+        SELECT json_extract(payload_json, '$.input') AS input
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND run_id = ${runId}
+          AND type = 'command_execution' AND status = 'completed'
+          AND (instr(payload_json, 'checkout') > 0 OR instr(payload_json, 'switch') > 0)
+          AND json_extract(payload_json, '$.toolNonExecutionKind') IS NULL
+          AND COALESCE(json_extract(payload_json, '$.exitCode'), 0) = 0
         ORDER BY ordinal ASC
       `.pipe(
         Effect.map((rows) => rows.map((row) => row.input)),
