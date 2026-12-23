@@ -1484,10 +1484,10 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch && draftId !== null,
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
   // Machines without the project are offered too: picking one clones it there.
   const cloneTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
   const hasOtherMachines = hasMultipleEnvironments || cloneTargets.length > 0;
+  const canAutoBalanceEnvironments = hasOtherMachines && !activeProjectIsScratch;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
