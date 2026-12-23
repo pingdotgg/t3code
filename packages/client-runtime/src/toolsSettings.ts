@@ -1,24 +1,20 @@
 import {
-  isManagedSettingPath,
   isSuggestedMcpServerName,
-  type EnvironmentId,
-  type ManagedPolicySummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type McpGatewayServer,
-  type McpGatewaySignOutInput,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type McpServerTransport,
-  type McpStartupFailure,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -51,22 +47,11 @@ export interface GroupedMcpServers {
   readonly servers: ReadonlyArray<McpGatewayServer>;
 }
 
-/** Whether Settings → Tools has anything to show for an environment's settings. */
-export function hasToolsSettings(
-  settings: Pick<ServerSettings, "mcpGatewayEnabled" | "disabledAgentMcpServers" | "mcpServers">,
-): boolean {
-  return (
-    settings.mcpGatewayEnabled ||
-    settings.disabledAgentMcpServers.length > 0 ||
-    Object.keys(settings.mcpServers).length > 0
-  );
-}
-
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
-export function configOf(
-  configs: Readonly<Record<string, McpServerConfig>>,
+export function configOf<Config extends McpServerConfig>(
+  configs: Readonly<Record<string, Config>>,
   name: string,
-): McpServerConfig | undefined {
+): Config | undefined {
   return Object.hasOwn(configs, name) ? configs[name] : undefined;
 }
 
@@ -74,14 +59,24 @@ export function configOf(
 export function projectMcpServerConfigs(
   settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
   projectId: ProjectId,
-): Readonly<Record<string, McpServerConfig>> {
+): Readonly<Record<string, McpServerConfig & Pick<McpServerProjectOverride, "eager">>> {
   return Object.fromEntries(
     Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
-      ([name, { enabled, transport }]) =>
-        transport === undefined ? [] : [[name, { enabled, transport }]],
+      ([name, { transport, ...entry }]) =>
+        transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
 }
+
+/** Saves one server: a project's own, or the environment's without `projectId`. */
+export const saveMcpServerPatch = (
+  name: string,
+  server: McpServerConfig & Pick<McpServerProjectOverride, "eager">,
+  projectId: ProjectId | undefined,
+): ServerSettingsPatch =>
+  projectId === undefined
+    ? { mcpServers: { [name]: server } }
+    : { setProjectMcpServer: { projectId, name, server } };
 
 /** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
 export interface McpServerFailure extends McpStartupFailure {
@@ -255,7 +250,7 @@ export function projectCheckouts(
 }
 
 /**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T3
+ * The gateway being off is stated once for the section, so rows still group by whether T3
  * holds a sign-in or can sign in once the gateway is on.
  */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
@@ -359,7 +354,7 @@ export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
   return { groups, showGroupHeaders };
 }
 
-/** Which OAuth-backed servers are affected while the Labs MCP gateway switch is off. */
+/** Which OAuth-backed servers are affected while the MCP gateway switch is off. */
 export function gatewayOffImpact(
   enabled: boolean,
   servers: ReadonlyArray<McpGatewayServer>,
@@ -436,31 +431,16 @@ export function isAgentMcpServerInT3(
   );
 }
 
-export function mcpServerStartup(
-  settings: ServerSettings | null,
-  policy: ManagedPolicySummary | undefined,
-  name: string,
-  server: McpServerConfig | AgentMcpServer | undefined,
-) {
-  if (!settings?.mcpGatewayEnabled || server?.transport?.type !== "stdio") return null;
-  const agent = "sources" in server;
-  if (
-    agent &&
-    !server.sources.some(
-      (source) => source.driver === "claudeAgent" && source.project === undefined,
-    )
-  ) {
-    return null;
-  }
-  return {
-    value: settings.eagerMcpServers?.includes(name) ?? false,
-    disabled:
-      isManagedSettingPath(policy, "eagerMcpServers") ||
-      (agent
-        ? isAgentMcpServerOff(settings, name)
-        : isManagedSettingPath(policy, `mcpServers.${name}`)),
-  };
-}
+/**
+ * Whether the user picks how a command server starts in Claude sessions: `null` when the gateway
+ * is off, since Claude then starts them all.
+ */
+export const mcpStartupChoice = (policy: ManagedPolicySummary | undefined) =>
+  policy?.limits?.mcpGateway === false
+    ? null
+    : isManagedSettingPath(policy, "eagerMcpServers")
+      ? "locked"
+      : "editable";
 
 function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,
@@ -563,7 +543,9 @@ export const GATEWAY_OFF_MESSAGES: Readonly<
 > = {
   "sign-in": msg("The MCP gateway is off, so you can't sign in here."),
   use: msg("The MCP gateway is off, so agents don't use these sign-ins."),
-  "sign-in-and-use": msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here."),
+  "sign-in-and-use": msg(
+    "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.",
+  ),
 };
 
 /** A row note's short label and the full explanation behind it. */
