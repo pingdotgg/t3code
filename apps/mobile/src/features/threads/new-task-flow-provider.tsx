@@ -2,7 +2,7 @@ import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../sta
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
-import { offersAutoWorktreeForModel } from "@t3tools/shared/projectSettings";
+import { offersAutoWorktree, offersAutoWorktreeForModel } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
@@ -441,27 +441,22 @@ export function NewTaskFlowProvider(
     Arr.filter((branch) => !branch.isRemote),
   );
 
-  const resolveWorkspaceSelection = (
-    selection: ComposerDraftWorkspaceSelection | undefined,
-    model: ModelSelection | null,
-  ) =>
-    resolveNewTaskDraftWorkspace({
-      selection,
-      canChooseWorkspace,
-      defaultMode: projectDefaults.defaultWorkspaceMode,
-      defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
-      offersAuto: offersAutoWorktreeForModel(projectDefaults.serverConfig, model),
-      isGitRepo,
-      tracksGitRepositories,
-      branches: allBranchRefs,
-      projectCwd: selectedProject?.workspaceRoot ?? null,
-    });
   // A new worktree does not exist yet, so the project root stands in for it. The model is still
   // unknown here, but it only turns Auto into a new worktree, and both start from the root.
-  const workspaceBeforeModel = resolveWorkspaceSelection(
-    selectedProjectDraft.workspaceSelection,
-    null,
-  );
+  const workspaceDefaults = {
+    canChooseWorkspace,
+    defaultMode: projectDefaults.defaultWorkspaceMode,
+    defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+    isGitRepo,
+    tracksGitRepositories,
+    branches: allBranchRefs,
+    projectCwd: selectedProject?.workspaceRoot ?? null,
+  };
+  const workspaceBeforeModel = resolveNewTaskDraftWorkspace({
+    ...workspaceDefaults,
+    selection: selectedProjectDraft.workspaceSelection,
+    offersAuto: false,
+  });
   const workspaceCwd =
     (workspaceBeforeModel.mode === "worktree"
       ? selectedProject?.workspaceRoot
@@ -531,14 +526,6 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
-  const workspaceSelection = resolveWorkspaceSelection(
-    selectedProjectDraft.workspaceSelection,
-    selectedModel,
-  );
-  const workspaceMode = workspaceSelection.mode;
-  const autoWorktree = workspaceSelection.autoWorktree === true;
-  const selectedBranchName = workspaceSelection.branch;
-  const selectedWorktreePath = workspaceSelection.worktreePath;
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -554,6 +541,28 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
     ) ?? null;
+  const offersAuto = offersAutoWorktree(
+    projectDefaults.serverConfig?.environment.capabilities,
+    selectedProviderStatus?.driver,
+  );
+  const resolveWorkspaceSelection = (
+    selection: ComposerDraftWorkspaceSelection | undefined,
+    model: ModelSelection | null,
+  ) =>
+    resolveNewTaskDraftWorkspace({
+      ...workspaceDefaults,
+      selection,
+      offersAuto: offersAutoWorktreeForModel(projectDefaults.serverConfig, model),
+    });
+  const workspaceSelection = resolveNewTaskDraftWorkspace({
+    ...workspaceDefaults,
+    selection: selectedProjectDraft.workspaceSelection,
+    offersAuto,
+  });
+  const workspaceMode = workspaceSelection.mode;
+  const autoWorktree = workspaceSelection.autoWorktree === true;
+  const selectedBranchName = workspaceSelection.branch;
+  const selectedWorktreePath = workspaceSelection.worktreePath;
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -1033,7 +1042,7 @@ export function NewTaskFlowProvider(
 
   const value = {
     autoWorktree,
-    offersAutoWorktree: offersAutoWorktreeForModel(projectDefaults.serverConfig, selectedModel),
+    offersAutoWorktree: offersAuto,
     activeNewTask,
     projectScopes,
     selectedEnvironmentId,

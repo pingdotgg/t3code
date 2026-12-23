@@ -98,6 +98,7 @@ function Picker(props: {
     runtimeMode: "full-access",
     isLocalDraftThread: false,
     canOverrideServerThreadEnvMode: false,
+    isLocalAutoThread: false,
     setPendingServerThreadEnvModeEntry: () => {},
     setPendingServerThreadStartFromOriginByThreadId: () => {},
     scheduleComposerFocus: () => {},

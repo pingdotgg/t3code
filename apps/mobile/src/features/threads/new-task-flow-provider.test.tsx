@@ -311,6 +311,7 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
 it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: {} },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {
@@ -384,6 +385,7 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
 it("keeps the first line's indentation in a multiline first message", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: {} },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {
@@ -482,6 +484,7 @@ it("owns a status stream only while the draft is active, retaining draft choices
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: {} },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {
