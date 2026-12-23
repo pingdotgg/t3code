@@ -45,6 +45,7 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { importedMessageEvents } from "../../orchestration-v2/importedHistory.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -301,6 +302,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // The other machine runs a version that does not know these import arguments.
+  unknownImportArguments: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -319,39 +322,67 @@ const makeLaptop = (
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
     );
+    const refusedByOlderPeer = (input: object) => {
+      const unknown = unknownImportArguments.filter((name) => name in input);
+      return unknown.length === 0
+        ? Effect.void
+        : Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Invalid parameters for tool 't3_thread_import': Unknown argument${
+                unknown.length === 1 ? "" : "s"
+              } ${unknown.map((name) => `"${name}"`).join(", ")}. Accepted arguments: "source".`,
+            }),
+          );
+    };
     const forwarding =
-      lostImportReplies === undefined
-        ? PeerForwarding.layer
-        : Layer.effect(
+      unknownImportArguments.length > 0
+        ? Layer.effect(
             PeerForwarding.PeerForwarding,
             Effect.gen(function* () {
               const peer = yield* PeerForwarding.PeerForwarding;
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import"
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
-                            Effect.flatMap((count) =>
-                              count > 0
-                                ? Effect.fail(
-                                    new OrchestratorMcpFailure({
-                                      code: "orchestration_error",
-                                      message: "The linked environment stopped answering.",
-                                    }),
-                                  )
-                                : Effect.void,
-                            ),
-                          )
-                        : Effect.void,
-                    ),
-                  ),
+                  (tool.name === "t3_thread_import"
+                    ? refusedByOlderPeer(input as object)
+                    : Effect.void
+                  ).pipe(Effect.andThen(peer.call(scope, tool, environmentId, input))),
               });
             }),
-          ).pipe(Layer.provide(PeerForwarding.layer));
+          ).pipe(Layer.provide(PeerForwarding.layer))
+        : lostImportReplies === undefined
+          ? PeerForwarding.layer
+          : Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.gen(function* () {
+                const peer = yield* PeerForwarding.PeerForwarding;
+                return PeerForwarding.PeerForwarding.of({
+                  ...peer,
+                  call: (scope, tool, environmentId, input) =>
+                    peer.call(scope, tool, environmentId, input).pipe(
+                      Effect.tap(() =>
+                        tool.name === "t3_thread_import"
+                          ? Ref.getAndUpdate(lostImportReplies, (count) =>
+                              Math.max(0, count - 1),
+                            ).pipe(
+                              Effect.flatMap((count) =>
+                                count > 0
+                                  ? Effect.fail(
+                                      new OrchestratorMcpFailure({
+                                        code: "orchestration_error",
+                                        message: "The linked environment stopped answering.",
+                                      }),
+                                    )
+                                  : Effect.void,
+                              ),
+                            )
+                          : Effect.void,
+                      ),
+                    ),
+                });
+              }),
+            ).pipe(Layer.provide(PeerForwarding.layer));
     const handoffGit =
       pauseFirstPack === undefined
         ? HandoffGit.layer
@@ -801,6 +832,292 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread's side chats move with it and keep their history", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const sideChatId = ThreadId.make("thread:laptop-side-chat");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        title: "Side question",
+        sideChat: true,
+      });
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:send"),
+        threadId: sideChatId,
+        messageId: MessageId.make("message:side-chat:1"),
+        text: "SIDE_QUESTION: is the retry count configurable?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, sideChatId);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+
+      const { threads } = yield* b.orchestrator.getShellSnapshot();
+      const sideChats = threads.filter(
+        ({ lineage }) => lineage.sideChat === true && lineage.parentThreadId === moved.threadId,
+      );
+      expect(sideChats.map(({ title }) => title)).toEqual(["Side question"]);
+      const there = yield* b.orchestrator.getThreadProjection(sideChats[0]!.id);
+      expect(there.messages.some(({ text }) => text.includes("SIDE_QUESTION"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a moved side chat keeps its own mode and still knows its parent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const sideChatId = ThreadId.make("thread:laptop-side-chat");
+      const user = { createdBy: "user", creationSource: "web" } as const;
+      yield* a.orchestrator.dispatch({
+        ...user,
+        type: "thread.fork",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        // Longer than an import's title may be.
+        title: "T".repeat(600),
+        sideChat: true,
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("command:side-chat:mode"),
+        threadId: sideChatId,
+        runtimeMode: "approval-required",
+      });
+      yield* a.orchestrator.dispatch({
+        ...user,
+        type: "message.dispatch",
+        commandId: CommandId.make("command:side-chat:send"),
+        threadId: sideChatId,
+        messageId: MessageId.make("message:side-chat:1"),
+        text: "SIDE_QUESTION: is the retry count configurable?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, sideChatId);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      yield* idle(b.orchestrator, moved.threadId);
+      const there = (yield* b.orchestrator.getShellSnapshot()).threads.find(
+        ({ lineage }) => lineage.sideChat === true && lineage.parentThreadId === moved.threadId,
+      );
+      if (there === undefined) return yield* Effect.die("the side chat did not move");
+      expect(there.title).toBe("T".repeat(512));
+      expect(there.runtimeMode).toBe("approval-required");
+      expect((yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.runtimeMode).toBe(
+        "full-access",
+      );
+
+      yield* b.orchestrator.dispatch({
+        ...user,
+        type: "message.dispatch",
+        commandId: CommandId.make("command:side-chat:follow-up"),
+        threadId: there.id,
+        messageId: MessageId.make("message:side-chat:2"),
+        text: "FOLLOW_UP: and the timeout?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(b.orchestrator, there.id);
+      const prompt = (yield* Ref.get(turns)).findLast((turn) => turn.threadId === there.id)?.text;
+      expect(prompt).toContain("FOLLOW_UP");
+      expect(prompt).toContain("SIDE_QUESTION");
+      expect(prompt).toContain("LAPTOP_QUESTION");
+      expect(prompt).toContain("side chat");
+      expect(prompt).toContain(moved.threadId);
+
+      // Merging back needs the fork transfer a side chat opened here has.
+      yield* b.orchestrator.dispatch({
+        ...user,
+        type: "thread.merge_back",
+        commandId: CommandId.make("command:side-chat:merge-back"),
+        sourceThreadId: there.id,
+        targetThreadId: moved.threadId,
+        sourcePoint: { type: "latest_stable" },
+      });
+      yield* b.orchestrator.dispatch({
+        ...user,
+        type: "message.dispatch",
+        commandId: CommandId.make("command:main:after-merge"),
+        threadId: moved.threadId,
+        messageId: MessageId.make("message:main:after-merge"),
+        text: "AFTER_MERGE: what did the side chat find?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(b.orchestrator, moved.threadId, ({ runs }) =>
+        runs.some(
+          (run) => run.userMessageId === "message:main:after-merge" && run.status === "completed",
+        ),
+      );
+      const merged = (yield* Ref.get(turns)).findLast(
+        (turn) => turn.threadId === moved.threadId,
+      )?.text;
+      expect(merged).toContain("AFTER_MERGE");
+      expect(merged).toContain("FOLLOW_UP");
+      expect(merged).toContain("SIDE_QUESTION");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a machine that cannot take side chats refuses the move instead of dropping them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        ["group", "sideChats"],
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: ThreadId.make("thread:laptop-side-chat"),
+        sourcePoint: { type: "latest_stable" },
+        title: "Side question",
+        sideChat: true,
+      });
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toBe(
+        "Update T3 Code on the other machine before moving a thread with side chats.",
+      );
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      // Nothing arrived there, not even the thread on its own.
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("side chats do not take room from a long thread's own conversation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const sideChatId = ThreadId.make("thread:laptop-side-chat");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat:fork"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        title: "Side question",
+        sideChat: true,
+      });
+      const long = "x".repeat(119_000);
+      const earlier = (id: ThreadId, marker: string, count: number) =>
+        a.sink.write({
+          events: Array.from({ length: count }, (_, index) =>
+            importedMessageEvents({
+              prefix: "test",
+              threadId: id,
+              index,
+              message: {
+                role: index % 2 === 0 ? "user" : "assistant",
+                text: `${marker}${index} ${long}`,
+                createdAt: "2026-10-06T10:00:00.000Z",
+              },
+            }),
+          ).flat(),
+        });
+      // Just under what a move carries of one conversation.
+      yield* earlier(threadId, "MAIN_", 34);
+      yield* earlier(sideChatId, "SIDE_", 2);
+      // Twenty more side chats leave each a share smaller than one of those messages.
+      yield* Effect.forEach(
+        Array.from({ length: 20 }, (_, index) => ThreadId.make(`thread:laptop-side-chat:${index}`)),
+        (targetThreadId) =>
+          a.orchestrator.dispatch({
+            type: "thread.fork",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:fork:${targetThreadId}`),
+            sourceThreadId: threadId,
+            targetThreadId,
+            sourcePoint: { type: "latest_stable" },
+            title: "Another question",
+            sideChat: true,
+          }),
+      );
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      const carried = (id: ThreadId, marker: string) =>
+        b.orchestrator
+          .getThreadProjection(id)
+          .pipe(
+            Effect.map(
+              ({ messages }) => messages.filter(({ text }) => text.startsWith(marker)).length,
+            ),
+          );
+      expect(yield* carried(moved.threadId, "MAIN_")).toBe(34);
+      const there = (yield* b.orchestrator.getShellSnapshot()).threads.find(
+        ({ lineage, title }) =>
+          lineage.sideChat === true &&
+          lineage.parentThreadId === moved.threadId &&
+          title === "Side question",
+      );
+      if (there === undefined) return yield* Effect.die("the side chat did not move");
+      // Its newest message arrives cut to its share instead of the side chat arriving empty.
+      expect(yield* carried(there.id, "SIDE_")).toBe(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

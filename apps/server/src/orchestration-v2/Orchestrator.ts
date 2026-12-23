@@ -11085,9 +11085,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+    // A side chat that moved here with its parent has its own earlier messages as imported history.
     const legacyImportRecoveryHandoff =
-      isProviderSwitch &&
-      !canResumeAcrossInstances &&
+      ((isProviderSwitch && !canResumeAcrossInstances) || sideChatFork) &&
       ensuredProviderThread.nativeThreadRef === null &&
       latestCompletedRun === undefined &&
       legacyImportItems.length > 0
@@ -11180,10 +11180,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sourceRuns = mergeBackSourceProjection.runs.filter(
         (run) => run.ordinal <= mergeBackSourceRun.ordinal,
       );
-      const rawItems = yield* readHandoffItems(
-        mergeBackSourceProjection.thread.id,
-        sourceRuns.map((run) => run.id),
-      );
+      const rawItems = yield* readHandoffItems(mergeBackSourceProjection.thread.id, [
+        // A side chat that moved here has its earlier messages as imported history.
+        ...(mergeBackSourceProjection.thread.historyOrigin === "v1_import" ? [null] : []),
+        ...sourceRuns.map((run) => run.id),
+      ]);
       const { turnItems } = turnItemsSinceContextBoundary({
         runs: sourceRuns,
         turnItems: rawItems,

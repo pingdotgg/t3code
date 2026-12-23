@@ -1,6 +1,8 @@
 import {
   CommandId,
+  ContextTransferId,
   EventId,
+  isRuntimeModeAbove,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -25,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
+import * as ThreadFork from "./ThreadForkService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
@@ -113,6 +116,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
+  const forks = yield* ThreadFork.ThreadForkServiceV2;
   const imports = yield* KeyedLock.make<ThreadId>();
 
   const historyEvents = (
@@ -127,6 +131,69 @@ const make = Effect.gen(function* () {
         message,
       }),
     );
+
+  /**
+   * The thread's side chats, each a fork of the imported thread like one opened here: the
+   * fork transfer gives it the thread's context and lets it merge back, and its own messages
+   * are imported history. Its modes are its own, never above what this import was allowed.
+   */
+  const sideChatEvents = Effect.fn("ThreadImportService.sideChatEvents")(function* (
+    parent: OrchestrationV2AppThread,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ) {
+    const events: Array<OrchestrationV2DomainEvent> = [];
+    const seen = new Set<ThreadId>([parent.id]);
+    for (const sideChat of input.sideChats ?? []) {
+      const threadId = yield* importedThreadId(crypto, {
+        ...input.source,
+        threadId: sideChat.threadId,
+      });
+      if (seen.has(threadId)) continue;
+      seen.add(threadId);
+      const { targetThread, transfer } = yield* forks.plan({
+        sourceProjection: { thread: parent },
+        sourceRun: null,
+        sourceProviderThread: undefined,
+        canonicalSourcePoint: { threadId: parent.id },
+        transferId: ContextTransferId.make(`${IMPORT_EVENT_PREFIX}:side-chat:${threadId}`),
+        targetThreadId: threadId,
+        title: sideChat.title,
+        sideChat: true,
+        createdBy: parent.createdBy,
+        creationSource: parent.creationSource,
+        createdAt: parent.createdAt,
+      });
+      const providerInstanceId = sideChat.modelSelection.instanceId;
+      events.push(
+        {
+          id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+          type: "thread.created",
+          threadId,
+          providerInstanceId,
+          occurredAt: parent.createdAt,
+          payload: {
+            ...targetThread,
+            providerInstanceId,
+            modelSelection: sideChat.modelSelection,
+            runtimeMode: isRuntimeModeAbove(sideChat.runtimeMode, input.runtimeMode)
+              ? input.runtimeMode
+              : sideChat.runtimeMode,
+            interactionMode: input.interactionMode === "plan" ? "plan" : sideChat.interactionMode,
+          },
+        },
+        {
+          id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:fork`),
+          type: "context-transfer.created",
+          threadId,
+          providerInstanceId: parent.providerInstanceId,
+          occurredAt: parent.createdAt,
+          payload: transfer,
+        },
+        ...historyEvents(threadId, sideChat.messages),
+      );
+    }
+    return events;
+  });
 
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
@@ -181,6 +248,10 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
+          const sideChats = yield* sideChatEvents(thread, input).pipe(
+            Effect.tapError(() => workspace?.undo ?? Effect.void),
+            Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
+          );
           landed = yield* sink
             .write({
               events: [
@@ -193,6 +264,7 @@ const make = Effect.gen(function* () {
                   payload: thread,
                 },
                 ...historyEvents(threadId, input.messages),
+                ...sideChats,
               ],
             })
             .pipe(
@@ -295,4 +367,4 @@ const make = Effect.gen(function* () {
   return ThreadImportService.of({ importThread });
 });
 
-export const layer = Layer.effect(ThreadImportService, make);
+export const layer = Layer.effect(ThreadImportService, make).pipe(Layer.provide(ThreadFork.layer));
