@@ -1797,8 +1797,8 @@ it.effect.each([
     }),
 );
 
-it.effect.each(["completed", "delegated", "stalled"] as const)(
-  "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
+it.effect.each(["completed", "settled", "stalled"] as const)(
+  "ProviderSessionManagerV2 defers idle release for a background compaction only as long as it is needed (%s)",
   (outcome) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -1814,14 +1814,15 @@ it.effect.each(["completed", "delegated", "stalled"] as const)(
           providerInstanceId: modelSelection.instanceId,
           threadId,
         });
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
         yield* eventSink.write({
           events: [
-            yield* makeThreadCreatedEvent({
-              idAllocator,
-              threadId,
-              now,
-              ...(outcome === "delegated" ? { delegatedBy: ThreadId.make("thread-parent") } : {}),
-            }),
+            outcome === "settled"
+              ? {
+                  ...created,
+                  payload: { ...created.payload, settledOverride: "settled", settledAt: now },
+                }
+              : created,
           ],
         });
         const runtime = yield* manager.open({
@@ -1848,10 +1849,13 @@ it.effect.each(["completed", "delegated", "stalled"] as const)(
           yield* Deferred.succeed(finish, undefined);
           const prepared = yield* Fiber.join(preparing);
           // A ready copy is lost with its session, so the pin holds until the copy is discarded.
-          // A delegate rarely needs its copy, so its session closes at the idle timeout.
+          // A settled thread is done with its copy.
           yield* TestClock.adjust("2 minutes");
           assert.strictEqual(yield* manager.isLive(providerSessionId), outcome === "completed");
-          if (outcome === "delegated") return;
+          if (outcome === "settled") {
+            assert.strictEqual((yield* Ref.get(state)).closeCount, 1);
+            return;
+          }
           yield* runtime.discardPreparedCompaction!(prepared!);
         }
         yield* TestClock.adjust(outcome === "stalled" ? "4 minutes" : "2 minutes");
