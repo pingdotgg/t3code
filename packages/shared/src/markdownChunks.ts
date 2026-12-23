@@ -1152,6 +1152,8 @@ function splitMarkdownBlocks(
   let quotedFence: { marker: string; depth: number } | undefined;
   // After a quoted list item, raw HTML or math a fence line may open nothing, so refs still count.
   let quotedFenceUnsure = false;
+  // Lines of quoted code, dropped once their block ends without the scan turning unsure.
+  let quotedCodeLines: number[] = [];
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1597,6 +1599,8 @@ function splitMarkdownBlocks(
           paragraphOpen = false;
           afterQuote = false;
           quotedFence = undefined;
+          // The lines of a definition inside a quote or list are skipped, with any fence they hold.
+          quotedFenceUnsure ||= containedFootnoteEnd >= 0;
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
@@ -1899,6 +1903,8 @@ function splitMarkdownBlocks(
               indentationColumn(indent, quoted!.length) - quoted!.replace(/>$/, "> ").length,
             ),
           );
+          // A quote in a list can open or close a fence on a line this scan does not see as quoted.
+          quotedFenceUnsure ||= listContentIndent !== Infinity;
           // Deeper `>` markers inside a quoted fence are code, not a nested quote.
           const inQuotedFence = quotedFence !== undefined && depth >= quotedFence.depth;
           if (quotedFence && inQuotedFence) {
@@ -1977,7 +1983,6 @@ function splitMarkdownBlocks(
             isBodyLine !== null &&
             closes === null &&
             !inIndentedCode &&
-            (quotedFenceUnsure || !(inQuotedFence || quotedFence)) &&
             !isDefinition &&
             !containedFootnote &&
             !skippedContainedFootnote &&
@@ -1985,6 +1990,7 @@ function splitMarkdownBlocks(
             !(quoteLine && QUOTED_BLANK_LINE.test(line)) &&
             (!isSpanningBlockOpen(line, math) || INLINE_MATH_LINE.test(line))
           ) {
+            if (inQuotedFence || quotedFence) quotedCodeLines.push(lineIndex);
             isBodyLine[lineIndex] =
               atxHeading || thematicBreak || setextHeading
                 ? 2
@@ -2009,6 +2015,10 @@ function splitMarkdownBlocks(
     ) {
       flush(heldCut);
       openWrappers = 0;
+    }
+    if (blank || lineIndex === sourceLines.length - 1) {
+      if (!quotedFenceUnsure) for (const line of quotedCodeLines) isBodyLine![line] = 0;
+      quotedCodeLines = [];
     }
     afterBlankLine = blank;
     afterClosedBlock = closedBlock;

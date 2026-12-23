@@ -738,6 +738,12 @@ describe("chunked Markdown footnotes", () => {
     ["quoted HTML after a tab", ">\t<!--\n> ~~~\n> -->\n> real [^1]", ["1"]],
     ["quoted math after a tab", ">\t$$\n> ~~~\n> $$\n> real [^1]", ["1"]],
     ["quoted code closed after a tab", "> ```\n> a [^2]\n>\t```\n> real [^1]", ["1"]],
+    ["quoted code opened on a list marker", "- > ~~~\n  > code\n  > ~~~\n  > real [^1]", ["1"]],
+    [
+      "quoted code after a definition in a list",
+      "1. > [^3]: a\n   > ```\n> real [^1]\n   > ~~~",
+      ["1"],
+    ],
     ["quoted indented code", ">\t\t<!--\n> ~~~\n> a [^2]\n> ~~~\n> real [^1]", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
