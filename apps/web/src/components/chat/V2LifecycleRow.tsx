@@ -765,7 +765,8 @@ function SubagentTimelineTooltip(
       : null;
   const child = useThreadShell(childRef)?.source;
   const modelSelection =
-    props.modelSelection ?? (props.origin === "app_owned" ? child?.modelSelection : undefined);
+    props.modelSelection ??
+    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
