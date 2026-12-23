@@ -1541,6 +1541,45 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
+it.effect.each([
+  { case: "a repository with no checkout", repository: "acme/backend" },
+  { case: "the old name of a renamed repository", repository: "old-org/app" },
+])("does not name an unrelated project as the checkout for $case", ({ repository }) =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({
+            id: "unrelated",
+            title: "unrelated",
+            workspaceRoot: "/unrelated",
+            repository: "acme/unrelated",
+          }),
+          // The oldest project on the host is the one that lends its credentials.
+          createdAt: "2020-01-01T00:00:00.000Z",
+        },
+        project({ id: "app", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("body")),
+        }),
+      ],
+    });
+
+    const detail = yield* service.detail({
+      projectId: "app" as ProjectId,
+      host: "github.com",
+      repository,
+      number: 2,
+    });
+
+    // Handoffs open their thread in this project and fetch the pull request into this folder.
+    assert.notStrictEqual(detail.projectId, "unrelated");
+    assert.notStrictEqual(detail.workspaceRoot, "/unrelated");
+  }),
+);
+
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];
