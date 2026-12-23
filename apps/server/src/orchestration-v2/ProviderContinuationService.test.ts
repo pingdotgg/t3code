@@ -618,4 +618,64 @@ describe("ProviderContinuationService", () => {
         assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
+
+  it.effect("opens a wake's run on the session that woke, not on the active one", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const activeProviderThreadId = ProviderThreadId.make("provider-thread:fresh-session");
+      yield* sink.write({
+        events: [providerThreadId, activeProviderThreadId].map((id, index) => ({
+          id: EventId.make(`evt:${id}`),
+          type: "provider-thread.updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id,
+            driver,
+            providerInstanceId: instanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: `native:${index}`, strength: "strong" as const },
+            nativeConversationHeadRef: null,
+            status: "idle" as const,
+            firstRunOrdinal: index + 1,
+            lastRunOrdinal: index + 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        })),
+      });
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
+        activeProviderThreadId,
+      );
+
+      const runCreated = yield* awaitEvent((event) => event.type === "run.created");
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "Monitor updated",
+        },
+      });
+      yield* Fiber.join(runCreated);
+
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.map((run) => run.providerThreadId),
+        [providerThreadId],
+      );
+    }).pipe(Effect.provide(harnessLayer("continuation-waking-session")), Effect.scoped),
+  );
 });
