@@ -80,7 +80,7 @@ export interface McpProviderSessionConfig {
     | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
     | undefined;
   /**
-   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * MCP gateway: whether T3 must sign this routed server in again before it can serve it.
    * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;

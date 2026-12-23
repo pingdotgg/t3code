@@ -10,12 +10,16 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
-import type { ThreadStructure } from "./models.ts";
+import type { ThreadOutline, ThreadStructure } from "./models.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
+type ProviderSessionSource = Pick<
+  Projection,
+  "thread" | "runs" | "providerThreads" | "providerSessions"
+>;
 
 const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
@@ -66,7 +70,7 @@ export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Ru
  * checkpoint is captured. Keep that newest turn available for merge-back
  * instead of falling through to an older fully checkpointed run.
  */
-export function resolveLatestMergeBackRun(projection: Projection): Run | null {
+export function resolveLatestMergeBackRun(projection: Pick<Projection, "runs">): Run | null {
   const latestProviderFinishedRun = projection.runs.reduce<Run | null>(
     (latest, run) =>
       MERGE_BACK_RUN_STATUSES.has(run.status) && (latest === null || run.ordinal > latest.ordinal)
@@ -102,7 +106,7 @@ export function hasPendingMergeBack(
 }
 
 function resolveThreadProviderSession(
-  projection: Projection,
+  projection: ProviderSessionSource,
   activeRun = resolveActiveThreadRun(projection),
 ): ProviderSession | null {
   const providerThreadId = activeRun?.providerThreadId ?? projection.thread.activeProviderThreadId;
@@ -127,7 +131,9 @@ function resolveThreadProviderSession(
   );
 }
 
-export function threadSteersDuringCompaction(projection: Projection | null | undefined): boolean {
+export function threadSteersDuringCompaction(
+  projection: ProviderSessionSource | null | undefined,
+): boolean {
   if (projection == null) return false;
   return (
     resolveThreadProviderSession(projection)?.capabilities.turns.activeSteeringDuringCompaction ===
@@ -143,6 +149,17 @@ function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): 
 }
 
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
+/** Every run Stop has reached, for a reader that holds the result instead of the rows. */
+export function stopRequestedRunIds(
+  projection: Pick<Projection, "turnItems"> | null | undefined,
+): ReadonlyArray<Run["id"]> {
+  return (projection?.turnItems ?? []).flatMap((item) =>
+    item.runId !== null && item.type === "run_interrupt_request" && item.status !== "cancelled"
+      ? [item.runId]
+      : [],
+  );
+}
+
 export function runStopRequested(
   projection: Pick<Projection, "turnItems"> | null | undefined,
   runId: Run["id"] | null | undefined,
@@ -154,18 +171,32 @@ export function runStopRequested(
   );
 }
 
+interface ThreadSteerInput {
+  readonly compactCommandIsActive: boolean;
+  readonly compactionRunning: boolean;
+  readonly activeRunId: Run["id"] | null | undefined;
+}
+
+export function threadCanSteer(projection: Projection | null, input: ThreadSteerInput): boolean;
+/** For a reader that holds the outline: it reads `runStopRequested` from the rows by itself. */
 export function threadCanSteer(
-  projection: Projection | null,
-  input: {
-    readonly compactCommandIsActive: boolean;
-    readonly compactionRunning: boolean;
-    readonly activeRunId: Run["id"] | null | undefined;
-  },
+  projection: ThreadOutline | null,
+  input: ThreadSteerInput & { readonly stopRequested: boolean },
+): boolean;
+export function threadCanSteer(
+  projection: (ThreadOutline & Partial<Pick<Projection, "turnItems">>) | null,
+  input: ThreadSteerInput & { readonly stopRequested?: boolean },
 ): boolean {
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   // A steer submitted before the session attaches can wait for its provider turn.
   if (turns && !supportsSteering(turns)) return false;
-  if (runStopRequested(projection, input.activeRunId)) return false;
+  const turnItems = projection?.turnItems;
+  if (
+    input.stopRequested ??
+    (turnItems !== undefined && runStopRequested({ turnItems }, input.activeRunId))
+  ) {
+    return false;
+  }
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
@@ -175,7 +206,9 @@ export function threadCanSteer(
   });
 }
 
-export function threadSupportsProviderHandoff(projection: Projection | null | undefined): boolean {
+export function threadSupportsProviderHandoff(
+  projection: ProviderSessionSource | null | undefined,
+): boolean {
   if (projection == null) return false;
   const session = resolveThreadProviderSession(projection);
   if (session !== null) {
