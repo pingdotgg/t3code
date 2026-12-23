@@ -42,6 +42,7 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsCreateWorktreeInput,
+  type VcsPrepareWorktreeInput,
   type VcsCreateWorktreeResult,
   type GitManagerFailureReason,
 } from "@t3tools/contracts/git";
@@ -205,6 +206,10 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /** Checks out the next new worktree ahead of time, with fast worktree checkout on. */
+    readonly prepareWorktree: (
+      input: VcsPrepareWorktreeInput,
+    ) => Effect.Effect<void, GitCommandError>;
     /** Checks out the submodules of a worktree of the repository at `cwd`, as creating it does. */
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
@@ -1174,6 +1179,15 @@ export const make = Effect.gen(function* () {
       yield* shareBranchBase(input.cwd, input.newRefName);
     }
     return result;
+  });
+
+  const prepareWorktree: GitManager["Service"]["prepareWorktree"] = Effect.fn(
+    "GitManager.prepareWorktree",
+  )(function* (input) {
+    const settings = yield* serverSettingsService.getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (settings?.fastWorktreeCheckout) yield* gitCore.prepareWorktree(input, settings);
   });
 
   const updateWorktreeSubmodules: GitManager["Service"]["updateWorktreeSubmodules"] = Effect.fn(
@@ -5264,6 +5278,7 @@ export const make = Effect.gen(function* () {
 
   return GitManager.of({
     createWorktree,
+    prepareWorktree,
     updateWorktreeSubmodules,
     readNonDefaultBranch: gitCore.readNonDefaultBranch,
     localStatus,

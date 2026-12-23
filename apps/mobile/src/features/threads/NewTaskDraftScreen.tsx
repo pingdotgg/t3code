@@ -1,3 +1,4 @@
+import { prepareWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -101,6 +102,7 @@ import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { vcsEnvironment } from "../../state/vcs";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -593,6 +595,23 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
+  const changeDraft = (text: string) => {
+    flow.setPrompt(text);
+    if (flow.workspaceMode !== "worktree" || !flow.selectedProject || !selectedBranchName) return;
+    prepareWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment.prepareWorktree,
+      selectedEnvironmentServerConfig,
+      {
+        environmentId: flow.selectedProject.environmentId,
+        input: {
+          cwd: flow.selectedProject.workspaceRoot,
+          refName: selectedBranchName,
+          startFromOrigin: flow.startFromOrigin,
+        },
+      },
+    );
+  };
   const showBranchLoading =
     environmentConnected && flow.branchesLoading && flow.availableBranches.length === 0;
 
@@ -1136,7 +1155,7 @@ export function NewTaskDraftScreen(props: {
         serverConfig={selectedEnvironmentServerConfig}
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
-        onChangeDraftMessage={flow.setPrompt}
+        onChangeDraftMessage={changeDraft}
         onPickDraftMedia={handlePickMedia}
         onPickDraftFiles={handlePickFiles}
         onNativePasteImages={handleNativePasteImages}

@@ -170,6 +170,13 @@ export const VcsCreateWorktreeInput = Schema.Struct({
 });
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
+export const VcsPrepareWorktreeInput = Schema.Struct({
+  cwd: NonBlankString,
+  refName: GitRefName,
+  startFromOrigin: Schema.optional(Schema.Boolean),
+});
+export type VcsPrepareWorktreeInput = typeof VcsPrepareWorktreeInput.Type;
+
 export const GitPullRequestRefInput = Schema.Struct({
   cwd: NonBlankString,
   reference: GitPullRequestReference,

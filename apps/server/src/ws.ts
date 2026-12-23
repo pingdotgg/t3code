@@ -5027,6 +5027,7 @@ const layerWsRpc = (
               ),
               Effect.tap(() => refreshStatusForCwd(input.cwd)),
             ),
+          [WS_METHODS.vcsPrepareWorktree]: (input) => gitWorkflow.prepareWorktree(input),
           [WS_METHODS.vcsRemoveWorktree]: (input) =>
             taskFolders
               .removeWorktree({

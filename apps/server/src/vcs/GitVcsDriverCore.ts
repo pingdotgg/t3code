@@ -75,6 +75,7 @@ import {
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
+import { makeEarlyWorktrees } from "./earlyWorktree.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
@@ -2151,6 +2152,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cacheDir: worktreeCheckoutCacheDir,
     execute,
   });
+  const earlyWorktrees = yield* makeEarlyWorktrees({ execute });
 
   const executeGit = (
     operation: string,
@@ -10781,6 +10783,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const resolveWorktreeParent = Effect.fn("resolveWorktreeParent")(function* (
+    cwd: string,
+    worktreesDirectory: string | undefined,
+  ) {
+    const parentDir = resolveWorktreesDirectory(
+      worktreesDirectory ?? "",
+      worktreesDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (parentDir === null) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd,
+        detail: `The worktree location "${worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
+      });
+    }
+    // Resolve sub/.. before taking the basename.
+    return path.join(parentDir, path.basename(path.resolve(cwd)));
+  });
+
+  const prepareWorktree: GitVcsDriver.GitVcsDriver["Service"]["prepareWorktree"] = Effect.fn(
+    "GitVcsDriver.prepareWorktree",
+  )(function* (input, options) {
+    yield* refuseOptionLikeRefName("GitVcsDriver.prepareWorktree", input.cwd, input.refName);
+    const repository = yield* readGitCommonDir(input.cwd);
+    if (repository === null || (yield* readWorktreeSparsePatterns(input.cwd, input.refName)))
+      return;
+    const upstream = input.startFromOrigin
+      ? yield* runGitStdout(
+          "GitVcsDriver.prepareWorktree.upstream",
+          input.cwd,
+          ["rev-parse", "--verify", "--quiet", `${input.refName}@{upstream}`],
+          true,
+        )
+      : "";
+    yield* earlyWorktrees.prepare({
+      repository,
+      cwd: input.cwd,
+      parent: yield* resolveWorktreeParent(input.cwd, options.worktreesDirectory),
+      refName: upstream.trim() || input.refName,
+      checkoutWorkers:
+        (yield* readConfigValue(input.cwd, "checkout.workers")) ??
+        defaultCheckoutWorkers(hostPlatform),
+    });
+  });
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -10814,22 +10864,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const targetBranch = input.newRefName ?? input.refName;
     const resolveWorktreePath = Effect.gen(function* () {
       if (input.path != null) return input.path;
-      // Resolve sub/.. before taking the basename.
-      const repoName = path.basename(path.resolve(input.cwd));
-      const parentDir = resolveWorktreesDirectory(
-        options?.worktreesDirectory ?? "",
-        worktreesDir,
-        path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (parentDir === null) {
-        return yield* new GitCommandError({
-          operation: "GitVcsDriver.createWorktree",
-          command: "git worktree add",
-          cwd: input.cwd,
-          detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
-        });
-      }
+      const parentDir = yield* resolveWorktreeParent(input.cwd, options?.worktreesDirectory);
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
       // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
@@ -10838,7 +10873,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
+      const basePath = path.join(parentDir, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
       return basePath;
     });
     const newRefName = input.newRefName;
@@ -10993,19 +11028,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ).pipe(Effect.ignore),
                 ),
               );
-        yield* (
-          fastCheckout
-            ? checkoutCache
-                .create({
-                  cwd: input.cwd,
-                  worktreePath,
-                  refName: checkoutRef,
-                  checkoutWorkers,
-                  lockReason,
-                })
-                .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockCheckout)))
-            : stockCheckout
-        ).pipe(
+        const checkOut = fastCheckout
+          ? checkoutCache
+              .create({
+                cwd: input.cwd,
+                worktreePath,
+                refName: checkoutRef,
+                checkoutWorkers,
+                lockReason,
+              })
+              .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockCheckout)))
+          : stockCheckout;
+        const repository = yield* resolveCommonDir;
+        const tookEarly =
+          newRefName && repository !== null && sparsePatterns === null
+            ? earlyWorktrees.take({
+                repository,
+                cwd: input.cwd,
+                worktreePath,
+                branch: newRefName,
+                lockReason,
+              })
+            : Effect.succeed(false);
+        yield* tookEarly.pipe(
+          Effect.flatMap((taken) => (taken ? Effect.void : checkOut)),
           Effect.andThen(sparseCheckout),
           Effect.andThen(
             fastCheckout
@@ -12215,6 +12261,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
+    prepareWorktree,
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {

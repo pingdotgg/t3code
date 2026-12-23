@@ -12,6 +12,7 @@ import {
   type VcsCreateRefInput,
   type VcsCreateRefResult,
   type VcsCreateWorktreeInput,
+  type VcsPrepareWorktreeInput,
   type VcsCreateWorktreeResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -107,6 +108,9 @@ export class GitWorkflowService extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    readonly prepareWorktree: (
+      input: VcsPrepareWorktreeInput,
+    ) => Effect.Effect<void, GitCommandError>;
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
@@ -227,6 +231,7 @@ type GitWorkflowManager = Pick<
   | "preparePullRequestThread"
   | "runStackedAction"
   | "createWorktree"
+  | "prepareWorktree"
   | "updateWorktreeSubmodules"
 >;
 
@@ -543,6 +548,13 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(gitManager.createWorktree(input, options)),
       );
     }),
+    prepareWorktree: Effect.fn("GitWorkflowService.prepareWorktree")(function (input) {
+      return detectGitRepositoryForCommand("GitWorkflowService.prepareWorktree", input.cwd).pipe(
+        Effect.flatMap((isGitRepository) =>
+          isGitRepository ? gitManager.prepareWorktree(input) : Effect.void,
+        ),
+      );
+    }),
     updateWorktreeSubmodules: Effect.fn("GitWorkflowService.updateWorktreeSubmodules")(
       function (input) {
         return ensureGitCommand("GitWorkflowService.updateWorktreeSubmodules", input.cwd).pipe(
@@ -684,6 +696,7 @@ export const layerGitOnly = Layer.effect(
       preparePullRequestThread: () => unsupported("preparePullRequestThread"),
       runStackedAction: () => unsupported("runStackedAction"),
       createWorktree: (input, options) => git.createWorktree(input, options),
+      prepareWorktree: () => Effect.void,
       updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),
     });
   }),

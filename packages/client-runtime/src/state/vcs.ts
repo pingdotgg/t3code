@@ -2,11 +2,14 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   VcsListRefsInput,
   VcsListRefsResult,
+  VcsPrepareWorktreeInput,
   VcsRefreshStatusResponse,
   VcsStatusResult,
   VcsStatusSubscriptionInput,
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -283,6 +286,12 @@ const reloadRefsWhenRevisionMoves =
       }),
     );
 
+interface PrepareWorktreeTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: VcsPrepareWorktreeInput;
+}
+const preparedWorktreeAt = new Map<string, number>();
+
 export function createVcsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
@@ -454,6 +463,19 @@ export function createVcsEnvironmentAtoms<R, E>(
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
     }),
+    // Outside the serial queue: it runs while the user types and must not hold up their Git actions.
+    prepareWorktree: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:prepare-worktree",
+      tag: WS_METHODS.vcsPrepareWorktree,
+      // Runs on every edit, and the server keeps the worktree for five minutes.
+      execute: Effect.fnUntraced(function* (input: VcsPrepareWorktreeInput, _, environmentId) {
+        const key = `${environmentId}\0${input.cwd}`;
+        const now = yield* Clock.currentTimeMillis;
+        if (now - (preparedWorktreeAt.get(key) ?? 0) < 60_000) return;
+        preparedWorktreeAt.set(key, now);
+        yield* requestGuarded(WS_METHODS.vcsPrepareWorktree, input);
+      }),
+    }),
     worktreeSetup: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:worktree-setup",
       subscribe: ({ threadId }: { readonly threadId: ThreadId }) =>
@@ -539,4 +561,19 @@ export async function readRefExists<E>(
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
   return false;
+}
+
+/**
+ * Call on each edit of a draft that will start in a new worktree: the server checks it out while
+ * the user types, and deletes it when these stop coming.
+ */
+export function prepareWorktreeWhileTyping<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  command: AtomCommand<PrepareWorktreeTarget, A, E>,
+  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
+  target: PrepareWorktreeTarget,
+): void {
+  if (config?.environment.capabilities.prepareWorktree && config.settings.fastWorktreeCheckout) {
+    void runAtomCommand(registry, command, target, { reportFailure: false, reportDefect: false });
+  }
 }
