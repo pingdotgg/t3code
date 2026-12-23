@@ -1,4 +1,5 @@
-import type { MessageId, OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { NON_WORK_TURN_ITEM_TYPES } from "@t3tools/shared/turnFoldReplies";
 
 export {
