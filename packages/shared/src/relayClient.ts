@@ -24,6 +24,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isWindowsRenameLock } from "./atomicWrite.ts";
@@ -95,6 +96,26 @@ class CloudflaredCommandError extends Schema.TaggedError<CloudflaredCommandError
   },
 ) {}
 
+class CloudflaredVersionProbeError extends Schema.TaggedError<CloudflaredVersionProbeError>()(
+  "CloudflaredVersionProbeError",
+  {
+    failure: Schema.Literals(["not_run", "timed_out", "no_version"]),
+    exitCode: Schema.optional(Schema.Number),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.failure) {
+      case "not_run":
+        return "The system could not run it.";
+      case "timed_out":
+        return "It did not report its version in time.";
+      case "no_version":
+        return `It exited with code ${this.exitCode} without reporting its version.`;
+    }
+  }
+}
+
 export interface CloudflaredReleaseAsset {
   readonly url: string;
   readonly sha256: string;
@@ -142,6 +163,7 @@ const INSTALL_LOCK_RETRY_DELAY = "100 millis";
 // Legacy locks have no owner; allow both ten-minute download stages and the install tail.
 const INSTALL_LOCK_LEGACY_STALE_MS = 30 * 60 * 1_000;
 const VERSION_PROBE_TIMEOUT = "10 seconds";
+const VERSION_PROBE_STDERR_MAX_CHARS = 2_000;
 // Antivirus scans can hold the first launch of a freshly downloaded binary for 20-30 s.
 const INSTALL_VALIDATION_TIMEOUT = "2 minutes";
 
@@ -162,6 +184,12 @@ const trimmedString = (name: string) =>
 const CloudflaredConfig = Config.all({
   executableOverride: trimmedString(CLOUDFLARED_PATH_ENV_NAME),
 });
+
+/**
+ * Go aborts at startup when GODEBUG holds a setting it has removed, such as `tlskyber=0`, which
+ * some hosts set for every process. Which settings are removed depends on cloudflared's Go version.
+ */
+export const CLOUDFLARED_ENV_OVERRIDES = { GODEBUG: undefined };
 
 export interface CloudflaredRelayClientOptions {
   readonly baseDir: string;
@@ -303,23 +331,52 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     return platform === "win32" || (info.value.mode & 0o111) !== 0;
   });
 
-  const runVersionProbe = Effect.fn("cloudflared.runVersionProbe")(function* (
-    executablePath: string,
-    timeout: Duration.Input,
-  ) {
-    return yield* spawner
-      .string(ChildProcess.make(executablePath, ["version"], { stdin: "ignore", stderr: "ignore" }))
-      .pipe(
-        Effect.map(parseCloudflaredVersionOutput),
-        Effect.timeoutOption(timeout),
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
+  const runVersionProbe = Effect.fn("cloudflared.runVersionProbe")(
+    function* (executablePath: string, _timeout: Duration.Input) {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(executablePath, ["version"], {
+          stdin: "ignore",
+          env: CLOUDFLARED_ENV_OVERRIDES,
+          extendEnv: true,
+        }),
       );
-  });
+      const [stdout, stderr] = yield* Effect.all(
+        [
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (head, text) => (head + text).slice(0, VERSION_PROBE_STDERR_MAX_CHARS),
+            ),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const version = parseCloudflaredVersionOutput(stdout);
+      if (version !== null) return version;
+      return yield* new CloudflaredVersionProbeError({
+        failure: "no_version",
+        exitCode: Number(yield* child.exitCode),
+        cause: stderr.trim() || undefined,
+      });
+    },
+    Effect.scoped,
+    (effect, _executablePath, timeout) => Effect.timeout(effect, timeout),
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.fail(new CloudflaredVersionProbeError({ failure: "not_run", cause })),
+      TimeoutError: (cause) =>
+        Effect.fail(new CloudflaredVersionProbeError({ failure: "timed_out", cause })),
+    }),
+  );
 
   // Cache successful version probes per file revision; do not let transient failures hide valid binaries.
   const versionCache = yield* Cache.makeWith(
-    (key: VersionProbeKey) => runVersionProbe(key.executablePath, VERSION_PROBE_TIMEOUT),
+    (key: VersionProbeKey) =>
+      runVersionProbe(key.executablePath, VERSION_PROBE_TIMEOUT).pipe(
+        Effect.orElseSucceed(() => null),
+      ),
     {
       capacity: 16,
       timeToLive: (exit) =>
@@ -674,14 +731,23 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       }
       yield* report("validating");
       // Verify the pin so mislabeled assets cannot cause repeated redownloads.
-      const installedVersion = yield* runVersionProbe(executablePath, INSTALL_VALIDATION_TIMEOUT);
+      const installedVersion = yield* runVersionProbe(
+        executablePath,
+        INSTALL_VALIDATION_TIMEOUT,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new RelayClientInstallError({
+              reason: "validation_failed",
+              message: `The downloaded relay client binary did not run. ${cause.message}`,
+              cause,
+            }),
+        ),
+      );
       if (installedVersion !== CLOUDFLARED_VERSION) {
         return yield* new RelayClientInstallError({
           reason: "validation_failed",
-          message:
-            installedVersion === null
-              ? "The downloaded relay client binary did not run."
-              : `The downloaded relay client reports version ${installedVersion}, not ${CLOUDFLARED_VERSION}.`,
+          message: `The downloaded relay client reports version ${installedVersion}, not ${CLOUDFLARED_VERSION}.`,
         });
       }
 

@@ -1102,6 +1102,7 @@ export const make = Effect.gen(function* () {
                 forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
                 env: {
                   ...env,
+                  ...RelayClient.CLOUDFLARED_ENV_OVERRIDES,
                   // cloudflared otherwise still offers the edge classical P-256 key agreement. The
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.

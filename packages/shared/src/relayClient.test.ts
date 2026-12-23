@@ -31,7 +31,7 @@ const layerHostRuntime = (env: Record<string, string> = {}, platform: NodeJS.Pla
     ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
   );
 
-function makeHandle(exitCode = 0, output = "") {
+function makeHandle(exitCode = 0, output = "", errorOutput = "") {
   const stdout = output ? Stream.make(new TextEncoder().encode(output)) : Stream.empty;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(100),
@@ -42,7 +42,7 @@ function makeHandle(exitCode = 0, output = "") {
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
     stdout,
-    stderr: Stream.empty,
+    stderr: errorOutput ? Stream.make(new TextEncoder().encode(errorOutput)) : Stream.empty,
     all: stdout,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -351,6 +351,39 @@ describe("RelayClient", () => {
       );
     },
   );
+
+  it.effect.skipIf(windowsHost)("says why the downloaded binary did not run", () => {
+    const abortingSpawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(makeHandle(2, "", "fatal error: no usable runtime\n")),
+    );
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
+      const manager = yield* RelayClient.makeCloudflaredRelayClient({
+        baseDir,
+        releaseAsset: testReleaseAsset,
+      });
+
+      const error = yield* Effect.flip(manager.install);
+      expect(error).toMatchObject({
+        reason: "validation_failed",
+        message:
+          "The downloaded relay client binary did not run. It exited with code 2 without reporting its version.",
+        cause: { cause: "fatal error: no usable runtime" },
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerHttpClient(testBinary),
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, abortingSpawner),
+          layerHostRuntime({ PATH: "" }),
+        ),
+      ),
+    );
+  });
 
   it.effect("rejects downloads whose checksum does not match the pinned manifest", () =>
     Effect.gen(function* () {
