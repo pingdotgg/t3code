@@ -1104,12 +1104,16 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    // The view can open on cached contents, so restored comments are checked again here.
+    // Drop comments whose quoted lines moved or changed on disk so later edits keep their quote.
     const isStale = (entry: FileCommentAnnotationEntry) => {
       if (entry.kind === "draft") return entry.endLine > lineCount;
-      if (!entry.restored) return false;
       const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-      return !comment || !fileReviewCommentMatches(comment, contents);
+      return (
+        !comment ||
+        entry.startLine !== comment.startIndex + 1 ||
+        entry.endLine !== comment.endIndex + 1 ||
+        !fileReviewCommentMatches(comment, contents)
+      );
     };
     if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
