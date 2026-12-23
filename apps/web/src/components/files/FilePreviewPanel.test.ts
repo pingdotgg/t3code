@@ -2278,6 +2278,24 @@ describe("document preview contents", () => {
     URL.revokeObjectURL(page.assets[0]!);
   });
 
+  it("reads EPUB spine references with surrounding XML whitespace", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" a "/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter text</p></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain("Chapter text");
+  });
+
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
     const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
     const metadata = Buffer.alloc(65_537);
