@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
-import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
@@ -307,6 +307,7 @@ import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isSecretRequestActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
@@ -501,7 +502,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
-  readonly threadActiveAgentCount?: number;
+  readonly activeAgentCount?: number;
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -2352,8 +2353,6 @@ function renderFeedEntry(
     readonly setupDetailsOpen: boolean;
     readonly onOpenSetupDetails: () => void;
     readonly pendingFoldMessageId: string | null;
-    readonly isLatestRunFold: boolean;
-    readonly threadActiveAgentCount: number;
     readonly formatMessageTime: (input: string) => string;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
@@ -2436,42 +2435,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const familyActive = props.isLatestRunFold ? props.threadActiveAgentCount : 0;
-    const turnActive = entry.agents?.active ?? 0;
-    const effectiveActive = !entry.expanded
-      ? Math.max(turnActive, familyActive)
-      : familyActive > turnActive
-        ? familyActive
-        : 0;
-    const settledCount = !entry.expanded ? (entry.agents?.total ?? 0) : 0;
-    const activeCount = entry.agentsOnly
-      ? Math.max(effectiveActive, familyActive)
-      : effectiveActive;
-    const showActiveDot = activeCount > 0;
-    const agentsLabel =
-      activeCount > 0
-        ? m(
-            msg`${plural(
-              { count: activeCount },
-              {
-                one: part`${{ count: activeCount }} active agent`,
-                other: part`${{ count: activeCount }} active agents`,
-              },
-            )}`,
-          )
-        : entry.agentsOnly
-          ? entry.label
-          : settledCount > 0
-            ? m(
-                msg`${plural(
-                  { count: settledCount },
-                  {
-                    one: part`${{ count: settledCount }} agent`,
-                    other: part`${{ count: settledCount }} agents`,
-                  },
-                )}`,
-              )
-            : null;
+    const agentsLink = runFoldAgentsLink(entry, m);
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
         {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
@@ -2493,23 +2457,23 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
+            accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLink.label }}`)}
             accessibilityHint={m(msg("Opens this turn's subagents"))}
             onPress={props.onOpenAgents}
-            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1.5 pl-2 active:opacity-70"
+            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
-            {showActiveDot ? <SubagentStatusDot tone="working" placement="inline" halo /> : null}
+            {agentsLink.active ? <SubagentStatusDot tone="working" halo /> : null}
             <Text
               numberOfLines={1}
               className={cn(
                 "shrink font-t3-medium text-sm",
-                showActiveDot ? "text-foreground tabular-nums" : "text-foreground-muted",
+                agentsLink.active ? "text-foreground tabular-nums" : "text-foreground-muted",
               )}
             >
-              {agentsLabel}
+              {agentsLink.label}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
           </Pressable>
@@ -3597,6 +3561,7 @@ function useThreadFeedPresentation(
       feedCache,
       {
         hasSubagents: props.onOpenAgents !== undefined,
+        activeAgentCount: props.activeAgentCount,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -4771,15 +4736,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [props.historyControls?.gaps, groupedFeed],
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
-  const threadActiveAgentCount = props.threadActiveAgentCount ?? 0;
-  let latestRunFoldId: string | null = null;
-  for (let index = groupedFeed.length - 1; index >= 0; index -= 1) {
-    const entry = groupedFeed[index];
-    if (entry?.type === "run-fold") {
-      latestRunFoldId = entry.id;
-      break;
-    }
-  }
   const historyLoading = props.historyControls?.loading ?? false;
   const listExtraData = {
     appearance: listAppearanceData,
@@ -4788,8 +4744,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setupFoldRowId,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
-    latestRunFoldId,
-    threadActiveAgentCount,
   };
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
@@ -5338,8 +5292,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (
           entry.agents ||
           entry.agentsOnly ||
-          entry.deferredWorkItemIds?.length ||
-          (entry.id === latestRunFoldId && threadActiveAgentCount > 0)
+          entry.threadActiveAgents ||
+          entry.deferredWorkItemIds?.length
         ) {
           return undefined;
         }
@@ -5479,8 +5433,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
-            isLatestRunFold: info.item.id === latestRunFoldId,
-            threadActiveAgentCount: info.item.id === latestRunFoldId ? threadActiveAgentCount : 0,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
             setupDetailsOpen,

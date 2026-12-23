@@ -3,7 +3,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  deriveThreadSubagentsOverviewCached,
+  deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   subagentThreadTarget,
@@ -28,7 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,8 +42,7 @@ import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.type
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
-import { environmentProjects } from "../../state/projects";
+import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -267,44 +266,6 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
   });
 }
 
-/** Every agent running in the thread, whichever turn or parent agent started it. */
-export function useThreadActiveAgentCount(target: AgentsTarget | null): number {
-  const locale = useLocale();
-  const messages = useMessages();
-  const subagentsSource = useAtomValue(
-    target === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(target),
-  );
-  const descendantShells = useAtomValue(
-    target === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
-  );
-  const runningSubagentCount = useAtomValue(
-    target === null
-      ? EMPTY_THREAD_SHELL_ATOM
-      : environmentThreadShells.quietThreadShellAtom(target),
-    (shell) => shell?.runningSubagentCount ?? 0,
-  );
-  const familySettled = useAtomValue(
-    target === null
-      ? NO_FAMILY_READ_ATOM
-      : threadFamilies.familyAtom(target.environmentId, target.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
-  if (target === null) return 0;
-  const overview = deriveThreadSubagentsOverviewCached({
-    currentThreadId: target.threadId,
-    projection: subagentsSource,
-    shells: descendantShells,
-    childShellsComplete: familySettled,
-    resolve: messages,
-    resolveKey: locale,
-  });
-  return Math.max(overview.liveCount, runningSubagentCount);
-}
-
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
   const familySettled = useAtomValue(
@@ -348,7 +309,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
   const gt = useGT();
-  const locale = useLocale();
   const messages = useMessages();
 
   useMountThreadFamily(target, "sheet");
@@ -358,27 +318,29 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
-  const parentEnvShell = useQuietThreadShell(target);
-  const parentShell = parentEnvShell?.source ?? null;
+  const parentShell = useQuietThreadShell(target)?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
-  const projectsById = useAtomValue(
-    environmentProjects.environmentProjectIndexAtom(target.environmentId),
-  );
+  const allProjects = useProjects();
 
   const providerLookup = buildSubagentProviderLookup(serverConfig);
+  const projectsById = new Map<ProjectId, OrchestrationProjectShell>();
+  for (const project of allProjects) {
+    if (project.environmentId === target.environmentId) {
+      projectsById.set(project.id, project);
+    }
+  }
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   if (parentShell !== null) shellsById.set(parentShell.id, parentShell);
   for (const shell of descendantShells) {
     shellsById.set(shell.id, shell);
   }
 
-  const overview = deriveThreadSubagentsOverviewCached({
+  const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete: familyReadState === "settled",
     resolve: messages,
-    resolveKey: locale,
   });
   const reachSubagents = [
     ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -469,7 +431,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}
-      getItemType={(item) => item.kind}
       estimatedItemSize={76}
       recycleItems
       // UIKit must inset content beneath the floating translucent iOS header.
@@ -484,6 +445,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           return (
             <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
               <ThreadWorkflowGroup
+                key={item.key}
                 environmentId={target.environmentId}
                 subagent={item.subagent}
                 group={item.group}
@@ -528,11 +490,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     />
   );
 
-  const count = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
-  const subtitle =
-    count > 0
-      ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
-      : undefined;
+  const count = overview.liveCount;
+  const subtitle = hasLiveAgent
+    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
+    : undefined;
 
   if (isInspector) {
     return (
@@ -621,7 +582,7 @@ function AgentRow(props: {
   readonly tree: AgentTreeContext;
 }) {
   if (props.row.stopTarget !== null) {
-    return <StoppableAgentRow {...props} />;
+    return <StoppableAgentRow key={props.row.key} {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
 }

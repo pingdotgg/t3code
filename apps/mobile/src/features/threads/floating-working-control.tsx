@@ -169,20 +169,18 @@ export function FloatingWorkingControl(props: {
     hasAgents ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
-  const agentsCompact =
+  const agentsShareCapsule =
     hasStatus || extensionStatus !== null || actions.length > 0 || hasPreview || hasQueue;
   const agentsText =
-    agents === null
-      ? ""
-      : agentsCompact && agents.active
-        ? gt({ context: "number of agents working" })`${plural(
-            { count: agents.liveCount },
-            {
-              one: part`${{ count: agents.liveCount }} active`,
-              other: part`${{ count: agents.liveCount }} active`,
-            },
-          )}`
-        : agents.label;
+    agents !== null && agents.liveCount > 0 && agentsShareCapsule
+      ? gt({ context: "number of agents working" })`${plural(
+          { count: agents.liveCount },
+          {
+            one: part`${{ count: agents.liveCount }} active`,
+            other: part`${{ count: agents.liveCount }} active`,
+          },
+        )}`
+      : agents?.label;
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
@@ -286,15 +284,13 @@ export function FloatingWorkingControl(props: {
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
         >
-          {hasStatus || extensionStatus !== null || actions.length > 0 || hasPreview ? (
-            <View className="absolute left-0 h-4 w-px bg-border" />
-          ) : null}
-          {agents.active ? (
-            <SubagentStatusDot tone="working" placement="inline" halo />
+          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
+          {agents.liveCount > 0 ? (
+            <SubagentStatusDot tone="working" halo />
           ) : (
             <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
           )}
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground" numberOfLines={1}>
+          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
             {agentsText}
           </Text>
         </Pressable>
@@ -315,11 +311,7 @@ export function FloatingWorkingControl(props: {
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
-          {hasStatus ||
-          extensionStatus !== null ||
-          actions.length > 0 ||
-          hasPreview ||
-          hasAgents ? (
+          {hasStatus || hasPreview || hasAgents ? (
             <View className="absolute left-0 h-4 w-px bg-border" />
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />

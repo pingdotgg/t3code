@@ -8,7 +8,7 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  deriveThreadSubagentsOverviewCached,
+  deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveThreadSubagentsPillSegment,
@@ -44,6 +44,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -432,42 +433,6 @@ function AgentRowBody(props: {
   );
 }
 
-/** Every agent running in the thread, whichever turn or parent agent started it. */
-export function useThreadActiveAgentCount(target: ScopedThreadRef | null): number {
-  const m = useMessages();
-  const subagentsSource = useAtomValue(
-    target === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(target),
-  );
-  const descendantShells = useAtomValue(
-    target === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
-  );
-  const runningSubagentCount = useAtomValue(
-    target === null
-      ? EMPTY_THREAD_SHELL_ATOM
-      : environmentThreadShells.quietThreadShellAtom(target),
-    (shell) => shell?.runningSubagentCount ?? 0,
-  );
-  const childShellsComplete = useAtomValue(
-    target === null
-      ? NO_FAMILY_READ_ATOM
-      : threadFamilies.familyAtom(target.environmentId, target.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
-  if (target === null) return 0;
-  const overview = deriveThreadSubagentsOverviewCached({
-    currentThreadId: target.threadId,
-    projection: subagentsSource,
-    shells: descendantShells,
-    childShellsComplete,
-    resolve: m,
-  });
-  return Math.max(overview.liveCount, runningSubagentCount);
-}
-
 /** apps/mobile's ThreadAgentsSheet: all subagents across turns as a connected tree, with Stop. */
 export interface ThreadAgentsInspectorProps {
   readonly environmentId: EnvironmentId;
@@ -496,21 +461,21 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
-  const parentEnvShell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const parentShell = parentEnvShell?.source ?? null;
+  const parentShell =
+    useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
-  const envProjects = useAtomValue(
-    environmentProjects.environmentProjectsAtom(threadRef.environmentId),
-  );
+  const allProjects = useAtomValue(environmentProjects.projectsAtom);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
   const projectsById = useMemo(() => {
     const map = new Map<ProjectId, OrchestrationProjectShell>();
-    for (const project of envProjects) {
-      map.set(project.id, project);
+    for (const project of allProjects) {
+      if (project.environmentId === threadRef.environmentId) {
+        map.set(project.id, project);
+      }
     }
     return map;
-  }, [envProjects]);
+  }, [allProjects, threadRef.environmentId]);
   const shellsById = useMemo(() => {
     const map = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (parentShell !== null) map.set(parentShell.id, parentShell);
@@ -522,7 +487,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const overview = useMemo(
     () =>
-      deriveThreadSubagentsOverviewCached({
+      deriveThreadSubagentsOverview({
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
@@ -611,7 +576,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
-  const running = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
+  const running = overview.liveCount;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -693,8 +658,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 }
 
 /**
- * apps/mobile's floating status pills above the composer: the agents running in the thread, or
- * this turn's finished ones, opening the agents screen, beside the queue.
+ * apps/mobile's floating status pills above the composer: the agents running in the thread, or this
+ * turn's finished ones, opening the agents screen, beside the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
@@ -706,11 +671,13 @@ export function ThreadStatusPills(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
-  const liveCount = useThreadActiveAgentCount(props.threadRef);
-  const agents = props.hasSubagents ? resolveThreadSubagentsPillSegment(liveCount, turn, m) : null;
+  const activeCount = useAtomValue(threadActiveAgentCountAtom(props.threadRef));
+  const agents = props.hasSubagents
+    ? resolveThreadSubagentsPillSegment(activeCount, turn, m)
+    : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   const label =
-    agents.active && props.queuedCount > 0
+    agents.liveCount > 0 && props.queuedCount > 0
       ? m(
           msg({ context: "number of agents working" })`${plural(
             { count: agents.liveCount },
@@ -742,7 +709,7 @@ export function ThreadStatusPills(props: {
             paddingRight: 12,
           }}
         >
-          {agents.active ? (
+          {agents.liveCount > 0 ? (
             <SubagentStatusDot tone="working" />
           ) : (
             <Icon name="person.2" size={13} color={theme.foreground} />

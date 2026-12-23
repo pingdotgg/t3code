@@ -197,6 +197,7 @@ import {
 import {
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -261,11 +262,7 @@ import {
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import {
-  useThreadActiveAgentCount,
-  useThreadHasSubagents,
-  useThreadTurnSubagents,
-} from "./ThreadAgentsSheet";
+import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -683,9 +680,9 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const threadActiveAgentCount = useThreadActiveAgentCount(props.selectedThreadDetailRef);
+  const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(props.selectedThreadDetailRef));
   const agentsSegment = hasSubagents
-    ? resolveThreadSubagentsPillSegment(threadActiveAgentCount, turnSubagents, messages)
+    ? resolveThreadSubagentsPillSegment(activeAgentCount, turnSubagents, messages)
     : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
@@ -1827,7 +1824,7 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
-    threadActiveAgentCount,
+    activeAgentCount,
     onOpenAgents: hasSubagents
       ? () => {
           Keyboard.dismiss();

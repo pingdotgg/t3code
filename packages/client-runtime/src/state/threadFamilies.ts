@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
@@ -18,18 +19,20 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
-import { arrayElementsEqual } from "./entities.ts";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
+import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 
-const EMPTY_MOUNTS: ReadonlyMap<
-  string,
-  Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>
-> = new Map();
+interface MountedRows {
+  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
+  readonly count: number;
+}
+const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
@@ -44,6 +47,36 @@ export function threadFamilyRead(
   if (result.waiting) return "pending";
   if (AsyncResult.isFailure(result)) return "failed";
   return AsyncResult.isSuccess(result) ? "settled" : "pending";
+}
+
+/** How many agents run in a thread, whichever turn or agent started them, as the Agents sheet counts. */
+export function createThreadActiveAgentCountAtom(input: {
+  readonly subagentsSourceAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Parameters<typeof deriveThreadSubagentsOverview>[0]["projection"]>;
+  readonly descendantSubagentsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly familyAtom: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+}) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make(
+      (get) =>
+        deriveThreadSubagentsOverview({
+          currentThreadId: ref.threadId,
+          projection: get(input.subagentsSourceAtom(ref)),
+          shells: get(input.descendantSubagentsAtom(ref)),
+          childShellsComplete:
+            threadFamilyRead(get(input.familyAtom(ref.environmentId, ref.threadId))) === "settled",
+        }).liveCount,
+    ).pipe(Atom.withLabel(`environment-thread-active-agents:${key}`));
+  });
+  const none = Atom.make(0);
+  return (ref: ScopedThreadRef | null) => (ref === null ? none : family(threadKey(ref)));
 }
 
 /**
@@ -156,8 +189,6 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
 
-  const mountCounts = new WeakMap<AtomRegistry.AtomRegistry, Map<string, Map<string, number>>>();
-
   /**
    * Merges `rows` behind the shell rows until the returned release runs. Reads read under `key`
    * share one entry; each read's `snapshotSequence` decides which removals drop its rows.
@@ -168,47 +199,23 @@ export function createThreadFamilyAtoms<R, ER, E>(
     key: string,
     rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
   ): (() => void) => {
-    let byEnv = mountCounts.get(registry);
-    if (byEnv === undefined) {
-      byEnv = new Map();
-      mountCounts.set(registry, byEnv);
-    }
-    let counts = byEnv.get(environmentId);
-    if (counts === undefined) {
-      counts = new Map();
-      byEnv.set(environmentId, counts);
-    }
-    const prevCount = counts.get(key) ?? 0;
-    counts.set(key, prevCount + 1);
     const atom = mountsAtom(environmentId);
     const mounts = registry.get(atom);
-    if (prevCount === 0 || !mounts.has(key)) {
-      registry.set(atom, new Map(mounts).set(key, mounts.get(key) ?? rows));
-    }
+    const entry = mounts.get(key);
+    registry.set(
+      atom,
+      new Map(mounts).set(key, { rows: entry?.rows ?? rows, count: (entry?.count ?? 0) + 1 }),
+    );
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const currentByEnv = mountCounts.get(registry);
-      const currentCounts = currentByEnv?.get(environmentId);
-      const current = currentCounts?.get(key);
-      if (currentByEnv === undefined || currentCounts === undefined || current === undefined) {
-        return;
-      }
-      if (current > 1) {
-        currentCounts.set(key, current - 1);
-        return;
-      }
-      currentCounts.delete(key);
-      if (currentCounts.size === 0) {
-        currentByEnv.delete(environmentId);
-        if (currentByEnv.size === 0) mountCounts.delete(registry);
-      }
       if (!registry.getNodes().has(atom)) return;
-      const currentMounts = registry.get(atom);
-      if (!currentMounts.has(key)) return;
-      const next = new Map(currentMounts);
-      next.delete(key);
+      const next = new Map(registry.get(atom));
+      const entry = next.get(key);
+      if (entry !== undefined && entry.count > 1)
+        next.set(key, { ...entry, count: entry.count - 1 });
+      else next.delete(key);
       registry.set(atom, next);
     };
   };
@@ -307,7 +314,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const families =
         mounts.size === 0
           ? EMPTY_READS
-          : [...mounts.values()].flatMap((rows) =>
+          : [...mounts.values()].flatMap(({ rows }) =>
               get(rows).filter((read) => read.snapshotSequence >= cut),
             );
       // Most shell updates move only the cursor. With the same rows, removals and families, keep

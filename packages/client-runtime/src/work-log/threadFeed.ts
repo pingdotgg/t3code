@@ -315,6 +315,8 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
+      /** Every agent running in the thread, on the latest fold only. */
+      readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2306,6 +2308,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  /** Every agent running in the thread; without it the latest fold counts only its own turn's. */
+  readonly activeAgentCount?: number | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2331,7 +2335,6 @@ function mobileAgentRows(
   agents: ThreadFeedActivity[],
   expanded: boolean,
   display: ThreadFeedDisplay,
-  childThreadInputKeys: ReadonlySet<string> | null,
   groupId: string,
   expandedGroups: ReadonlySet<string>,
   resolve: M,
@@ -2339,28 +2342,19 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  const uniqueAgents = new Set<string>();
   const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
-    uniqueAgents.add(
-      item.remoteChild !== undefined
-        ? `remote:${item.remoteChild.environmentId}:${item.remoteChild.threadId}`
-        : item.childThreadId !== null
-          ? `child:${item.childThreadId}`
-          : `item:${item.id}`,
-    );
     const live = isLiveSubagentTurnItem(item);
-    const childId = item.remoteChild?.threadId ?? item.childThreadId;
-    const childEnvironmentId = item.remoteChild?.environmentId ?? display.environmentId;
     if (
       item.status === "failed" ||
       item.status === "waiting" ||
-      (childThreadInputKeys !== null &&
-        childId !== null &&
-        childEnvironmentId !== undefined &&
-        childThreadInputKeys.has(`${childEnvironmentId}:${childId}`))
+      display.childThreadInputs?.some(
+        (child) =>
+          child.id === (item.remoteChild?.threadId ?? item.childThreadId) &&
+          child.environmentId === (item.remoteChild?.environmentId ?? display.environmentId),
+      )
     ) {
       visible.add(activity);
     } else if (expanded) {
@@ -2384,7 +2378,7 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: uniqueAgents.size }, visible, toggle, last };
+  return { counts: { active, total: agents.length }, visible, toggle, last };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2586,10 +2580,6 @@ export function deriveThreadFeedPresentation(
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
   if (display.hasSubagents) {
-    const childThreadInputKeys =
-      display.childThreadInputs && display.childThreadInputs.length > 0
-        ? new Set(display.childThreadInputs.map((child) => `${child.environmentId}:${child.id}`))
-        : null;
     const foldIds = new Set<RunId>();
     for (const fold of foldsByAnchorId.values()) foldIds.add(fold.runId);
     if (liveFold) foldIds.add(liveFold.runId);
@@ -2613,7 +2603,6 @@ export function deriveThreadFeedPresentation(
           agents,
           !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
-          childThreadInputKeys,
           `agents:${runId}`,
           expandedWorkGroupIds,
           resolve,
@@ -2816,9 +2805,9 @@ export function deriveThreadFeedPresentation(
       waitingOn > 0 &&
       lastContentRow?.type === "activity-group" &&
       lastContentRow.runId === activeRunId &&
-      countLiveSubagentTurnItems(
-        lastContentRow.activities.map(({ projectedItem }) => projectedItem.item),
-      ) === waitingOn;
+      lastContentRow.activities.filter(({ projectedItem }) =>
+        isLiveSubagentTurnItem(projectedItem.item),
+      ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
@@ -2896,7 +2885,60 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return result;
+  return display.hasSubagents && display.activeAgentCount !== undefined
+    ? withThreadActiveAgents(result, display.activeAgentCount)
+    : result;
+}
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+
+/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
+  const index = rows.findLastIndex((row) => row.type === "run-fold");
+  const fold = rows[index];
+  if (fold?.type !== "run-fold") return rows;
+  let counted = threadActiveAgentRows.get(fold);
+  if (counted?.threadActiveAgents !== count) {
+    counted = { ...fold, threadActiveAgents: count };
+    threadActiveAgentRows.set(fold, counted);
+  }
+  const next = rows.slice();
+  next[index] = counted;
+  return next;
+}
+
+/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+export function runFoldAgentsLink(
+  fold: ThreadFeedRunFoldRow,
+  resolve: M,
+): { readonly label: string; readonly active: boolean } | null {
+  const own = fold.agents?.active ?? 0;
+  const running = fold.threadActiveAgents ?? own;
+  if (running > (fold.expanded ? own : 0)) {
+    return {
+      label: resolve(
+        msg`${plural(
+          { count: running },
+          {
+            one: part`${{ count: running }} active agent`,
+            other: part`${{ count: running }} active agents`,
+          },
+        )}`,
+      ),
+      active: true,
+    };
+  }
+  if (fold.agentsOnly) return { label: fold.label, active: false };
+  const count = fold.agents?.total ?? 0;
+  if (fold.expanded || count === 0) return null;
+  return {
+    label: resolve(
+      msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+    ),
+    active: false,
+  };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();

@@ -31,6 +31,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -150,7 +151,6 @@ export interface TimelineActions {
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
-export const ThreadActiveAgentCountContext = createContext(0);
 
 function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
@@ -183,7 +183,6 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  readonly isLatestRunFold?: boolean;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
 }
@@ -1004,73 +1003,13 @@ const RunFold = memo(function RunFold(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  readonly isLatestRunFold?: boolean;
-}) {
-  if (props.isLatestRunFold) {
-    return (
-      <LatestRunFold
-        entry={props.entry}
-        foldLoadFailed={props.foldLoadFailed}
-        worktreeSetupFold={props.worktreeSetupFold}
-      />
-    );
-  }
-  return (
-    <RunFoldBody
-      entry={props.entry}
-      foldLoadFailed={props.foldLoadFailed}
-      worktreeSetupFold={props.worktreeSetupFold}
-      threadActiveAgentCount={0}
-    />
-  );
-});
-
-function LatestRunFold(props: {
-  readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
-  readonly foldLoadFailed?: boolean;
-  readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-}) {
-  const threadActiveAgentCount = useContext(ThreadActiveAgentCountContext);
-  return (
-    <RunFoldBody
-      entry={props.entry}
-      foldLoadFailed={props.foldLoadFailed}
-      worktreeSetupFold={props.worktreeSetupFold}
-      threadActiveAgentCount={threadActiveAgentCount}
-    />
-  );
-}
-
-function RunFoldBody(props: {
-  readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
-  readonly foldLoadFailed?: boolean;
-  readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  readonly threadActiveAgentCount: number;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const turnActive = entry.agents?.active ?? 0;
-  const effectiveActive = !entry.expanded
-    ? Math.max(turnActive, props.threadActiveAgentCount)
-    : props.threadActiveAgentCount > turnActive
-      ? props.threadActiveAgentCount
-      : 0;
-  const count = !entry.expanded ? effectiveActive || entry.agents?.total || 0 : effectiveActive;
-  const agentsLabel =
-    effectiveActive > 0
-      ? m(
-          msg`${plural({ count: effectiveActive }, { one: part`${{ count: effectiveActive }} active agent`, other: part`${{ count: effectiveActive }} active agents` })}`,
-        )
-      : entry.agentsOnly
-        ? entry.label
-        : count > 0
-          ? m(
-              msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-            )
-          : null;
+  const agentsLink = runFoldAgentsLink(entry, m);
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -1112,7 +1051,7 @@ function RunFoldBody(props: {
             )}
           </Pressable>
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <>
             {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
             <Pressable
@@ -1122,25 +1061,21 @@ function RunFoldBody(props: {
                 maxWidth: "52%",
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 6,
+                gap: 4,
               }}
             >
-              {effectiveActive > 0 ? <SubagentStatusDot tone="working" /> : null}
+              {agentsLink.active ? <SubagentStatusDot tone="working" /> : null}
               <Text
                 fontSize={14}
                 fontWeight="medium"
-                color={effectiveActive > 0 ? theme.foreground : theme.muted}
+                color={agentsLink.active ? theme.foreground : theme.muted}
                 numberOfLines={1}
                 iosRenderer="core-text"
                 layout={FLEX_SHRINK}
               >
-                {agentsLabel}
+                {agentsLink.label}
               </Text>
-              <Icon
-                name="chevron.right"
-                size={12}
-                color={effectiveActive > 0 ? theme.foreground : theme.iconSubtle}
-              />
+              <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
             </Pressable>
           </>
         ) : null}
@@ -1164,7 +1099,7 @@ function RunFoldBody(props: {
       <View layout={RUN_FOLD_DIVIDER} style={styles.divider} />
     </View>
   );
-}
+});
 
 const SHIMMER_SLOT = { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 } as const;
 const SHIMMER_CONTENT = {
@@ -2112,7 +2047,6 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           entry={entry}
           foldLoadFailed={props.row.foldLoadFailed}
           worktreeSetupFold={props.row.worktreeSetupFold}
-          isLatestRunFold={props.row.isLatestRunFold}
         />
       );
     case "thinking":
