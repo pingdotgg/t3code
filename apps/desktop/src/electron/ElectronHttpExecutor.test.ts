@@ -573,7 +573,10 @@ function serveRanges(target: string, reply: (body: string, request: number) => R
     const request = Object.assign(new NodeEvents.EventEmitter(), {
       abort: () => aborts.push(range),
       end: () => {
-        const response = startResponse(request, answer.status ?? 206, {});
+        // Range units are case-insensitive, and some mirrors capitalize them.
+        const response = startResponse(request, answer.status ?? 206, {
+          "content-range": `${range.replace("bytes=", "Bytes ")}/${target.length}`,
+        });
         if (answer.stall) {
           response.write(Buffer.from(answer.body, "latin1"));
         } else if (answer.abort) {

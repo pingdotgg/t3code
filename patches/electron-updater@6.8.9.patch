@@ -1,5 +1,5 @@
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
-index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b0d202ca5 100644
+index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..804da5716c15a44e41713f6ef19e9f180daaf2cc 100644
 --- a/out/electronHttpExecutor.js
 +++ b/out/electronHttpExecutor.js
 @@ -3,7 +3,34 @@ Object.defineProperty(exports, "__esModule", { value: true });
@@ -133,7 +133,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +                        }
 +                        const resumed = offset > 0 && response.statusCode === 206;
 +                        const contentRange = (0, builder_util_runtime_1.safeGetHeader)(response, "content-range");
-+                        if (resumed && (contentRange == null || !contentRange.startsWith(`bytes ${offset}-`))) {
++                        if (resumed && (contentRange == null || !contentRange.toLowerCase().startsWith(`bytes ${offset}-`))) {
 +                            callback(new Error(`Cannot resume download at byte ${offset}, got Content-Range ${contentRange}`));
 +                            return;
 +                        }
@@ -402,7 +402,7 @@ index d6d5debc7943011135e97124b755a41268199313..729d0dac06c8ad3dadd470f8aed35bcf
          }
 diff --git a/out/differentialDownloader/installerDownload.js b/out/differentialDownloader/installerDownload.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..533bd63a99da7eb5af9d51e2a16bb6267a724f6e
+index 0000000000000000000000000000000000000000..aa8e0d5913b486fd3ceb7fe35c2247a50fd866c5
 --- /dev/null
 +++ b/out/differentialDownloader/installerDownload.js
 @@ -0,0 +1,450 @@
@@ -819,7 +819,7 @@ index 0000000000000000000000000000000000000000..533bd63a99da7eb5af9d51e2a16bb626
 +                return;
 +            }
 +            const contentRange = (0, builder_util_runtime_1.safeGetHeader)(response, "content-range");
-+            if (response.statusCode !== 206 || (contentRange != null && !contentRange.startsWith(`bytes ${position.offset}-`))) {
++            if (response.statusCode !== 206 || (contentRange != null && !contentRange.toLowerCase().startsWith(`bytes ${position.offset}-`))) {
 +                settle((0, builder_util_runtime_1.newError)(`Range request for bytes ${position.offset}-${end - 1} got status ${response.statusCode}, Content-Range ${contentRange}`, "ERR_UPDATER_RANGE_NOT_SUPPORTED"));
 +                return;
 +            }
