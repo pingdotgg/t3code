@@ -16746,7 +16746,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 } else {
                   yield* endSubagentsOfReplacedQuery(context);
                 }
-              }),
+                // A continuation can still be replaying buffered frames, which may include its result.
+              }, sdkMessageLock.withPermits(1)),
             ),
             Effect.ensuring(Deferred.succeed(closed, undefined)),
             Effect.forkIn(sessionScope),

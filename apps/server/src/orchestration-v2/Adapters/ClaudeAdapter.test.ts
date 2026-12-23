@@ -10150,6 +10150,46 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
+    Effect.gen(function* () {
+      const exits: Array<Effect.Effect<void>> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          // The replayed result reads a subagent's transcript; Claude exits during that read.
+          subagentModel: () =>
+            Effect.suspend(() => exits.pop() ?? Effect.void).pipe(
+              Effect.andThen(TestClock.adjust("1 second")),
+              Effect.as(null),
+            ),
+        },
+      });
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+
+      const subagent = { taskId: "wake-subagent", toolUseId: "toolu_wake_subagent" };
+      yield* h.claude.emitAll([
+        wakeNotification,
+        wakeTurnInit,
+        F.taskStarted({ ...subagent, taskType: "local_agent" }),
+        F.taskNotification(subagent),
+        wakeAssistant,
+      ]);
+      yield* h.claude.emitAndWait(wakeResult);
+      exits.push(h.claude.endStream);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+
+      yield* h.startTurn("What did the build say?", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn("It passed.");
+      assert.deepEqual(
+        h.harness.terminals().map((terminal) => terminal.status),
+        ["completed", "completed", "completed"],
+      );
+      assert.lengthOf(exits, 0);
+      assert.equal(h.claude.processCount(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("ignores a zero-turn task-notification origin result during a normal user turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
