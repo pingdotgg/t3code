@@ -16,6 +16,8 @@ import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  executableLinkPath,
+  needsExecQuoting,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -178,6 +180,19 @@ export const make = Effect.gen(function* () {
             );
           }
           execTarget = handlerPath;
+        } else if (
+          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+          needsExecQuoting(process.execPath)
+        ) {
+          // Registration creates the link after startup; a second instance must not undo its entry.
+          const linkPath = executableLinkPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          try {
+            if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
+          } catch {}
         }
         NodeFS.writeFileSync(
           desktopEntryPath,
