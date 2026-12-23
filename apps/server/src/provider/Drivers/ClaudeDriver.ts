@@ -3,6 +3,7 @@ import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -73,6 +74,7 @@ import {
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -89,6 +91,7 @@ export type ClaudeDriverEnv =
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
+  | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | HttpClient.HttpClient
@@ -230,10 +233,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
+    // Claude Code lets a token in its settings replace the process one.
+    const settingsToken = effectiveConfig.enabled
+      ? (yield* readClaudeSettingsEnv(effectiveConfig, undefined, processEnv))
+          .CLAUDE_CODE_OAUTH_TOKEN
+      : undefined;
+    const oauthToken = (
+      typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN
+    )?.trim();
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
+    // A token overrides that sign-in, so the file's organization is not the token's.
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        allowed && !oauthToken
+          ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath)
+          : Effect.undefined,
       ),
     );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
@@ -356,9 +370,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       }
       const capabilities = probed.success;
       const usesSavedOAuth =
-        Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
-        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+        Boolean(capabilities.subscriptionType) && !capabilities.apiKeySource && !oauthToken;
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
       const auth =
         capabilities.email || workspaceId
@@ -524,6 +536,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
 
+    const digest = yield* Digest.Digest;
+    const tokenHash = oauthToken
+      ? yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(oauthToken))
+      : undefined;
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -533,6 +550,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       // macOS keys logins by the literal config directory, even across symlinks.
       ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
+      // Claude Code prefers this token to the directory's login, so its limits belong to the token.
+      ...(tokenHash && {
+        usageLimitKey: `token:${tokenHash}`,
+        usageLimitKeyIsCredential: true,
+      }),
       displayName,
       accentColor,
       enabled,

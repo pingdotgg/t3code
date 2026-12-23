@@ -431,7 +431,11 @@ const make = Effect.gen(function* () {
       auth.type !== "customEndpoint" &&
       auth.type !== "bedrock" &&
       auth.type !== "vertex" &&
-      (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId)
+      (auth.status === "unknown" ||
+        auth.email ||
+        auth.workspaceId ||
+        auth.profileId ||
+        (instance.usageLimitKeyIsCredential && auth.type !== "cloudProvider"))
         ? shared
         : individual;
     const previous = known && known !== key ? accounts.get(known) : undefined;
