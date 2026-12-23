@@ -11447,7 +11447,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .join("\n");
         assert.include(
           plan,
-          "COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx (thread_id=? AND ordinal>? AND ordinal<?)",
+          "COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
         );
         assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, []), []);
         // Exceeds SQLite's default 32,766 bound-parameter limit.

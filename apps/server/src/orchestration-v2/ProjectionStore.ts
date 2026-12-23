@@ -5331,17 +5331,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
-    /** The ordinal of the runs' first (`MIN`) or last (`MAX`) row, to bound an ordinal index walk. */
-    const edgeOrdinalOf = (edge: "MIN" | "MAX", runIds: ReadonlyArray<RunId>) => sql`(
-      SELECT ${sql.literal(edge)}((
-        SELECT ${sql.literal(edge)}(ordinal) FROM orchestration_v2_projection_turn_items
-        WHERE run_id = wanted.value
-      ))
-      FROM json_each(${encodeIdList(runIds)}) AS wanted
-    )`;
-
-    /** Tests runs on a covering index walk, where a seek per run would only add a second index. */
-    const runIdsMatchOnWalk = (runIds: ReadonlyArray<RunId | null>) => {
+    /** For a query pinned to a covering index; `turnItemRunIdsMatch` would add a second one. */
+    const runIdsMatchOnIndex = (runIds: ReadonlyArray<RunId | null>) => {
       const ids = runIds.filter((id) => id !== null);
       const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))`;
       return ids.length < runIds.length ? sql`(run_id IS NULL OR ${inRuns})` : inRuns;
@@ -8427,8 +8418,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
           );
         }
-        // Even a payload's size costs a table read, so the index picks the rows before any is
-        // measured. Measuring first read every page of a long thread from disk.
+        // Even a payload's size costs a table read, so a covering index picks the rows before any
+        // is measured. Runs are sought one by one: a walk between two distant runs reads every row
+        // in between. Imported rows have no run to seek, and come with most of their thread.
+        const seeksRuns = runIds !== undefined && !runIds.includes(null);
         const rows = yield* sql<{
           readonly rowid: number;
           readonly turn_item_id: string;
@@ -8440,14 +8433,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT rowid, turn_item_id, run_id, type, ordinal,
             ${mode === "switch" ? eligible : sql`1`} AS eligible
           FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+            ${seeksRuns ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`}
           WHERE thread_id = ${threadId} AND inline_work_output >= 0
-            ${runIds === undefined ? sql`` : sql`AND ${runIdsMatchOnWalk(runIds)}`}
-            ${
-              runIds?.every((id) => id !== null)
-                ? sql`AND ordinal BETWEEN ${edgeOrdinalOf("MIN", runIds)} AND ${edgeOrdinalOf("MAX", runIds)}`
-                : sql``
-            }
+            ${runIds === undefined ? sql`` : sql`AND ${runIdsMatchOnIndex(runIds)}`}
           ORDER BY ordinal ASC, turn_item_id ASC
         `;
         const past = toolRowsPastHandoff(rows);
@@ -8583,14 +8571,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread_id = ${threadId}
             AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
-            AND ${runIdsMatchOnWalk(input.runIds)}
+            AND ${runIdsMatchOnIndex(input.runIds)}
             ${input.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${input.before.ordinal}, ${input.before.id})`}
             ${
               // Ends the walk at the runs' first rows once their items run out, instead of going
               // on through older history. Imported rows open the thread, so they need no bound.
               runIds.length < input.runIds.length
                 ? sql``
-                : sql`AND ordinal >= ${edgeOrdinalOf("MIN", runIds)}`
+                : sql`AND ordinal >= (
+                    SELECT MIN((
+                      SELECT MIN(ordinal) FROM orchestration_v2_projection_turn_items
+                      WHERE run_id = wanted.value
+                    ))
+                    FROM json_each(${encodeIdList(runIds)}) AS wanted
+                  )`
             }
           ORDER BY ordinal DESC, turn_item_id DESC
           LIMIT ${input.limit}
