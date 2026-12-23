@@ -113,6 +113,11 @@ export function providerConfigSections(
     const id: ProviderTextId = `config.${field.key}`;
     const managedReason = locks?.configKeys.has(field.key) ? locks.reason : undefined;
     const footer = footerOf(field.description, managedReason);
+    const problem = !props.problems.has(id)
+      ? undefined
+      : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+        ? m(msg("Enter a value."))
+        : m(msg("Enter a valid value. It was not saved."));
     if (field.control === "switch") {
       return (
         <GroupedSection key={id} {...footer}>
@@ -150,7 +155,7 @@ export function providerConfigSections(
     if (field.secret) {
       const setting = providerConfigSecret(description, field);
       return (
-        <GroupedSection key={id} {...footer}>
+        <GroupedSection key={id} problem={problem} {...footer}>
           <SecretRow
             setting={setting}
             disabled={disabled}
@@ -161,14 +166,7 @@ export function providerConfigSections(
     }
     const saved = savedProviderText(instance, id);
     return (
-      <GroupedSection
-        key={id}
-        title={field.label}
-        problem={
-          props.problems.has(id) ? m(msg("Enter a valid value. It was not saved.")) : undefined
-        }
-        {...footer}
-      >
+      <GroupedSection key={id} title={field.label} problem={problem} {...footer}>
         <FieldRow
           key={`${draft.revision}:${saved}`}
           {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}

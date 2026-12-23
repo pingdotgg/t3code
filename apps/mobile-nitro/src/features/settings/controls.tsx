@@ -63,6 +63,7 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 }
 
 function RowBody(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -82,6 +83,13 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={props.disabled === true ? theme.tertiary : theme.iconMuted}
+        />
+      )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -103,18 +111,22 @@ function RowBody(props: {
 
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      disabled={props.disabled === true || props.dimmed === true}
       trailing={
         props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
@@ -323,7 +335,7 @@ export function FieldRow(props: {
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
-  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
   /** Masks the text, with an eye to show it. */
   readonly secret?: boolean;
@@ -366,6 +378,7 @@ export function FieldRow(props: {
         defaultValue={props.defaultValue}
         placeholder={placeholder}
         multiline={multiline}
+        verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
         {...(disabled || props.verbatim === true
           ? {
