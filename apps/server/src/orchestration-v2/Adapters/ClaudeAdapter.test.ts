@@ -5513,7 +5513,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const mcpApps = h.runtime.mcpApps!;
       const target = { providerThread: h.providerThread, server: PROBE_SERVER_STATUS.name };
       const [listed] = yield* mcpApps.listTools(target);
-      assert.equal(listed?.requiresApproval, !row.readOnly);
+      assert.equal(listed?.requiresApproval === true, !row.readOnly);
       assert.deepEqual(
         listed?.annotations,
         row.readOnly ? { readOnlyHint: true, destructiveHint: false } : { destructiveHint: false },

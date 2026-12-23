@@ -9,8 +9,9 @@ import {
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
 import {
+  createMcpAppToolReviews,
   mcpAppToolApprovals,
-  type McpAppToolAnswer,
+  type McpAppToolReview,
 } from "@t3tools/client-runtime/mcp-apps/approvals";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -30,7 +31,7 @@ import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
+import { type EdgeInsets, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
@@ -44,7 +45,7 @@ import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, shareFile, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -80,23 +81,6 @@ const commandFailure = (result: {
 
 const confirm = (title: string, message: string, confirmTitle: string) =>
   confirmAlert({ title, message, confirmTitle });
-
-/** Like confirm, with a third button that also allows the tool's later calls from this card. */
-const confirmTool = async (
-  title: string,
-  message: string,
-  canRemember: boolean,
-): Promise<McpAppToolAnswer> => {
-  const answers: ReadonlyArray<McpAppToolAnswer> = canRemember
-    ? ["deny", "always", "once"]
-    : ["deny", "once"];
-  const index = await showAlert(title, message, [
-    { title: mNow(msg("Cancel")), style: "cancel" },
-    ...(canRemember ? [{ title: mNow(msg("Allow on this card")) }] : []),
-    { title: mNow(msg({ context: "verb, confirm button" })`Allow`) },
-  ]);
-  return answers[index] ?? "deny";
-};
 
 const declined = () => new McpAppHostRefusal({ message: "Declined by the user." });
 
@@ -294,7 +278,12 @@ export function McpAppFrame(props: {
   }, [host, detailAtom]);
   const userActive = useRef(false);
   // Teardown completions check this so a replaced document's late callback is ignored.
-  const currentHost = useRef<{ readonly id: string; readonly host: McpAppHost } | null>(null);
+  const currentHost = useRef<{
+    readonly id: string;
+    readonly host: McpAppHost;
+    readonly reviews: ReturnType<typeof createMcpAppToolReviews>;
+  } | null>(null);
+  const [review, setReview] = useState<McpAppToolReview | null>(null);
 
   // Each keyed WebView owns its document host; per-render values are read through `latest`.
   const attach = (post: PostToPage) => {
@@ -344,6 +333,8 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
+    // Asked on the card itself, so the app stays where it is and the chat stays usable.
+    const reviews = createMcpAppToolReviews(setReview);
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
@@ -359,7 +350,11 @@ export function McpAppFrame(props: {
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
-        const approved = await mcpAppToolApprovals.approve({
+        const question = mNow(
+          msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`,
+        );
+        const detail = JSON.stringify(args, null, 2);
+        const approval = await mcpAppToolApprovals.approve({
           card: {
             environmentId,
             conversationThreadId: latest.current.props.conversationThreadId,
@@ -367,18 +362,27 @@ export function McpAppFrame(props: {
           },
           name,
           info,
-          ask: (canRemember) =>
-            confirmTool(
-              mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
-              JSON.stringify(args, null, 2),
-              canRemember,
-            ),
+          ask: async (canRemember) =>
+            canRemember
+              ? reviews.ask(question, detail)
+              : (await confirm(
+                    question,
+                    detail,
+                    mNow(msg({ context: "verb, confirm button" })`Allow`),
+                  ))
+                ? "once"
+                : "deny",
         });
-        if (!approved) throw declined();
+        if (approval === "denied") throw declined();
         requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: {
+            ...input,
+            name,
+            arguments: args,
+            ...(approval === "reused" ? { repeatApprovalTitle: info.title ?? name } : {}),
+          },
         });
       },
       readResource: ({ uri: resourceUri }) => {
@@ -553,10 +557,11 @@ export function McpAppFrame(props: {
       },
     });
     setHost(documentHost);
-    currentHost.current = { id: documentIdentity.id, host: documentHost };
+    currentHost.current = { id: documentIdentity.id, host: documentHost, reviews };
     return () => {
       if (currentHost.current?.host === documentHost) currentHost.current = null;
       // An unmount cannot wait: the request goes out before the view does.
+      reviews.close();
       void documentHost.teardown();
       documentHost.dispose();
       setHost((current) => (current === documentHost ? null : current));
@@ -657,6 +662,7 @@ export function McpAppFrame(props: {
               (message.t3 === "navigated" || message.t3 === "unlinked")
             ) {
               currentHost.current = null;
+              current.reviews.close();
               documentHost.dispose();
               if (message.t3 === "navigated") setNavigatedAway(true);
               else setBridgeMissing(true);
@@ -670,6 +676,48 @@ export function McpAppFrame(props: {
       ) : asset._tag === "Failure" || crashed ? (
         <CenteredNote text={m(msg`Unable to load the ${{ server: app.server }} app`)} />
       ) : null}
+      {review === null ? null : (
+        <View
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+          style={{ background: theme.screen }}
+        >
+          <ScrollView
+            contentInsetAdjustmentBehavior="never"
+            isNestedScrollingEnabled
+            layout={{ flex: 1 }}
+          >
+            <ScrollViewContent layout={{ gap: 8, padding: 12 }}>
+              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                {review.title}
+              </Text>
+              <Text fontSize={12} color={theme.muted} numberOfLines={12}>
+                {review.detail}
+              </Text>
+              <View
+                layout={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  justifyContent: "flex-end",
+                  gap: 8,
+                }}
+              >
+                <Button label={m(msg("Cancel"))} compact onPress={() => review.answer("deny")} />
+                <Button
+                  label={m(msg("Allow on this card"))}
+                  compact
+                  onPress={() => review.answer("always")}
+                />
+                <Button
+                  label={m(msg({ context: "verb, confirm button" })`Allow`)}
+                  compact
+                  tone="primary"
+                  onPress={() => review.answer("once")}
+                />
+              </View>
+            </ScrollViewContent>
+          </ScrollView>
+        </View>
+      )}
       {source !== null && !loaded && !crashed && !navigatedAway && !unsupported ? (
         <View
           layout={{

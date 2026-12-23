@@ -11,7 +11,11 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
+import {
+  mcpAppToolCallableByApp,
+  mcpAppToolOnlyForApp,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -54,11 +58,9 @@ const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
 /** A tool only the app can see, which the model never calls, that neither the server nor the provider marks as risky. */
 function canApproveRepeats(tool: ProviderAdapter.ProviderAdapterMcpTool) {
   if (tool.requiresApproval === true || readOnlyHint(tool)) return false;
-  const { _meta, annotations } = tool;
+  const { annotations } = tool;
   if (Predicate.isObject(annotations) && annotations.destructiveHint === true) return false;
-  const visibility =
-    Predicate.isObject(_meta) && Predicate.isObject(_meta.ui) ? _meta.ui.visibility : undefined;
-  return Array.isArray(visibility) && visibility.length === 1 && visibility[0] === "app";
+  return mcpAppToolOnlyForApp(tool._meta);
 }
 
 const toolTitle = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
@@ -152,6 +154,13 @@ const make = Effect.gen(function* () {
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
     const tool = yield* findTool(input.threadId, resolved, input.name);
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
+      return yield* fail(input.threadId, "tool-not-callable");
+    }
+    // The client last read the tool before its prompt; an answer reused since then must still hold.
+    if (
+      input.repeatApprovalTitle !== undefined &&
+      (!canApproveRepeats(tool) || input.repeatApprovalTitle !== (toolTitle(tool) ?? input.name))
+    ) {
       return yield* fail(input.threadId, "tool-not-callable");
     }
     return yield* resolved.mcpApps

@@ -164,6 +164,13 @@ export function mcpAppToolCallableByApp(meta: unknown): boolean {
   return !Array.isArray(visibility) || visibility.includes("app");
 }
 
+/** A tool the model never sees: only the app's own UI can call it. */
+export function mcpAppToolOnlyForApp(meta: unknown): boolean {
+  const visibility =
+    Predicate.isObject(meta) && Predicate.isObject(meta.ui) ? meta.ui.visibility : undefined;
+  return Array.isArray(visibility) && visibility.length === 1 && visibility[0] === "app";
+}
+
 /** Block undeclared origins, including self, which would expose T3's API. */
 export function mcpAppContentSecurityPolicy(csp: McpAppCsp | undefined): string {
   const resources = csp?.resourceDomains?.join(" ") ?? "";

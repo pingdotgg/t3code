@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -64,11 +65,61 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
-import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
+  // First in the file: full screen is refused for a while after input elsewhere on the page.
+  it("reviews an app's own save on the card, without leaving full screen, and asks once", async () => {
+    // The app goes full screen on a click, then saves on that and again after each answer.
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<body style="margin:0;height:100vh"><script>
+const ask = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+const save = (id) => ask(id, "tools/call", { name: "save", arguments: { view: id } });
+addEventListener("message", (event) => {
+  const id = event.data?.id;
+  if (id === "init") parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+  else if (id === "expand" || id === 1) save(id === 1 ? 2 : 1);
+});
+addEventListener("click", () => ask("expand", "ui/request-display-mode", { mode: "fullscreen" }));
+ask("init", "ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } });
+</script></body>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    commands.toolInfo = { readOnly: false, canApproveRepeats: true, title: "Save view" };
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("review-item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app");
+    const box = frame.element().parentElement!;
+    await userEvent.click(frame);
+
+    await expect.element(screen.getByText("Allow Demo to run Save view?")).toBeVisible();
+    expect(box.matches(":popover-open")).toBe(true);
+    await screen.getByRole("button", { name: "Allow on this card" }).click();
+
+    const saves = () =>
+      commands.labels.filter((label) => label === "environment-command:mcp-apps:call-tool");
+    await expect.poll(saves).toHaveLength(2);
+    expect(screen.getByText("Allow Demo to run Save view?").query()).toBeNull();
+    expect(box.matches(":popover-open")).toBe(true);
+  });
+
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (
@@ -189,54 +240,6 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
-  });
-
-  it("asks once when the user allows a repeatable save on the card", async () => {
-    // The app saves on load and again after each answer, as a card does when reopened or edited.
-    setup(
-      injectMcpAppDocumentBootstrap(
-        `<script>
-const save = (id) => parent.postMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "save", arguments: { view: id } } }, "*");
-addEventListener("message", (event) => {
-  if (event.data?.id === 1 || event.data?.id === 2) save(event.data.id + 1);
-  else if (event.data?.id === 3) ${sizeChanged(555)}
-});
-parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
-save(1);
-</script>`,
-        DOCUMENT_PROOF,
-      ),
-    );
-    commands.toolInfo = { readOnly: false, canApproveRepeats: true, title: "Save view" };
-    await using screen = await render(
-      <>
-        <ConfirmDialogHost />
-        <McpAppFrame
-          environmentId={EnvironmentId.make("environment")}
-          threadId={ThreadId.make("thread")}
-          conversationThreadId={ThreadId.make("thread")}
-          itemId={TurnItemId.make("repeat-item")}
-          revision="1"
-          app={{
-            attachmentId: "attachment",
-            server: "Demo",
-            tool: "show",
-            resourceUri: "ui://demo/app",
-          }}
-          onSendMessage={undefined}
-        />
-      </>,
-    );
-    await expect.element(screen.getByText("Allow Demo to run Save view?")).toBeInTheDocument();
-    await screen.getByRole("button", { name: "Allow on this card" }).click();
-
-    const row = screen.getByTitle("Demo app").element().parentElement!.parentElement!;
-    await expect.element(row).toHaveStyle({ height: "555px" });
-    expect(
-      commands.labels.filter((label) => label === "environment-command:mcp-apps:call-tool"),
-    ).toHaveLength(3);
-    // The answered dialog animates out; a second question would keep it in the document.
-    await expect.element(screen.getByText("Allow Demo to run Save view?")).not.toBeInTheDocument();
   });
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {

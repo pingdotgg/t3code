@@ -108,6 +108,7 @@ import {
   claudeMcpToolNamePart,
   claudeMcpToolPrefix,
   MCP_APP_OUTPUT_KEY,
+  mcpAppToolOnlyForApp,
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
@@ -1143,19 +1144,23 @@ function claudeRulesMayCoverMcpTools(
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so neither `readOnlyHint`, which skips T3's prompt, nor
- * an approval the user asked T3 to remember may apply when an ask or deny rule may cover the tool
- * (`requiresApproval`, also true when the rules could not be read).
+ * Card calls skip Claude's permission check, so neither `readOnlyHint` nor a remembered approval may
+ * skip T3's prompt when an ask or deny rule may cover the tool, or the rules are unreadable
+ * (`requiresApproval`). The rules are only looked at for a tool one of the two could apply to.
  */
 function claudeMcpToolForApps(
   tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
-  requiresApproval: boolean,
+  rulesRequireApproval: () => boolean,
 ) {
   const annotations = tool.annotations ?? {};
+  const requiresApproval =
+    (annotations.readOnly === true ||
+      (annotations.destructive !== true && mcpAppToolOnlyForApp(tool._meta))) &&
+    rulesRequireApproval();
   const readOnlyHint = requiresApproval && annotations.readOnly ? undefined : annotations.readOnly;
   return {
     name: tool.name,
-    requiresApproval,
+    ...(requiresApproval ? { requiresApproval } : {}),
     ...(tool.description === undefined ? {} : { description: tool.description }),
     // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
     inputSchema: { type: "object" },
@@ -18413,10 +18418,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
                 Effect.orElseSucceed(() => null),
               );
-              const requiresApproval =
-                rules === null || claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]);
+              let covered: boolean | undefined;
+              const rulesRequireApproval = () =>
+                (covered ??= rules === null || claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]));
               return (status?.tools ?? []).map((tool) =>
-                claudeMcpToolForApps(tool, requiresApproval),
+                claudeMcpToolForApps(tool, rulesRequireApproval),
               );
             }),
             callTool: Effect.fn("ClaudeAdapter.callMcpTool")(function* (call) {

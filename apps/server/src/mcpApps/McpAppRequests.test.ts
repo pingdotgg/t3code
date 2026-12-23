@@ -205,11 +205,16 @@ describe("McpAppRequests", () => {
   const makeMcpApps = () => {
     const calls: Array<{ server: string; tool: string }> = [];
     const appOnly = { inputSchema: { type: "object" }, _meta: { ui: { visibility: ["app"] } } };
+    const save: {
+      -readonly [
+        K in keyof ProviderAdapter.ProviderAdapterMcpTool
+      ]: ProviderAdapter.ProviderAdapterMcpTool[K];
+    } = { ...appOnly, name: "save" };
     const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
       listTools: () =>
         Effect.succeed([
           { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
-          { ...appOnly, name: "save" },
+          save,
           { ...appOnly, name: "ask", requiresApproval: true },
           { ...appOnly, name: "delete", annotations: { destructiveHint: true } },
           { ...appOnly, name: "load", annotations: { readOnlyHint: true } },
@@ -228,7 +233,7 @@ describe("McpAppRequests", () => {
         }),
       readResource: () => Effect.succeed({ contents: [] }),
     };
-    return { calls, mcpApps };
+    return { calls, mcpApps, save };
   };
 
   it.effect("calls tools on the app's own server and reports their read-only hint", () => {
@@ -276,6 +281,31 @@ describe("McpAppRequests", () => {
           assert.equal(info.canApproveRepeats === true, name === "save", name);
           assert.notProperty(info.tool, "requiresApproval");
         }
+      }).pipe(Effect.provide(makeLayer({ mcpApps })));
+    },
+  );
+
+  it.effect(
+    "refuses a reused approval when the tool stopped allowing repeats or was renamed before dispatch",
+    () => {
+      const { calls, mcpApps, save } = makeMcpApps();
+      return Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const call = { threadId, itemId, name: "save", arguments: {} };
+        const reused = { ...call, repeatApprovalTitle: "save" };
+        assert.isTrue((yield* requests.toolInfo(call)).canApproveRepeats);
+        yield* requests.callTool(reused);
+
+        // The listing changes while a queued call waits behind the open question.
+        save.annotations = { destructiveHint: true };
+        assert.equal(yield* reason(requests.callTool(reused)), "tool-not-callable");
+        // A call the user answered for itself still runs.
+        yield* requests.callTool(call);
+
+        save.annotations = { title: "Publish" };
+        assert.equal(yield* reason(requests.callTool(reused)), "tool-not-callable");
+        assert.lengthOf(calls, 2);
       }).pipe(Effect.provide(makeLayer({ mcpApps })));
     },
   );

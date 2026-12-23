@@ -12,6 +12,8 @@ export const McpAppCallToolInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
   arguments: Schema.Record(Schema.String, Schema.Unknown),
+  /** Set when the call relies on an earlier "allow on this card" answer: the title the user approved. */
+  repeatApprovalTitle: Schema.optional(Schema.String),
 });
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 

@@ -2,6 +2,12 @@ import type { McpAppToolInfo } from "@t3tools/contracts";
 
 export type McpAppToolAnswer = "deny" | "once" | "always";
 
+/**
+ * "reused" means no question was asked for this call: the server must check at dispatch that the
+ * earlier answer still applies (`repeatApprovalTitle`).
+ */
+export type McpAppToolApproval = "denied" | "answered" | "reused";
+
 // Oldest answers go first, so a long session cannot grow the set without bound.
 const MAX_REMEMBERED = 256;
 
@@ -23,10 +29,12 @@ export function createMcpAppToolApprovals() {
       readonly name: string;
       readonly info: Pick<McpAppToolInfo, "readOnly" | "canApproveRepeats" | "title">;
       readonly ask: (canRemember: boolean) => Promise<McpAppToolAnswer>;
-    }): Promise<boolean> => {
+    }): Promise<McpAppToolApproval> => {
       const { card, info } = input;
-      if (info.readOnly) return true;
-      if (info.canApproveRepeats !== true) return (await input.ask(false)) !== "deny";
+      if (info.readOnly) return "answered";
+      if (info.canApproveRepeats !== true) {
+        return (await input.ask(false)) === "deny" ? "denied" : "answered";
+      }
       // The title is what the user was shown, so a renamed tool is asked about again.
       const key = JSON.stringify([
         card.environmentId,
@@ -37,7 +45,7 @@ export function createMcpAppToolApprovals() {
       ]);
       // Calls that queue behind an open question reuse an "always" answer instead of asking again.
       for (;;) {
-        if (remembered.has(key)) return true;
+        if (remembered.has(key)) return "reused";
         const open = asking.get(key);
         if (open === undefined) break;
         await open;
@@ -54,7 +62,7 @@ export function createMcpAppToolApprovals() {
               }
             }
           }
-          return answer !== "deny";
+          return answer === "deny" ? ("denied" as const) : ("answered" as const);
         })
         .finally(() => asking.delete(key));
       asking.set(
@@ -62,6 +70,54 @@ export function createMcpAppToolApprovals() {
         decision.catch(() => undefined),
       );
       return decision;
+    },
+  };
+}
+
+export interface McpAppToolReview {
+  readonly title: string;
+  readonly detail: string;
+  readonly answer: (answer: McpAppToolAnswer) => void;
+}
+
+/**
+ * Shows one card's questions one at a time through `show`, which the card renders over the app so
+ * it cannot be edited, and so cannot queue more saves, until the user answers. `close` denies the
+ * open question and every later one.
+ */
+export function createMcpAppToolReviews(show: (review: McpAppToolReview | null) => void) {
+  let last: Promise<unknown> = Promise.resolve();
+  let open: McpAppToolReview | undefined;
+  let closed = false;
+  return {
+    ask: (title: string, detail: string): Promise<McpAppToolAnswer> => {
+      const next = last.then(
+        () =>
+          new Promise<McpAppToolAnswer>((resolve) => {
+            if (closed) {
+              resolve("deny");
+              return;
+            }
+            const review: McpAppToolReview = {
+              title,
+              detail,
+              answer: (answer) => {
+                if (open !== review) return;
+                open = undefined;
+                show(null);
+                resolve(answer);
+              },
+            };
+            open = review;
+            show(review);
+          }),
+      );
+      last = next;
+      return next;
+    },
+    close: () => {
+      closed = true;
+      open?.answer("deny");
     },
   };
 }

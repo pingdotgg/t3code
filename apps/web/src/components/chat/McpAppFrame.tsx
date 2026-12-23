@@ -9,7 +9,11 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
-import { mcpAppToolApprovals } from "@t3tools/client-runtime/mcp-apps/approvals";
+import {
+  createMcpAppToolReviews,
+  mcpAppToolApprovals,
+  type McpAppToolReview,
+} from "@t3tools/client-runtime/mcp-apps/approvals";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -31,11 +35,7 @@ import { flushSync } from "react-dom";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
-import {
-  isConfirmDialogActive,
-  requestConfirmDialog,
-  requestConfirmDialogWithAlways,
-} from "~/confirmDialog";
+import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -118,6 +118,7 @@ export function McpAppFrame(props: {
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
   const [closed, setClosed] = useState(false);
+  const [review, setReview] = useState<McpAppToolReview | null>(null);
   const [documentId, setDocumentId] = useState(randomUUID);
   // Closing and reopening replaces the box, which re-attaches this.
   const attachBox = (box: HTMLDivElement) => {
@@ -271,16 +272,16 @@ export function McpAppFrame(props: {
       };
     };
     // Return inline so approvals stay visible above the app.
-    const ask = async (message: string, alwaysLabel?: string) => {
+    const ask = async (message: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await (alwaysLabel === undefined
-        ? requestConfirmDialog(message)
-        : requestConfirmDialogWithAlways(message, alwaysLabel));
+      const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
       return approved;
     };
+    // Asked on the card itself, so the app stays full screen and the chat stays usable.
+    const reviews = createMcpAppToolReviews(setReview);
     const scope = () => {
       const { environmentId, threadId, itemId } = readLive().props;
       return { environmentId, input: { threadId, itemId } };
@@ -296,6 +297,7 @@ export function McpAppFrame(props: {
       (data) => host.receive(data),
       (reason) => {
         hostRef.current = null;
+        reviews.close();
         host.dispose();
         if (reason === "missing") setBridgeMissing(true);
         else setNavigatedAway(true);
@@ -314,7 +316,11 @@ export function McpAppFrame(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        const approved = await mcpAppToolApprovals.approve({
+        const question = m(
+          msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`,
+        );
+        const detail = JSON.stringify(args, null, 2);
+        const approval = await mcpAppToolApprovals.approve({
           card: {
             environmentId,
             conversationThreadId: readLive().props.conversationThreadId,
@@ -322,19 +328,25 @@ export function McpAppFrame(props: {
           },
           name,
           info: info.value,
-          ask: async (canRemember) => {
-            const answer = await ask(
-              `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
-              canRemember ? m(msg("Allow on this card")) : undefined,
-            );
-            return answer === "always" ? "always" : answer ? "once" : "deny";
-          },
+          ask: async (canRemember) =>
+            canRemember
+              ? reviews.ask(question, detail)
+              : (await ask(`${question}\n${detail}`))
+                ? "once"
+                : "deny",
         });
-        if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
+        if (approval === "denied") {
+          throw new McpAppHostRefusal({ message: "Declined by the user." });
+        }
         requireCurrentDocument();
         const result = await readLive().callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: {
+            ...input,
+            name,
+            arguments: args,
+            ...(approval === "reused" ? { repeatApprovalTitle: info.value.title ?? name } : {}),
+          },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;
@@ -459,6 +471,7 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
+      reviews.close();
       void host.teardown();
       host.dispose();
       documentLink.dispose();
@@ -584,6 +597,33 @@ export function McpAppFrame(props: {
             </T>
           </p>
         ) : null}
+        {review === null ? null : (
+          <div
+            role="group"
+            aria-label={review.title}
+            className="absolute inset-x-0 bottom-0 z-10 flex flex-col justify-center bg-background p-3 text-sm"
+            // Full screen keeps its header, with the way out, above the question.
+            style={{ top: fullscreen ? nativeTitlebarHeight + 40 : 0 }}
+          >
+            <div className="mx-auto flex max-h-full w-full max-w-2xl flex-col gap-2">
+              <p className="shrink-0 font-medium">{review.title}</p>
+              <pre className="min-h-0 overflow-auto rounded-md border border-border p-2 text-muted-foreground text-xs">
+                {review.detail}
+              </pre>
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => review.answer("deny")}>
+                  <T>Cancel</T>
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => review.answer("always")}>
+                  {m(msg("Allow on this card"))}
+                </Button>
+                <Button size="sm" onClick={() => review.answer("once")}>
+                  {m(msg({ context: "verb, confirm button" })`Allow`)}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -6,11 +6,7 @@ type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  /** Label of a third button that confirms and answers "always". */
-  readonly alwaysLabel: string | undefined;
 };
-
-export type ConfirmDialogAnswer = boolean | "always";
 
 type ConfirmDialogState =
   | { readonly status: "idle" }
@@ -20,7 +16,7 @@ const idleState: ConfirmDialogState = { status: "idle" };
 
 function createConfirmDialogQueue() {
   let state: ConfirmDialogState = idleState;
-  const pending: Array<Confirmation & { resolve: (answer: ConfirmDialogAnswer) => void }> = [];
+  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
   const listeners = new Set<() => void>();
 
   function publish(next: ConfirmDialogState) {
@@ -31,8 +27,8 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus, alwaysLabel } = next;
-    publish({ status: "confirming", message, variant, initialFocus, alwaysLabel });
+    const { message, variant, initialFocus } = next;
+    publish({ status: "confirming", message, variant, initialFocus });
   }
 
   function reset() {
@@ -49,23 +45,22 @@ function createConfirmDialogQueue() {
         if (listeners.delete(listener) && listeners.size === 0) reset();
       };
     },
-    request(message: string, options?: ConfirmDialogOptions & { readonly alwaysLabel?: string }) {
+    request(message: string, options?: ConfirmDialogOptions) {
       if (listeners.size === 0) return undefined;
-      return new Promise<ConfirmDialogAnswer>((resolve) => {
+      return new Promise<boolean>((resolve) => {
         pending.push({
           message,
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
-          alwaysLabel: options?.alwaysLabel,
           resolve,
         });
         if (state.status === "idle") showNext();
       });
     },
     // A late click or animation callback must never answer the next question.
-    respond(shown: ConfirmDialogState, answer: ConfirmDialogAnswer) {
+    respond(shown: ConfirmDialogState, confirmed: boolean) {
       if (state !== shown || state.status !== "confirming") return;
-      pending.shift()?.resolve(answer);
+      pending.shift()?.resolve(confirmed);
       publish({ ...state, status: "closing" });
     },
     completeClose(shown: ConfirmDialogState) {
@@ -101,19 +96,7 @@ export function requestConfirmDialog(
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;
-  return confirmDialogsFor(view)
-    .request(message, options)
-    ?.then((answer) => answer === true);
-}
-
-/** A confirmation with a third button, which answers "always". Undefined as for requestConfirmDialog. */
-export function requestConfirmDialogWithAlways(
-  message: string,
-  alwaysLabel: string,
-  view = workingWindow(),
-): Promise<ConfirmDialogAnswer> | undefined {
-  if (view?.closed) return undefined;
-  return confirmDialogsFor(view).request(message, { alwaysLabel });
+  return confirmDialogsFor(view).request(message, options);
 }
 
 export function isConfirmDialogActive(): boolean {

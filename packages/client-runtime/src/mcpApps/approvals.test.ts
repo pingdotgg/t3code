@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createMcpAppToolApprovals, type McpAppToolAnswer } from "./approvals.ts";
+import {
+  createMcpAppToolApprovals,
+  createMcpAppToolReviews,
+  type McpAppToolAnswer,
+  type McpAppToolReview,
+} from "./approvals.ts";
 
 const card = { environmentId: "env", conversationThreadId: "thread", itemId: "item" };
 const save = { readOnly: false, canApproveRepeats: true, title: "Save" };
@@ -27,7 +32,8 @@ describe("MCP app tool approvals", () => {
     const queued = call();
     expect(open.map((question) => question.canRemember)).toEqual([true]);
     open[0]!.answer("always");
-    expect(await Promise.all([first, queued, call()])).toEqual([true, true, true]);
+    // Only the call that was asked about is an individual approval; the server rechecks the others.
+    expect(await Promise.all([first, queued, call()])).toEqual(["answered", "reused", "reused"]);
     expect(open).toHaveLength(1);
   });
 
@@ -37,7 +43,7 @@ describe("MCP app tool approvals", () => {
     const ask = () => Promise.resolve(answers.shift()!);
     const call = () => approvals.approve({ card, name: "save", info: save, ask });
 
-    expect(await Promise.all([call(), call()])).toEqual([true, false]);
+    expect(await Promise.all([call(), call()])).toEqual(["answered", "denied"]);
     expect(answers).toEqual([]);
   });
 
@@ -70,5 +76,28 @@ describe("MCP app tool approvals", () => {
     await approvals.approve({ card, name: "save", info, ask });
     await approvals.approve({ card, name: "save", info, ask });
     expect(asked).toEqual([false, false]);
+  });
+
+  it("shows one card's questions one at a time and denies what is open or queued on close", async () => {
+    const shown: Array<McpAppToolReview | null> = [];
+    const reviews = createMcpAppToolReviews((review) => shown.push(review));
+    const first = reviews.ask("Allow save?", "{}");
+    const second = reviews.ask("Allow publish?", "{}");
+    await Promise.resolve();
+    expect(shown.map((review) => review?.title)).toEqual(["Allow save?"]);
+
+    shown[0]!.answer("always");
+    expect(await first).toBe("always");
+    await Promise.resolve();
+    expect(shown.map((review) => review?.title)).toEqual([
+      "Allow save?",
+      undefined,
+      "Allow publish?",
+    ]);
+
+    reviews.close();
+    expect(await second).toBe("deny");
+    expect(await reviews.ask("Allow save?", "{}")).toBe("deny");
+    expect(shown.at(-1)).toBeNull();
   });
 });
