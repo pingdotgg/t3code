@@ -67,6 +67,7 @@ import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
+import { usePreparedConnection } from "../../state/session";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -1006,6 +1007,8 @@ function QuestionAnswerHistory({
     attachmentId: attachment.id,
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
+  // An image stays while its machine is away, but a link has to load from there.
+  const isConnected = usePreparedConnection(activeThreadEnvironmentId)._tag === "Some";
   return (
     // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
     <div
@@ -1032,7 +1035,7 @@ function QuestionAnswerHistory({
                 return (
                   <a
                     key={attachment.id}
-                    href={url ?? undefined}
+                    href={isConnected && url ? url : undefined}
                     target="_blank"
                     rel="noreferrer"
                     className="text-sm underline"
