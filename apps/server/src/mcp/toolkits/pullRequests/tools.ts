@@ -1,10 +1,11 @@
+import { PositiveInt, TrimmedNonEmptyString, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandFailureReason, GitManagerFailureReason } from "@t3tools/contracts/git";
 import {
-  GitCommandFailureReason,
-  GitManagerFailureReason,
-  McpCapabilityUnavailableError,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  PositiveInt,
+} from "@t3tools/contracts/orchestratorMcp";
+import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
+import {
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
@@ -14,17 +15,19 @@ import {
   PullRequestMergeMethod,
   PullRequestReviewVerdict,
   PullRequestReviewDecision,
-  PullRequestReviewGuide,
-  PullRequestReviewGuideRun,
   PullRequestState,
   PullRequestUnavailableError,
   PullRequestVisibility,
+} from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideRun,
+} from "@t3tools/contracts/pullRequestReviewGuide";
+import { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
+import {
   PullRequestWatchUntil,
-  SourceControlFailureReason,
   ThreadPullRequestLinkSource,
-  TrimmedNonEmptyString,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -89,9 +92,15 @@ export class PullRequestThreadRequiredError extends Schema.TaggedError<PullReque
   "PullRequestThreadRequiredError",
   {
     acceptsThreadId: Schema.optional(Schema.Boolean),
+    linked: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
+    if (this.linked === true) {
+      return this.acceptsThreadId === false
+        ? "This tool acts on the calling thread, so it cannot run in a linked environment."
+        : "Pass threadId explicitly for calls to a linked environment.";
+    }
     return this.acceptsThreadId === false
       ? "This tool requires a T3 thread: this MCP client is not running inside one."
       : "Pass threadId: this MCP client is not running inside a T3 thread.";
@@ -628,6 +637,8 @@ export const ReadPullRequestResult = Schema.Struct({
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({
     passed: Schema.Int,
+    skipped: Schema.optional(Schema.Int),
+    neutral: Schema.optional(Schema.Int),
     pending: Schema.Int,
     failed: Schema.Array(Schema.String),
     incomplete: Schema.optional(Schema.Literal(true)).annotate({
@@ -658,6 +669,10 @@ export const ReadPullRequestResult = Schema.Struct({
   ),
   conversation: Schema.optional(
     Schema.Struct({
+      currentApprovers: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description:
+          "Current approver logins confirmed independently of incomplete comment history.",
+      }),
       reviewThreads: Schema.optional(
         Schema.Array(
           Schema.Struct({
@@ -679,6 +694,12 @@ export const ReadPullRequestResult = Schema.Struct({
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
             reviewState: Schema.NullOr(Schema.String),
+            approvalConfirmed: Schema.optional(
+              Schema.Boolean.annotate({
+                description:
+                  "Whether this approval is confirmed as current. When false, treat APPROVED as history only.",
+              }),
+            ),
           }),
         ),
       ),
@@ -714,6 +735,7 @@ export const ListPullRequestsResult = Schema.Struct({
   ),
   truncated: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
+  note: Schema.optional(Schema.String),
 });
 export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
@@ -926,7 +948,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     method: Schema.optional(PullRequestMergeMethod),
     auto: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge when required checks pass, including later pushes.",
+        description: "Merge when required checks pass. GitLab: a push cancels.",
       }),
     ),
     stack: Schema.optional(

@@ -6,12 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -318,6 +315,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           case "/api/provider":
           case "/api/model":
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
+          case "/api/model/default":
+            return afterScan('{"location":{"directory":"/work"}}');
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":

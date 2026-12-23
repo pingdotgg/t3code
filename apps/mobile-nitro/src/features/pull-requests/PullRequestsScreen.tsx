@@ -45,6 +45,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -181,7 +182,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -366,6 +367,8 @@ export function PullRequestsScreen() {
       serving.length,
     ],
   );
+  // The notices name the projects that refused the search, so an empty list is not "No results".
+  const searchFailed = query !== "" && connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
     () =>
       pullRequestListNotices(
@@ -390,7 +393,9 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : [{ type: "message" as const, key: "message", data: emptyMessage }]
+          : searchFailed
+            ? []
+            : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
@@ -436,6 +441,7 @@ export function PullRequestsScreen() {
     listing,
     notices,
     rows,
+    searchFailed,
     selectedPrKey,
   ]);
 
@@ -447,7 +453,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List

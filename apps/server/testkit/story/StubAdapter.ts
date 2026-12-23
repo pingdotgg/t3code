@@ -1,16 +1,17 @@
 import {
   type MessageId,
   type NodeId,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  ProviderThreadId,
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +21,7 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type { Calls } from "./Calls.ts";
+import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
   readonly driver?: string;
@@ -34,9 +36,12 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -124,27 +129,20 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
-      ): OrchestrationV2ProviderThread => ({
-        id: providerThreadIdOf(threadId),
-        driver,
-        providerInstanceId: instanceId,
-        providerSessionId: session.providerSessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: {
+      ): OrchestrationV2ProviderThread =>
+        makeProviderThread(threadId, providerThreadIdOf(threadId), at, {
           driver,
-          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom,
-        createdAt: at,
-        updatedAt: at,
-      });
+          providerInstanceId: instanceId,
+          providerSessionId: session.providerSessionId,
+          nativeThreadRef: {
+            driver,
+            nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+            strength: "strong",
+          },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          forkedFrom,
+        });
 
       const rememberTurn = (
         turn:
@@ -177,26 +175,28 @@ export const make = (input: {
         instanceId,
         driver,
         providerSessionId: session.providerSessionId,
-        providerSession: {
-          id: session.providerSessionId,
+        providerSession: makeProviderSession(session.providerSessionId, now, {
           driver,
           providerInstanceId: instanceId,
-          status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
           capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
+        reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
         ...(input.config.hasPendingBackgroundWork === undefined
           ? {}
           : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+        ...(input.config.hasRunningDetachedCommand === undefined
+          ? {}
+          : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.idleTimeoutMs === undefined
+          ? {}
+          : { idleTimeoutMs: input.config.idleTimeoutMs }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
@@ -275,6 +275,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })
             .pipe(Effect.asVoid),

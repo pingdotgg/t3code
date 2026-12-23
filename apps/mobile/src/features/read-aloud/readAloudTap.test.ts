@@ -41,3 +41,38 @@ it("finds the markdown a selection reads from, in the block it was made in", () 
   );
   expect(readAloudSelectionSource(markdown, shown, { text: "", start: 0 })).toBeNull();
 });
+
+it("keeps a tap and a selection in their own block after a bare path shown as a chip", () => {
+  const reply = "See /home/me/app.ts\n\n~~~\necho hello\n~~~\n\nNow proceed here.";
+  // The chip is an attachment, and the code block a block of its own.
+  const parts = ["See \uFFFC", "echo hello", "Now proceed here."];
+  let start = 0;
+  const rendered = {
+    text: parts.join("\n"),
+    blocks: parts.map((part, index) => {
+      const block = { start, end: start + part.length, kind: index === 1 ? "code" : "text" };
+      start = block.end + 1;
+      return block as { start: number; end: number; kind: "text" };
+    }),
+  };
+  expect(readAloudSelectionSource(reply, rendered, { text: "proceed", start: 4 })).toBe(
+    reply.indexOf("proceed"),
+  );
+  expect(readAloudTapSource(reply, rendered, { text: "Now proceed here.", index: 4 })).toEqual({
+    from: reply.indexOf("proceed"),
+    word: true,
+  });
+  // A reply that opens with the chip has a block of nothing but the attachment.
+  const alone = {
+    ...rendered,
+    text: rendered.text.slice(4),
+    blocks: rendered.blocks.map((block) => ({
+      ...block,
+      start: Math.max(block.start - 4, 0),
+      end: block.end - 4,
+    })),
+  };
+  expect(
+    readAloudTapSource(reply.slice(4), alone, { text: "Now proceed here.", index: 4 }),
+  ).toEqual({ from: reply.slice(4).indexOf("proceed"), word: true });
+});

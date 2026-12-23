@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import * as mainAppLocation from "./sidebar/mainAppLocation";
 import { restoreDesktopUpdateView, saveDesktopUpdateView } from "../desktopUpdateView";

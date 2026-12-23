@@ -11,7 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import { getSpeechModel } from "./model.ts";
@@ -57,8 +60,17 @@ const harness = Effect.gen(function* () {
           new Response("denied", { status: status.current }),
         );
       }
-      const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
+      if (from >= bytes.length) {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(null, {
+            status: 416,
+            headers: { "content-range": `bytes */${bytes.length}` },
+          }),
+        );
+      }
+      const body = bodies.current(request);
       const resumed = from > 0;
       return Object.defineProperty(
         HttpClientResponse.fromWeb(
@@ -362,4 +374,19 @@ it.effect("verifies a file an earlier catalog shipped against that file's own di
     expect(yield* h.store.download(updated)).toBe(h.stale);
     expect(h.requests).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("discards an oversized partial file instead of sending an unsatisfiable range", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const partial = `${h.stale}.part`;
+    yield* h.fs.writeFile(partial, new Uint8Array(bytes.length + 1));
+    h.bodies.current = () => Stream.succeed(bytes);
+
+    const installed = yield* h.store.download(h.model);
+    expect(installed).toBe(h.stale);
+    expect(h.requests.map((request) => request.headers["range"])).toEqual([undefined]);
+    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+    expect(yield* h.fs.exists(partial)).toBe(false);
+  }).pipe(Effect.provide(dependencies)),
 );

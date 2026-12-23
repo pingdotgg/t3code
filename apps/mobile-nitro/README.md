@@ -35,7 +35,7 @@ Native modules in `Modules/`:
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
   the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
-  presents as sheets or modals go through `src/navigation/createSheetStackNavigator.tsx`: our patch
+  presents as sheets or modals go through `src/navigation/createSheetSplitNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
   renders its own native stack inside a `ModalScreen`. React detaches that host's ref before it
   unmounts the content, which is when the sheet snapshots itself to slide away intact.
