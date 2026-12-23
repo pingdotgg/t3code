@@ -16,8 +16,10 @@ import {
   resolveQueuedEditPayload,
   type QueuedRunEdit,
 } from "./queued-run-edit";
+import { followedDraftKey, startComposerDraftOperation } from "./composerDraftOperations";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import {
+  appendComposerDraftAttachments,
   flushComposerDrafts,
   getComposerDraftSnapshot,
   setComposerDraftText,
@@ -186,5 +188,36 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started, so the edit was discarded.",
     );
+  });
+
+  it("keeps the edit's files, and a pick still running, when the thread has its own draft", () => {
+    const threadKey = "env-exit:thread-files";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    setComposerDraftText(threadKey, "other work");
+    beginQueuedRunEdit(threadKey, edit([]), runs);
+    const editKey = queuedEditDraftKey(threadKey, runId);
+    appendComposerDraftAttachments(editKey, [
+      {
+        type: "image",
+        id: "added",
+        name: "added.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        previewUri: "file:///added.png",
+      },
+    ]);
+    const pick = startComposerDraftOperation(editKey, { followsDraft: true });
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+
+    const threadDraft = getComposerDraftSnapshot(threadKey);
+    expect(threadDraft.text).toContain("other work");
+    expect(threadDraft.attachments.map(({ id }) => id)).toEqual(["added"]);
+    expect(pick.signal.aborted).toBe(false);
+    expect(followedDraftKey(pick.signal)).toBe(threadKey);
+    pick.finish();
   });
 });

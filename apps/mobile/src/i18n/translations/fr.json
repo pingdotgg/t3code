@@ -5719,6 +5719,7 @@
   "e08b80d1dd34d864": "Échec du chargement des refs.",
   "ee22957b5fbb641a": "Cette connexion ne peut pas rechercher dans les fichiers de l’hôte.",
   "7ecfc36e54bf413d": "Ce message a déjà démarré. Votre modification est de retour dans la zone de saisie.",
+  "d30fd7d6f41f4923": "Ce message a déjà démarré. Les fichiers que vous avez ajoutés sont dans la zone de saisie.",
   "0bb45e49433354bd": "Ce message a déjà démarré, la modification a donc été abandonnée.",
   "463fcb12d9b63828": "Impossible d’appliquer le choix du modèle",
   "7e29ccd5cb6fa639": ["Ce choix de modèle n’a pas été enregistré. ", ["detail"]],
