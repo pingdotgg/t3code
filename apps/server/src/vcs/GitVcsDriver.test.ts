@@ -899,6 +899,12 @@ it.effect.each([
       fs.remove(path.join(cwd, ".git", "t3-checkpoint-indexes"), { recursive: true }),
   },
   {
+    name: "the listing of captured paths ends early",
+    reuses: false,
+    cutListing: true,
+    change: ({ write }: CaptureIndexChange) => write(".gitignore", "small.txt\n"),
+  },
+  {
     name: "the kept index uses another index version",
     reuses: true,
     change: ({ gitWithIndex, fs, path, cwd }: CaptureIndexChange) =>
@@ -938,6 +944,7 @@ it.effect.each([
     file = "nested/large.txt",
     workspace = "",
     newScope = false,
+    cutListing = false,
     reuses,
     setup,
     change,
@@ -957,6 +964,13 @@ it.effect.each([
               input.args.includes("read-tree")
             )
               rebuilt++;
+            const onStdoutChunk = input.onStdoutChunk;
+            if (cutListing && onStdoutChunk && input.args.includes("diff-tree")) {
+              return liveProcess.run({
+                ...input,
+                onStdoutChunk: (chunk) => onStdoutChunk(chunk.subarray(0, -1)),
+              });
+            }
             return input.args.includes("update-ref")
               ? liveProcess.run(input).pipe(Effect.tap(() => afterPublish))
               : liveProcess.run(input);

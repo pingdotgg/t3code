@@ -5327,6 +5327,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    /** For a query pinned to a covering index; `turnItemRunIdsMatch` would add a second one. */
+    const runIdsMatchOnIndex = (runIds: ReadonlyArray<RunId | null>) => {
+      const ids = runIds.filter((id) => id !== null);
+      const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))`;
+      return ids.length < runIds.length ? sql`(run_id IS NULL OR ${inRuns})` : inRuns;
+    };
+
     // An id filter reads by primary key. `+` keeps SQLite off the thread index, which walks
     // every row of the thread to find the few ids.
     const threadColumn = (ids: ReadonlyArray<unknown> | undefined, column = "thread_id") =>
@@ -8393,31 +8400,56 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         if (runIds?.length === 0) return;
         const eligible = sql`type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}`;
-        const keys = yield* sql<{
+        if (!("leaveOut" in options)) {
+          const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+            SELECT rowid, octet_length(payload_json) AS bytes
+            FROM orchestration_v2_projection_turn_items
+              ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
+            WHERE thread_id = ${threadId}
+              ${mode === "turn-start" ? sql`AND ${eligible}` : sql``}
+              ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
+            ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
+          `;
+          return yield* visitPayloadPages(keys, (_key, payload) =>
+            decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+          );
+        }
+        // Even a payload's size costs a table read, so a covering index picks the rows before any
+        // is measured. Runs are sought one by one: a walk between two distant runs reads every row
+        // in between. Imported rows have no run to seek, and come with most of their thread.
+        const seeksRuns = runIds !== undefined && !runIds.includes(null);
+        const rows = yield* sql<{
           readonly rowid: number;
           readonly turn_item_id: string;
           readonly run_id: string | null;
           readonly type: string;
           readonly ordinal: number;
-          readonly bytes: number | null;
+          readonly eligible: number;
         }>`
           SELECT rowid, turn_item_id, run_id, type, ordinal,
-            ${mode === "switch" ? sql`CASE WHEN ${eligible} THEN octet_length(payload_json) END` : sql`octet_length(payload_json)`} AS bytes
+            ${mode === "switch" ? eligible : sql`1`} AS eligible
           FROM orchestration_v2_projection_turn_items
-            ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
-          WHERE thread_id = ${threadId}
-            ${mode === "turn-start" ? sql`AND ${eligible}` : sql``}
-            ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
-          ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
+            ${seeksRuns ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`}
+          WHERE thread_id = ${threadId} AND inline_work_output >= 0
+            ${runIds === undefined ? sql`` : sql`AND ${runIdsMatchOnIndex(runIds)}`}
+          ORDER BY ordinal ASC, turn_item_id ASC
         `;
-        if (!("leaveOut" in options)) {
-          return yield* visitPayloadPages(keys, (_key, payload) =>
-            decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
-          );
-        }
-        const past = toolRowsPastHandoff(keys);
+        const past = toolRowsPastHandoff(rows);
+        const wanted = rows.filter((row) => row.eligible === 1 && !past.has(row));
+        const sizes =
+          wanted.length === 0
+            ? []
+            : yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+                SELECT rowid, octet_length(payload_json) AS bytes
+                FROM orchestration_v2_projection_turn_items
+                WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(wanted.map((row) => row.rowid))}))
+              `;
+        const bytes = new Map(sizes.map((row) => [row.rowid, row.bytes]));
         yield* visitPayloadPages(
-          keys.map((key) => (past.has(key) ? { ...key, bytes: null, unread: true } : key)),
+          rows.map((row) => {
+            const key = { ...row, bytes: bytes.get(row.rowid) ?? null };
+            return past.has(row) ? { ...key, unread: true } : key;
+          }),
           (key, payload) => {
             if (key.bytes !== null) return decodeTurnItemPayload(payload).pipe(Effect.map(visit));
             const id = TurnItemId.make(key.turn_item_id);
@@ -8525,7 +8557,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId, input) {
         const runIds = input.runIds.filter((id) => id !== null);
         if (input.runIds.length === 0 || input.types.length === 0) return [];
-        const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`;
         // Migration 139's window index is walked backwards by ordinal and stops at the limit, so a
         // page costs its own rows however long the thread is. It holds run_id and type, so skipped
         // rows are rejected without a table read. A list of matching rowids (the run index, or a
@@ -8536,7 +8567,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread_id = ${threadId}
             AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
-            AND ${runIds.length < input.runIds.length ? sql`(run_id IS NULL OR ${inRuns})` : inRuns}
+            AND ${runIdsMatchOnIndex(input.runIds)}
             ${input.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${input.before.ordinal}, ${input.before.id})`}
             ${
               // Ends the walk at the runs' first rows once their items run out, instead of going
