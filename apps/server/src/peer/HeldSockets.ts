@@ -14,6 +14,7 @@ import {
   HeldOutbox,
 } from "@t3tools/shared/heldSockets";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -35,7 +36,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 /** Most returns come within an hour, and holding costs no more memory the longer it lasts. */
 const HOLD = "60 minutes";
 const MAX_SOCKETS = 32;
-/** A socket is not read further while this much of it is unconfirmed, which bounds memory. */
+/** Reading a socket pauses at this much unconfirmed. Messages stay whole, so the last may exceed it. */
 const WINDOW_BYTES = 256 * 1024;
 
 const decodeTarget = Schema.decodeUnknownEffect(
@@ -105,6 +106,7 @@ const make = Effect.gen(function* () {
     const url = URL.parse(target.url);
     const allowed =
       Option.isSome(link) &&
+      DateTime.isGreaterThan(link.value.expiresAt, yield* DateTime.now) &&
       url !== null &&
       url.pathname === "/ws" &&
       link.value.urls.includes(url.origin.replace(/^ws/, "http"));
@@ -142,6 +144,13 @@ const make = Effect.gen(function* () {
   });
 
   const open = Effect.fnUntraced(function* (held: Held, id: number, payload: Uint8Array) {
+    const inUse = held.upstreams.get(id);
+    if (inUse !== undefined) {
+      // One Close ends the id on both sides, so neither socket is left without an owner.
+      if (inUse.fiber !== undefined) yield* Fiber.interrupt(inUse.fiber);
+      const refusal = encodeJson({ code: 1008, reason: "socket in use" });
+      return send(held, HeldFrameKind.Close, id, refusal);
+    }
     if (held.upstreams.size >= MAX_SOCKETS) {
       return send(held, HeldFrameKind.Close, id, encodeJson({ code: 1013, reason: "too many" }));
     }
@@ -214,14 +223,14 @@ const make = Effect.gen(function* () {
     received,
     client,
   }) {
+    const reader = yield* client.reader;
+    const writer = yield* client.writer;
+    const line = yield* Queue.unbounded<Uint8Array | string>();
+    // Looked up only now: a client that fails to connect leaves nothing behind.
     const current = heldBySession.get(sessionId);
     const resumed = current?.id === heldId;
     if (current !== undefined && !resumed) yield* end(sessionId, current);
     const held = resumed ? current : yield* start(sessionId, heldId);
-
-    const reader = yield* client.reader;
-    const writer = yield* client.writer;
-    const line = yield* Queue.unbounded<Uint8Array | string>();
     if (held.line !== undefined) Queue.shutdownUnsafe(held.line);
     confirm(held, received);
     Queue.offerUnsafe(line, encodeJson({ resumed, received: held.received }));
@@ -234,7 +243,8 @@ const make = Effect.gen(function* () {
       while (true) {
         for (const message of yield* reader.pull) {
           const frame = typeof message === "string" ? undefined : decodeHeldFrame(message);
-          if (frame !== undefined) yield* receive(held, frame);
+          // Whole, or a replaced connection could count a frame it never acted on.
+          if (frame !== undefined) yield* Effect.uninterruptible(receive(held, frame));
         }
         const ack = { kind: HeldFrameKind.Ack, socket: 0, seq: 0, ack: held.received };
         Queue.offerUnsafe(line, encodeHeldFrame(ack));

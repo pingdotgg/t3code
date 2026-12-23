@@ -48,7 +48,7 @@ const servePeer = Effect.acquireRelease(
     }),
 );
 
-const serve = (linkedOrigin: string) =>
+const serve = (linkedOrigin: string, expiresAt = "2126-01-01T00:00:00.000Z") =>
   Effect.gen(function* () {
     const linking = yield* Layer.build(layerLinkingEnvironment(descriptorOf("here", "Here")));
     const sql = Context.get(linking, SqlClient.SqlClient);
@@ -57,7 +57,7 @@ const serve = (linkedOrigin: string) =>
         (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
       VALUES (
         ${environmentId}, 'unused', 'Linked', ${`["${linkedOrigin}"]`}, 'auto',
-        '2026-01-01T00:00:00.000Z', '2126-01-01T00:00:00.000Z', 1
+        '2026-01-01T00:00:00.000Z', ${expiresAt}, 1
       )
     `;
     const services = yield* Layer.build(
@@ -147,10 +147,13 @@ it.live(
     }).pipe(Effect.scoped),
 );
 
-it.live("refuses an address that is not a linked environment's", () =>
+it.live.each([
+  { target: "an address that is not a linked environment's", linked: "http://127.0.0.1:1" },
+  { target: "a linked environment whose link expired", expiresAt: "2026-01-02T00:00:00.000Z" },
+])("refuses $target", ({ linked, expiresAt }) =>
   Effect.gen(function* () {
     const peer = yield* servePeer;
-    const { connect } = yield* serve("http://127.0.0.1:1");
+    const { connect } = yield* serve(linked ?? peer.origin, expiresAt);
     const client = yield* connect(0);
     yield* client.next;
     client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
@@ -158,6 +161,24 @@ it.live("refuses an address that is not a linked environment's", () =>
     expect(answer?.kind).toBe(HeldFrameKind.Close);
     expect(text(answer)).toBe('{"code":1008,"reason":"not linked"}');
     expect(peer.accepted).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
+it.live("opening a socket id that is in use ends that socket instead of leaving it behind", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { connect } = yield* serve(peer.origin);
+    const client = yield* connect(0);
+    yield* client.next;
+    const outbox = new HeldOutbox();
+    const url = `${peer.origin.replace("http", "ws")}/ws`;
+    client.socket.send(openFrame(outbox, url));
+    const upstream = yield* Effect.promise(() => peer.first);
+    const closed = new Promise<void>((resolve) => upstream.on("close", () => resolve()));
+    client.socket.send(openFrame(outbox, url));
+    expect(text(yield* client.nextFrame)).toBe('{"code":1008,"reason":"socket in use"}');
+    yield* Effect.promise(() => closed);
+    expect(peer.accepted).toHaveLength(1);
   }).pipe(Effect.scoped),
 );
 
