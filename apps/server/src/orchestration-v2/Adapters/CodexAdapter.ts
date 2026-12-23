@@ -9467,31 +9467,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
         );
 
-        const startNativeTurn = (
+        const startNativeTurn = Effect.fn("CodexAdapter.startNativeTurn")(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
           continuesRestartGoal = false,
-        ) =>
-          requestNativeTurn(turnInput, codexInput, continuesRestartGoal).pipe(
+        ) {
+          const threadId = yield* getNativeThreadId(turnInput.providerThread);
+          yield* requestNativeTurn(turnInput, codexInput, continuesRestartGoal).pipe(
             Effect.catchTags({
               // Only the workspace modes send `:workspace`. The rejected attempt has unwound here,
               // so a turn Codex starts before the second one is not taken for the user's.
-              CodexAppServerRequestError: (cause) =>
-                turnInput.runtimePolicy.sandboxPolicy === undefined &&
-                cause.errorMessage.includes("managed requirements do not allow `:workspace`")
-                  ? client.request("configRequirements/read", undefined).pipe(
-                      withAppServerDeadline("configRequirements/read"),
-                      Effect.map(codexManagedDefaultProfile),
-                      Effect.orElseSucceed(() => undefined),
-                      Effect.flatMap((profile) =>
-                        profile === undefined
-                          ? Effect.fail(cause)
-                          : requestNativeTurn(turnInput, codexInput, continuesRestartGoal, profile),
-                      ),
-                    )
-                  : Effect.fail(cause),
+              CodexAppServerRequestError: Effect.fnUntraced(function* (cause) {
+                if (
+                  turnInput.runtimePolicy.sandboxPolicy !== undefined ||
+                  !cause.errorMessage.includes("managed requirements do not allow `:workspace`")
+                )
+                  return yield* cause;
+                const profile = yield* client.request("configRequirements/read", undefined).pipe(
+                  withAppServerDeadline("configRequirements/read"),
+                  Effect.map(codexManagedDefaultProfile),
+                  Effect.orElseSucceed(() => undefined),
+                  // Outside the fallback, so Stop still ends a retry that waits here.
+                  (effect) => withRetryDeadline(effect, threadId),
+                );
+                if (profile === undefined) return yield* cause;
+                yield* requestNativeTurn(turnInput, codexInput, continuesRestartGoal, profile);
+              }),
             }),
           );
+        });
 
         /** Starts a turn and then activates its paused goal; Stop cancels activation. */
         const activateGoal = Effect.fnUntraced(function* (
