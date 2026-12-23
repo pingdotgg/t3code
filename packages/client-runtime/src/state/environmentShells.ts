@@ -179,12 +179,18 @@ function preserveSnapshotOrigins(
 
 const compactIndexes = new WeakMap<
   readonly SettledGroupMember[],
-  ReadonlyMap<ThreadId, SettledGroupMember>
+  { readonly byId: ReadonlyMap<ThreadId, SettledGroupMember>; readonly groups: ReadonlySet<string> }
 >();
 function compactIndex(rows: readonly SettledGroupMember[]) {
   let index = compactIndexes.get(rows);
   if (!index) {
-    index = new Map(rows.map((row) => [row.id, row]));
+    const byId = new Map<ThreadId, SettledGroupMember>();
+    const groups = new Set<string>();
+    for (const row of rows) {
+      byId.set(row.id, row);
+      groups.add(row.groupId);
+    }
+    index = { byId, groups };
     compactIndexes.set(rows, index);
   }
   return index;
@@ -199,7 +205,8 @@ function reconcileGroupOrigins(
   const omitted = previous.olderSettled?.groupIds;
   // A hidden member can leave its group without the delta naming its old group.
   const members = previous.olderSettled?.groupMembers;
-  const compact = members && compactIndex(members);
+  const index = members?.length ? compactIndex(members) : undefined;
+  const compact = index?.byId;
   if (compact?.size) {
     const touched = new Set<ThreadId>();
     for (const delta of deltas) {
@@ -257,15 +264,18 @@ function reconcileGroupOrigins(
           delta.patch.settledOverride !== undefined)),
   );
   if (!mayChangeGroup) return next;
+  // The bounded group ID list can overflow while the compact rows still name every group.
+  const isPaged = (id: string) =>
+    index?.groups.has(id) ?? (omitted === null || omitted?.includes(id));
   const before = shellGroupAnchors(previous.threads, compact);
   const after = shellGroupAnchors(next.threads, compact);
   // Active groups retain both anchors. Later members supply their own ordering
   // context, even when other settled siblings are compact.
-  if (omitted === null || omitted?.length) {
+  if (index || omitted === null || omitted?.length) {
     const paged = (row: OrchestrationV2ThreadShell) => {
       if (!row.group || compact?.has(row.id)) return false;
       const id = row.group.id;
-      if (omitted !== null && !omitted.includes(id)) return false;
+      if (!isPaged(id)) return false;
       const old = before.get(id);
       const current = after.get(id);
       return (
@@ -297,7 +307,7 @@ function reconcileGroupOrigins(
   for (const [id, { first, second, unsettled }] of after) {
     // Settled groups can anchor active siblings on another host. Only a partial
     // settled group lacks a reliable pair here. Its membership changes reload above.
-    const paged = omitted === null || omitted?.includes(id);
+    const paged = isPaged(id);
     if (!unsettled && paged) continue;
     const old = before.get(id);
     const changed = !old || old.first.id !== first.id || old.second?.id !== second?.id;
