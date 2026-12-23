@@ -10,6 +10,7 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { createThreadReturnTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -475,21 +476,13 @@ export function visitThread(input: {
   );
 }
 
-/** Asks the server to look for turns the thread's provider ran in another app meanwhile. */
-export function returnToThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), returned: true },
-    },
-    { reportFailure: false },
-  );
-}
+/** While mounted, the app coming back to the foreground is a return to this thread. */
+export const threadReturnTracker = createThreadReturnTracker({
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+  visit: threadEnvironment.visit,
+  returnsAtom: foregroundReturnsAtom,
+});
 
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while

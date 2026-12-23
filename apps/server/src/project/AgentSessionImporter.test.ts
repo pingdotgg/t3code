@@ -764,6 +764,96 @@ it.effect("re-import leaves an import thread that has runs at its stored message
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+const nativeHistorySync = Effect.fn("test.nativeHistorySync")(function* (
+  adapter: Partial<ProviderAdapter.ProviderAdapter["Service"]>,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  return Context.get(
+    yield* Layer.build(
+      NativeHistorySync.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EventSink.EventSinkV2, sink),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+            Layer.succeed(
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                get: () => Effect.succeed(adapter as ProviderAdapter.ProviderAdapter["Service"]),
+                list: () => Effect.succeed([]),
+              }),
+            ),
+            ThreadCommandExecutor.layer,
+          ),
+        ),
+      ),
+    ),
+    NativeHistorySync.NativeHistorySync,
+  ).sync;
+});
+
+it.effect("keeps each thread's outside exchange when two sessions repeat a native message id", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const driver = ProviderDriverKind.make("codex");
+    const threadIds = [
+      yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "repeated-native-id-one")),
+      yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "repeated-native-id-two")),
+    ];
+    for (const threadId of threadIds) {
+      const { thread } = yield* projections.getThreadRecords(threadId, []);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:completed-in-t3`),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`${threadId}:t3-turn`),
+              providerThreadId: thread.activeProviderThreadId!,
+              nodeId: NodeId.make(`${threadId}:root`),
+              runAttemptId: null,
+              nativeTurnRef: { driver, nativeId: "native-t3-turn", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+    }
+    const sync = yield* nativeHistorySync({
+      driver,
+      readMessagesAfterTurn: ({ providerThread }) =>
+        Effect.succeed(
+          (["user", "assistant"] as const).map((role) => ({
+            id: MessageId.make(`native-outside:${role}`),
+            nativeTurnId: "native-outside-turn",
+            role,
+            text: `${role} in ${providerThread.appThreadId}`,
+            createdAt: now,
+          })),
+        ),
+    });
+    const outside = (threadId: ThreadId) =>
+      projections
+        .getThreadRecords(threadId, ["messages"])
+        .pipe(
+          Effect.map(({ messages }) =>
+            messages.map((message) => message.text).filter((text) => text.includes(" in ")),
+          ),
+        );
+    for (const threadId of threadIds) expect(yield* sync(threadId)).toBe(2);
+    for (const threadId of threadIds) {
+      expect(yield* outside(threadId)).toEqual([`user in ${threadId}`, `assistant in ${threadId}`]);
+      expect(yield* sync(threadId)).toBe(0);
+    }
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect("appends an exchange made outside T3 once, after the run that was last when read", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -885,27 +975,7 @@ it.effect("appends an exchange made outside T3 once, after the run that was last
           ),
         ),
     } as Partial<ProviderAdapter.ProviderAdapter["Service"]>;
-    const { sync } = Context.get(
-      yield* Layer.build(
-        NativeHistorySync.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(EventSink.EventSinkV2, sink),
-              Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
-              Layer.succeed(
-                ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-                ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
-                  get: () => Effect.succeed(adapter as ProviderAdapter.ProviderAdapter["Service"]),
-                  list: () => Effect.succeed([]),
-                }),
-              ),
-              ThreadCommandExecutor.layer,
-            ),
-          ),
-        ),
-      ),
-      NativeHistorySync.NativeHistorySync,
-    );
+    const sync = yield* nativeHistorySync(adapter);
     // A fork cut at the run before the outside exchange never received it.
     const forkId = ThreadId.make(`${threadId}:fork`);
     yield* sink.write({

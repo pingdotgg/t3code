@@ -27,6 +27,7 @@ import * as EnvironmentShells from "./environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
+  createThreadReturnTracker,
   createThreadVisitTracker,
   layer,
   ThreadViewing,
@@ -174,6 +175,58 @@ it.each(["viewing", "returns"] as const)(
     expect(t.visits).toHaveLength(2);
   },
 );
+
+it("a client that records visits itself sends the return with the server's watermark, not its clock", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 2) });
+  try {
+    const threadId = ThreadId.make("thread-return-only");
+    const ref = { environmentId, threadId };
+    // Marked unread on another device: the watermark sits before the completion.
+    const shellAtom = Atom.make<Shell | null>({
+      environmentId,
+      id: threadId,
+      updatedAt: at(10),
+      lastVisitedAt: at(9),
+      latestRun: { completedAt: at(10) },
+    });
+    const returnsAtom = Atom.make(0);
+    const sessionGenerationAtom = Atom.make(1);
+    const sent: Array<VisitThreadInput> = [];
+    let online = false;
+    const tracker = createThreadReturnTracker({
+      threadShellAtom: () => shellAtom,
+      sessionGenerationAtom: () => sessionGenerationAtom,
+      returnsAtom,
+      visit: {
+        label: "test-return",
+        run: (_registry, value) =>
+          Effect.suspend(() => {
+            if (!online) return Effect.fail("disconnected");
+            sent.push(value.input);
+            return Effect.void;
+          }),
+      },
+    });
+    const registry = AtomRegistry.make();
+    registry.mount(tracker(ref));
+    expect(sent).toEqual([]);
+
+    // The app comes back before its socket does; the new session carries the return.
+    registry.set(returnsAtom, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    online = true;
+    registry.set(sessionGenerationAtom, 2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([{ threadId, visitedAt: at(9), returned: true }]);
+
+    // A later session alone is no return.
+    registry.set(sessionGenerationAtom, 3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("sends an unseen completion without waiting for the throttle", () => {
   using t = setup("thread-completion", {

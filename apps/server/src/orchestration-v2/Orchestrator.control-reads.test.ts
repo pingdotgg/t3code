@@ -714,6 +714,17 @@ it.effect("mark unread leaves a future snooze untouched", () =>
       ...visited,
       lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
     });
+
+    // Coming back to the thread, from a client whose clock runs ahead, is no reading of it.
+    const unread = yield* projections.getThread(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.visit",
+      commandId: CommandId.make("return-after-mark-unread"),
+      threadId,
+      visitedAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+      returned: true,
+    });
+    assert.deepEqual(yield* projections.getThread(threadId), unread);
   }).pipe(Effect.provide(layerTest)),
 );
 

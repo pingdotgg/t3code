@@ -753,7 +753,7 @@ export interface ProviderAdapterReadThreadSnapshotInput {
 
 /** One message of a turn the provider ran for a thread outside T3, such as in its own app. */
 export interface ProviderAdapterOutsideMessage {
-  /** The same on every read, so a message is appended once. */
+  /** The same on every read of this native thread, so a message is appended once. It is stored scoped to the thread. */
   readonly id: OrchestrationV2ConversationMessage["id"];
   /** The turn it belongs to, so a turn T3 ran meanwhile is told apart from one it did not. */
   readonly nativeTurnId: string;

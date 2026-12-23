@@ -9,7 +9,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
@@ -88,6 +88,60 @@ interface ThreadVisitTrackerHooks {
     onCancelled?: () => void,
   ) => void;
   readonly markLocalVisit?: ((ref: ScopedThreadRef, visitedAt: string) => void) | undefined;
+}
+
+interface ThreadReturnHooks extends Pick<
+  ThreadVisitTrackerHooks,
+  "shell" | "sessionGeneration" | "viewing" | "send"
+> {
+  /** An open still to be sent makes the server look too. */
+  readonly openPending: () => boolean;
+}
+
+/**
+ * A turn the provider ran in another app reaches no client and leaves the shell as it was, so
+ * coming back to a thread that stayed on screen asks the server to look. The visit repeats the
+ * watermark the server already has, and the server moves none for it: a return reads nothing.
+ * `update` runs whenever the shell, the session generation or the viewing flag changes.
+ */
+function startThreadReturns(hooks: ThreadReturnHooks) {
+  let active = true;
+  let away = false;
+  // The session a returned visit failed on; a mobile app often comes back before its socket does.
+  let refusedOn: number | null = null;
+  const returned = () => {
+    const shell = hooks.shell();
+    refusedOn = null;
+    // Servers without visit tracking leave `lastVisitedAt` undefined and know no returns either.
+    if (!active || hooks.openPending() || !hooks.viewing() || shell?.lastVisitedAt == null) return;
+    const generation = hooks.sessionGeneration();
+    hooks.send(
+      {
+        environmentId: shell.environmentId,
+        input: { threadId: shell.id, visitedAt: shell.lastVisitedAt, returned: true },
+      },
+      (accepted) => {
+        if (active && !accepted) refusedOn = generation;
+      },
+    );
+  };
+  return {
+    returned,
+    update: () => {
+      if (!hooks.viewing()) {
+        away = true;
+        return;
+      }
+      if (hooks.shell() === null) return;
+      if (away || (refusedOn !== null && refusedOn !== hooks.sessionGeneration())) {
+        away = false;
+        returned();
+      }
+    },
+    stop: () => {
+      active = false;
+    },
+  };
 }
 
 /**
@@ -224,39 +278,18 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     );
   };
 
-  // A turn the provider ran in another app reaches no client and leaves the shell as it was, so
-  // coming back to a thread that stayed on screen asks the server to look. It repeats the
-  // watermark the server already has, and stays out of the dedupe and retry state above.
-  let away = false;
-  // The session a returned visit failed on; a mobile app often comes back before its socket does.
-  let returnRefusedOn: number | null = null;
-  const returned = () => {
-    const shell = hooks.shell();
-    returnRefusedOn = null;
-    if (!active || openPending || !hooks.viewing() || shell?.lastVisitedAt == null) return;
-    const generation = hooks.sessionGeneration();
-    hooks.send(
-      {
-        environmentId: shell.environmentId,
-        input: { threadId: shell.id, visitedAt: shell.lastVisitedAt, returned: true },
-      },
-      (accepted) => {
-        if (active && !accepted) returnRefusedOn = generation;
-      },
-    );
-  };
+  const returns = startThreadReturns({
+    shell: hooks.shell,
+    sessionGeneration: hooks.sessionGeneration,
+    viewing: hooks.viewing,
+    openPending: () => openPending,
+    send: hooks.send,
+  });
 
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
-    if (!hooks.viewing()) {
-      away = true;
-      return;
-    }
     if (shell === null) return;
-    if (away || (returnRefusedOn !== null && returnRefusedOn !== hooks.sessionGeneration())) {
-      away = false;
-      returned();
-    }
+    if (!hooks.viewing()) return;
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
@@ -363,14 +396,64 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   };
 
   return {
-    update: () => onShell(hooks.shell()),
-    returned,
+    update: () => {
+      // First, while an open that is still to be sent can stand in for the return.
+      returns.update();
+      onShell(hooks.shell());
+    },
+    returned: returns.returned,
     stop: () => {
       active = false;
+      returns.stop();
       clearTimer();
       hooks.threadOpens.release(ref.environmentId, ref.threadId);
     },
   };
+}
+
+const sendWith =
+  (
+    registry: AtomRegistry.AtomRegistry,
+    visit: ThreadVisitTrackerOptions["visit"],
+  ): ThreadVisitTrackerHooks["send"] =>
+  (target, done) => {
+    void runAtomCommand(registry, visit, target, { reportFailure: false }).then((result) =>
+      done(!AsyncResult.isFailure(result)),
+    );
+  };
+
+/**
+ * Only the return of `createThreadVisitTracker`, for a client that records opens and visits
+ * itself: while mounted, each change of `returnsAtom`, or `viewingAtom` turning true again, asks
+ * the server to look for turns the thread's provider ran elsewhere.
+ */
+export function createThreadReturnTracker(
+  options: Pick<
+    ThreadVisitTrackerOptions,
+    "threadShellAtom" | "sessionGenerationAtom" | "visit" | "viewingAtom" | "returnsAtom"
+  >,
+) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const registry = get.registry;
+      const shellAtom = options.threadShellAtom(ref);
+      const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
+      const { viewingAtom, returnsAtom } = options;
+      const returns = startThreadReturns({
+        shell: () => registry.get(shellAtom),
+        sessionGeneration: () => registry.get(sessionGenerationAtom),
+        viewing: () => viewingAtom === undefined || registry.get(viewingAtom),
+        openPending: () => false,
+        send: sendWith(registry, options.visit),
+      });
+      get.addFinalizer(returns.stop);
+      get.subscribe(sessionGenerationAtom, returns.update);
+      if (viewingAtom) get.subscribe(viewingAtom, returns.update, { immediate: true });
+      if (returnsAtom) get.subscribe(returnsAtom, returns.returned);
+    }).pipe(Atom.withLabel(`thread-return-tracker:${key}`));
+  });
+  return (ref: ScopedThreadRef | null) => (ref === null ? IDLE_TRACKER : family(threadKey(ref)));
 }
 
 /**
@@ -400,11 +483,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         shell: () => registry.get(shellAtom),
         sessionGeneration: () => registry.get(sessionGenerationAtom),
         viewing: () => viewingAtom === undefined || registry.get(viewingAtom),
-        send: (target, done) => {
-          void runAtomCommand(registry, options.visit, target, { reportFailure: false }).then(
-            (result) => done(!AsyncResult.isFailure(result)),
-          );
-        },
+        send: sendWith(registry, options.visit),
         markLocalVisit: options.markLocalVisit,
       });
       get.addFinalizer(tracker.stop);

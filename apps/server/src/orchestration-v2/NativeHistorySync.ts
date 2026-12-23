@@ -1,4 +1,9 @@
-import type { OrchestrationV2AppThread, OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -92,10 +97,17 @@ const make = Effect.gen(function* () {
       const anchor = yield* lastTurn(thread);
       if (anchor === undefined) return 0;
       const { providerThread, afterNativeTurnId } = anchor;
-      const outside = Option.getOrUndefined(
+      const native = Option.getOrUndefined(
         yield* read({ providerThread, afterNativeTurnId }).pipe(Effect.timeoutOption(READ_TIMEOUT)),
       );
-      if (outside === undefined || outside.length === 0) return 0;
+      if (native === undefined || native.length === 0) return 0;
+      // Messages are stored under one key for every thread, and a native id means nothing outside
+      // its own session: another thread's session can hold the same one.
+      const session = providerThread.nativeThreadRef?.nativeId ?? providerThread.id;
+      const outside = native.map((message) => ({
+        ...message,
+        id: MessageId.make(`${threadId}:${session}:${message.id}`),
+      }));
       // Every later visit reads the same exchange again until T3 runs a turn; stop here then.
       const existing = yield* projections.getMessagesById(
         threadId,
