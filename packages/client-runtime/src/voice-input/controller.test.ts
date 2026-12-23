@@ -219,6 +219,38 @@ describe("environment voice input", () => {
     ]);
   });
 
+  it("sends and keeps the recorded audio when a stream drops while finishing", async () => {
+    let streaming: PreparedVoiceTranscription["streaming"] = {
+      finish: async () => {
+        streaming = undefined;
+        throw new Error("socket closed");
+      },
+    };
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce("kept text");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          get streaming() {
+            return streaming;
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState.phase).toBe("error");
+    expect(harness.deleted).toEqual([]);
+    await harness.controller.start();
+    expect(harness.commits[0]?.text).toBe("hello kept text");
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();
     const processed = deferred<string>();

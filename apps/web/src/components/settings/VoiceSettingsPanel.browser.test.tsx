@@ -162,6 +162,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         environmentId: prepared.environmentId,
         label: prepared.label,
         grantId: "test",
+        denied: false,
         prepared,
       }),
       async () => {
@@ -295,7 +296,13 @@ it("tests the selected model after download and preserves its transcript across 
   const transcript = "Keep this transcript.";
   using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      denied: false,
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
@@ -457,7 +464,13 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     errorCode: "no-speech",
   } as const;
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      denied: false,
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         () => {
@@ -595,6 +608,7 @@ it("loads relay models using the server tier", async () => {
     environmentId: target.environmentId,
     label: target.label,
     grantId: "test",
+    denied: false,
     prepared,
   }));
   await using screen = await render(
