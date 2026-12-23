@@ -172,7 +172,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
-  /** A desktop app started this server over SSH and replaces it with its own version on reconnect. */
+  /**
+   * A desktop app started this server over SSH and replaces it with its own version on reconnect.
+   * Servers send only true. A desktop stores false for a server that another desktop started.
+   */
   desktopSshLaunch: Schema.optionalKey(Schema.Boolean),
   /** Server answers server.getNpmRelease using its configured npm registry. */
   npmReleaseLookup: Schema.optionalKey(Schema.Boolean),

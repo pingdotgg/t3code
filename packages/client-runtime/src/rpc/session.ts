@@ -409,6 +409,19 @@ const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
 const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
 const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
+function replaceDesktopSshLaunch(config: ServerConfig, from: boolean, to: boolean): ServerConfig {
+  const { environment } = config;
+  return environment.capabilities.desktopSshLaunch === from
+    ? {
+        ...config,
+        environment: {
+          ...environment,
+          capabilities: { ...environment.capabilities, desktopSshLaunch: to },
+        },
+      }
+    : config;
+}
+
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
   via: "relay" | "direct",
@@ -859,13 +872,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             );
           }),
         );
-      return subscribeOnce(
+      const events = subscribeOnce(
         resolvedInput,
         resolvedInput.providerStatusDeltas === true ||
           resolvedInput.checkStampDeltas === true ||
           resolvedInput.knownConfigDigest !== undefined,
         baselineConfig,
       );
+      return connection.remoteServerKind === "external"
+        ? Stream.map(events, (event) =>
+            event.type === "snapshot"
+              ? { ...event, config: replaceDesktopSshLaunch(event.config, true, false) }
+              : event,
+          )
+        : events;
     };
     const serverConfigSource = Stream.unwrap(
       Effect.gen(function* () {
@@ -873,7 +893,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           cachedConfigFiber === undefined
             ? Option.none<ServerConfig>()
             : yield* Fiber.join(cachedConfigFiber);
-        const baselineConfig = Option.getOrUndefined(cachedConfig);
+        // The digest must cover what the server sent, not what this client stored.
+        const baselineConfig = Option.getOrUndefined(
+          Option.map(cachedConfig, (config) => replaceDesktopSshLaunch(config, false, true)),
+        );
         configRequestedAtMs = yield* Clock.currentTimeMillis;
         const initialInput: ServerConfigSubscriptionInput =
           baselineConfig === undefined

@@ -116,7 +116,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          capabilities.desktopSshLaunch === true
+          capabilities.desktopSshLaunch === true && prepared.remoteServerKind !== "external"
             ? DESKTOP_SSH_UPDATE_NOTE
             : msg`Update T3 Code on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),

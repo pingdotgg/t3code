@@ -267,6 +267,7 @@ export const Onboarding = {
       readonly prepare?: {
         readonly firstAttemptDelay?: Duration.Input;
         readonly firstAttemptBearerToken?: string;
+        readonly remoteServerKind?: "external" | "managed";
         readonly renameHostnameAtAttempt?: { readonly attempt: number; readonly hostname: string };
       };
     },
@@ -318,6 +319,9 @@ export const Onboarding = {
                 wsBaseUrl: host.wsBaseUrl,
                 pairingToken: null,
                 target,
+                ...(prep.remoteServerKind === undefined
+                  ? {}
+                  : { remoteServerKind: prep.remoteServerKind }),
               },
             };
           }),

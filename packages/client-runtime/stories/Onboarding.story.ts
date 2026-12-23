@@ -1,9 +1,13 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  serverConfigSnapshotDigest,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth, Connection, Onboarding } = Story;
+const { Auth, Connection, Onboarding, Rpc, Server } = Story;
 
 describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   it.effect(
@@ -204,6 +208,54 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
         Onboarding.expectSsh({ prepareOffer: [0, "ssh-token-1"] }),
         Onboarding.expectStorage(sshHost, { storedBearerToken: "ssh-token-2" }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { remoteServerKind: "external", desktopSshLaunch: false },
+    { remoteServerKind: "managed", desktopSshLaunch: true },
+  ] as const)(
+    "keeps who updates a desktop-launched SSH server ($remoteServerKind) through a lost connection",
+    ({ remoteServerKind, desktopSshLaunch }) => {
+      const sshHost = Story.Host.define("env-ssh-launch", {
+        label: "SSH Devbox",
+        httpBaseUrl: "http://127.0.0.1:4100",
+        acceptedBearerTokens: ["ssh-token-1"],
+        capabilities: { repositoryIdentity: true, desktopSshLaunch: true },
+      });
+      const expectLaunch = (label: string) =>
+        Server.expectConfig(sshHost, label, (config) =>
+          expect(config.environment.capabilities.desktopSshLaunch).toBe(desktopSshLaunch),
+        );
+      let sentDigest = "";
+
+      return Story.make({ name: `ssh-launch-${remoteServerKind}`, hosts: [sshHost] })(
+        Onboarding.configureSsh(sshHost, {
+          provision: { label: "SSH Devbox", bearerToken: "ssh-token-1" },
+          prepare: { remoteServerKind },
+        }),
+        Onboarding.registerSsh(),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
+        Server.restart(sshHost),
+        expectLaunch("while connected"),
+        Story.advance("10 seconds"),
+        Story.Host.configure(sshHost, "read the sent config's digest", (host) => {
+          sentDigest = serverConfigSnapshotDigest(host.serverConfig);
+        }),
+        Story.Host.dropSockets(sshHost, { code: 1006 }),
+        Story.Client.awaitPhase(sshHost, "backoff"),
+        expectLaunch("after the connection is lost"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 2 }),
+        expectLaunch("after the reconnect"),
+        Rpc.expectRequests(
+          sshHost,
+          WS_METHODS.subscribeServerConfig,
+          "the reconnect names the config the server sent",
+          (requests) =>
+            expect(requests[0]!.payload).toMatchObject({ knownConfigDigest: sentDigest }),
+        ),
       );
     },
   );
