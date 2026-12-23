@@ -2,17 +2,16 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
-import { APP_VERSION } from "../../branding";
+import { APP_VERSION, RELEASE_CHANNEL } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { RELEASE_CHANNEL } from "../../observability/clientTracing";
 import { getDesktopUpdateReleaseUrl } from "../desktopUpdate.logic";
 import { Button, InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Dev builds have no release of their own, and preview releases stay drafts that 404 for users.
+// Dev and unversioned builds have no release, and preview releases stay drafts that 404 for users.
 const RELEASE_URL =
-  RELEASE_CHANNEL === "dev" || RELEASE_CHANNEL === "preview"
+  RELEASE_CHANNEL === "dev" || RELEASE_CHANNEL === "preview" || APP_VERSION === "0.0.0"
     ? null
     : getDesktopUpdateReleaseUrl(APP_VERSION);
 
@@ -48,6 +47,7 @@ export function AboutVersionTitle() {
               render={
                 <InlineButton
                   tone="muted"
+                  aria-label={`${APP_VERSION}, ${gt`View release on GitHub`}`}
                   render={<a href={RELEASE_URL} target="_blank" rel="noreferrer noopener" />}
                 >
                   {APP_VERSION}
@@ -65,7 +65,7 @@ export function AboutVersionTitle() {
                   onClick={() => copyToClipboard(APP_VERSION, undefined)}
                 />
               }
-              label={isCopied ? gt`Copied` : <T>Copy version</T>}
+              label={isCopied ? gt`Copied` : gt`Copy version`}
             >
               {isCopied ? (
                 <CheckIcon className="size-3 text-success" />
@@ -85,11 +85,7 @@ export function AboutVersionTitle() {
                 {APP_VERSION}
               </InlineButton>
             }
-            label={
-              <>
-                <T>Copy version</T>
-              </>
-            }
+            label={gt`Copy version`}
           />
         )}
       </code>
