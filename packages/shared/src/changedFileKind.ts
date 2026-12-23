@@ -84,7 +84,7 @@ const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
 const GRADLE_TEST_PATH =
-  /(^|\/)src\/[a-z][A-Za-z0-9]*Test\/(assets|groovy|java|kotlin|res|resources|scala)\//;
+  /(^|\/)src\/[a-z]\w*Test\/(assets|groovy|java|kotlin|res|resources|scala)\//;
 const TEST_DIRS = new Set([
   "__tests__",
   "__test__",
