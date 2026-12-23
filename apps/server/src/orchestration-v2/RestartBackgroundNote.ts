@@ -470,7 +470,10 @@ export function delegatedTaskTaggedRuns(
   );
 }
 
-/** A follow-up task's runs: its tagged runs, and the untagged wakes for subagents they started. */
+/**
+ * A follow-up task's runs: its tagged runs, the untagged wakes for subagents they started, and the
+ * restart continuations of those wakes.
+ */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -496,6 +499,13 @@ export function delegatedTaskRuns(
       )
         continue;
       owned.add(runId);
+      grew = true;
+    }
+    // A restart continuation copies its source's tag, and a wake has none to copy.
+    for (const { id, restartContinuationOfRunId: sourceId } of projection.runs) {
+      if (sourceId === undefined || !untagged.has(id) || owned.has(id)) continue;
+      if (!untagged.has(sourceId) || !owned.has(sourceId)) continue;
+      owned.add(id);
       grew = true;
     }
   }
