@@ -763,6 +763,19 @@ describe("Regressions: Steering & Stop Safety", () => {
     const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });
     return story(
       Story.runningTurn(target, "first"),
+      // A wake notice is not a turn anyone queued: however old, agent sends steer past it.
+      Story.when(
+        Thread.queue(target, "wake notice", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        }),
+      ),
+      Story.advance("5 minutes"),
       Story.when(
         Thread.queue(target, "next task", {
           createdBy: "agent",
@@ -777,7 +790,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.when(Thread.send(target, "worker ping", from("worker"))),
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
-      Story.runs(target, ["running", "queued"]),
+      Story.runs(target, ["running", "queued", "queued"]),
 
       Story.advance("5 minutes"),
       Story.when(Thread.send(target, "late ping", from("worker"))),
@@ -786,8 +799,10 @@ describe("Regressions: Steering & Stop Safety", () => {
       ),
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
-      Story.runs(target, ["running", "queued", "queued"]),
+      Story.runs(target, ["running", "queued", "queued", "queued"]),
 
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /wake notice/),
       Story.emit(Provider.turnCompleted(target)),
       Story.turnStarts(target, /next task/),
       Story.emit(Provider.turnCompleted(target)),
