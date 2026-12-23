@@ -34,7 +34,8 @@ const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
 
 export const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
-  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  stateAtom: environmentCatalog.stateAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
 });
 

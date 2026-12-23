@@ -8,6 +8,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { MONO_FONT_ASSETS, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
@@ -235,6 +236,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const { monoFont } = useAppearanceTypography();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
   const hasFooter =
@@ -273,6 +275,8 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
             )}
             {props.branch ? (
               <Text
+                // Text cannot name the system mono face, so that choice takes the bundled one.
+                font={monoFont ?? MONO_FONT_ASSETS.meslo}
                 fontSize={11}
                 color={theme.tertiary}
                 numberOfLines={1}

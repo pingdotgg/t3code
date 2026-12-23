@@ -45,7 +45,7 @@ import {
   withListedPullRequests,
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
-import { environmentPresentations, environmentShell } from "./environments.ts";
+import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
@@ -322,7 +322,8 @@ export interface ForgeEnvironment {
 }
 
 export const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
-  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  stateAtom: environmentCatalog.stateAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
 });
 

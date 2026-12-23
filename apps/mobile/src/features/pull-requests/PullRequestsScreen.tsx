@@ -1,6 +1,9 @@
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
-import { pullRequestProjectsSpanRepositories } from "@t3tools/client-runtime/pull-request-list";
+import {
+  pullRequestProjectsSpanRepositories,
+  pullRequestRowsOutliveProject,
+} from "@t3tools/client-runtime/pull-request-list";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
@@ -175,16 +178,16 @@ export function PullRequestsScreen(
         })),
     [environments, environmentId, configs, controls, query],
   );
-  const showRepository = pullRequestProjectsSpanRepositories(
-    allProjects.filter(
-      (project) =>
-        !project.isScratch &&
-        targets.some((target) => target.environmentId === project.environmentId) &&
-        (!controls.projectId || project.id === controls.projectId),
-    ),
-    projectsKnown || Boolean(controls.projectId),
-  );
   const result = usePullRequestList(targets);
+  const showRepository =
+    pullRequestProjectsSpanRepositories(
+      allProjects,
+      {
+        environmentId: controls.projectEnvironmentId || environmentId,
+        projectId: controls.projectId,
+      },
+      projectsKnown,
+    ) || pullRequestRowsOutliveProject(result.entries, allProjects);
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>

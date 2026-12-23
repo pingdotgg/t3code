@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
@@ -47,16 +48,44 @@ function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boo
   return true;
 }
 
-/** Whether every environment with a known server has its projects, live or cached. */
-export function createEnvironmentProjectsKnownAtom(input: {
-  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
+/** Whether an environment without projects may still send them soon. */
+function environmentProjectsPending(connection: SupervisorConnectionState): boolean {
+  switch (connection.phase) {
+    // An enabled environment only reads as available until its supervisor publishes.
+    case "available":
+    case "connected":
+      return true;
+    // Past two attempts it counts as off, also while it retries, so the answer does not flip.
+    case "connecting":
+    case "backoff":
+      return connection.attempt <= 2;
+    case "offline":
+    case "blocked":
+      return false;
+  }
+}
+
+/** Whether every enabled environment has its projects, live or cached, or is off. */
+export function createEnvironmentProjectsKnownAtom<E>(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly stateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
   readonly shellStateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
 }) {
-  return Atom.make((get) =>
-    [...get(input.serverConfigsAtom).keys()].every((environmentId) =>
-      Option.isSome(get(input.shellStateValueAtom(environmentId)).snapshot),
-    ),
-  ).pipe(Atom.withLabel("environment-projects-known"));
+  return Atom.make((get) => {
+    const catalog = get(input.catalogValueAtom);
+    if (!catalog.isReady) return false;
+    for (const environmentId of enabledEnvironmentIds(catalog)) {
+      if (Option.isSome(get(input.shellStateValueAtom(environmentId)).snapshot)) continue;
+      const connection = AsyncResult.getOrElse(
+        get(input.stateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      );
+      if (environmentProjectsPending(connection)) return false;
+    }
+    return true;
+  }).pipe(Atom.withLabel("environment-projects-known"));
 }
 
 export function createEnvironmentShellSummaryAtom(input: {

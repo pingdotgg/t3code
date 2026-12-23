@@ -1,8 +1,5 @@
 import {
-  AVAILABLE_CONNECTION_STATE,
-  connectionProjectionPhase,
-} from "@t3tools/client-runtime/connection";
-import {
+  createEnvironmentProjectsKnownAtom,
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
   createShellEnvironmentAtoms,
@@ -68,32 +65,19 @@ export const liveShellEnvironmentIdsAtom = Atom.make((get) => {
   return next;
 }).pipe(Atom.withLabel("web-live-shell-environment-ids"));
 
-export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  if (!catalog.isReady || !catalogHasExpectedPrimary(catalog, expectsPrimaryEnvironment())) {
-    return false;
-  }
-  for (const environmentId of enabledEnvironmentIds(catalog)) {
-    if (Option.isSome(get(environmentShell.stateValueAtom(environmentId)).snapshot)) {
-      continue;
-    }
-    const connection = AsyncResult.getOrElse(
-      get(environmentCatalog.stateAtom(environmentId)),
-      () => AVAILABLE_CONNECTION_STATE,
-    );
-    // An enabled environment only reads as available until its supervisor publishes.
-    if (
-      connection.phase === "available" ||
-      connectionProjectionPhase(connection) !== "disconnected"
-    ) {
-      return false;
-    }
-    if (connection.phase === "backoff" && connection.desired && connection.attempt <= 2) {
-      return false;
-    }
-  }
-  return true;
-}).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
+const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  stateAtom: environmentCatalog.stateAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+});
+
+export const allEnvironmentShellsBootstrappedAtom = Atom.make(
+  (get) =>
+    catalogHasExpectedPrimary(
+      get(environmentCatalog.catalogValueAtom),
+      expectsPrimaryEnvironment(),
+    ) && get(environmentProjectsKnownAtom),
+).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
 
 // Catalog can precede primary discovery; an empty or incomplete catalog cannot prove absence.
 function catalogIsComplete(

@@ -175,10 +175,9 @@ export function usePullRequestScope(
           ...(selectedHost ? { host: selectedHost } : {}),
         }
       : null;
-  const listedProjects = scopedProject ? [scopedProject] : scopedProjectId ? [] : projects;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-    for (const project of listedProjects) {
+    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
@@ -207,8 +206,9 @@ export function usePullRequestScope(
     assignmentKey,
     linkedSelection,
     showRepository: pullRequestProjectsSpanRepositories(
-      listedProjects,
-      projectsKnown || scopedProject !== undefined,
+      allProjects,
+      { environmentId: scopedEnvironmentId, projectId: scopedProjectId },
+      projectsKnown,
     ),
     expectedHosts,
     projectsKnown,

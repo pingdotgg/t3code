@@ -7,6 +7,7 @@ import {
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestProjectsSpanRepositories,
+  pullRequestRowsOutliveProject,
   pullRequestViewMatches,
   withoutScratchProjectScope,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -237,17 +238,17 @@ export function PullRequestsScreen() {
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
   );
-  const showRepository = pullRequestProjectsSpanRepositories(
-    allProjects.filter(
-      (project) =>
-        !project.isScratch &&
-        targets.some((target) => target.environmentId === project.environmentId) &&
-        (!controls.projectId || project.id === controls.projectId),
-    ),
-    projectsKnown || Boolean(controls.projectId),
-  );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
+  const showRepository =
+    pullRequestProjectsSpanRepositories(
+      allProjects,
+      {
+        environmentId: controls.projectEnvironmentId || environmentId,
+        projectId: controls.projectId,
+      },
+      projectsKnown,
+    ) || pullRequestRowsOutliveProject(listing?.entries ?? [], allProjects);
   const coveredRepositories = useMemo(
     () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
     [allProjects, connectedIds, list.answeredHeads],
