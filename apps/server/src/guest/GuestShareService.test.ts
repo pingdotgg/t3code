@@ -523,7 +523,7 @@ const writeItem = (
   fields:
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-        "type" | "status" | "input" | "output" | "savedOutputPath"
+        "type" | "status" | "input" | "cwd" | "output" | "savedOutputPath"
       >
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
@@ -577,6 +577,7 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       type: "command_execution",
       status: "completed",
       input: "ls /work/src",
+      cwd: "/home/private/work",
       output: "/work/src/auth.ts\n",
       savedOutputPath: "/home/private/tool-results/log.txt",
     });
@@ -587,6 +588,7 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       output: "/work/src/auth.ts\n",
       savedOutputPath: null,
     });
+    assert.notProperty(detail, "cwd");
     const edit = yield* writeItem("item:edit", {
       type: "file_change",
       status: "completed",

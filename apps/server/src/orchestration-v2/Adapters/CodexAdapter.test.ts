@@ -5856,6 +5856,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                 turnId,
                 id: "failed-cmd",
                 command: "sleep 30",
+                cwd: "/guides",
                 processId: "99",
                 status: "inProgress",
               });
@@ -5878,7 +5879,8 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
             idx < terminalIndex &&
             e.type === "turn_item.updated" &&
             e.turnItem.type === "command_execution" &&
-            e.turnItem.status === "failed",
+            e.turnItem.status === "failed" &&
+            e.turnItem.cwd === "/guides",
         );
       assert.isAtLeast(failedCmdIndex, 0);
       assert.isFalse(yield* hasPendingBackgroundWork);

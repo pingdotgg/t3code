@@ -1537,6 +1537,7 @@ describe("CursorAdapter", () => {
         );
       assert.lengthOf(completedCommands, 1);
       assert.equal(completedCommands[0]?.output, chunks.join("").slice(-256 * 1024));
+      assert.equal(completedCommands[0]?.cwd, workspace);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

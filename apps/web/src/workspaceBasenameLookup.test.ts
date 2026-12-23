@@ -1,9 +1,10 @@
-import { ThreadId } from "@t3tools/contracts";
+import { type OrchestrationV2TurnItem, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentDirectoryGroups,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -147,6 +148,42 @@ describe("agentWorkingDirectories", () => {
   // regression: #63956
   it("lists the folder a git -C command ran in", () => {
     expect(directories("git -C /work/guides log --stat")).toEqual(["/work/guides"]);
+    expect(directories("git -c a=b -C ../guides -C docs log")).toEqual(["/home/user/guides/docs"]);
+  });
+
+  it("follows relative folders from where each command started", () => {
+    expect(directories("cd ../guides && (cd docs && ls) && cd ./api/ && ls")).toEqual([
+      "/home/user/guides/api",
+      "/home/user/guides/docs",
+      "/home/user/guides",
+    ]);
+    // Steps around the project would use up the few folders a bare name is searched in.
+    expect(directories("cd ../guides", "cd src && cd ../docs", "git -C src log")).toEqual([
+      "/home/user/guides",
+    ]);
+    expect(directories("cd $ELSEWHERE && cd docs", "cd - && cd docs")).toEqual([]);
+    const reply = { sourceThreadId: "t", sourceItemId: "b" };
+    const inFolder = (cwd: string, workspaceRoot: string) =>
+      agentWorkingDirectories(
+        [
+          {
+            sourceThreadId: "t",
+            sourceItemId: "a",
+            item: { type: "command_execution", input: "cd docs && ls", cwd },
+          },
+          { ...reply, item: { type: "assistant_message" } },
+        ],
+        reply,
+        workspaceRoot,
+      );
+    expect(inFolder("/work/[guides]", "/work/app")).toEqual([
+      "/work/[guides]/docs",
+      "/work/[guides]",
+    ]);
+    expect(inFolder("..\\guides", "C:\\work\\app")).toEqual([
+      "C:\\work\\guides\\docs",
+      "C:\\work\\guides",
+    ]);
   });
 
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
@@ -165,6 +202,60 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #63956 a path the agent cited next to one it only passed to a tool
+describe("agentDirectoryGroups", () => {
+  const at = DateTime.makeUnsafe(0);
+  const base = {
+    id: TurnItemId.make("item"),
+    threadId: ThreadId.make("t"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "completed" as const,
+    title: null,
+    startedAt: at,
+    completedAt: at,
+    updatedAt: at,
+  };
+  const find = (item: OrchestrationV2TurnItem, link: string, file: string) => {
+    const searchRoot = vi.fn(async (root: string) => ({ root, entries: [] }));
+    const reply = { sourceThreadId: "t", sourceItemId: "reply" };
+    return findAgentReplyFile(
+      link,
+      agentDirectoryGroups(
+        [
+          { sourceThreadId: "t", sourceItemId: "tool", item },
+          { ...reply, item: { ...base, type: "system_notice", message: "" } },
+        ],
+        reply,
+        "/work/app",
+        async () => [],
+      ),
+      async (roots) => roots.map((root) => `${root}/${link}`).find((path) => path === file) ?? null,
+      searchRoot,
+    ).finally(() => expect(searchRoot).not.toHaveBeenCalled());
+  };
+  const file = "/work/guides/docs/setup.md";
+
+  it.each<[string, OrchestrationV2TurnItem]>([
+    ["ls", { ...base, type: "command_execution", input: "ls /work/guides/docs" }],
+    ["cat", { ...base, type: "command_execution", input: "cat '../guides/docs/other.md'" }],
+    ["read", { ...base, type: "dynamic_tool", toolName: "read", input: { path: file } }],
+    ["grep", { ...base, type: "file_search", results: [{ fileName: file }] }],
+    ["edit", { ...base, type: "file_change", fileName: file }],
+  ])("finds a file by the path a %s call was given", async (_, item) => {
+    expect(await find(item, "docs/setup.md", file)).toBe(file);
+    expect(await find(item, "setup.md", file)).toBe(file);
+    expect(await find(item, "docs/missing.md", file)).toBeNull();
+    // A bare name is not searched for inside a folder a call only named.
+    expect(await find(item, "missing.md", file)).toBeNull();
   });
 });
 
@@ -213,7 +304,7 @@ describe("findAgentReplyFile", () => {
     expect(
       await findAgentReplyFile(
         "report.ts",
-        [() => ["/visited"], readDelegates],
+        [{ roots: () => ["/visited"] }, { roots: readDelegates }],
         async (roots) =>
           roots.map((root) => `${root}/report.ts`).find((path) => files.has(path)) ?? null,
         async (root) => ({

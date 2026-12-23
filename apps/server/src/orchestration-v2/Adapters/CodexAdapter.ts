@@ -1664,9 +1664,14 @@ function codexRetryTurnItem(
 interface TrackedRunningCommandItem {
   readonly id: string;
   readonly command: string;
+  readonly cwd: string;
   readonly aggregatedOutput?: string;
   readonly processId?: string;
 }
+
+/** Codex reports a folder for every command; only one other than the thread's says anything. */
+const codexCommandCwd = (context: ActiveCodexTurnContext, cwd: string) =>
+  cwd === context.input.runtimePolicy.cwd ? {} : { cwd };
 
 function isPersistentCodexDynamicTool(item: CodexDynamicToolItem): boolean {
   const input = item.arguments;
@@ -3728,6 +3733,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updatedAt: completedAt,
               type: "command_execution",
               input: tracked.command,
+              ...codexCommandCwd(context, tracked.cwd),
               ...(tracked.aggregatedOutput === undefined
                 ? {}
                 : { output: tracked.aggregatedOutput }),
@@ -5304,6 +5310,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(declined ? { toolNonExecutionKind: "declined" } : {}),
             type: "command_execution",
             input: item.command,
+            ...codexCommandCwd(context, item.cwd),
             ...(output === null || output === undefined ? {} : { output }),
             ...(item.exitCode === null || item.exitCode === undefined
               ? {}
@@ -6832,6 +6839,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* trackRunningCommandItem(payload.turnId, {
                   id: payload.item.id,
                   command: payload.item.command,
+                  cwd: payload.item.cwd,
                   ...(payload.item.aggregatedOutput === null ||
                   payload.item.aggregatedOutput === undefined
                     ? {}

@@ -364,8 +364,7 @@ import {
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
-  agentDelegateWorktrees,
-  agentWorkingDirectories,
+  agentDirectoryGroups,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -4008,26 +4007,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               scopeThreadRef(props.environmentId, props.threadId),
             ),
           )?.projection.visibleTurnItems ?? [];
-        const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
-          (root) => root !== workspaceRoot,
+        const groups = agentDirectoryGroups(items, reply, workspaceRoot, () =>
+          threadFamilies.readWithFamily(
+            appAtomRegistry,
+            props.environmentId,
+            reply.sourceThreadId,
+            () =>
+              appAtomRegistry.get(
+                environmentThreadShells.environmentThreadsAtom(props.environmentId),
+              ),
+            5_000,
+            signal,
+          ),
         );
-        const delegates = async () =>
-          agentDelegateWorktrees(
-            items,
-            reply,
-            [workspaceRoot, ...visited],
-            await threadFamilies.readWithFamily(
-              appAtomRegistry,
-              props.environmentId,
-              reply.sourceThreadId,
-              () =>
-                appAtomRegistry.get(
-                  environmentThreadShells.environmentThreadsAtom(props.environmentId),
-                ),
-              5_000,
-              signal,
-            ),
-          );
         const literalFile = async (roots: ReadonlyArray<string>) => {
           const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
           const found = await Promise.all(paths.map(metadataOf));
@@ -4038,12 +4030,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return paths[index] ?? null;
         };
         return (
-          (await findAgentReplyFile(
-            relativePath,
-            [() => visited, delegates],
-            literalFile,
-            searchRoot,
-          )) ??
+          (await findAgentReplyFile(relativePath, groups, literalFile, searchRoot)) ??
           caseInsensitiveMatch() ??
           relativePath
         );

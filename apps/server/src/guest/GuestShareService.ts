@@ -244,8 +244,9 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 
 /** Guests see the command preview and changed filenames, without host log paths or file diffs. */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
-  if (item.type === "command_execution" && item.savedOutputPath) {
-    return { ...item, savedOutputPath: null };
+  if (item.type === "command_execution") {
+    const { cwd: _cwd, ...shown } = item;
+    return item.savedOutputPath ? { ...shown, savedOutputPath: null } : shown;
   }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;

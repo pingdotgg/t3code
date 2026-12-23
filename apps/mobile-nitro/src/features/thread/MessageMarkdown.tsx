@@ -16,8 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
-  agentDelegateWorktrees,
-  agentWorkingDirectories,
+  agentDirectoryGroups,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -187,21 +186,11 @@ async function findReplyFile(
   const items =
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
       .visibleTurnItems ?? [];
-  const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
-    (root) => root !== workspaceRoot,
+  const groups = agentDirectoryGroups(items, reply, workspaceRoot, () =>
+    threadFamilies.readWithFamily(appAtomRegistry, environmentId, reply.sourceThreadId, () =>
+      appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+    ),
   );
-  const delegates = async () =>
-    agentDelegateWorktrees(
-      items,
-      reply,
-      [workspaceRoot, ...visited],
-      await threadFamilies.readWithFamily(
-        appAtomRegistry,
-        environmentId,
-        reply.sourceThreadId,
-        () => appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
-      ),
-    );
   const literalFile = async (roots: ReadonlyArray<string>) => {
     const paths = roots.map((root) => resolveWorkspaceFilePath(relativePath, root));
     const found = await Promise.all(paths.map(metadataOf));
@@ -224,12 +213,7 @@ async function findReplyFile(
       }),
       options,
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
-  const found = await findAgentReplyFile(
-    relativePath,
-    [() => visited, delegates],
-    literalFile,
-    searchRoot,
-  );
+  const found = await findAgentReplyFile(relativePath, groups, literalFile, searchRoot);
   if (
     found !== null ||
     !isWindowsAbsolutePath(workspaceRoot) ||

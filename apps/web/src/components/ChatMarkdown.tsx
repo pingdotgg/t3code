@@ -1169,15 +1169,16 @@ function useChatMarkdownState(
     }
     if (!agentDirectories) return caseInsensitiveMatch();
     // An unresolved project lookup falls back to the agent's working directories.
-    const groups = agentDirectories().map(
-      (group) => () =>
+    const groups = agentDirectories().map((group) => ({
+      ...group,
+      roots: (path: string) =>
         Promise.resolve()
-          .then(group)
+          .then(() => group.roots(path))
           .then(
             (roots) => roots.filter((root) => root !== cwd),
             () => [],
           ),
-    );
+    }));
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });

@@ -963,7 +963,7 @@ describe("ChatMarkdown workspace file opens", () => {
     await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/child"]],
+      agentDirectories: () => [{ roots: () => ["/child"] }],
     });
     const opened = [];
     for (const link of screen.container.querySelectorAll("a")) {
@@ -992,7 +992,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/agent"]],
+      agentDirectories: () => [{ roots: () => ["/agent"] }],
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
