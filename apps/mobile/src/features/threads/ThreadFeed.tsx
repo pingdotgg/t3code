@@ -4462,7 +4462,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     storedSize,
     availableWidth = contentWidth,
   ) => {
-    const viewedImage = viewedImageSource(path, props);
+    const viewedImage = viewedImageSource(path, {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      workspaceRoot: props.workspaceRoot,
+    });
     return viewedImage ? (
       <MarkdownImageAvailableWidthContext value={availableWidth}>
         <ThreadMarkdownImage
@@ -5785,7 +5789,9 @@ function MessageImageGalleryScope(props: {
         ]
       : entry.type === "viewed-images"
         ? entry.images.flatMap(({ path, pending }) =>
-            pending ? [] : (viewedImageSource(path, props) ?? []),
+            pending
+              ? []
+              : (viewedImageSource(path, { environmentId, threadId, workspaceRoot }) ?? []),
           )
         : [];
   return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
