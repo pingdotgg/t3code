@@ -24,9 +24,7 @@ export function DraftEnvironmentControl(props: {
       accessibilityRole={props.locked ? "text" : "button"}
       accessibilityLabel={
         props.locked
-          ? disconnected
-            ? gt`${{ label: props.label }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
-            : props.label
+          ? gt`${{ label: props.label }}, ${{ status: disconnected ? gt({ context: "connection status" })`Offline` : gt({ context: "connection status" })`Connected` }}`
           : disconnected
             ? gt`Choose environment, ${{ label: props.label }}, Offline`
             : gt`Choose environment, ${{ label: props.label }}, Connected`

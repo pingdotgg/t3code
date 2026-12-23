@@ -33,7 +33,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { setComposerContextImporting } from "../../state/use-composer-drafts";
+import { isNewTaskDraftKey, setComposerContextImporting } from "../../state/use-composer-drafts";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -101,8 +101,10 @@ export function ComposerAddSecretSheet(props: {
     setError(null);
     // iOS offers to save a masked field that leaves the screen with text in it as a password.
     setValue("");
-    // Keeps the draft on this machine until the reference is in.
-    setComposerContextImporting(props.draftKey, true);
+    // Keeps a new task on this machine until the reference is in. A thread never moves, and a
+    // paste still importing there owns the same flag.
+    const holdsDraft = isNewTaskDraftKey(props.draftKey);
+    if (holdsDraft) setComposerContextImporting(props.draftKey, true);
     const result = await storeKey({
       environmentId: props.environmentId,
       input:
@@ -117,7 +119,7 @@ export function ComposerAddSecretSheet(props: {
         return stored;
       })
       .finally(() => {
-        setComposerContextImporting(props.draftKey, false);
+        if (holdsDraft) setComposerContextImporting(props.draftKey, false);
         inFlight.current = false;
         setSaving(false);
       });

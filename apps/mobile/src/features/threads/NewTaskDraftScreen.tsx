@@ -916,9 +916,7 @@ export function NewTaskDraftScreen(props: {
         <ComposerInlineControl
           accessibilityLabel={
             machineLocked
-              ? connectionState === "connected"
-                ? selectedEnvironmentLabel
-                : gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+              ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: connectionState === "connected" ? gt({ context: "connection status" })`Connected` : gt({ context: "connection status" })`Offline` }}`
               : connectionState === "connected"
                 ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
                 : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
