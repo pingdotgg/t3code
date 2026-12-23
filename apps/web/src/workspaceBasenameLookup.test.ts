@@ -144,6 +144,19 @@ describe("agentWorkingDirectories", () => {
     expect(directories("cd -", "cd -- -")).toEqual([]);
   });
 
+  // regression: #63956 a path the agent cited from a checkout it only read through `git -C`
+  it("lists the folder git -C runs in, but not a subcommand's own -C", () => {
+    expect(
+      directories(
+        "git -C /work/repo-a log --stat",
+        `/bin/zsh -lc "git --no-pager -c color.ui=never -C '/work/my repo' show"`,
+        "cd /work/repo-b && git -C ~/repo-c diff",
+        "git log -C /work/copies && git grep -C 3 word /work/searched",
+        "git -C ../relative status && git -C",
+      ),
+    ).toEqual(["/home/user/repo-c", "/work/repo-b", "/work/my repo", "/work/repo-a"]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(

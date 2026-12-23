@@ -232,9 +232,14 @@ export async function findAgentDirectoryMatch(
 const SHELL_TOKEN = /(?<![^\s;&|()])#[^\n]*|"[^"]*"|'[^']*'|[;&|()\n]|[ \t]+|[^\s;&|()"']+/g;
 const SHELL_NAME = /(?:^|\/)(?:ba|z|da|k|mk|a)?sh$/;
 const CD_OPTION = /^-[LPe@]+$/;
+// Git's own options that take the next word. After the subcommand, `-C` means something else.
+const GIT_OPTION_WITH_VALUE = /^(?:-c|--(?:git-dir|work-tree|namespace|config-env|attr-source))$/;
 
-/** The operands of the `cd` commands in `script`, in order, through `sh -c "<script>"`. */
-function cdOperands(script: string): Array<string> {
+/**
+ * The folders the `cd` and `git -C` commands in `script` name, in order, through
+ * `sh -c "<script>"`.
+ */
+function directoryOperands(script: string): Array<string> {
   const operands: Array<string> = [];
   let words: Array<string> = [];
   let wordOpen = false;
@@ -246,6 +251,13 @@ function cdOperands(script: string): Array<string> {
       if (rest[index] === "--") index++;
       const operand = rest[index];
       if (operand !== "-") operands.push(operand ?? "~");
+    } else if (name === "git") {
+      for (let index = 0; rest[index]?.startsWith("-"); index++) {
+        if (rest[index] === "-C") {
+          const operand = rest[++index];
+          if (operand !== undefined) operands.push(operand);
+        } else if (GIT_OPTION_WITH_VALUE.test(rest[index]!)) index++;
+      }
     } else if (SHELL_NAME.test(name)) {
       const endOfOptions = rest.indexOf("--");
       const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
@@ -253,7 +265,7 @@ function cdOperands(script: string): Array<string> {
       const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
-        operands.push(...cdOperands(inner.slice(1, -1)));
+        operands.push(...directoryOperands(inner.slice(1, -1)));
       }
     }
     words = [];
@@ -298,7 +310,7 @@ interface TimelineItemSource {
 }
 
 /**
- * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
+ * The folders the commands above `reply` in a thread's timeline ran in, the latest first.
  * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
  * Rows below the reply, a fork's own commands under an inherited one included, came after it.
  */
@@ -316,7 +328,7 @@ export function agentWorkingDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
-    for (const operand of cdOperands(item.input).reverse()) {
+    for (const operand of directoryOperands(item.input).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
