@@ -209,7 +209,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   mode: Schema.optional(
     Schema.Literals(["async", "wait"]).annotate({
       description:
-        "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait.",
+        "Default 'async'. 'wait' only for one child: waits don't overlap. A question or approval ends it.",
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
