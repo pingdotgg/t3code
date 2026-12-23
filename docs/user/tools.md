@@ -7,9 +7,11 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 (`~/.t3/userdata/settings.json` by default) yourself. T3 Code reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
-The mobile app has the same page, and you can add, edit and remove servers there too.
+The mobile app lists each server once for all your environments. Tap one to sign in, change it, or add
+it to more environments. A server's saved secrets stay on the environment that has them, so adding it
+to another one asks for them again.
 
-**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
+**Found in your agents** lists the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
 into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. T3 Code never changes those
@@ -92,8 +94,8 @@ your settings allow or deny specific servers, your project sets `env` in Claude 
 flags change which servers or settings Claude loads.
 
 If a server must start right away, such as to watch files or open a port, edit it in Settings → Tools
-and turn on **Start with every Claude session**. This applies to every server with the same name
-across all projects in the environment.
+and turn on **Start with every Claude session**. A server only one project uses has its
+own choice; select the project first.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
@@ -114,7 +116,7 @@ can still use it.
 ## Per project
 
 Ask an agent to add a server for one project only, or to switch one off there. Select the project
-in **Settings → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
+in **Settings → Tools** to see the servers it adds, edit or remove one, or sign in to or out of it. In the
 file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json

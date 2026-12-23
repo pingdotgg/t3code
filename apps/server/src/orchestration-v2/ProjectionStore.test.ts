@@ -11430,11 +11430,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
 
-        const run1Items = yield* store.getProviderSwitchHistory(threadId, [run1]);
+        const traced = traceSqlStatements();
+        const run1Items = yield* store
+          .getProviderSwitchHistory(threadId, [run1])
+          .pipe(Effect.withTracer(traced.tracer));
         assert.lengthOf(run1Items, 2);
         assert.equal(run1Items[0]?.id, msgId);
         assert.isFalse("skipped" in run1Items[0]!);
         assert.deepEqual(run1Items[1], { id: reasoningId, skipped: true });
+        // Rows are picked on the index alone: measuring them here would read a long thread's pages.
+        const query = traced.statements.find((statement) => statement.includes("AS eligible"));
+        assert.isDefined(query);
+        const plan = (yield* (yield* SqlClient.SqlClient).unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(
+          plan,
+          "COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+        );
         assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, []), []);
         // Exceeds SQLite's default 32,766 bound-parameter limit.
         const manyRunIds = [
@@ -11449,6 +11464,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           (yield* store.getTurnStartHistory(threadId, manyRunIds)).map((item) => item.id),
           [msgId],
+        );
+
+        // One command more than a handoff can hold: the oldest keeps its place, unread.
+        const run3 = RunId.make("run:provider-switch-history:3");
+        const commandIds = Array.from({ length: 257 }, (_, index) =>
+          TurnItemId.make(`item:provider-switch-history:command:${index}`),
+        );
+        yield* Effect.forEach(commandIds, (id, index) =>
+          store.apply(
+            turnItemUpdatedEvent(
+              `event:provider-switch-history:command:${index}`,
+              makeTurnItem(threadId, id, at, {
+                type: "command_execution",
+                runId: run3,
+                ordinal: 4 + index,
+                input: "true",
+              }),
+            ),
+          ),
+        );
+        const commands = yield* store.getProviderSwitchHistory(threadId, [null, run3]);
+        assert.deepEqual(
+          commands.map((item) => item.id),
+          commandIds,
+        );
+        assert.deepEqual(
+          commands.filter((item) => "unread" in item).map((item) => item.id),
+          commandIds.slice(0, 1),
         );
       }),
   );
