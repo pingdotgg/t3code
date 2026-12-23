@@ -1,4 +1,6 @@
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -68,11 +70,9 @@ export function HtmlRenderFrame(props: {
   };
   const [contentHeight, setContentHeight] = useState<number>();
   const [remembered] = useState(readRenderHeights);
-  const height = htmlRenderFitHeight(
-    props.htmlRender,
-    width,
-    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width)),
-  );
+  const knownHeight =
+    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width));
+  const height = htmlRenderFitHeight(props.htmlRender, width, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -112,6 +112,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            awaitingHeight={knownHeight === undefined}
             onContentHeight={(displayHeight, measured) => {
               // A held page asks for more than it gets, so its height would reopen it taller.
               const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
