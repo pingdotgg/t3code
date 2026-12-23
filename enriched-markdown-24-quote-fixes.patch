@@ -1,0 +1,481 @@
+From 7c1ad5ebbb622ed7abad129881d55aa876c1aaed Mon Sep 17 00:00:00 2001
+From: Julius Marminge <julius0216@outlook.com>
+Date: Wed, 23 Dec 2026 19:41:23 +0000
+Subject: [PATCH] fix: keep quoted headings quoted when copied, and a
+ mixed-direction quote on one side
+
+Copy as Markdown writes the quote markers of a heading in a quote. A quote whose
+lines differ in direction, or with code inside a list, keeps its own view, so its
+bar stays on one side and its block menu copies all of it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../ios/ENRMMarkdownExtractorTests.mm         |  3 +-
+ .../__tests__/ios/SelectionCopyTests.mm       |  3 +-
+ .../markdown/segments/MarkdownSegment.kt      | 70 ++++++++++++----
+ .../text/conversion/MarkdownExtractor.kt      | 33 +++++++-
+ .../enriched/markdown/ClipboardExportTest.kt  |  5 ++
+ .../markdown/segments/QuoteInTextTest.kt      | 10 +++
+ .../ios/segments/SegmentRenderer.m            | 84 ++++++++++++++-----
+ .../ios/utils/MarkdownExtractor.m             | 42 +++++++---
+ 8 files changed, 198 insertions(+), 52 deletions(-)
+
+diff --git a/packages/react-native-enriched-markdown/__tests__/ios/ENRMMarkdownExtractorTests.mm b/packages/react-native-enriched-markdown/__tests__/ios/ENRMMarkdownExtractorTests.mm
+index d3ef7ceb..2a6562e1 100644
+--- a/packages/react-native-enriched-markdown/__tests__/ios/ENRMMarkdownExtractorTests.mm
++++ b/packages/react-native-enriched-markdown/__tests__/ios/ENRMMarkdownExtractorTests.mm
+@@ -59,7 +59,8 @@
+   [config setBlockquoteMarginBottom:20];
+   for (NSString *quote in @[
+          @"> one\n>\n> two", @"> one\n>\n> > nested\n>\n> two", @"> > one\n> >\n> > two",
+-         @"> one\n>\n> - a\n> - b\n>\n> two", @"> one\n\n> two"
++         @"> one\n>\n> - a\n> - b\n>\n> two", @"> one\n\n> two", @"> ## title\n>\n> one\n>\n> ## next",
++         @"> one\n>\n> > ## nested\n>\n> two"
+        ]) {
+     NSString *markdown = [NSString stringWithFormat:@"before\n\n%@\n\nafter", quote];
+     MarkdownASTNode *ast = [[[ENRMMarkdownParser alloc] init] parseMarkdown:markdown
+diff --git a/packages/react-native-enriched-markdown/__tests__/ios/SelectionCopyTests.mm b/packages/react-native-enriched-markdown/__tests__/ios/SelectionCopyTests.mm
+index 57a3ca99..83e52170 100644
+--- a/packages/react-native-enriched-markdown/__tests__/ios/SelectionCopyTests.mm
++++ b/packages/react-native-enriched-markdown/__tests__/ios/SelectionCopyTests.mm
+@@ -297,7 +297,8 @@ static void ENRMPerform(UIAction *action)
+     XCTAssertTrue([text containsString:@"before"] && [text containsString:@"quote"] && [text containsString:@"after"]);
+   }
+   for (NSString *quote in @[
+-         @"> ```\n> code\n> ```", @"> | t |\n> |---|\n> | 1 |", @"> > ```\n> > code\n> > ```", @"> [!NOTE]\n> note"
++         @"> ```\n> code\n> ```", @"> | t |\n> |---|\n> | 1 |", @"> > ```\n> > code\n> > ```", @"> [!NOTE]\n> note",
++         @"> مرحبا بالعالم\n>\n> Hello"
+        ]) {
+     NSArray<ENRMRenderedSegment *> *segments = render(quote);
+     XCTAssertEqual(segments.count, 3u, @"%@", quote);
+diff --git a/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/segments/MarkdownSegment.kt b/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/segments/MarkdownSegment.kt
+index 2f0f2701..e9ca9e93 100644
+--- a/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/segments/MarkdownSegment.kt
++++ b/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/segments/MarkdownSegment.kt
+@@ -1,5 +1,6 @@
+ package com.swmansion.enriched.markdown.segments
+ 
++import android.text.TextDirectionHeuristics
+ import com.swmansion.enriched.markdown.parser.MarkdownASTNode
+ 
+ sealed interface MarkdownSegment {
+@@ -40,25 +41,62 @@ const val BLOCK_SLOT_KIND_ATTRIBUTE = "blockSlotKind"
+ 
+ /**
+  * Whether a quote can render inside the text around it, which lets a selection run through it.
+- * Blocks that need a view of their own keep the quote in a container view.
++ * Blocks that need a view of their own keep the quote in a container view, and so do lines of
++ * different directions: text puts the bar on each line's own side, the container on one.
+  */
+-private fun fitsInText(quote: MarkdownASTNode): Boolean =
+-  quote.children.all { child ->
+-    child.getAttribute(BLOCK_SLOT_ID_ATTRIBUTE) == null &&
+-      when (child.type) {
+-        MarkdownASTNode.NodeType.Table,
+-        MarkdownASTNode.NodeType.LatexMathDisplay,
+-        MarkdownASTNode.NodeType.CodeBlock,
+-        MarkdownASTNode.NodeType.Video,
+-        MarkdownASTNode.NodeType.Admonition,
+-        -> false
+-
+-        MarkdownASTNode.NodeType.Blockquote -> fitsInText(child)
+-
+-        else -> true
+-      }
++private fun fitsInText(quote: MarkdownASTNode): Boolean = QuoteLines().let { it.add(quote) && it.end() }
++
++private class QuoteLines {
++  private var quoteDirection: Direction? = null
++  private var lineDirection: Direction? = null
++
++  /** False once a block or a line keeps the quote out of the text. */
++  fun add(node: MarkdownASTNode): Boolean {
++    if (node.getAttribute(BLOCK_SLOT_ID_ATTRIBUTE) != null) return false
++    return when (node.type) {
++      MarkdownASTNode.NodeType.Table,
++      MarkdownASTNode.NodeType.LatexMathDisplay,
++      MarkdownASTNode.NodeType.CodeBlock,
++      MarkdownASTNode.NodeType.Video,
++      MarkdownASTNode.NodeType.Admonition,
++      -> false
++
++      MarkdownASTNode.NodeType.LineBreak -> end()
++
++      MarkdownASTNode.NodeType.Paragraph,
++      MarkdownASTNode.NodeType.Heading,
++      MarkdownASTNode.NodeType.ListItem,
++      MarkdownASTNode.NodeType.Blockquote,
++      -> end() && addText(node) && end()
++
++      else -> addText(node)
++    }
++  }
++
++  fun end(): Boolean {
++    val line = lineDirection ?: return true
++    lineDirection = null
++    if (quoteDirection == null) quoteDirection = line
++    return quoteDirection == line
++  }
++
++  private fun addText(node: MarkdownASTNode): Boolean {
++    if (node.content.isNotEmpty() && (lineDirection ?: Direction.NEUTRAL) == Direction.NEUTRAL) {
++      lineDirection = directionOf(node.content)
++    }
++    return node.children.all(::add)
+   }
+ 
++  private fun directionOf(text: String) =
++    when {
++      TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length) -> Direction.RTL
++      TextDirectionHeuristics.FIRSTSTRONG_RTL.isRtl(text, 0, text.length) -> Direction.NEUTRAL
++      else -> Direction.LTR
++    }
++
++  private enum class Direction { NEUTRAL, LTR, RTL }
++}
++
+ fun splitASTIntoSegments(root: MarkdownASTNode): List<MarkdownSegment> {
+   // A quote's own content keeps its nested quotes in views: the container draws only its own bar.
+   val isQuoteContent = root.type == MarkdownASTNode.NodeType.Blockquote || root.type == MarkdownASTNode.NodeType.Admonition
+diff --git a/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt b/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
+index 19d1a60e..b4fd6980 100644
+--- a/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
++++ b/packages/react-native-enriched-markdown/android/src/main/java/com/swmansion/enriched/markdown/utils/text/conversion/MarkdownExtractor.kt
+@@ -129,13 +129,16 @@ object MarkdownExtractor {
+     }
+ 
+     if (segmentText == "\n" || segmentText == "\n\n") {
++      if (headingAccumulator.isQuoted) headingAccumulator.flush(result, state)
+       handleNewline(spannable, segmentStart, segmentEnd, result, state)
+       return true
+     }
+ 
+     val headingSpans = spannable.getSpans(segmentStart, segmentEnd, HeadingSpan::class.java)
+     if (headingSpans.isNotEmpty()) {
+-      headingAccumulator.accumulate(headingSpans[0].level, segmentText, result, state)
++      headingAccumulator.accumulate(headingSpans[0].level, segmentText, result, state) {
++        detectBlockquote(spannable, segmentStart, segmentEnd, state)
++      }
+       return true
+     } else {
+       headingAccumulator.flush(result, state)
+@@ -164,7 +167,7 @@ object MarkdownExtractor {
+       result.isAtLineStart()
+     ) {
+       // Without a quoted blank line the two blocks would be one paragraph.
+-      result.append(">" + " >".repeat(minOf(previousQuoteDepth, state.blockquoteDepth))).append("\n")
++      result.appendQuotedBlankLine(minOf(previousQuoteDepth, state.blockquoteDepth))
+     }
+     state.quoteBlockEnded = false
+ 
+@@ -452,16 +455,23 @@ object MarkdownExtractor {
+   private class HeadingAccumulator {
+     private var level: Int? = null
+     private val content = StringBuilder()
++    private var quotePrefix: String? = null
++    private var previousQuoteDepth = -1
++
++    val isQuoted get() = level != null && quotePrefix != null
+ 
+     fun accumulate(
+       newLevel: Int,
+       text: String,
+       result: StringBuilder,
+       state: ExtractionState,
++      detectQuotePrefix: () -> String?,
+     ) {
+       if (level != newLevel) {
+         flush(result, state)
+         level = newLevel
++        previousQuoteDepth = state.blockquoteDepth
++        quotePrefix = detectQuotePrefix()
+       }
+       content.append(text.trim('\n'))
+     }
+@@ -473,7 +483,14 @@ object MarkdownExtractor {
+       val currentLevel = level ?: return
+       if (content.isEmpty()) return
+ 
+-      result.ensureBlankLine()
++      val prefix = quotePrefix
++      if (prefix != null && previousQuoteDepth >= 0 && !state.needsBlankLine && result.isNotEmpty()) {
++        if (!result.isAtLineStart()) result.append("\n")
++        result.appendQuotedBlankLine(minOf(previousQuoteDepth, state.blockquoteDepth))
++      } else {
++        result.ensureBlankLine()
++      }
++      prefix?.let { result.append(it) }
+       result.append("#".repeat(currentLevel))
+       result.append(" ")
+       result.append(content.toString().trim())
+@@ -481,7 +498,11 @@ object MarkdownExtractor {
+ 
+       level = null
+       content.clear()
+-      state.needsBlankLine = true
++      state.needsBlankLine = prefix == null
++      if (prefix != null) {
++        state.quoteBlockEnded = true
++        state.listDepth = -1
++      }
+     }
+   }
+ 
+@@ -490,6 +511,10 @@ object MarkdownExtractor {
+     append(if (endsWith("\n")) "\n" else "\n\n")
+   }
+ 
++  private fun StringBuilder.appendQuotedBlankLine(depth: Int) {
++    append(">" + " >".repeat(depth)).append("\n")
++  }
++
+   private fun StringBuilder.isAtLineStart(): Boolean = isEmpty() || endsWith("\n")
+ 
+   private fun extractMathLatex(
+diff --git a/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/ClipboardExportTest.kt b/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/ClipboardExportTest.kt
+index e68b5df2..6bc5db77 100644
+--- a/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/ClipboardExportTest.kt
++++ b/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/ClipboardExportTest.kt
+@@ -245,6 +245,8 @@ class ClipboardExportTest {
+         listOf(quote(line("one"), line("two"))) to "> > one\n> >\n> > two",
+         listOf(line("one"), unorderedList(listItem(line("a")), listItem(line("b"))), line("two")) to
+           "> one\n>\n> - a\n> - b\n>\n> two",
++        listOf(heading("title"), line("one"), heading("next")) to "> ## title\n>\n> one\n>\n> ## next",
++        listOf(line("one"), quote(heading("nested")), line("two")) to "> one\n>\n> > ## nested\n>\n> two",
+       )
+     for ((blocks, markdown) in cases) {
+       assertEquals("before\n\n$markdown\n\nafter", exportMarkdown(line("before"), quote(*blocks.toTypedArray()), line("after")))
+@@ -254,6 +256,9 @@ class ClipboardExportTest {
+ 
+   private fun line(content: String) = paragraph(text(content))
+ 
++  private fun heading(content: String) =
++    MarkdownASTNode(MarkdownASTNode.NodeType.Heading, attributes = mapOf("level" to "2"), children = listOf(text(content)))
++
+   private fun quote(vararg children: MarkdownASTNode) =
+     MarkdownASTNode(MarkdownASTNode.NodeType.Blockquote, children = children.toList())
+ 
+diff --git a/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/segments/QuoteInTextTest.kt b/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/segments/QuoteInTextTest.kt
+index 5baefeda..1419ba7c 100644
+--- a/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/segments/QuoteInTextTest.kt
++++ b/packages/react-native-enriched-markdown/android/src/test/java/com/swmansion/enriched/markdown/segments/QuoteInTextTest.kt
+@@ -46,6 +46,16 @@ class QuoteInTextTest {
+     }
+   }
+ 
++  // Text draws the bar on each line's own side, so only the container keeps it on one.
++  @Test
++  fun aQuoteOfMixedDirectionsIsASegment() {
++    val arabic = line("مرحبا بالعالم")
++    for (quote in listOf(quote(arabic, line("Hello")), quote(line("Hello"), unorderedList(listItem(arabic))))) {
++      assertEquals(MarkdownSegment.Blockquote(quote), split(quote)[1])
++    }
++    assertEquals(1, split(quote(arabic, quote(arabic))).size)
++  }
++
+   @Test
+   fun aNestedQuoteInAQuoteWithItsOwnViewIsASegment() {
+     val nested = quote(line("nested"))
+diff --git a/packages/react-native-enriched-markdown/ios/segments/SegmentRenderer.m b/packages/react-native-enriched-markdown/ios/segments/SegmentRenderer.m
+index ddc9f124..712d3bfc 100644
+--- a/packages/react-native-enriched-markdown/ios/segments/SegmentRenderer.m
++++ b/packages/react-native-enriched-markdown/ios/segments/SegmentRenderer.m
+@@ -61,31 +61,75 @@ static NSInteger ENRMCountTaskItems(MarkdownASTNode *node)
+   return count;
+ }
+ 
+-// Whether a quote can render inside the text around it, which lets a selection run through it.
+-// Blocks that need a view of their own keep the quote in a container view.
+-static BOOL ENRMQuoteFitsInText(MarkdownASTNode *quote)
++typedef struct {
++  BOOL hasLine, hasText;
++  NSWritingDirection quote, line;
++} ENRMQuoteLines;
++
++static BOOL ENRMQuoteLinesEnd(ENRMQuoteLines *lines)
++{
++  if (!lines->hasText) {
++    return YES;
++  }
++  if (!lines->hasLine) {
++    lines->hasLine = YES;
++    lines->quote = lines->line;
++  }
++  BOOL same = lines->quote == lines->line;
++  lines->hasText = NO;
++  lines->line = NSWritingDirectionNatural;
++  return same;
++}
++
++// NO once a block or a line keeps the quote out of the text.
++static BOOL ENRMQuoteLinesAdd(ENRMQuoteLines *lines, MarkdownASTNode *node)
+ {
+-  for (MarkdownASTNode *child in quote.children) {
+-    if ([child.attributes[@"blockSlotId"] length] > 0) {
++  if ([node.attributes[@"blockSlotId"] length] > 0) {
++    return NO;
++  }
++  BOOL isBlock = NO;
++  switch (node.type) {
++    case MarkdownNodeTypeTable:
++    case MarkdownNodeTypeCodeBlock:
++    case MarkdownNodeTypeLatexMathDisplay:
++    case MarkdownNodeTypeVideo:
++    case MarkdownNodeTypeAdmonition:
+       return NO;
++    case MarkdownNodeTypeLineBreak:
++      return ENRMQuoteLinesEnd(lines);
++    case MarkdownNodeTypeParagraph:
++    case MarkdownNodeTypeHeading:
++    case MarkdownNodeTypeListItem:
++    case MarkdownNodeTypeBlockquote:
++      isBlock = YES;
++      break;
++    default:
++      break;
++  }
++  if (isBlock && !ENRMQuoteLinesEnd(lines)) {
++    return NO;
++  }
++  if (node.content.length > 0) {
++    lines->hasText = YES;
++    if (lines->line == NSWritingDirectionNatural) {
++      lines->line = ENRMFirstStrongDirection(node.content);
+     }
+-    switch (child.type) {
+-      case MarkdownNodeTypeTable:
+-      case MarkdownNodeTypeCodeBlock:
+-      case MarkdownNodeTypeLatexMathDisplay:
+-      case MarkdownNodeTypeVideo:
+-      case MarkdownNodeTypeAdmonition:
+-        return NO;
+-      case MarkdownNodeTypeBlockquote:
+-        if (!ENRMQuoteFitsInText(child)) {
+-          return NO;
+-        }
+-        break;
+-      default:
+-        break;
++  }
++  for (MarkdownASTNode *child in node.children) {
++    if (!ENRMQuoteLinesAdd(lines, child)) {
++      return NO;
+     }
+   }
+-  return YES;
++  return !isBlock || ENRMQuoteLinesEnd(lines);
++}
++
++// Whether a quote can render inside the text around it, which lets a selection run through it.
++// Blocks that need a view of their own keep the quote in a container view, and so do lines of
++// different directions: text puts the bar on each line's own side, the container on one.
++static BOOL ENRMQuoteFitsInText(MarkdownASTNode *quote)
++{
++  ENRMQuoteLines lines = {.quote = NSWritingDirectionNatural, .line = NSWritingDirectionNatural};
++  return ENRMQuoteLinesAdd(&lines, quote);
+ }
+ 
+ // A quote's own content keeps its nested quotes in views: the container draws only its own bar.
+diff --git a/packages/react-native-enriched-markdown/ios/utils/MarkdownExtractor.m b/packages/react-native-enriched-markdown/ios/utils/MarkdownExtractor.m
+index 1862551f..bb12c461 100644
+--- a/packages/react-native-enriched-markdown/ios/utils/MarkdownExtractor.m
++++ b/packages/react-native-enriched-markdown/ios/utils/MarkdownExtractor.m
+@@ -53,6 +53,11 @@ static NSString *buildBlockquotePrefix(NSInteger depth)
+   return prefix;
+ }
+ 
++static void appendQuotedBlankLine(NSMutableString *result, NSInteger depth)
++{
++  [result appendFormat:@"%@>\n", depth > 0 ? buildBlockquotePrefix(depth - 1) : @""];
++}
++
+ static NSString *buildListPrefix(NSInteger depth, BOOL isOrdered, NSInteger itemNumber)
+ {
+   NSString *indent = [@"" stringByPaddingToLength:(depth * 2) withString:@" " startingAtIndex:0];
+@@ -151,6 +156,8 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+   // Headings may span multiple attribute runs
+   __block NSString *currentHeadingType = nil;
+   __block NSMutableString *headingContent = nil;
++  __block NSInteger headingQuoteDepth = -1;
++  __block NSInteger depthBeforeHeading = -1;
+   __block ExtractionState state = {.blockquoteDepth = -1, .listDepth = -1, .needsBlankLine = NO, .quoteBlockEnded = NO};
+ 
+   // The last formatted inline segment appended to `result`, so the next run can extend it.
+@@ -165,13 +172,26 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+     if (!currentHeadingType || headingContent.length == 0)
+       return;
+ 
+-    ensureBlankLine(result);
++    BOOL quoted = headingQuoteDepth >= 0;
++    if (quoted && depthBeforeHeading >= 0 && !state.needsBlankLine && result.length > 0) {
++      if (!isAtLineStart(result)) {
++        [result appendString:@"\n"];
++      }
++      appendQuotedBlankLine(result, MIN(depthBeforeHeading, headingQuoteDepth));
++    } else {
++      ensureBlankLine(result);
++    }
+     NSInteger level = [[currentHeadingType substringFromIndex:8] integerValue];
+-    [result appendFormat:@"%@%@\n", buildHeadingPrefix(level), headingContent];
++    [result appendFormat:@"%@%@%@\n", quoted ? buildBlockquotePrefix(headingQuoteDepth) : @"",
++                         buildHeadingPrefix(level), headingContent];
+ 
+     currentHeadingType = nil;
+     headingContent = nil;
+-    state.needsBlankLine = YES;
++    state.needsBlankLine = !quoted;
++    if (quoted) {
++      state.quoteBlockEnded = YES;
++      state.listDepth = -1;
++    }
+   };
+ 
+   [attributedText
+@@ -225,6 +245,9 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+ 
+                         // Newlines
+                         if ([text isEqualToString:@"\n"] || [text isEqualToString:@"\n\n"]) {
++                          if (headingQuoteDepth >= 0) {
++                            flushHeading();
++                          }
+                           NSNumber *bqDepth = attrs[BlockquoteDepthAttributeName];
+                           NSNumber *listDepth = attrs[ListDepthAttribute];
+                           BOOL inBlockquote = (bqDepth != nil);
+@@ -260,6 +283,10 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+                             flushHeading();
+                             currentHeadingType = markdownType;
+                             headingContent = [NSMutableString string];
++                            NSNumber *headingDepth = attrs[BlockquoteDepthAttributeName];
++                            headingQuoteDepth = headingDepth ? headingDepth.integerValue : -1;
++                            depthBeforeHeading = state.blockquoteDepth;
++                            state.blockquoteDepth = headingQuoteDepth;
+                           }
+                           [headingContent
+                               appendString:[text stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]]];
+@@ -326,8 +353,7 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+                         if (state.quoteBlockEnded && !state.needsBlankLine && blockquotePrefix &&
+                             previousBqDepth >= 0 && isAtLineStart(result)) {
+                           // Without a quoted blank line the two blocks would be one paragraph.
+-                          NSInteger depth = MIN(previousBqDepth, currentBqDepth);
+-                          [result appendFormat:@"%@>\n", depth > 0 ? buildBlockquotePrefix(depth - 1) : @""];
++                          appendQuotedBlankLine(result, MIN(previousBqDepth, currentBqDepth));
+                         }
+                         state.quoteBlockEnded = NO;
+ 
+@@ -411,11 +437,7 @@ NSString *_Nullable extractMarkdownFromAttributedString(NSAttributedString *attr
+                       }];
+ 
+   // Flush remaining heading
+-  if (currentHeadingType && headingContent.length > 0) {
+-    ensureBlankLine(result);
+-    NSInteger level = [[currentHeadingType substringFromIndex:8] integerValue];
+-    [result appendFormat:@"%@%@\n", buildHeadingPrefix(level), headingContent];
+-  }
++  flushHeading();
+ 
+   return result.length > 0 ? result : nil;
+ }
+-- 
+2.43.0
+
