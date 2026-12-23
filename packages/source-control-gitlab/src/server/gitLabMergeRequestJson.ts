@@ -281,12 +281,21 @@ function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
     : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatar_url) };
 }
 
-export const REVIEW_STATUS_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+export const REVIEW_STATUS_GRAPHQL_QUERY = `query(
+  $fullPath: ID!, $iid: String!, $approverCursor: String, $reviewerCursor: String,
+  $readApprovers: Boolean!, $readReviewers: Boolean!
+) {
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       webUrl
-      approvedBy(first: 100) { nodes { username name avatarUrl } }
-      reviewers(first: 100) { nodes { username name avatarUrl mergeRequestInteraction { reviewState } } }
+      approvedBy(first: 100, after: $approverCursor) @include(if: $readApprovers) {
+        pageInfo { hasNextPage endCursor }
+        nodes { username name avatarUrl }
+      }
+      reviewers(first: 100, after: $reviewerCursor) @include(if: $readReviewers) {
+        pageInfo { hasNextPage endCursor }
+        nodes { username name avatarUrl mergeRequestInteraction { reviewState } }
+      }
     }
   }
 }`;
@@ -297,42 +306,51 @@ const ReviewUserSchema = Schema.Struct({
   avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-const decodeReviewStatus = decodeJsonResult(
-  Schema.Struct({
-    data: Schema.Struct({
-      project: Schema.NullOr(
-        Schema.Struct({
-          mergeRequest: Schema.NullOr(
+const ReviewPageInfo = Schema.Struct({
+  hasNextPage: Schema.Boolean,
+  endCursor: Schema.NullOr(Schema.String),
+});
+
+const ReviewPage = Schema.Struct({
+  webUrl: Schema.String,
+  approvedBy: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        pageInfo: ReviewPageInfo,
+        nodes: Schema.Array(Schema.NullOr(ReviewUserSchema)),
+      }),
+    ),
+  ),
+  reviewers: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        pageInfo: ReviewPageInfo,
+        nodes: Schema.Array(
+          Schema.NullOr(
             Schema.Struct({
-              webUrl: Schema.String,
-              approvedBy: Schema.NullOr(
-                Schema.Struct({
-                  nodes: Schema.Array(Schema.NullOr(ReviewUserSchema)),
-                }),
-              ),
-              reviewers: Schema.NullOr(
-                Schema.Struct({
-                  nodes: Schema.Array(
-                    Schema.NullOr(
-                      Schema.Struct({
-                        ...ReviewUserSchema.fields,
-                        mergeRequestInteraction: Schema.NullOr(
-                          Schema.Struct({ reviewState: Schema.NullOr(Schema.String) }),
-                        ),
-                      }),
-                    ),
-                  ),
-                }),
+              ...ReviewUserSchema.fields,
+              mergeRequestInteraction: Schema.NullOr(
+                Schema.Struct({ reviewState: Schema.NullOr(Schema.String) }),
               ),
             }),
           ),
-        }),
-      ),
+        ),
+      }),
+    ),
+  ),
+});
+
+export type GitLabReviewPage = typeof ReviewPage.Type;
+
+const decodeReviewStatus = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      project: Schema.NullOr(Schema.Struct({ mergeRequest: Schema.NullOr(ReviewPage) })),
     }),
   }),
 );
 
-function toReviewerState(state: string | null | undefined, approvalsKnown: boolean) {
+function toReviewerState(state: string | null | undefined) {
   switch (state) {
     case "REQUESTED_CHANGES":
       return "changes-requested";
@@ -344,44 +362,45 @@ function toReviewerState(state: string | null | undefined, approvalsKnown: boole
       return "failed";
     case "UNAPPROVED":
       return "withdrawn";
-    // A push may have reset approvals while the reviewer still says approved.
-    case "APPROVED":
-      return approvalsKnown ? "pending" : "approved";
     default:
       return "pending";
   }
 }
 
-/** Undefined when GitLab returned no merge request or withheld both lists. */
-export function decodeReviewStatusJson(
-  raw: string,
-): Result.Result<PullRequestReviewStatus | undefined, DecodeFailure> {
-  return Result.map(decodeReviewStatus(raw), ({ data }) => {
-    const mergeRequest = data.project?.mergeRequest;
-    if (!mergeRequest || (!mergeRequest.approvedBy && !mergeRequest.reviewers)) return undefined;
-    const { approvedBy, reviewers, webUrl } = mergeRequest;
-    const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
-    const add = (
-      user: typeof ReviewUserSchema.Type,
-      state: PullRequestReviewStatus["reviewers"][number]["state"],
-    ) => {
-      const avatarUrl = trimmed(user.avatarUrl);
-      const actor = toActor({
-        username: user.username,
-        name: user.name,
-        // GraphQL returns uploaded avatars as host-relative paths.
-        avatar_url: avatarUrl && URL.parse(avatarUrl, webUrl)?.toString(),
-      });
-      if (actor) entries.set(actor.login.toLowerCase(), { actor, state });
-    };
+export function decodeReviewStatusPageJson(raw: string) {
+  return Result.map(decodeReviewStatus(raw), ({ data }) => data.project?.mergeRequest);
+}
+
+export function reviewStatusFromPages(pages: readonly GitLabReviewPage[]): PullRequestReviewStatus {
+  const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
+  const add = (
+    user: typeof ReviewUserSchema.Type,
+    state: PullRequestReviewStatus["reviewers"][number]["state"],
+    webUrl: string,
+  ) => {
+    const avatarUrl = trimmed(user.avatarUrl);
+    const actor = toActor({
+      username: user.username,
+      name: user.name,
+      // GraphQL returns uploaded avatars as host-relative paths.
+      avatar_url: avatarUrl && URL.parse(avatarUrl, webUrl)?.toString(),
+    });
+    if (actor) entries.set(actor.login.toLowerCase(), { actor, state });
+  };
+  for (const { reviewers, webUrl } of pages) {
     for (const user of reviewers?.nodes ?? []) {
-      if (user)
-        add(user, toReviewerState(user.mergeRequestInteraction?.reviewState, approvedBy !== null));
+      if (!user) continue;
+      const state = user.mergeRequestInteraction?.reviewState;
+      // A push can reset an approval without changing the last reviewer interaction.
+      if (state === "APPROVED" && !pages[0]?.approvedBy) continue;
+      add(user, toReviewerState(state), webUrl);
     }
-    // An approval can come from someone outside the requested reviewers.
-    for (const user of approvedBy?.nodes ?? []) if (user) add(user, "approved");
-    return { reviewers: [...entries.values()] };
-  });
+  }
+  // Apply current approvals last, even when the matching reviewer was on a later page.
+  for (const { approvedBy, webUrl } of pages) {
+    for (const user of approvedBy?.nodes ?? []) if (user) add(user, "approved", webUrl);
+  }
+  return { reviewers: [...entries.values()] };
 }
 
 function toState(

@@ -68,7 +68,9 @@ import {
   decodeMergeRequestStatsJson,
   decodeMutationErrorsJson,
   decodeNotesJson,
-  decodeReviewStatusJson,
+  decodeReviewStatusPageJson,
+  type GitLabReviewPage,
+  reviewStatusFromPages,
   REVIEW_STATUS_GRAPHQL_QUERY,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
@@ -1106,6 +1108,27 @@ function actionArgs(
     case "delete-branch":
       throw new Error(`GitLab merge request action ${action} is unsupported`);
   }
+}
+
+function reviewCursor() {
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  return {
+    get cursor() {
+      return cursor;
+    },
+    advance(
+      info: { readonly hasNextPage: boolean; readonly endCursor: string | null } | undefined,
+    ) {
+      // A missing continuation or repeated cursor makes the whole result incomplete.
+      if (!info) return cursor === null;
+      cursor = info.hasNextPage ? info.endCursor : null;
+      if (!info.hasNextPage) return true;
+      if (!cursor || seen.has(cursor)) return false;
+      seen.add(cursor);
+      return true;
+    },
+  };
 }
 
 /** @public */
@@ -2544,16 +2567,36 @@ export const make = Effect.gen(function* () {
       }),
     ),
 
-    getReviewStatus: Effect.fn("GitLabPullRequestCli.getReviewStatus")((input) =>
-      graphqlRead({
-        cwd: input.cwd,
-        host: input.host,
-        operation: "getReviewStatus",
-        query: REVIEW_STATUS_GRAPHQL_QUERY,
-        variables: { fullPath: input.repository, iid: String(input.number) },
-        decode: decodeReviewStatusJson,
-      }),
-    ),
+    getReviewStatus: Effect.fn("GitLabPullRequestCli.getReviewStatus")(function* (input) {
+      const pages: GitLabReviewPage[] = [];
+      const approvers = reviewCursor();
+      const reviewers = reviewCursor();
+      do {
+        const page = yield* graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getReviewStatus",
+          query: REVIEW_STATUS_GRAPHQL_QUERY,
+          variables: {
+            fullPath: input.repository,
+            iid: String(input.number),
+            approverCursor: approvers.cursor,
+            reviewerCursor: reviewers.cursor,
+            readApprovers: pages.length === 0 || approvers.cursor !== null,
+            readReviewers: pages.length === 0 || reviewers.cursor !== null,
+          },
+          decode: decodeReviewStatusPageJson,
+        });
+        if (!page || (!page.approvedBy && !page.reviewers)) return undefined;
+        if (
+          !approvers.advance(page.approvedBy?.pageInfo) ||
+          !reviewers.advance(page.reviewers?.pageInfo)
+        )
+          return undefined;
+        pages.push(page);
+      } while (approvers.cursor !== null || reviewers.cursor !== null);
+      return reviewStatusFromPages(pages);
+    }),
 
     listNotes: Effect.fn("GitLabPullRequestCli.listNotes")(function (input) {
       return notesPage({ ...input, page: 1, collected: [] });

@@ -1086,35 +1086,38 @@ layer("GitLabPullRequestCli.layer", (it) => {
         username,
         mergeRequestInteraction: { reviewState },
       });
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            JSON.stringify({
-              data: {
-                project: {
-                  mergeRequest: {
-                    webUrl: "https://gitlab.example.com/acme/web/-/merge_requests/7",
-                    approvedBy: {
-                      nodes: [
-                        { username: "ada" },
-                        { username: "bot", avatarUrl: "/uploads/bot.png" },
-                      ],
-                    },
-                    reviewers: {
-                      nodes: [
-                        reviewer("Ada", "APPROVED"),
-                        reviewer("reset", "APPROVED"),
-                        reviewer("sam", "REQUESTED_CHANGES"),
-                      ],
-                    },
-                  },
-                },
-              },
-            }),
-          ),
-        ),
-      );
-      const status = yield* cli.getReviewStatus({ cwd: "/w", repository: "acme/web", number: 7 });
+      const ref = { cwd: "/w", repository: "acme/web", number: 7 };
+      const connection = (nodes: readonly unknown[], endCursor: string | null = null) => ({
+        nodes,
+        pageInfo: { hasNextPage: endCursor !== null, endCursor },
+      });
+      const page = (fields: Record<string, unknown>) => {
+        const mergeRequest = {
+          webUrl: "https://gitlab.example.com/acme/web/-/merge_requests/7",
+          ...fields,
+        };
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(JSON.stringify({ data: { project: { mergeRequest } } }))),
+        );
+      };
+      page({
+        approvedBy: connection([{ username: "ada" }], "a1"),
+        reviewers: connection([reviewer("Ada", "APPROVED"), reviewer("reset", "APPROVED")], "r1"),
+      });
+      page({
+        approvedBy: connection([{ username: "bot", avatarUrl: "/uploads/bot.png" }]),
+        reviewers: connection([reviewer("sam", "REQUESTED_CHANGES")], "r2"),
+      });
+      page({ reviewers: connection([reviewer("ada", "REVIEWED")]) });
+      const status = yield* cli.getReviewStatus(ref);
+      expect(graphqlRequestOf(1).variables).toMatchObject({
+        approverCursor: "a1",
+        reviewerCursor: "r1",
+      });
+      expect(graphqlRequestOf(2).variables).toMatchObject({
+        readApprovers: false,
+        reviewerCursor: "r2",
+      });
       expect(status?.reviewers).toMatchObject([
         { actor: { login: "ada" }, state: "approved" },
         { actor: { login: "reset" }, state: "pending" },
@@ -1124,6 +1127,25 @@ layer("GitLabPullRequestCli.layer", (it) => {
           state: "approved",
         },
       ]);
+
+      page({
+        approvedBy: null,
+        reviewers: connection([
+          reviewer("reset", "APPROVED"),
+          reviewer("sam", "REQUESTED_CHANGES"),
+        ]),
+      });
+      expect((yield* cli.getReviewStatus(ref))?.reviewers).toMatchObject([
+        { actor: { login: "sam" }, state: "changes-requested" },
+      ]);
+
+      const incomplete = { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } };
+      page({ approvedBy: incomplete, reviewers: connection([reviewer("reset", "APPROVED")]) });
+      expect(yield* cli.getReviewStatus(ref)).toBeUndefined();
+
+      page({ approvedBy: connection([]), reviewers: connection([], "same") });
+      page({ reviewers: connection([], "same") });
+      expect(yield* cli.getReviewStatus(ref)).toBeUndefined();
     }),
   );
 
