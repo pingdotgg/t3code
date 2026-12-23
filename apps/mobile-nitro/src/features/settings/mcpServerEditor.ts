@@ -14,7 +14,6 @@ import {
   toolNames,
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
-import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -118,9 +117,6 @@ export const saveMcpServerEditor = (
   { mode, draft }: McpServerEditor,
   environments: ReadonlyArray<ToolsEnvironment>,
 ) =>
-  saveServerDraftTo(environments, mode, draft, toolCommands, (environmentId, name) =>
-    configOf(
-      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
-      name,
-    ),
+  saveServerDraftTo(environments, mode, draft, toolCommands, (environmentId) =>
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
   );
