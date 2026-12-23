@@ -327,7 +327,8 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  Access: undefined;
+  /** `side` is the list it shows; the page opens without one, on Environments. */
+  Access: { readonly side?: "environments" | "clients" } | undefined;
   AccessEnvironment: { readonly environmentId: EnvironmentId };
   /** One client, by its row's key. */
   AccessClient: { readonly clientKey: string };

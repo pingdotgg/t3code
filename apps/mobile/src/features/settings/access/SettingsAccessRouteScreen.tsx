@@ -1,4 +1,4 @@
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { CommonActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   type AccessClientRow,
   accessColumns,
@@ -31,18 +31,24 @@ import { pushSettingsPage } from "../settings-navigation";
 import { CLIENT_ICONS, refreshAccess, useAccessClients } from "./accessClients";
 import { EnvironmentAccess } from "./EnvironmentAccess";
 
+type AccessSide = "environments" | "clients";
+
 /**
  * Settings → Sharing & access: every environment with what matters about its access, or every
  * client with where it has access. With one environment in reach, its page takes their place.
  */
-export function SettingsAccessRouteScreen() {
+export function SettingsAccessRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly side?: AccessSide } | undefined>) {
   const gt = useGT();
+  const navigation = useNavigation();
   const access = useAccessClients();
   const { environments } = access;
-  const [side, setSide] = useState<"environments" | "clients">("environments");
+  // On the route, because folding, rotating or resizing can mount the page anew.
+  const side = route.params?.side;
   const reachable = environments.filter(({ online }) => online);
   // Once shown, the lists stay, so an environment that drops out doesn't swap the page.
-  const [listed, setListed] = useState(false);
+  const [listed, setListed] = useState(side !== undefined);
   if (!listed && reachable.length > 1) setListed(true);
   const only = listed ? undefined : environments.length === 1 ? environments[0] : reachable[0];
   return (
@@ -64,11 +70,11 @@ export function SettingsAccessRouteScreen() {
               { value: "environments", label: gt`Environments` },
               { value: "clients", label: gt`Clients` },
             ]}
-            selected={side}
-            onSelect={setSide}
+            selected={side ?? "environments"}
+            onSelect={(next) => navigation.dispatch(CommonActions.setParams({ side: next }))}
             size="compact"
           />
-          {side === "environments" ? <Environments {...access} /> : <Clients {...access} />}
+          {side === "clients" ? <Clients {...access} /> : <Environments {...access} />}
         </>
       )}
     </AccessPage>

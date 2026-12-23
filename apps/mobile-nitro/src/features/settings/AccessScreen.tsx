@@ -38,12 +38,14 @@ import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
  */
 export function AccessScreen() {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const access = useAccessClients();
   const { environments } = access;
-  const [side, setSide] = useState<"environments" | "clients">("environments");
+  // On the route, because folding, rotating or resizing can mount the page anew.
+  const side = (useRoute().params as SettingsRoutes["Access"])?.side;
   const reachable = environments.filter(({ online }) => online);
   // Once shown, the lists stay, so an environment that drops out doesn't swap the page.
-  const [listed, setListed] = useState(false);
+  const [listed, setListed] = useState(side !== undefined);
   if (!listed && reachable.length > 1) setListed(true);
   const only = listed ? undefined : environments.length === 1 ? environments[0] : reachable[0];
   return (
@@ -64,10 +66,10 @@ export function AccessScreen() {
               { value: "environments", label: m(msg("Environments")) },
               { value: "clients", label: m(msg("Clients")) },
             ]}
-            selected={side}
-            onSelect={setSide}
+            selected={side ?? "environments"}
+            onSelect={(next) => navigation.setParams({ side: next })}
           />
-          {side === "environments" ? <Environments {...access} /> : <Clients {...access} />}
+          {side === "clients" ? <Clients {...access} /> : <Environments {...access} />}
         </>
       )}
     </AccessPage>
