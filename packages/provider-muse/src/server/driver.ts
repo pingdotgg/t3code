@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -24,6 +25,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { makeMuseAuth } from "./auth.ts";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -61,7 +63,8 @@ export type MuseDriverEnv =
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path
-  | ProviderEventLoggers.ProviderEventLoggers;
+  | ProviderEventLoggers.ProviderEventLoggers
+  | SecureRandom.SecureRandom;
 
 export const MuseDriver: ProviderDriver<
   MuseSettings,
@@ -96,6 +99,7 @@ export const MuseDriver: ProviderDriver<
       environment,
       makeMuseEnvironment(hostEnvironment),
     );
+    const canAuthenticate = !processEnvironment.META_API_KEY?.trim();
     const effectiveConfig = {
       ...config,
       enabled,
@@ -105,13 +109,20 @@ export const MuseDriver: ProviderDriver<
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    const withIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const stampIdentity = (draft: Parameters<typeof withIdentity>[0]): ServerProvider => {
+      const provider = withIdentity(draft);
+      return {
+        ...provider,
+        setup: { canInstall: false, ...provider.setup, canAuthenticate },
+      };
+    };
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
@@ -246,6 +257,19 @@ export const MuseDriver: ProviderDriver<
         ),
       ),
     });
+    const auth = canAuthenticate
+      ? yield* makeMuseAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd,
+          environment: processEnvironment,
+          // The last usage report belongs to the account that was signed in before.
+          onChanged: Ref.set(latestUsage, undefined).pipe(
+            Effect.andThen(snapshot.refresh),
+            Effect.ignore,
+          ),
+        })
+      : undefined;
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -256,6 +280,7 @@ export const MuseDriver: ProviderDriver<
       snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
+      ...(auth && { auth }),
     } satisfies ProviderInstance;
   }),
 };

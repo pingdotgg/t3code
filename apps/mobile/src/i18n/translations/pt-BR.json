@@ -7781,5 +7781,15 @@
   "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexão não consegue ver quando o link é usado ou revogado, então ele pode já ter parado de funcionar.",
   "248998a27f8071ad": "Qualquer pessoa com este código pode se conectar. Ele funciona uma única vez e não é mostrado de novo depois que você sai desta página.",
-  "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente."
+  "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente.",
+  "5eea4fa67809479c": "A configuração do provedor falhou.",
+  "89ff362ec2b52d28": "Remover runtime?",
+  "23f83747b27b66c5": ["Remover o runtime do ", ["name"], " baixado de ", ["environment"], "? O login e o histórico das threads são mantidos."],
+  "1e9bcfe7c93e0a90": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalando…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " disponível"],
+  "7c16da895b8f6c2a": "Atualizar",
+  "a4678daede86a9b0": "Reinstalar",
+  "00170ec99e166656": "Instalar",
+  "d7e47f109b65f645": "Remover runtime baixado"
 }

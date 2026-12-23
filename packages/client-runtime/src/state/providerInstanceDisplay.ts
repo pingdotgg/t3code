@@ -3,6 +3,7 @@ import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
@@ -234,4 +235,36 @@ export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapsho
     snapshot.auth.status === "authenticated" &&
     snapshot.models.length > 0
   );
+}
+
+type ProviderInstallAction = "cancel" | "install" | "update" | "reinstall" | "retry";
+
+export function isProviderInstallActive(installation: ProviderInstallState | null | undefined) {
+  return (
+    installation?.phase === "downloading" ||
+    installation?.phase === "extracting" ||
+    installation?.phase === "verifying"
+  );
+}
+
+/** The one action a provider's runtime row offers, so every client shows the same button. */
+export function providerInstallAction(
+  provider: Pick<ServerProvider, "driver" | "installed" | "status" | "auth" | "setup">,
+  installation: ProviderInstallState | null | undefined,
+): ProviderInstallAction | null {
+  if (!installation) return null;
+  if (isProviderInstallActive(installation)) return installation.operationId ? "cancel" : null;
+  if (!provider.setup?.canInstall) return null;
+  // Vendor installers stop if the CLI already exists. An old install result can outlive a local CLI.
+  const managed = installation.source === "managed" || provider.driver === "antigravity";
+  if (managed && installation.installedVersion) {
+    return installation.version && installation.version !== installation.installedVersion
+      ? "update"
+      : "reinstall";
+  }
+  if (provider.installed && provider.driver !== "antigravity") return null;
+  if (isProviderCheckPending(provider)) return null;
+  return installation.phase === "failed" || installation.phase === "cancelled"
+    ? "retry"
+    : "install";
 }

@@ -27,7 +27,10 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { discoverFxSkills } from "./skills.ts";
 import {
@@ -35,13 +38,14 @@ import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { fetchLatestFxVersion, makeFxMaintenance } from "./maintenance.ts";
+import { fetchLatestFxVersion, makeFxMaintenance, supportsFxInstall } from "./maintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import { makeFxAuth } from "./auth.ts";
 import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
@@ -97,20 +101,24 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     const host = yield* ProviderHost.ProviderHost;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: FX_DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    const withIdentity = withInstanceIdentity({
       instanceId,
       driverKind: FX_DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+    });
+    const canInstall = ["", "fx"].includes(config.binaryPath.trim()) && (yield* supportsFxInstall);
+    const stampIdentity: typeof withIdentity = (draft) => ({
+      ...withIdentity(draft),
+      setup: { canAuthenticate: true, canInstall },
     });
     const effectiveConfig = {
       ...config,
@@ -192,6 +200,14 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         }),
     });
 
+    const auth = yield* makeFxAuth({
+      instanceId,
+      settings: effectiveConfig,
+      cwd: host.paths.cwd,
+      environment: processEnv,
+      onChanged: snapshot.refresh.pipe(Effect.ignore),
+    });
+
     return {
       instanceId,
       driverKind: FX_DRIVER_KIND,
@@ -212,6 +228,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
+      auth,
     } satisfies ProviderInstance;
   }),
 };

@@ -7325,5 +7325,15 @@
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
   "414ba0bf9da5e49a": "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
   "248998a27f8071ad": "Anyone with this code can connect. It works once and is not shown again after you leave this page.",
-  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again."
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+  "5eea4fa67809479c": "Provider setup failed.",
+  "89ff362ec2b52d28": "Remove runtime?",
+  "23f83747b27b66c5": ["Remove the downloaded ", ["name"], " runtime from ", ["environment"], "? Sign-in and thread history are kept."],
+  "1e9bcfe7c93e0a90": ["Downloading ", ["downloaded"], " MB of ", ["total"], " MB"],
+  "bb13948928f4ce11": "Installing…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " available"],
+  "7c16da895b8f6c2a": "Update",
+  "a4678daede86a9b0": "Reinstall",
+  "00170ec99e166656": "Install",
+  "d7e47f109b65f645": "Remove downloaded runtime"
 }

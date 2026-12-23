@@ -35,6 +35,7 @@ const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
 ]);
 
 export const PI_ARGUMENTS_WITH_VALUES = new Set([
+  "--agent-dir",
   "--api-key",
   "--append-system-prompt",
   "--exclude-tools",
@@ -82,7 +83,11 @@ const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
 ]);
 
 export type PiLaunchArgsResolution =
-  | { readonly ok: true; readonly args: ReadonlyArray<string> }
+  | {
+      readonly ok: true;
+      readonly args: ReadonlyArray<string>;
+      readonly environment: NodeJS.ProcessEnv;
+    }
   | { readonly ok: false; readonly message: string };
 
 function reservedPiArgument(arg: string): string | undefined {
@@ -94,7 +99,7 @@ function reservedPiArgument(arg: string): string | undefined {
   return undefined;
 }
 
-function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): ReadonlyArray<string> {
+function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>) {
   return args.flatMap((arg) => {
     const equalsIndex = arg.indexOf("=");
     if (equalsIndex <= 0) return [arg];
@@ -103,11 +108,22 @@ function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): Readonl
   });
 }
 
-export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
+export function resolvePiLaunchArgs(
+  launchArgs: string,
+  environment: NodeJS.ProcessEnv = {},
+): PiLaunchArgsResolution {
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
   const args = normalizePiBuiltInEqualsArguments(
     tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs)),
   );
+  // Pi 1.7+ translates --agent-dir to this variable. Older versions only read the variable.
+  let agentDir: string | undefined;
+  for (let index = args.indexOf("--agent-dir"); index >= 0; index = args.indexOf("--agent-dir")) {
+    agentDir = args[index + 1];
+    if (!agentDir || agentDir.startsWith("-"))
+      return { ok: false, message: "Pi launch argument '--agent-dir' requires a directory." };
+    args.splice(index, 2);
+  }
   let hasProvider = false;
   let hasModel = false;
   for (let index = 0; index < args.length; index += 1) {
@@ -161,7 +177,11 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
   if (hasProvider && !hasModel) {
     return { ok: false, message: "Pi launch argument '--provider' requires '--model'." };
   }
-  return { ok: true, args };
+  return {
+    ok: true,
+    args,
+    environment: agentDir ? { ...environment, PI_CODING_AGENT_DIR: agentDir } : environment,
+  };
 }
 
 function bearerTokenFromAuthorizationHeader(header: string): string {

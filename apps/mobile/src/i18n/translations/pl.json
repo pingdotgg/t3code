@@ -8434,5 +8434,15 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "414ba0bf9da5e49a": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać.",
   "248998a27f8071ad": "Każdy, kto ma ten kod, może się połączyć. Działa raz i nie zostanie ponownie pokazany po opuszczeniu tej strony.",
-  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie."
+  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+  "5eea4fa67809479c": "Konfiguracja dostawcy nie powiodła się.",
+  "89ff362ec2b52d28": "Usunąć środowisko uruchomieniowe?",
+  "23f83747b27b66c5": ["Usunąć pobrane środowisko uruchomieniowe ", ["name"], " z ", ["environment"], "? Logowanie i historia wątków zostaną zachowane."],
+  "1e9bcfe7c93e0a90": ["Pobieranie ", ["downloaded"], " MB z ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalowanie…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · dostępna v", ["version"]],
+  "7c16da895b8f6c2a": "Zaktualizuj",
+  "a4678daede86a9b0": "Zainstaluj ponownie",
+  "00170ec99e166656": "Zainstaluj",
+  "d7e47f109b65f645": "Usuń pobrane środowisko uruchomieniowe"
 }

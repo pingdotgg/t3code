@@ -59,6 +59,7 @@ import {
   ProviderEnvironmentSection,
   ProviderSetupSections,
 } from "./ProviderFields";
+import { ProviderRuntimeRow } from "./ProviderRuntimeRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
@@ -380,6 +381,9 @@ function ProviderDetail(props: {
               disabled={enableLocked}
               onPress={() => setProjectEnabled(undefined)}
             />
+          ) : null}
+          {!locked && provider?.enabled && provider.setup?.canInstall ? (
+            <ProviderRuntimeRow environment={environment} provider={provider} />
           ) : null}
         </SettingsSection>
         <View onLayout={({ nativeEvent }) => placeSection("accentColor", nativeEvent.layout.y)}>

@@ -69,6 +69,7 @@ import {
   ProviderEnvironmentSection,
   providerSetupSections,
 } from "./ProviderFields.tsx";
+import { ProviderRuntimeSection } from "./ProviderRuntimeSection.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -339,6 +340,14 @@ function ProviderDetail(props: {
           }
           disabled={enableLocked}
           onPress={() => setProjectEnabled(undefined)}
+        />
+      ) : null}
+      {!locked && provider?.enabled && provider.setup?.canInstall ? (
+        <ProviderRuntimeSection
+          key="runtime"
+          environmentId={environmentId}
+          environmentLabel={environment.label}
+          provider={provider}
         />
       ) : null}
     </GroupedSection>,

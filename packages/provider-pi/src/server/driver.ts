@@ -2,15 +2,18 @@
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { PiSettings } from "../settings.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makePiAuth, piAuthAgentDir } from "./auth.ts";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
@@ -36,7 +39,6 @@ import {
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -58,7 +60,8 @@ export type PiDriverEnv =
   | FileSystem.FileSystem
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
-  | Path.Path;
+  | Path.Path
+  | SecureRandom.SecureRandom;
 
 const withInstanceIdentity =
   (input: {
@@ -66,6 +69,7 @@ const withInstanceIdentity =
     readonly displayName: string | undefined;
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
+    readonly canAuthenticate: boolean;
   }) =>
   (snapshot: ServerProviderDraft): ServerProvider => ({
     ...snapshot,
@@ -74,6 +78,7 @@ const withInstanceIdentity =
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     continuation: { groupKey: input.continuationGroupKey },
+    setup: { canInstall: false, ...snapshot.setup, canAuthenticate: input.canAuthenticate },
   });
 
 export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv> = {
@@ -101,7 +106,11 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
     const host = yield* ProviderHost.ProviderHost;
     // Pi runs extensions' session_start in its cwd; the server's cwd is $HOME on packaged desktop.
     const probeCwd = pathService.join(host.paths.providerStatusCacheDir, "pi-status-probe");
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const processEnv = yield* mergeProviderInstanceEnvironment(
+      environment,
+      yield* HostProcess.Environment,
+    );
+    const agentDir = yield* piAuthAgentDir(config.launchArgs, processEnv);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -111,6 +120,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+      canAuthenticate: agentDir !== undefined,
     });
     const effectiveConfig = {
       ...config,
@@ -200,6 +210,17 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
+    const auth = agentDir
+      ? yield* makePiAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd: host.paths.cwd,
+          environment: processEnv,
+          agentDir,
+          onChanged: snapshot.refresh.pipe(Effect.ignore),
+        })
+      : undefined;
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -234,6 +255,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
             ),
       orchestrationAdapter,
       textGeneration,
+      ...(auth && { auth }),
     } satisfies ProviderInstance;
   }),
 };

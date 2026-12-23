@@ -6,14 +6,17 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -27,6 +30,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import type { KiroAdapterDriverEnv } from "./adapter.ts";
+import { makeKiroAuth } from "./auth.ts";
 import { KiroProviderCapabilities } from "./constants.ts";
 import {
   buildInitialKiroProviderSnapshot,
@@ -83,20 +87,28 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const host = yield* ProviderHost.ProviderHost;
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    const withIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+    });
+    const stampIdentity: typeof withIdentity = (draft) => ({
+      ...withIdentity(draft),
+      setup: {
+        // Kiro prefers a key over its own login, so changing the account would do nothing.
+        canAuthenticate: !processEnv.KIRO_API_KEY?.trim(),
+        canInstall: ["", "kiro-cli"].includes(config.binaryPath.trim()),
+      },
     });
     const effectiveConfig = {
       ...config,
@@ -148,6 +160,14 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
         }),
     });
 
+    const auth = yield* makeKiroAuth({
+      instanceId,
+      binaryPath: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      environment: processEnv,
+      onChanged: snapshot.refresh.pipe(Effect.ignore),
+    });
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -158,6 +178,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       snapshot,
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
+      auth,
     } satisfies ProviderInstance;
   }),
 };

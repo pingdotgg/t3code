@@ -7577,5 +7577,15 @@
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "414ba0bf9da5e49a": "Den här anslutningen kan inte se när länken används eller återkallas, så den kan redan ha slutat fungera.",
   "248998a27f8071ad": "Alla som har koden kan ansluta. Den fungerar en gång och visas inte igen när du har lämnat sidan.",
-  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen."
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "5eea4fa67809479c": "Leverantörskonfigurationen misslyckades.",
+  "89ff362ec2b52d28": "Ta bort körmiljö?",
+  "23f83747b27b66c5": ["Ta bort den nedladdade ", ["name"], "-körmiljön från ", ["environment"], "? Inloggningen och trådhistoriken behålls."],
+  "1e9bcfe7c93e0a90": ["Laddar ned ", ["downloaded"], " MB av ", ["total"], " MB"],
+  "bb13948928f4ce11": "Installerar…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " tillgänglig"],
+  "7c16da895b8f6c2a": "Uppdatera",
+  "a4678daede86a9b0": "Installera om",
+  "00170ec99e166656": "Installera",
+  "d7e47f109b65f645": "Ta bort nedladdad körmiljö"
 }

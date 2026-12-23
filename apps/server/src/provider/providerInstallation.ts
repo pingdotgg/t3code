@@ -6,8 +6,9 @@ import {
   ProviderSetupError,
 } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { supportsFxInstall } from "@t3tools/provider-fx/server";
 import { resolveCommandPath } from "@t3tools/shared/shell";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import { vendorCliBinary, type VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,6 +33,8 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
+const KIRO = ProviderDriverKind.make("kiro");
+const FX = ProviderDriverKind.make("fx");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
@@ -198,7 +201,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
+    if (
+      (driver !== ANTIGRAVITY &&
+        driver !== CODEX &&
+        driver !== CLAUDE &&
+        driver !== KIRO &&
+        driver !== FX) ||
+      (driver === FX && !(yield* supportsFxInstall))
+    ) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -246,6 +256,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         return yield* customExecutable();
       }
       return { driver, route: vendorRoute("claudeAgent", env) };
+    }
+    if (driver === KIRO || driver === FX) {
+      const vendorDriver = driver === KIRO ? "kiro" : "fx";
+      const binaryPath = hasBinaryPath(entry?.config) ? entry.config.binaryPath.trim() : "";
+      if (refuseCustomExecutable && binaryPath && binaryPath !== vendorCliBinary(vendorDriver)) {
+        return yield* customExecutable();
+      }
+      return { driver, route: vendorRoute(vendorDriver, env) };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),
@@ -311,6 +329,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   for (const [vendorDriver, driver] of [
     ["claudeAgent", CLAUDE],
     ["codex", CODEX],
+    ["kiro", KIRO],
+    ["fx", FX],
   ] as const) {
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,

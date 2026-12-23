@@ -389,7 +389,7 @@ export function ProviderAuthenticationSection({
                   key={`${auth?.flowId}:${interaction.id}`}
                   output={interaction.output}
                   outputOffset={interaction.outputOffset}
-                  onResponse={(response) => {
+                  onResponse={(response, onError) => {
                     if (readOnly || !auth?.flowId) return;
                     for (
                       let offset = 0;
@@ -415,14 +415,14 @@ export function ProviderAuthenticationSection({
                         if (result._tag !== "Success") {
                           terminalQueue.current = [];
                           if (!isAtomCommandInterrupted(result))
-                            setError(gt`The provider sign-in terminal is no longer available.`);
+                            onError(gt`The provider sign-in terminal is no longer available.`);
                           break;
                         }
                       }
                     })()
                       .catch(() => {
                         terminalQueue.current = [];
-                        setError(gt`Could not send input to the provider sign-in terminal.`);
+                        onError(gt`Could not send input to the provider sign-in terminal.`);
                       })
                       .finally(() => {
                         terminalSending.current = false;

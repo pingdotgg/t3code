@@ -7837,5 +7837,15 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "414ba0bf9da5e49a": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
   "248998a27f8071ad": "Toute personne disposant de ce code peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
-  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter."
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "5eea4fa67809479c": "La configuration du fournisseur a échoué.",
+  "89ff362ec2b52d28": "Supprimer l’environnement d’exécution ?",
+  "23f83747b27b66c5": ["Supprimer l’environnement d’exécution ", ["name"], " téléchargé de ", ["environment"], " ? La connexion et l’historique des fils sont conservés."],
+  "1e9bcfe7c93e0a90": ["Téléchargement : ", ["downloaded"], " Mo sur ", ["total"], " Mo"],
+  "bb13948928f4ce11": "Installation…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " disponible"],
+  "7c16da895b8f6c2a": "Mettre à jour",
+  "a4678daede86a9b0": "Réinstaller",
+  "00170ec99e166656": "Installer",
+  "d7e47f109b65f645": "Supprimer l’environnement d’exécution téléchargé"
 }

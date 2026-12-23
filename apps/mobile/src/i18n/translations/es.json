@@ -7817,5 +7817,15 @@
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexión no puede ver cuándo se usa o se revoca el enlace, así que puede que ya haya dejado de funcionar.",
   "248998a27f8071ad": "Cualquiera que tenga este código puede conectarse. Funciona una sola vez y no se vuelve a mostrar cuando sales de esta página.",
-  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse."
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "5eea4fa67809479c": "Falló la configuración del proveedor.",
+  "89ff362ec2b52d28": "¿Quitar runtime?",
+  "23f83747b27b66c5": ["¿Quitar el runtime de ", ["name"], " descargado de ", ["environment"], "? Se conservan el inicio de sesión y el historial de los hilos."],
+  "1e9bcfe7c93e0a90": ["Descargando ", ["downloaded"], " MB de ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalando…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " disponible"],
+  "7c16da895b8f6c2a": "Actualizar",
+  "a4678daede86a9b0": "Reinstalar",
+  "00170ec99e166656": "Instalar",
+  "d7e47f109b65f645": "Quitar runtime descargado"
 }

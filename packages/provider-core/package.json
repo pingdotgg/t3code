@@ -10,6 +10,7 @@
     "./server/promptSuggestion": "./src/server/promptSuggestion.ts",
     "./server/compatibility": "./src/server/compatibility.ts",
     "./server/auth": "./src/server/auth.ts",
+    "./server/cliLogin": "./src/server/cliLogin.ts",
     "./server/collectStreamText": "./src/server/collectStreamText.ts",
     "./server/driver": "./src/server/driver.ts",
     "./server/errors": "./src/server/errors.ts",

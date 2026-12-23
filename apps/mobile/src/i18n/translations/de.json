@@ -7977,5 +7977,15 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "414ba0bf9da5e49a": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
   "248998a27f8071ad": "Jeder mit diesem Code kann sich verbinden. Er funktioniert einmal und wird nach dem Verlassen dieser Seite nicht mehr angezeigt.",
-  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann."
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "5eea4fa67809479c": "Anbietereinrichtung fehlgeschlagen.",
+  "89ff362ec2b52d28": "Laufzeit entfernen?",
+  "23f83747b27b66c5": ["Die heruntergeladene ", ["name"], "-Laufzeit von ", ["environment"], " entfernen? Anmeldung und Thread-Verlauf bleiben erhalten."],
+  "1e9bcfe7c93e0a90": [["downloaded"], " MB von ", ["total"], " MB werden heruntergeladen"],
+  "bb13948928f4ce11": "Wird installiert…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " verfügbar"],
+  "7c16da895b8f6c2a": "Aktualisieren",
+  "a4678daede86a9b0": "Neu installieren",
+  "00170ec99e166656": "Installieren",
+  "d7e47f109b65f645": "Heruntergeladene Laufzeit entfernen"
 }
