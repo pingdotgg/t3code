@@ -344,9 +344,7 @@ function PendingSecretRequestForm(props: {
               let content: ReactNode =
                 link === null ? text : <HostLink href={link.href} host={link.host} />;
               if (marks.includes("code"))
-                content = (
-                  <code className="rounded bg-muted px-1 font-mono text-foreground">{content}</code>
-                );
+                content = <code className="font-mono text-foreground">{content}</code>;
               if (marks.includes("bold")) content = <strong>{content}</strong>;
               if (marks.includes("italic")) content = <em>{content}</em>;
               return <Fragment key={start}>{content}</Fragment>;
