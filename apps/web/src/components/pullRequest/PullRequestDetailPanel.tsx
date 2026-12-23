@@ -19,6 +19,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProjectId,
   type PullRequestAction,
   type PullRequestDetail,
   type PullRequestMergeMethod,
@@ -357,6 +358,7 @@ function pullRequestMarkdownContext(
   url: string | null,
   repository: string | null,
   threadRef: ScopedThreadRef | null,
+  projectId: ProjectId,
 ) {
   return {
     extensions: pullRequestMarkdownExtensions(
@@ -365,6 +367,7 @@ function pullRequestMarkdownContext(
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    projectId,
   };
 }
 
@@ -772,6 +775,7 @@ export function PullRequestDetailPanel({
     detail?.url ?? null,
     detail?.repository ?? null,
     threadRef,
+    reference.projectId,
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
