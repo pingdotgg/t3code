@@ -3591,6 +3591,87 @@ it.effect("queued-message commands read a long thread's history without walking 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { callerEnded: "stopped", continued: false },
+  { callerEnded: "completed", continued: true },
+] as const)(
+  "a worktree handoff prompt runs unless its caller was stopped ($callerEnded)",
+  ({ callerEnded, continued }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`thread:handoff-${callerEnded}`);
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-handoff-${callerEnded}`),
+        threadId,
+        projectId: ProjectId.make(`project:handoff-${callerEnded}`),
+        title: "Worktree handoff",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`dispatch-handoff-${callerEnded}`),
+        threadId,
+        messageId: MessageId.make(`message:handoff-${callerEnded}`),
+        text: "Move to a worktree",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const caller = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+      if (callerEnded === "stopped") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`stop-handoff-${callerEnded}`),
+          threadId,
+        });
+      } else {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:handoff-${callerEnded}`),
+              type: "run.updated",
+              threadId,
+              runId: caller.id,
+              occurredAt: now,
+              payload: {
+                ...caller,
+                status: "completed",
+                queuePosition: null,
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+          ],
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`bind-handoff-${callerEnded}`),
+        threadId,
+        worktreePath: "/worktrees/handoff",
+        continuation: {
+          messageId: MessageId.make(`continue-handoff-${callerEnded}`),
+          text: "Keep going",
+          resumeRunId: caller.id,
+        },
+      });
+      const after = yield* projections.getThreadProjection(threadId);
+      assert.equal(after.thread.worktreePath, "/worktrees/handoff");
+      assert.lengthOf(after.runs, continued ? 2 : 1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a running provider-turn update reads only the thread's queued and running runs", () =>
   Effect.gen(function* () {
     const runsReads = yield* Deferred.make<ReturnType<Statement.Statement<unknown>["compile"]>>();

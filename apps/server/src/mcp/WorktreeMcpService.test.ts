@@ -441,6 +441,28 @@ const runStatus = (harness: ReturnType<typeof makeHarness>) =>
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
 describe("t3_worktree_handoff", () => {
+  it.effect("ties a handoff prompt to the run that asked for it", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const callerRunId = RunId.make("run:caller");
+      yield* Effect.exit(
+        runHandoff(
+          harness,
+          { branch: "feature/prompted", continuationPrompt: "Keep going." },
+          callerRunId,
+        ),
+      );
+      expect(harness.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          continuation: expect.objectContaining({
+            text: "Keep going.",
+            resumeRunId: callerRunId,
+          }),
+        }),
+      );
+    });
+  });
+
   it.effect("rolls back a late handoff when another run has taken over the thread", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
