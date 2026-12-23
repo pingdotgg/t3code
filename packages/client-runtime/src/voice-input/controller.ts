@@ -384,8 +384,11 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   };
 }
 
-/** Speech from before Stop is still crossing the device, OS, and browser audio buffers. */
-const STOP_TAIL_MS = 300;
+/**
+ * Speech from before Stop is still crossing the device, OS, and browser audio buffers, for up to
+ * 400 ms on slow microphones. The server's silence filter (speech/audio.ts) allows for this tail.
+ */
+const STOP_TAIL_MS = 450;
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 

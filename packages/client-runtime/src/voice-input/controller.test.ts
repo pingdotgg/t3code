@@ -217,8 +217,8 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     const stopping = harness.controller.stop();
-    // A Bluetooth microphone delivers speech about this long after it is spoken.
-    await vi.advanceTimersByTimeAsync(200);
+    // The slowest microphones deliver speech about this long after it is spoken.
+    await vi.advanceTimersByTimeAsync(400);
     events.push("last word");
     await stopping;
     expect(events).toEqual(["last word", "flush", "finish"]);
