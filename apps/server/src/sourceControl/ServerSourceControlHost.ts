@@ -1,4 +1,4 @@
-import { SettingsSecretUnresolvedError } from "@t3tools/contracts";
+import { SettingsSecretUnresolvedError } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Effect from "effect/Effect";

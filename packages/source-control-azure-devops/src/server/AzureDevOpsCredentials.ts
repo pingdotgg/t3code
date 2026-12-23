@@ -1,4 +1,4 @@
-import { SettingsSecretUnresolvedError } from "@t3tools/contracts";
+import { SettingsSecretUnresolvedError } from "@t3tools/contracts/settingsSecretValue";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 import * as Context from "effect/Context";

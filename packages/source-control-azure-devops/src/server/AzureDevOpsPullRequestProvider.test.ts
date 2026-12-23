@@ -6,11 +6,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type PullRequestCheck,
-  type PullRequestCheckStatus,
-} from "@t3tools/contracts";
+import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   PullRequestCheckoutRemote,

@@ -7,7 +7,8 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- az's own config path layout, joined for the host platform.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
