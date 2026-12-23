@@ -18,6 +18,7 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -104,9 +105,12 @@ export function ResetCredits(props: {
   );
   const [status, setStatus] = useState<string | null>(null);
   const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
-  const stillOffered = choices.some(
-    (choice) => choice.key === confirming?.choice.key && choice.availableCount > 0,
-  );
+  // Hub credits all share one key, so the input tells whether this is still the same credit.
+  const stillOffered =
+    confirming?.environmentId === props.environmentId &&
+    choices.some(
+      (choice) => choice.availableCount > 0 && Equal.equals(choice.input, confirming.choice.input),
+    );
   if (confirming !== null && !(canManage && stillOffered)) setConfirming(null);
 
   const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
