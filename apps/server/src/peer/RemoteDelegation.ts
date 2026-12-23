@@ -21,6 +21,7 @@ import {
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
+  repositoryGroupingKeyOf,
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
@@ -42,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import { cloneUrlForProtocol, cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -124,7 +126,7 @@ interface PlacedRun {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   /** The checkout here its task was written for, when it does not ask for one of its own. */
-  readonly copyOf?: { readonly cwd: string; readonly branch: string | null } | undefined;
+  readonly copyOf?: DelegatedWork.CopiedCheckout | undefined;
 }
 
 type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
@@ -259,32 +261,36 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /** The peer's project with this thread's repository, or the one the caller named. */
-  const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
-    scope: ThreadScope,
-    environmentId: EnvironmentId,
+  /** The parent's project here with the repository its copies on other machines are found by. */
+  const repositoryHere = Effect.fn("RemoteDelegation.repositoryHere")(function* (
     parentProjectId: ProjectId,
-    requested: ProjectId | undefined,
   ) {
-    if (requested !== undefined) return requested;
-    const here = yield* projects.getById(parentProjectId).pipe(
+    const project = yield* projects.getById(parentProjectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity is a one-minute cache that reads blank when
     // cold, so resolve it here, as the other side's t3_project_list does.
-    const key =
-      here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
-            .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+    const identity =
+      project === undefined
+        ? null
+        : yield* repositoryIdentities
+            .resolve(project.workspaceRoot)
+            .pipe(Effect.orElseSucceed(() => null));
+    if (project === undefined || identity === null) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
       });
     }
+    return { project, identity, key: repositoryGroupingKeyOf(identity) };
+  });
+
+  const projectsThere = Effect.fn("RemoteDelegation.projectsThere")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    key: string,
+  ) {
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -294,10 +300,26 @@ const make = Effect.gen(function* () {
           limit: 100,
         });
       matches.push(
-        ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
+        ...listed.projects.filter(
+          ({ repositoryIdentity }) =>
+            repositoryIdentity != null && repositoryGroupingKeyOf(repositoryIdentity) === key,
+        ),
       );
       cursor = listed.nextCursor;
     }
+    return matches;
+  });
+
+  /** The peer's project with this thread's repository, or the one the caller named. */
+  const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    parentProjectId: ProjectId,
+    requested: ProjectId | undefined,
+  ) {
+    if (requested !== undefined) return requested;
+    const { key } = yield* repositoryHere(parentProjectId);
+    const matches = yield* projectsThere(scope, environmentId, key);
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
@@ -371,6 +393,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     parent: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
     workId: string,
+    copyOf: DelegatedWork.CopiedCheckout | undefined,
   ) {
     const supported = yield* links.resolve(environmentId).pipe(
       Effect.map((peer) => peer.capabilities.delegatedWork === true),
@@ -378,9 +401,13 @@ const make = Effect.gen(function* () {
         (error) => new PeerCallNotSent({ code: "orchestration_error", message: error.message }),
       ),
     );
-    const cwd = supported ? yield* checkoutOf(parent) : undefined;
+    const cwd = supported ? (copyOf?.cwd ?? (yield* checkoutOf(parent))) : undefined;
     if (cwd === undefined) return undefined;
-    const bundle = yield* delegatedWork.send(scope, environmentId, { cwd, workId });
+    const bundle = yield* delegatedWork.send(scope, environmentId, {
+      cwd,
+      workId,
+      uncommitted: copyOf !== undefined,
+    });
     const { worktreePath } = yield* forwarding.call(
       scope,
       ProjectToolkit.tools.t3_delegated_work,
@@ -607,7 +634,14 @@ const make = Effect.gen(function* () {
     // Another project there may hold another repository, which the commit here is not part of.
     const checkout =
       input.isolation === "worktree" && target.projectId === undefined
-        ? yield* prepareCheckout(scope, target.environmentId, projectId, parent.thread, workId)
+        ? yield* prepareCheckout(
+            scope,
+            target.environmentId,
+            projectId,
+            parent.thread,
+            workId,
+            placed?.copyOf,
+          )
         : undefined;
     if (placed !== undefined && checkout === undefined) {
       return yield* new OrchestratorMcpFailure({
@@ -681,7 +715,7 @@ const make = Effect.gen(function* () {
             ? task
             : `${DelegatedWork.withCheckoutPath(task, copyOf.cwd, checkout.worktreePath)}\n\n(You work on another machine than the agent that wrote this, in a copy of its checkout: HEAD is ${
                 copyOf.branch === null ? "its commit" : `its branch ${copyOf.branch}`
-              }, and its other local branches are not here. Name files relative to the repository root.)`,
+              }, with what was not committed yet, and its other local branches are not here. Nothing you change comes back, so put it in your answer. Name files relative to the repository root.)`,
         // Not the key itself, which with a prefix could be longer than one may be.
         clientRequestId: `delegate:${workIdFor(scope, key)}`,
         // The thread there shows it is this thread's subagent, with a way back.
@@ -719,7 +753,8 @@ const make = Effect.gen(function* () {
       threadId: launched.threadId,
       label: link?.label ?? target.environmentId,
       title,
-      ...(checkout === undefined ? {} : { returnBranch: checkout.branch }),
+      // A copy's changes are the parent's own uncommitted ones.
+      ...(checkout === undefined || copyOf !== undefined ? {} : { returnBranch: checkout.branch }),
       ...(launched.runId === null ? {} : { runId: launched.runId }),
     };
     const recorded = yield* threads
@@ -864,10 +899,47 @@ const make = Effect.gen(function* () {
     {
       readonly environmentId: EnvironmentId;
       readonly projectId: ProjectId;
+      readonly copyOf: DelegatedWork.CopiedCheckout | undefined;
       readonly release: Effect.Effect<void>;
       launching: boolean;
     } | null
   >();
+
+  /** When each project was last sent to each machine, so tasks starting together send it once. */
+  const broughtAt = new Map<string, number>();
+
+  /** Clones the parent's project where it is missing. That can take longer than a task should wait. */
+  const bringProject = Effect.fn("RemoteDelegation.bringProject")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    parentProjectId: ProjectId,
+    clones: LeastBusyMachine.Clones,
+  ) {
+    const { project, identity, key } = yield* repositoryHere(parentProjectId);
+    // One in a folder of its repository would open at the repository's top there.
+    if (project.workspaceRoot.startsWith(`${identity.rootPath}/`)) return;
+    const place = `${environmentId} ${key}`;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    if (now - (broughtAt.get(place) ?? -FAILED_THERE_MS) < FAILED_THERE_MS) return;
+    broughtAt.set(place, now);
+    const url = identity.origin?.remoteUrl ?? identity.locator.remoteUrl;
+    const folder =
+      (clones.byHostAndOwner ? cloneUrlRepositoryPath(url) : null) ??
+      url.replace(/(?:\.git)?\/*$/, "").replace(/^.*[/\\:]/, "");
+    const { cwd } = yield* forwarding.call(
+      scope,
+      ProjectToolkit.tools.t3_project_clone,
+      environmentId,
+      {
+        remoteUrl: cloneUrlForProtocol(url, "ssh") ?? url,
+        destinationPath: `${clones.directory.replace(/[\\/]+$/, "")}/${folder}`,
+      },
+    );
+    yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_create, environmentId, {
+      title: project.title,
+      workspaceRoot: cwd,
+    });
+  });
 
   /** When a task last failed on each machine, as one whose setup or account is broken fails them all. */
   const failedThere = new Map<EnvironmentId, number>();
@@ -900,9 +972,10 @@ const make = Effect.gen(function* () {
           ),
         );
       const task = taskPrompt(input);
+      const copyOf = run.copyOf && (yield* delegatedWork.checkoutNamedIn(run.copyOf, task));
       const chosen = yield* chooseLeastBusy(
         scope,
-        run.copyOf === undefined ? task : DelegatedWork.withCheckoutPath(task, run.copyOf.cwd, "."),
+        copyOf === undefined ? task : DelegatedWork.withCheckoutPath(task, copyOf.cwd, "."),
         Effect.fnUntraced(function* (environmentId) {
           const failed = failedThere.get(environmentId);
           if (
@@ -914,26 +987,41 @@ const make = Effect.gen(function* () {
               message: "A task failed there a short while ago.",
             });
           }
-          const [projectId, canRun] = yield* Effect.all(
-            [
-              resolveRemoteProject(scope, environmentId, thread.projectId, undefined),
-              canRunThere(scope, environmentId, run.runs),
-            ],
+          const { key } = yield* repositoryHere(thread.projectId);
+          const [matches, canRun] = yield* Effect.all(
+            [projectsThere(scope, environmentId, key), canRunThere(scope, environmentId, run.runs)],
             { concurrency: "unbounded" },
           );
-          if (canRun) return projectId;
+          if (matches.length > 1) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Several projects there have this repository.",
+            });
+          }
+          if (canRun) return matches[0]?.id ?? null;
           return yield* new OrchestratorMcpFailure({
             code: "provider_unavailable",
             message: "It cannot run this task's model or profile.",
           });
         }),
+        (environmentId, clones) =>
+          bringProject(scope, environmentId, thread.projectId, clones).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Auto could not bring a project to a linked machine", {
+                environmentId,
+                reason: error.message,
+              }),
+            ),
+            Effect.forkIn(followers),
+            Effect.asVoid,
+          ),
       );
       if (chosen === undefined) return null;
-      if (run.copyOf !== undefined && !(yield* delegatedWork.copySuffices(run.copyOf.cwd, task))) {
+      if (copyOf !== undefined && !(yield* delegatedWork.copySuffices(copyOf.cwd, task))) {
         yield* chosen.release;
         return null;
       }
-      return { ...chosen, launching: false };
+      return { ...chosen, copyOf, launching: false };
     });
     return yield* starting.withLock(
       commandId,
@@ -944,7 +1032,7 @@ const make = Effect.gen(function* () {
         const placed = known === undefined ? yield* choose : known;
         remember(placed);
         if (placed === null) return null;
-        const { environmentId, projectId } = placed;
+        const { environmentId, projectId, copyOf } = placed;
         const request = { ...input, isolation: "worktree" as const, target: { environmentId } };
         const runHere = Effect.fnUntraced(function* (reason: string) {
           yield* Effect.logWarning("A subagent runs here: the least busy machine did not take it", {
@@ -956,10 +1044,11 @@ const make = Effect.gen(function* () {
           remember(null);
           return null;
         });
-        const prepared = yield* prepareLaunch(scope, request, key, { ...run, projectId }).pipe(
-          Effect.timeout(PLACED_PREPARE_TIMEOUT),
-          Effect.result,
-        );
+        const prepared = yield* prepareLaunch(scope, request, key, {
+          ...run,
+          copyOf,
+          projectId,
+        }).pipe(Effect.timeout(PLACED_PREPARE_TIMEOUT), Effect.result);
         if (Result.isFailure(prepared)) {
           const error = prepared.failure;
           if (!placed.launching) return yield* runHere(error.message);

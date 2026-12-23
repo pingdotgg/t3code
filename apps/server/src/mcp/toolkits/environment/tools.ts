@@ -82,6 +82,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     preferences: Schema.Struct(PreferenceFields),
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
+    /** Where repositories are cloned to, for a server that brings one here. */
+    clones: Schema.optionalKey(
+      Schema.Struct({ directory: Schema.String, byHostAndOwner: Schema.Boolean }),
+    ),
   }),
 })
   .annotate(Tool.Readonly, true)
