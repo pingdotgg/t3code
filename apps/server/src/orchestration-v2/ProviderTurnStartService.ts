@@ -4,6 +4,7 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -21,6 +22,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ProviderTurnId,
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
@@ -578,6 +580,45 @@ export const layer: Layer.Layer<
             Effect.map((current) => current.worktreePath !== input.worktreePath),
             Effect.catchCause(() => Effect.succeed(false)),
           ),
+        loadWorktreeHandoffTool: Effect.fn("ProviderTurnStartService.loadWorktreeHandoffTool")(
+          function* (providerTurnId: ProviderTurnId) {
+            const { thread, turnItems } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["turnItems"],
+              {
+                turnItemRunId: input.runId,
+                turnItemTypes: ["dynamic_tool"],
+                turnItemStatuses: ["pending", "running", "waiting", "interrupted", "cancelled"],
+              },
+            );
+            if (thread.worktreePath === null) return;
+            const item = turnItems.findLast(
+              (candidate) =>
+                candidate.type === "dynamic_tool" &&
+                candidate.providerThreadId === input.providerThreadId &&
+                (candidate.providerTurnId === null ||
+                  candidate.providerTurnId === providerTurnId) &&
+                candidate.toolNonExecutionKind !== "declined" &&
+                resolveT3McpToolId(candidate.toolName) === "t3_worktree_handoff" &&
+                (!Predicate.hasProperty(candidate.input, "branch") ||
+                  candidate.input.branch === thread.branch),
+            );
+            if (item === undefined) return;
+            const node =
+              item.nodeId === null
+                ? undefined
+                : (yield* projectionStore.getThreadRecords(input.threadId, ["nodes"], {
+                    nodeIds: [item.nodeId],
+                  })).nodes.find((candidate) => candidate.kind === "tool_call");
+            return { item, node };
+          },
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to load the worktree handoff tool.", {
+              runId: input.runId,
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
+        ),
         loadUnsettledWork: (threadId: ThreadId, nodeIds: ReadonlyArray<NodeId>) =>
           projectionStore
             .getThreadRecords(threadId, ["subagents", "nodes", "turnItems"], {
@@ -3639,6 +3680,7 @@ export const layer: Layer.Layer<
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
+        loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
             Effect.sync(() => {
