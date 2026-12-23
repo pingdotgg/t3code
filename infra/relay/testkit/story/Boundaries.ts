@@ -9,6 +9,7 @@ import {
   RELAY_HEALTH_RESPONSE_TYP,
   RELAY_MINT_REQUEST_TYP,
   RELAY_MINT_RESPONSE_TYP,
+  RelayJwtError,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
@@ -540,6 +541,8 @@ export interface HostResponderOptions {
   readonly signWithHost?: Crypto.TestHostIdentity;
   readonly overrideMintResponse?: Record<string, unknown>;
   readonly overrideHealthResponse?: Record<string, unknown>;
+  /** Runs the host with its clock this far ahead of the relay's, or behind when negative. */
+  readonly clockOffsetSeconds?: number;
 }
 
 const bodyBytesOf = (body: HttpClientRequest.HttpClientRequest["body"]): Uint8Array => {
@@ -554,6 +557,31 @@ const bodyBytesOf = (body: HttpClientRequest.HttpClientRequest["body"]): Uint8Ar
       return new Uint8Array();
   }
 };
+
+const refuseRelayJwt = (error: RelayJwtError) =>
+  jsonResponse(
+    {
+      _tag: "EnvironmentHttpUnauthorizedError",
+      message: "invalid_relay_jwt",
+      ...(RelayJwtError.isOutsideTimeWindow(error) ? { clockSkew: true } : {}),
+    },
+    401,
+  );
+
+const withClockOffset = <A, E, R>(effect: Effect.Effect<A, E, R>, offsetSeconds: number) =>
+  Clock.clockWith((clock) => {
+    const now = () => clock.currentTimeMillisUnsafe() + offsetSeconds * 1_000;
+    const nanos = () => BigInt(now()) * 1_000_000n;
+    return Effect.provideService(effect, Clock.Clock, {
+      currentTimeMillisUnsafe: now,
+      currentTimeMillis: Effect.sync(now),
+      currentTimeNanosUnsafe: nanos,
+      currentTimeNanos: Effect.sync(nanos),
+      monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: clock.monotonicTimeNanos,
+      sleep: (duration) => clock.sleep(duration),
+    });
+  });
 
 const makeFakeExternalHttp = (
   cloudMintPublicKey: string,
@@ -621,7 +649,7 @@ const makeFakeExternalHttp = (
             audience: `t3-env:${host.environmentId}`,
           }).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.result);
           if (Result.isFailure(verified)) {
-            return jsonResponse({ error: "invalid_relay_jwt" }, 401);
+            return refuseRelayJwt(verified.failure);
           }
           const checkedAt = DateTime.formatIso(nowDate);
           const body = options?.overrideHealthResponse ?? {
@@ -657,7 +685,7 @@ const makeFakeExternalHttp = (
             audience: `t3-env:${host.environmentId}`,
           }).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.result);
           if (Result.isFailure(verified)) {
-            return jsonResponse({ error: "invalid_relay_jwt" }, 401);
+            return refuseRelayJwt(verified.failure);
           }
           const credential = `boot-${NodeCrypto.randomUUID()}`;
           const expSeconds = now + 300;
@@ -684,7 +712,7 @@ const makeFakeExternalHttp = (
           return jsonResponse(body);
         }
         return new Response("Not Found", { status: 404 });
-      }),
+      }).pipe((respond) => withClockOffset(respond, options?.clockOffsetSeconds ?? 0)),
     );
   };
 

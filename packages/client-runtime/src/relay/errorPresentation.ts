@@ -21,6 +21,10 @@ const DPOP_UNKNOWN_HINT = msg(
 
 const DPOP_RETRY_HINT = msg("Hint: Try again. If the problem continues, copy the trace ID.");
 
+const HOST_CLOCK_MESSAGE = msg(
+  "The host computer's clock is wrong. Turn on automatic date and time on that computer, then try again.",
+);
+
 function dpopFailureHint(reason: DpopFailureReason | undefined): string {
   if (reason === "time_window") return DPOP_CLOCK_HINT;
   if (reason === undefined) return DPOP_UNKNOWN_HINT;
@@ -75,6 +79,7 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
         ? [msg`Relay rejected the environment connection request (${{ reason: error.reason }}).`]
         : [msg("Relay rejected the environment connection request.")];
     case "RelayEnvironmentEndpointUnavailableError":
+      if (error.endpointClockSkew) return [HOST_CLOCK_MESSAGE];
       return [msg`Relay could not reach the environment endpoint (${{ reason: error.reason }}).`];
     case "RelayEnvironmentEndpointTimedOutError":
       return [msg("Relay timed out while contacting the environment endpoint.")];
@@ -144,7 +149,7 @@ export function relayRequestFailureDetail(
 }
 
 export function relayOfflineReasonMessage(
-  status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
+  status: Pick<RelayEnvironmentStatusResponse, "offlineReason" | "endpointClockSkew">,
   resolve: M = mSource,
 ): string | null {
   switch (status.offlineReason) {
@@ -155,6 +160,6 @@ export function relayOfflineReasonMessage(
         ),
       );
     case undefined:
-      return null;
+      return status.endpointClockSkew ? resolve(HOST_CLOCK_MESSAGE) : null;
   }
 }

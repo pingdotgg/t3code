@@ -61,7 +61,41 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         // Mint response signed by a different host key is rejected.
         Story.Host.respondWith(box, { signWithHost: wrongHost }),
         Story.User.connect(alice, box, { dpop }),
-        Story.status(502),
+        Story.response("does not blame the clock for a forged proof", (res) => {
+          expect(res.status).toBe(502);
+          expect(res.body).not.toHaveProperty("endpointClockSkew");
+        }),
+
+        // A slow or hours-fast host refuses the relay's proof; one slightly fast answers with a proof
+        // from the relay's future. Each names the clock, keeping the failure older clients can decode.
+        ...[-71, 21_600].flatMap((clockOffsetSeconds) => [
+          Story.Host.respondWith(box, { clockOffsetSeconds }),
+          Story.User.connect(alice, box, { dpop }),
+          Story.response(`names a host clock ${clockOffsetSeconds} s off on connect`, (res) => {
+            expect(res.status).toBe(502);
+            expect(res.body).toMatchObject({
+              reason: "endpoint_request_failed",
+              endpointFailure: "invalid_response",
+              endpointClockSkew: true,
+            });
+          }),
+          Story.User.checkStatus(alice, box, { dpop }),
+          Story.ok({ status: "offline", endpointClockSkew: true }),
+        ]),
+        Story.Host.respondWith(box, { clockOffsetSeconds: 70 }),
+        Story.User.connect(alice, box, { dpop }),
+        Story.response("names a host clock 70 s fast on connect", (res) => {
+          expect(res.status).toBe(502);
+          expect(res.body).toMatchObject({
+            reason: "endpoint_response_invalid",
+            endpointClockSkew: true,
+          });
+        }),
+        Story.User.checkStatus(alice, box, { dpop }),
+        Story.response("names a host clock 70 s fast on the health check", (res) => {
+          expect(res.status).toBe(502);
+          expect(res.body).toMatchObject({ endpointClockSkew: true });
+        }),
 
         // Manual (non-managed) endpoint is rejected before calling the host.
         Story.User.link(alice, manual, {

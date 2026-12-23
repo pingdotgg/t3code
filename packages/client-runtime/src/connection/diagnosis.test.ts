@@ -71,6 +71,40 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
+  it("blames the host's clock, not this device's, when T3 Connect says it is off", () => {
+    const failure = fromRelay(
+      new RelayEnvironmentEndpointUnavailableError({
+        code: "environment_endpoint_unavailable",
+        reason: "endpoint_response_invalid",
+        endpointClockSkew: true,
+        traceId: "trace-clock",
+      }),
+    );
+    const diagnosis = diagnose(backoff(failure));
+    expect(diagnosis?.headline).toBe("Mac mini's clock is off");
+    expect(diagnosis?.steps).toEqual(["Turn on automatic date and time on Mac mini, then retry."]);
+    expect(diagnosis?.moreInfoUrl).toContain("#the-clock-is-off");
+    expect(results(backoff(failure))).toEqual([
+      "device:ok",
+      "relay:ok",
+      "tunnel:ok",
+      "server:failed",
+    ]);
+    expect(failure.detail).toContain("host computer's clock is wrong");
+
+    const beforeAnyAttempt = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      state: AVAILABLE_CONNECTION_STATE,
+      via: "relay",
+      relayStatus: {
+        status: "offline",
+        endpointFailure: "invalid_response",
+        endpointClockSkew: true,
+      },
+    });
+    expect(beforeAnyAttempt?.headline).toBe("Mac mini's clock is off");
+  });
+
   it("says the host returned an error when it answered with an internal error", () => {
     const failure = mapRemoteDpopEnvironmentError(
       new EnvironmentInternalError({

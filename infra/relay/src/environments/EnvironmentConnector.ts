@@ -25,6 +25,7 @@ import {
   RELAY_HEALTH_RESPONSE_TYP,
   RELAY_MINT_REQUEST_TYP,
   RELAY_MINT_RESPONSE_TYP,
+  RelayJwtError,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
@@ -94,6 +95,7 @@ export class EnvironmentMintRequestFailed extends Schema.TaggedError<Environment
     cause: Schema.Defect(),
     endpointFailure: Schema.optionalKey(RelayEnvironmentEndpointFailure),
     endpointStatus: Schema.optionalKey(Schema.Number),
+    endpointClockSkew: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -118,6 +120,7 @@ export class EnvironmentMintResponseInvalid extends Schema.TaggedError<Environme
   {
     environmentId: Schema.String,
     operation: Schema.Literals(["connect", "status"]),
+    endpointClockSkew: Schema.Boolean,
   },
 ) {
   override get message(): string {
@@ -195,6 +198,8 @@ const currentTraceId = Effect.currentSpan.pipe(
 export const withoutRedirects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
 
+type ResponseVerdict = "valid" | "invalid" | "clock_skew";
+
 const verifyWithEnvironmentKeys = Effect.fnUntraced(function* <A>(input: {
   readonly token: string;
   readonly typ: string;
@@ -204,14 +209,16 @@ const verifyWithEnvironmentKeys = Effect.fnUntraced(function* <A>(input: {
   readonly schema: Schema.ConstraintDecoder<A>;
 }) {
   const { schema, environmentPublicKeys: _keys, ...rest } = input;
+  let refusal: Exclude<ResponseVerdict, "valid"> = "invalid";
   for (const publicKey of input.environmentPublicKeys) {
-    const proof = yield* verifyRelayJwt(schema, { ...rest, publicKey }).pipe(Effect.option);
-    if (Option.isSome(proof)) {
-      return proof.value;
+    const proof = yield* verifyRelayJwt(schema, { ...rest, publicKey }).pipe(Effect.result);
+    if (Result.isSuccess(proof)) {
+      return proof.success;
     }
+    if (RelayJwtError.isOutsideTimeWindow(proof.failure)) refusal = "clock_skew";
     // A linked environment can have rotated keys; try the remaining active keys.
   }
-  return null;
+  return refusal;
 });
 
 function verifyEnvironmentResponse(input: {
@@ -230,18 +237,19 @@ function verifyEnvironmentResponse(input: {
     environmentPublicKeys: input.environmentPublicKeys,
     schema: RelayEnvironmentMintResponseProofPayload,
   }).pipe(
-    Effect.map(
-      (proof) =>
-        proof !== null &&
-        proof.environmentId === input.environmentId &&
+    Effect.map((proof): ResponseVerdict => {
+      if (typeof proof === "string") return proof;
+      return proof.environmentId === input.environmentId &&
         proof.requestNonce === input.requestNonce &&
         proof.clientProofKeyThumbprint === input.clientProofKeyThumbprint &&
         proof.credential === input.response.credential &&
         Option.match(DateTime.make(input.response.expiresAt), {
           onNone: () => false,
           onSome: (expiresAt) => Math.floor(expiresAt.epochMilliseconds / 1_000) === proof.exp,
-        }),
-    ),
+        })
+        ? "valid"
+        : "invalid";
+    }),
   );
 }
 
@@ -262,9 +270,9 @@ function verifyEnvironmentHealthResponse(input: {
     environmentPublicKeys: input.environmentPublicKeys,
     schema: RelayEnvironmentHealthResponseProofPayload,
   }).pipe(
-    Effect.map((proof) => {
+    Effect.map((proof): ResponseVerdict => {
+      if (typeof proof === "string") return proof;
       if (
-        proof === null ||
         input.response.environmentId !== input.environmentId ||
         proof.environmentId !== input.environmentId ||
         proof.requestNonce !== input.requestNonce ||
@@ -272,18 +280,18 @@ function verifyEnvironmentHealthResponse(input: {
         proof.checkedAt !== input.response.checkedAt ||
         stableStringify(proof.descriptor) !== stableStringify(input.response.descriptor)
       ) {
-        return false;
+        return "invalid";
       }
       const checkedAt = DateTime.make(input.response.checkedAt);
       if (Option.isNone(checkedAt)) {
-        return false;
+        return "invalid";
       }
-      return (
-        checkedAt.value.epochMilliseconds >=
-          input.requestIssuedAt.epochMilliseconds - ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS &&
+      return checkedAt.value.epochMilliseconds >=
+        input.requestIssuedAt.epochMilliseconds - ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS &&
         checkedAt.value.epochMilliseconds <=
           input.now.epochMilliseconds + ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS
-      );
+        ? "valid"
+        : "clock_skew";
     }),
   );
 }
@@ -539,7 +547,7 @@ const make = Effect.gen(function* () {
         };
       }
       const decoded = responseOption.value.response;
-      const verified = yield* verifyEnvironmentHealthResponse({
+      const verdict = yield* verifyEnvironmentHealthResponse({
         response: decoded,
         environmentId: input.environmentId,
         requestNonce: nonce,
@@ -548,10 +556,11 @@ const make = Effect.gen(function* () {
         relayIssuer,
         now: yield* DateTime.now,
       }).pipe(Effect.provideService(Signature.Signature, signature));
-      if (!verified) {
+      if (verdict !== "valid") {
         return yield* new EnvironmentMintResponseInvalid({
           environmentId: input.environmentId,
           operation: "status",
+          endpointClockSkew: verdict === "clock_skew",
         });
       }
       // Counts hosts that follow mint key rotations, which bounds when a rotation may switch keys.
@@ -684,7 +693,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-      const verified = yield* verifyEnvironmentResponse({
+      const verdict = yield* verifyEnvironmentResponse({
         response: decoded,
         environmentId: input.environmentId,
         requestNonce: nonce,
@@ -692,10 +701,11 @@ const make = Effect.gen(function* () {
         environmentPublicKeys: [link.environmentPublicKey],
         relayIssuer,
       }).pipe(Effect.provideService(Signature.Signature, signature));
-      if (!verified) {
+      if (verdict !== "valid") {
         return yield* new EnvironmentMintResponseInvalid({
           environmentId: input.environmentId,
           operation: "connect",
+          endpointClockSkew: verdict === "clock_skew",
         });
       }
       return {

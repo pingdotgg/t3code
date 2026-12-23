@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/relay";
 
 const CLOUD_PROOF_MAX_LIFETIME_SECONDS = 5 * 60;
-const CLOUD_PROOF_CLOCK_SKEW_SECONDS = 60;
+export const CLOUD_PROOF_CLOCK_SKEW_SECONDS = 60;
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 
 function normalizeHostname(hostname: string): string {

@@ -42,7 +42,7 @@ export interface ConnectionDiagnosisInput {
   /** The relay's last health check, which can name a cause before any connect attempt. */
   readonly relayStatus?: Pick<
     RelayEnvironmentStatusResponse,
-    "status" | "endpointFailure" | "endpointStatus" | "offlineReason"
+    "status" | "endpointFailure" | "endpointStatus" | "endpointClockSkew" | "offlineReason"
   > | null;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
@@ -64,6 +64,7 @@ interface Located {
 const NOT_ANSWERING: ReadonlySet<ConnectionFailureCause> = new Set([
   "origin_unreachable",
   "invalid_response",
+  "host_clock_skew",
 ]);
 
 function locate(input: ConnectionDiagnosisInput): Located | null {
@@ -95,7 +96,7 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   const status = input.relayStatus;
   if (status?.status !== "offline") return null;
   if (status.offlineReason === "tunnel_released") return { hop: "tunnel", cause: "released" };
-  const cause = status.endpointFailure ?? null;
+  const cause = status.endpointClockSkew ? "host_clock_skew" : (status.endpointFailure ?? null);
   return { hop: cause !== null && NOT_ANSWERING.has(cause) ? "server" : "tunnel", cause };
 }
 
@@ -118,6 +119,8 @@ function headline(
       return resolve(msg`${{ host }} runs an older T3 Code`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
+    case "host_clock_skew":
+      return resolve(msg`${{ host }}'s clock is off`);
     case "session_expired":
       return resolve(msg`This device's session on ${{ host }} expired`);
     case "session_revoked":
@@ -228,6 +231,8 @@ function steps(
           msg`Turn on automatic date and time on this device and on ${{ host }}, then retry.`,
         ),
       ];
+    case "host_clock_skew":
+      return [resolve(msg`Turn on automatic date and time on ${{ host }}, then retry.`)];
     case "session_expired":
       return [
         relayPath
@@ -372,6 +377,7 @@ function helpSection(
     case "outdated":
       return "the-host-runs-an-older-t3-code";
     case "clock_skew":
+    case "host_clock_skew":
       return "the-clock-is-off";
     case "session_pending":
     case "sign_in_missing":

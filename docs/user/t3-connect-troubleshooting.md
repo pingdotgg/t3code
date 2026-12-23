@@ -65,7 +65,7 @@ The issue is on the client device's network:
 
 ## The clock is off
 
-T3 Connect uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
+T3 Connect uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry. A host clock more than a minute off blocks new connections; `t3 connect status` on the host says when that is the case.
 
 ## The host runs an older T3 Code
 

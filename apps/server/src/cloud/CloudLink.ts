@@ -197,10 +197,12 @@ const SignedRelayRequest = Schema.Literals(["health", "mint"]);
 
 export class CloudLinkProofRejectedError extends Schema.TaggedError<CloudLinkProofRejectedError>()(
   "CloudLinkProofRejectedError",
-  { request: SignedRelayRequest },
+  { request: SignedRelayRequest, clockSkew: Schema.Boolean },
 ) {
   override get message(): string {
-    return `Invalid cloud ${this.request} request.`;
+    return this.clockSkew
+      ? `Refused cloud ${this.request} request: this machine's clock is wrong.`
+      : `Invalid cloud ${this.request} request.`;
   }
 }
 
@@ -1709,7 +1711,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         !hasBoundedCloudProofLifetime({ ...proofOption.value, nowSeconds }) ||
         !hasExactScope({ scopes: proofOption.value.scope, expected: "environment:status" })
       ) {
-        return yield* new CloudLinkProofRejectedError({ request: "health" });
+        return yield* new CloudLinkProofRejectedError({
+          request: "health",
+          clockSkew: verified._tag === "Rejected" && verified.clockSkew,
+        });
       }
       const proof = proofOption.value;
 
@@ -1806,7 +1811,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         !hasBoundedCloudProofLifetime({ ...proofOption.value, nowSeconds }) ||
         !hasExactScope({ scopes: proofOption.value.scope, expected: "environment:connect" })
       ) {
-        return yield* new CloudLinkProofRejectedError({ request: "mint" });
+        return yield* new CloudLinkProofRejectedError({
+          request: "mint",
+          clockSkew: verified._tag === "Rejected" && verified.clockSkew,
+        });
       }
       const proof = proofOption.value;
 

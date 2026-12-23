@@ -151,9 +151,10 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         failureCause: "timeout",
       });
     case "RelayEnvironmentEndpointUnavailableError": {
-      const endpointFailure =
-        error.endpointFailure ??
-        (error.reason === "endpoint_response_invalid" ? "invalid_response" : undefined);
+      const failureCause = error.endpointClockSkew
+        ? "host_clock_skew"
+        : (error.endpointFailure ??
+          (error.reason === "endpoint_response_invalid" ? "invalid_response" : undefined));
       return new ConnectionTransientError({
         reason: "endpoint-unavailable",
         detail,
@@ -161,11 +162,13 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         traceId,
         // The tunnel carried the request when T3 Code is what failed to answer.
         hop:
-          endpointFailure === "origin_unreachable" || endpointFailure === "invalid_response"
+          failureCause === "origin_unreachable" ||
+          failureCause === "invalid_response" ||
+          failureCause === "host_clock_skew"
             ? "server"
             : "tunnel",
         via: "relay",
-        ...(endpointFailure ? { failureCause: endpointFailure } : {}),
+        ...(failureCause ? { failureCause } : {}),
         ...(error.endpointStatus ? { httpStatus: error.endpointStatus } : {}),
       });
     }

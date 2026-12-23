@@ -65,7 +65,13 @@ const connectErrorCases = {
   CloudLinkNotLinkedError: badRequest,
   CloudLinkAccountMismatchError: conflict,
   CloudLinkAuthorizationMissingError: unauthorized,
-  CloudLinkProofRejectedError: unauthorized,
+  CloudLinkProofRejectedError: (error: CloudLink.CloudLinkProofRejectedError) =>
+    Effect.fail(
+      new EnvironmentHttpUnauthorizedError({
+        message: error.message,
+        ...(error.clockSkew ? { clockSkew: true } : {}),
+      }),
+    ),
   CloudLinkProofReplayedError: conflict,
   // Not a 401: the proof may be valid under a key this host has not discovered yet.
   CloudLinkProofUnavailableError: (error: CloudLink.CloudLinkProofUnavailableError) =>

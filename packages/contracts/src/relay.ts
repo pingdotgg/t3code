@@ -417,6 +417,12 @@ export const RelayEnvironmentEndpointFailure = Schema.Literals([
 ]);
 export type RelayEnvironmentEndpointFailure = typeof RelayEnvironmentEndpointFailure.Type;
 
+/**
+ * The environment's clock is too far off to exchange signed proofs with the relay. A separate
+ * field because clients already installed cannot decode a new `RelayEnvironmentEndpointFailure`.
+ */
+const RelayEnvironmentEndpointClockSkew = Schema.optionalKey(Schema.Boolean);
+
 export const RelayAgentActivityPublishProofInvalidReason = Schema.Literals([
   "invalid_signature_or_payload",
   "replayed_nonce",
@@ -521,6 +527,7 @@ export class RelayEnvironmentEndpointUnavailableError extends Schema.TaggedError
     reason: RelayEnvironmentEndpointUnavailableReason,
     endpointFailure: Schema.optionalKey(RelayEnvironmentEndpointFailure),
     endpointStatus: Schema.optionalKey(Schema.Number),
+    endpointClockSkew: RelayEnvironmentEndpointClockSkew,
     traceId: TrimmedNonEmptyString,
   },
   { httpApiStatus: 502 },
@@ -912,6 +919,7 @@ export const RelayEnvironmentStatusResponse = Schema.Struct({
   error: Schema.optional(TrimmedNonEmptyString),
   endpointFailure: Schema.optional(RelayEnvironmentEndpointFailure),
   endpointStatus: Schema.optional(Schema.Number),
+  endpointClockSkew: RelayEnvironmentEndpointClockSkew,
   offlineReason: Schema.optional(RelayEnvironmentOfflineReason),
   traceId: Schema.optional(TrimmedNonEmptyString),
 });

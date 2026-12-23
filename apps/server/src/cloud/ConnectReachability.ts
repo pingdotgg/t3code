@@ -2,6 +2,7 @@ import * as NodeNet from "node:net";
 
 import {
   connectReachabilityHelpUrl,
+  connectClockProblem,
   type EnvironmentConnectReachability,
   formatConnectReachable,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
 import { saveUptime } from "./alwaysOn.ts";
 import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
+import { CLOUD_PROOF_CLOCK_SKEW_SECONDS } from "./linkChecks.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
 // cloudflared finds the edge through the SRV record `_v2-origintunneld._tcp.argotunnel.com`,
@@ -58,7 +60,12 @@ const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
 
 export type EndpointProbe =
-  | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
+  | {
+      readonly kind: "status";
+      readonly status: number;
+      readonly cloudflareError?: string;
+      readonly clockOffsetSeconds?: number;
+    }
   | {
       readonly kind: "dns_failed";
       /** Whether public DNS has the name; absent when it could not be asked. */
@@ -113,12 +120,14 @@ export function classifyReachability(
     );
   }
   const status = endpoint?.kind === "status" ? endpoint.status : null;
-  if (status === 200) {
+  if (endpoint?.kind === "status" && status === 200) {
+    const offset = endpoint.clockOffsetSeconds ?? 0;
     return {
       status: "reachable",
       checkedAt,
       readyConnections: connector.readyConnections,
       protocol: connector.protocol,
+      ...(Math.abs(offset) > CLOUD_PROOF_CLOCK_SKEW_SECONDS ? { clockOffsetSeconds: offset } : {}),
     };
   }
   if (endpoint?.kind === "network_unreachable") {
@@ -226,6 +235,31 @@ export function formatReachabilityFailure(result: Unreachable): string {
     `  Fix: ${result.fix}`,
     `  More info: ${connectReachabilityHelpUrl(result.cause)}`,
   ].join("\n");
+}
+
+/** `null` unless the tunnel works but this machine's clock makes T3 Connect refuse new connections. */
+export function formatClockProblem(result: EnvironmentConnectReachability): string | null {
+  const problem = connectClockProblem(result);
+  return (
+    problem &&
+    [
+      "✕ Other devices can NOT make new T3 Connect connections",
+      `  ${problem.reason}`,
+      `  Fix: ${problem.fix}`,
+      `  More info: ${problem.helpUrl}`,
+    ].join("\n")
+  );
+}
+
+/**
+ * How far this machine's clock is ahead of a response's `Date`, which Cloudflare's edge sets
+ * itself. The time the request took is never counted as an offset.
+ */
+function clockOffsetSeconds(date: string | undefined, sentAt: number, receivedAt: number) {
+  const actual = date === undefined ? Number.NaN : Date.parse(date);
+  if (Number.isNaN(actual)) return 0;
+  const offset = actual > receivedAt ? receivedAt - actual : Math.max(0, sentAt - actual);
+  return Math.trunc(offset / 1_000);
 }
 
 /** The code of a failed name lookup, or null. getaddrinfo reports more than the DNS codes, such as EBUSY. */
@@ -400,6 +434,7 @@ const make = Effect.gen(function* () {
   const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
     function* (hostname: string, pid: number) {
       yield* awaitPublication(pid, hostname);
+      const sentAt = yield* Clock.currentTimeMillis;
       // Like the relay's health check, a redirect is the endpoint's answer, never followed.
       const response = yield* httpClient
         .get(`https://${hostname}/.well-known/t3/environment`, { acceptJson: true })
@@ -408,8 +443,15 @@ const make = Effect.gen(function* () {
           Effect.timeoutOption(ENDPOINT_REQUEST_TIMEOUT),
         );
       if (Option.isNone(response)) return { kind: "timeout" } satisfies EndpointProbe;
-      const { status } = response.value;
-      if (status !== 530) return { kind: "status", status } satisfies EndpointProbe;
+      const { headers, status } = response.value;
+      if (status !== 530) {
+        const receivedAt = yield* Clock.currentTimeMillis;
+        return {
+          kind: "status",
+          status,
+          clockOffsetSeconds: clockOffsetSeconds(headers.date, sentAt, receivedAt),
+        } satisfies EndpointProbe;
+      }
       // Cloudflare's error page is HTML unless the client accepts JSON, which carries
       // `"error_code":1033`. Clients that send no User-Agent get `error code: 1033`.
       const body = yield* response.value.text.pipe(

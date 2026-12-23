@@ -1,13 +1,18 @@
+import { EnvironmentHttpUnauthorizedError } from "@t3tools/contracts/environmentConnectHttp";
 import type { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as HttpClientError from "effect/http/HttpClientError";
 
 export interface EndpointFailureDiagnosis {
   readonly endpointFailure: RelayEnvironmentEndpointFailure;
   readonly endpointStatus?: number;
+  readonly endpointClockSkew?: boolean;
 }
+
+const isUnauthorized = Schema.is(EnvironmentHttpUnauthorizedError);
 
 /**
  * Cloudflare answers a Worker subrequest it cannot route with a plain-text body
@@ -64,7 +69,10 @@ const ERROR_BODY_READ_TIMEOUT = Duration.seconds(2);
 /** Turns a failed environment request into the cause the client shows the user. */
 export const diagnoseEndpointFailure = Effect.fnUntraced(function* (cause: unknown) {
   if (!HttpClientError.isHttpClientError(cause)) {
-    return { endpointFailure: "invalid_response" } satisfies EndpointFailureDiagnosis;
+    return {
+      endpointFailure: "invalid_response",
+      ...(isUnauthorized(cause) && cause.clockSkew ? { endpointClockSkew: true } : {}),
+    } satisfies EndpointFailureDiagnosis;
   }
   const response = cause.response;
   if (response === undefined) {

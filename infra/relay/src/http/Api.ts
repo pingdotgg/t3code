@@ -1380,6 +1380,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_request_failed",
                 ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
                 ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
+                ...(error.endpointClockSkew ? { endpointClockSkew: true } : {}),
                 traceId,
               }),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>
@@ -1387,10 +1388,11 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 code: "environment_endpoint_timed_out",
                 traceId,
               }),
-            EnvironmentMintResponseInvalid: (_error, traceId) =>
+            EnvironmentMintResponseInvalid: (error, traceId) =>
               new RelayEnvironmentEndpointUnavailableError({
                 code: "environment_endpoint_unavailable",
                 reason: "endpoint_response_invalid",
+                ...(error.endpointClockSkew ? { endpointClockSkew: true } : {}),
                 traceId,
               }),
           }),
@@ -1425,6 +1427,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_request_failed",
                 ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
                 ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
+                ...(error.endpointClockSkew ? { endpointClockSkew: true } : {}),
                 traceId,
               }),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>
@@ -1432,10 +1435,11 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 code: "environment_endpoint_timed_out",
                 traceId,
               }),
-            EnvironmentMintResponseInvalid: (_error, traceId) =>
+            EnvironmentMintResponseInvalid: (error, traceId) =>
               new RelayEnvironmentEndpointUnavailableError({
                 code: "environment_endpoint_unavailable",
                 reason: "endpoint_response_invalid",
+                ...(error.endpointClockSkew ? { endpointClockSkew: true } : {}),
                 traceId,
               }),
           }),

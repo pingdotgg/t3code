@@ -15,6 +15,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import {
   AuthRelayWriteScope,
   type EnvironmentId,
+  connectClockProblem,
   connectReachabilityHelpUrl,
   formatConnectReachable,
   resolveEnvironmentMachineKind,
@@ -754,16 +755,24 @@ function ConfiguredCloudLinkRow({
     return () => window.clearInterval(interval);
   }, []);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
+  const reachabilityProblem =
+    reachability?.status === "unreachable"
+      ? { ...reachability, helpUrl: connectReachabilityHelpUrl(reachability.cause) }
+      : reachability && connectClockProblem(reachability);
   const reachabilityStatus =
-    reachability?.status === "reachable" ? (
+    reachability?.status === "reachable" && !reachabilityProblem ? (
       formatConnectReachable(reachability)
-    ) : reachability?.status === "unreachable" ? (
+    ) : reachabilityProblem ? (
       <span className="block text-destructive">
-        {[reachability.reason, reachability.hint, gt`Fix: ${{ fix: reachability.fix }}`]
+        {[
+          reachabilityProblem.reason,
+          "hint" in reachabilityProblem ? reachabilityProblem.hint : null,
+          gt`Fix: ${{ fix: reachabilityProblem.fix }}`,
+        ]
           .filter(Boolean)
           .join(" ")}{" "}
         <a
-          href={connectReachabilityHelpUrl(reachability.cause)}
+          href={reachabilityProblem.helpUrl}
           target="_blank"
           rel="noreferrer"
           className="underline underline-offset-2"

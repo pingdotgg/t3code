@@ -39,7 +39,11 @@ import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
+import {
+  formatClockProblem,
+  formatReachabilityFailure,
+  PUBLICATION_WAIT,
+} from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -243,7 +247,8 @@ function formatCloudStatus(
           : status.reachability.status === "reachable"
             ? [
                 "",
-                `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                formatClockProblem(status.reachability) ??
+                  `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
               ]
             : ["", formatReachabilityFailure(status.reachability)]),
     ...(nextStep ? ["", `Next: ${nextStep}`] : []),
@@ -378,6 +383,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
     if (last?.status === "reachable") {
+      if (formatClockProblem(last) !== null) break;
       yield* Console.log("✓ T3 Connect is reachable.");
       return;
     }
@@ -388,7 +394,9 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
     formatAlertBox(
       last === null
         ? "✕ Could not check T3 Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `t3 connect status`."
-        : formatReachabilityFailure(last),
+        : last.status === "reachable"
+          ? (formatClockProblem(last) ?? "")
+          : formatReachabilityFailure(last),
     ),
   );
   yield* Effect.sync(() => {

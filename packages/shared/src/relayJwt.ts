@@ -38,6 +38,19 @@ export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwt
       : `Failed to ${this.operation} relay JWT of type "${this.typ}".`;
   }
 
+  /** The signature, issuer and audience held, but the verifier's clock puts the token out of its time window. */
+  static isOutsideTimeWindow(error: RelayJwtError): boolean {
+    if (!JoseError.isJoseError(error.cause)) return false;
+    const { reason } = error.cause;
+    return (
+      reason._tag === "ClaimValidationFailed" &&
+      (reason.reason === "expired" ||
+        reason.reason === "notYetValid" ||
+        reason.reason === "tooOld" ||
+        reason.reason === "future")
+    );
+  }
+
   static diagnosticCode(error: RelayJwtError): string {
     if (JoseError.isJoseError(error.cause)) {
       const reason = error.cause.reason;

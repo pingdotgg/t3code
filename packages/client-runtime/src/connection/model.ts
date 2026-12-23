@@ -86,6 +86,7 @@ export type ConnectionHop = typeof ConnectionHop.Type;
 export const ConnectionFailureCause = Schema.Literals([
   ...RelayEnvironmentEndpointFailure.literals,
   "clock_skew",
+  "host_clock_skew",
   "session_expired",
   "session_revoked",
   "missing_credential",

@@ -51,6 +51,8 @@ export class EnvironmentHttpUnauthorizedError extends Schema.TaggedError<Environ
   "EnvironmentHttpUnauthorizedError",
   {
     message: Schema.String,
+    /** The relay's proof was genuine, but this host's clock puts it out of its time window. */
+    clockSkew: Schema.optionalKey(Schema.Boolean),
   },
   { httpApiStatus: 401 },
 ) {

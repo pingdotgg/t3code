@@ -4,6 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -143,6 +144,45 @@ const reachabilityLayer = (
       ),
     ),
   );
+
+describe("ConnectReachability clock check", () => {
+  it.effect.each([
+    { hostAhead: -71, offset: -71, text: "71 seconds slow" },
+    { hostAhead: 70, offset: 70, text: "70 seconds fast" },
+    { hostAhead: 21_600, offset: 21_600, text: "6 hours fast" },
+    { hostAhead: 45, offset: undefined, text: null },
+  ])("compares this machine's clock with the edge's when $hostAhead s ahead", (clocks) => {
+    const now = DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt));
+    const edgeTime = DateTime.makeUnsafe(now - clocks.hostAhead * 1_000);
+    const layer = reachabilityLayer(Effect.die("unused"), () => Effect.succeed(false), {
+      httpClient: Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response("{}", {
+                headers: { date: DateTime.toDateUtc(edgeTime).toUTCString() },
+              }),
+            ),
+          ),
+        ),
+      ),
+    });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(now);
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      const result = yield* reachability.check;
+      expect(result.status).toBe("reachable");
+      expect("clockOffsetSeconds" in result ? result.clockOffsetSeconds : undefined).toBe(
+        clocks.offset,
+      );
+      const text = ConnectReachability.formatClockProblem(result);
+      if (clocks.text === null) expect(text).toBeNull();
+      else expect(text).toContain(clocks.text);
+    }).pipe(Effect.provide(layer));
+  });
+});
 
 describe("ConnectReachability stale connector recovery", () => {
   it.effect("reports recovery from a brief 530 without a new readiness event", () => {

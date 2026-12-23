@@ -5,6 +5,7 @@ import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
 import {
   importRelayMintKey,
   MAX_RELAY_MINT_KEYS,
+  RelayJwtError,
   RelayMintKey,
   readRelayJwtKeyId,
   relayMintKeyFromPem,
@@ -20,6 +21,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -118,10 +120,10 @@ const initialRefreshState = (
  */
 export type RelayProof<A> =
   | { readonly _tag: "Verified"; readonly claims: A }
-  | { readonly _tag: "Rejected" }
+  | { readonly _tag: "Rejected"; readonly clockSkew: boolean }
   | { readonly _tag: "Unavailable" };
 
-const rejected = { _tag: "Rejected" } as const;
+const rejected = { _tag: "Rejected", clockSkew: false } as const;
 const unavailable = { _tag: "Unavailable" } as const;
 
 export const verifiedClaims = <A>(proof: RelayProof<A>): Option.Option<A> =>
@@ -547,12 +549,14 @@ const make = Effect.gen(function* () {
       if (Option.isNone(found.key)) return kid.value === undefined ? rejected : unavailable;
       const claims = yield* verifyRelayJwt(schema, { ...input, publicKey: found.key.value }).pipe(
         Effect.provideService(Signature.Signature, signature),
-        Effect.option,
+        Effect.result,
       );
-      if (Option.isNone(claims)) return rejected;
+      if (Result.isFailure(claims)) {
+        return { ...rejected, clockSkew: RelayJwtError.isOutsideTimeWindow(claims.failure) };
+      }
       yield* refreshInBackground(input.issuer);
       if (found.replaceable) yield* reportReadinessInBackground(input.issuer);
-      return { _tag: "Verified", claims: claims.value } as const;
+      return { _tag: "Verified", claims: claims.success } as const;
     },
   );
 
