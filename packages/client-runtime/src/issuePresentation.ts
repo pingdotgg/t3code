@@ -10,9 +10,7 @@ import type { M } from "gt-i18n";
 
 /** Plane's login is an opaque member id. Keep it for selection and show the name first. */
 export function issueAssigneeForDisplay(actor: IssueActor, tracker: string) {
-  return tracker === "plane" && actor.name
-    ? { ...actor, login: actor.name, name: actor.login }
-    : actor;
+  return tracker === "plane" && actor.name ? { ...actor, login: actor.name, name: null } : actor;
 }
 
 export function issueAssigneeOption(actor: IssueActor, tracker: string) {

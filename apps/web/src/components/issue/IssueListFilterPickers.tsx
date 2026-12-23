@@ -368,9 +368,11 @@ function AssigneeChoices(props: {
           </MenuRadioItem>
           {visible.map((actor) => (
             <MenuRadioItem key={actor.login} value={actor.login}>
-              <span className="min-w-0 flex-1 truncate">
-                {actor.login}
-                {actor.name ? <span className="text-muted-foreground"> · {actor.name}</span> : null}
+              <span className="min-w-0 flex-1 truncate" dir="auto">
+                {actor.option.title}
+                {actor.option.subtitle ? (
+                  <span className="text-muted-foreground"> · {actor.option.subtitle}</span>
+                ) : null}
               </span>
             </MenuRadioItem>
           ))}

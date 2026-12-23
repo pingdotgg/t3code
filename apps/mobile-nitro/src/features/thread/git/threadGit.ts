@@ -484,6 +484,7 @@ export async function openForgeLink(
   }
   if (
     isStandaloneIssueLink(url) &&
+    appAtomRegistry.get(connectedAtom(environmentId)) &&
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
       .issues
   ) {
@@ -502,6 +503,7 @@ export async function openForgeLink(
         trackers: connections.value,
       });
     if (issue) {
+      if (!navigation.isFocused()) return;
       const { key, ...ref } = issue.ref;
       navigation.push("Issue", { ...ref, environmentId, issueKey: key, title: key, url });
       return;

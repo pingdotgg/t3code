@@ -55,8 +55,7 @@ export function IssueFilterSearchScreen() {
         .filter((actor) => matches(needle, actor.login, actor.name))
         .map((actor) => ({
           key: actor.login,
-          title: actor.login,
-          ...(actor.name ? { subtitle: actor.name } : {}),
+          ...("option" in actor ? actor.option : { title: actor.name ?? actor.login }),
           leading: actor.avatarUrl ? (
             <RemoteImage url={actor.avatarUrl} size={24} />
           ) : (

@@ -525,7 +525,10 @@ export function PullRequestActorLabel({
   const label = (
     <span className={cn("flex min-w-0 items-baseline", variant === "label" && "gap-1.5")}>
       <PullRequestActorAvatar actor={actor} className="self-center" />
-      <span className={variant === "label" ? "truncate font-medium text-foreground" : "sr-only"}>
+      <span
+        dir="auto"
+        className={variant === "label" ? "truncate font-medium text-foreground" : "sr-only"}
+      >
         {login}
       </span>
     </span>

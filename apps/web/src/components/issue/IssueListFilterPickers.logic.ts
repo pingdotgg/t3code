@@ -9,6 +9,7 @@ export interface IssueLabelChoice {
 export interface IssueAssigneeChoice {
   readonly login: string;
   readonly name: string | null;
+  readonly option: { readonly title: string; readonly subtitle?: string };
 }
 
 export function matchesIssueFilterQuery(
@@ -49,7 +50,7 @@ export function issueFilterAssigneeChoices(
   const listed = new Set(known.map((actor) => actor.login));
   const combined: ReadonlyArray<IssueAssigneeChoice> = [
     ...(selected !== undefined && !listed.has(selected) && !found.has(selected)
-      ? [{ login: selected, name: null }]
+      ? [{ login: selected, name: null, option: { title: selected } }]
       : []),
     ...known,
     ...searched.filter((actor) => !listed.has(actor.login)),

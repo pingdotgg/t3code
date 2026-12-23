@@ -54,8 +54,7 @@ export function IssueFilterSearchScreen({
         .filter((actor) => matches(needle, actor.login, actor.name))
         .map((actor) => ({
           key: actor.login,
-          title: actor.login,
-          ...(actor.name ? { subtitle: actor.name } : {}),
+          ...("option" in actor ? actor.option : { title: actor.name ?? actor.login }),
           leading: <PullRequestAvatar actor={actor} size={24} />,
           selected: filters.assignee?.login === actor.login,
         }));

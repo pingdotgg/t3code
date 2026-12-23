@@ -38,6 +38,7 @@ import {
   selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { issueAssigneeOption } from "../issuePresentation.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
@@ -370,22 +371,41 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const summary = createEnvironmentQueryAtomFamily(runtime, {
+  type SummaryRead = { readonly item: IssueSummary | null; readonly retryAfterMs?: number };
+  const summaryQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
-    execute: Effect.fnUntraced(function* (ref: IssueRef) {
+    execute: Effect.fnUntraced(function* (
+      ref: IssueRef,
+      _emit,
+      previous: Option.Option<SummaryRead>,
+    ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
-      const read = Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
-      // Mounted badges don't re-read on staleness. Batch only deferred keys again after reset.
-      let item = yield* read;
-      while (item && "retryAfterMs" in item) {
-        yield* Effect.sleep(item.retryAfterMs);
-        item = yield* read;
-      }
-      return item;
+      const item = yield* Effect.request(
+        new IssueSummaryRequest({ ref, session, supervisor }),
+        resolver,
+      );
+      return item && "retryAfterMs" in item
+        ? { item: Option.getOrNull(previous)?.item ?? null, retryAfterMs: item.retryAfterMs }
+        : { item };
     }),
   });
+  // Keep the last answer in the cache, but tie the retry timer to mounted badges.
+  const retrySummary = Atom.family((query: ReturnType<typeof summaryQuery>) =>
+    Atom.transform(query, (get) => {
+      const result = get(query);
+      const visible = AsyncResult.map(result, (read) => read.item);
+      if (result._tag !== "Success" || result.waiting || result.value.retryAfterMs === undefined)
+        return visible;
+      // oxlint-disable-next-line effecttsgo/global-date -- AsyncResult timestamps use Date.now.
+      const remaining = result.timestamp + result.value.retryAfterMs - Date.now();
+      get(Atom.withRefresh(query, Math.max(0, remaining)));
+      return AsyncResult.waiting(visible);
+    }),
+  );
+  const summary = (target: IssueTarget, mountScope?: string) =>
+    retrySummary(summaryQuery(target, mountScope));
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
@@ -394,13 +414,13 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (!usesSummaries(target.input)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
-        const linked = summary({
+        const linked = summaryQuery({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
         const cache = linked.initialValueTarget ?? linked;
         if (!registry.getNodes().has(cache)) return;
-        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
+        const current = AsyncResult.getOrElse(registry.get(cache), () => null)?.item;
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
@@ -722,10 +742,14 @@ export interface IssueCandidatesTarget {
   readonly input: IssueCandidatesInput;
 }
 
+type FilterAssignee = IssueAssigneeCandidate & {
+  readonly option: ReturnType<typeof issueAssigneeOption>;
+};
+
 /** What a list filter can offer: the labels and people of every scope asked, each named once. */
 export interface MergedIssueCandidates {
   readonly labels: ReadonlyArray<IssueLabelCandidate>;
-  readonly assignees: ReadonlyArray<IssueAssigneeCandidate>;
+  readonly assignees: ReadonlyArray<FilterAssignee>;
   readonly failure: Cause.Cause<unknown> | null;
   readonly isPending: boolean;
   readonly truncated: boolean;
@@ -755,7 +779,7 @@ export function createMergedIssueCandidatesAtoms<E>(
   const family = Atom.family((key: string) =>
     Atom.make((get): MergedIssueCandidates => {
       const labels = new Map<string, IssueLabelCandidate>();
-      const assignees = new Map<string, IssueAssigneeCandidate>();
+      const assignees = new Map<string, FilterAssignee>();
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
       let truncated = false;
@@ -770,12 +794,19 @@ export function createMergedIssueCandidatesAtoms<E>(
         if (value.assigneeSearch === true) assigneeSearch.push(target);
         for (const label of value.labels)
           if (!labels.has(label.name)) labels.set(label.name, label);
-        for (const actor of value.assignees)
-          if (!assignees.has(actor.login)) assignees.set(actor.login, actor);
+        for (const actor of value.assignees) {
+          if (assignees.has(actor.login)) continue;
+          assignees.set(actor.login, {
+            ...actor,
+            option: issueAssigneeOption(actor, target.input.tracker),
+          });
+        }
       }
       return {
         labels: [...labels.values()].sort((a, b) => a.name.localeCompare(b.name)),
-        assignees: [...assignees.values()].sort((a, b) => a.login.localeCompare(b.login)),
+        assignees: [...assignees.values()].sort((a, b) =>
+          a.option.title.localeCompare(b.option.title),
+        ),
         failure,
         isPending,
         truncated,
