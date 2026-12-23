@@ -79,6 +79,7 @@ export interface SettingsSearchItem {
   readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
+  readonly mediaPlaybackOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -718,7 +719,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "voice-pause-media",
     title: msg("Pause media while dictating"),
     to: "/settings/voice",
-    desktopOnly: true,
+    mediaPlaybackOnly: true,
     searchTerms: [msg("speech voice music video audio mute spotify background playback")],
   },
   {
@@ -1948,6 +1949,8 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (!item.mediaPlaybackOnly ||
+        (isElectron && window.desktopBridge?.mediaPlayback !== undefined)) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
