@@ -724,6 +724,18 @@ it.layer(
       }),
     );
 
+    it.effect("says when the Codex config could not rule out a custom endpoint", () =>
+      Effect.gen(function* () {
+        const authFor = (endpointUnknown: boolean) =>
+          checkCodexProviderStatus(defaultCodexSettings, () =>
+            Effect.succeed(makeCodexProbeSnapshot({ endpointUnknown })),
+          ).pipe(Effect.map(({ auth }) => auth));
+
+        assert.strictEqual((yield* authFor(true)).endpointUnknown, true);
+        assert.notProperty(yield* authFor(false), "endpointUnknown");
+      }),
+    );
+
     it.effect("offers cyber access only on catalog models that advertise it", () =>
       Effect.gen(function* () {
         const catalogModel = (slug: string, cyber?: Array<"standard" | "daybreakBlue">) => ({

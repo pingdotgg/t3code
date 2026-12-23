@@ -882,6 +882,14 @@
     "./qr-code-path": {
       "types": "./src/qrCodePath.ts",
       "default": "./src/qrCodePath.ts"
+    },
+    "./environment-matrix": {
+      "types": "./src/environmentMatrix.ts",
+      "default": "./src/environmentMatrix.ts"
+    },
+    "./providers-matrix": {
+      "types": "./src/providersMatrix.ts",
+      "default": "./src/providersMatrix.ts"
     }
   },
   "scripts": {
