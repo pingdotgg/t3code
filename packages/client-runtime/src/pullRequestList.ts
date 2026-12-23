@@ -92,6 +92,40 @@ export function pullRequestListKey(
   return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
 }
 
+/** The branch a row names. A fork's head can be only the host's synthetic pull ref, which is none. */
+export function pullRequestRowBranch(
+  item: Pick<PullRequestListEntry, "headBranch" | "number" | "provider">,
+): string | null {
+  const syntheticRef = sourceControlClients.get(item.provider).changeRequestHeadRef?.(item.number);
+  return item.headBranch === "" || item.headBranch === syntheticRef ? null : item.headBranch;
+}
+
+/**
+ * Whether a list of these projects can hold more than one repository, so its rows must name theirs.
+ * Decided from the projects, not the loaded rows, so a search never makes the name come and go.
+ */
+export function pullRequestProjectsSpanRepositories(
+  projects: ReadonlyArray<{
+    readonly repositoryIdentity?:
+      | { readonly canonicalKey?: string | undefined; readonly provider?: string | undefined }
+      | null
+      | undefined;
+    readonly trackedFolders?: ReadonlyArray<{ readonly path: string }> | undefined;
+  }>,
+): boolean {
+  const repositories = new Set(
+    projects.flatMap((project) => {
+      const identity = project.repositoryIdentity;
+      // As on the server, a folder without a recognized host lists nothing of its own.
+      const own = identity?.provider ? identity.canonicalKey?.toLowerCase() : undefined;
+      const folders = (project.trackedFolders ?? []).map((folder) => folder.path);
+      return own === undefined ? folders : [own, ...folders];
+    }),
+  );
+  // None means the scope is not known yet, and a missing name is worse than a repeated one.
+  return repositories.size !== 1;
+}
+
 const FILTER_CHOICE_LIMIT = 100;
 
 /**
@@ -397,6 +431,7 @@ export function pullRequestListRowsAreEqual(
       previous.visibility === next.visibility &&
       previous.isDraft === next.isDraft &&
       previous.mergeability === next.mergeability &&
+      previous.headBranch === next.headBranch &&
       previous.baseBranch === next.baseBranch &&
       previous.updatedAt === next.updatedAt &&
       previous.additions === next.additions &&

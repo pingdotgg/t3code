@@ -1,5 +1,6 @@
 import type { PullRequestAction } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
@@ -209,13 +210,7 @@ function PullRequestRowImpl({
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
-  // A pull request synced from a fork can name its head only by the host's synthetic pull ref.
-  const headBranch =
-    entry.headBranch !== "" &&
-    entry.headBranch !==
-      sourceControlClients.get(entry.provider).changeRequestHeadRef?.(entry.number)
-      ? entry.headBranch
-      : null;
+  const headBranch = pullRequestRowBranch(entry);
   return (
     <div
       ref={statsRef}
@@ -340,11 +335,15 @@ function PullRequestRowImpl({
                 className="min-w-3.5 max-w-40"
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
-              {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
+              {showProjectTitle ? (
+                <span dir="ltr" className="min-w-12 truncate">
+                  {entry.repository}
+                </span>
+              ) : null}
               {headBranch ? (
                 <SharedTooltipTrigger
-                  render={<span className="min-w-12 truncate font-mono" />}
-                  label={headBranch}
+                  render={<span dir="ltr" className="min-w-12 truncate font-mono" />}
+                  label={<bdi dir="ltr">{headBranch}</bdi>}
                 >
                   {headBranch}
                 </SharedTooltipTrigger>

@@ -1,3 +1,4 @@
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
@@ -85,6 +86,7 @@ export const PullRequestListRow = memo(
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
+    const branch = pullRequestRowBranch(item);
     const checksSpoken = item.checksState
       ? {
           passing: gt`checks passing`,
@@ -129,6 +131,7 @@ export const PullRequestListRow = memo(
               item.visibility === "private" ? gt`Private` : null,
               conflict ? conflict.label.toLowerCase() : null,
               gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
+              branch,
               review ? review.accessibleLabel : null,
               checksSpoken,
               item.stack
@@ -174,9 +177,20 @@ export const PullRequestListRow = memo(
             >
               <View className="flex-row items-center gap-1.5">
                 <PullRequestAvatar actor={item.author} size={16} />
-                <Text className={cn("min-w-0 flex-1 text-xs", mutedForeground)} numberOfLines={1}>
+                <Text
+                  className={cn("min-w-0 text-xs", branch ? "shrink" : "flex-1", mutedForeground)}
+                  numberOfLines={1}
+                >
                   {item.repository} <Text className={tertiaryForeground}>#{item.number}</Text>
                 </Text>
+                {branch ? (
+                  <Text
+                    className={cn("min-w-0 flex-1 font-mono text-2xs", tertiaryForeground)}
+                    numberOfLines={1}
+                  >
+                    {branch}
+                  </Text>
+                ) : null}
                 {item.visibility === "private" ? (
                   <View>
                     <SymbolView

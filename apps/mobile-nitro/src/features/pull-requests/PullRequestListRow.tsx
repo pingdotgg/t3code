@@ -1,3 +1,4 @@
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -98,6 +99,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
       author={entry.author}
       scope={entry.repository}
       number={`#${entry.number}`}
+      branch={pullRequestRowBranch(entry)}
       meta={
         <>
           <Icon

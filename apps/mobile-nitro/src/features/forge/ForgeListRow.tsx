@@ -22,6 +22,7 @@ const ICON_WRAP_LAYOUT = { paddingTop: 10, alignSelf: "flex-start" as const };
 const CONTENT_COL_LAYOUT = { flex: 1, paddingTop: 10, paddingBottom: 10 };
 const HEADER_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const SCOPE_ROW_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 4, marginLeft: 6 };
+const BRANCH_LAYOUT = { flex: 1 } as const;
 const AGE_TEXT_LAYOUT = { marginLeft: 6 } as const;
 const TITLE_LAYOUT = { marginTop: 4 } as const;
 const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
@@ -210,6 +211,8 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly scope: string;
   /** The number after the scope, in the tertiary color. */
   readonly number?: string;
+  /** After the number, in whatever room the scope and number leave. */
+  readonly branch?: string | null;
   /** Glyphs between the scope and the age. */
   readonly meta?: ReactNode;
   readonly updatedAt: string;
@@ -259,6 +262,17 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
                 {props.number}
               </Text>
             )}
+            {props.branch ? (
+              <Text
+                fontSize={11}
+                color={theme.tertiary}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={BRANCH_LAYOUT}
+              >
+                {props.branch}
+              </Text>
+            ) : null}
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>

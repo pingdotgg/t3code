@@ -5,6 +5,7 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestProjectsSpanRepositories } from "@t3tools/client-runtime/pull-request-list";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -175,9 +176,10 @@ export function usePullRequestScope(
           ...(selectedHost ? { host: selectedHost } : {}),
         }
       : null;
+  const listedProjects = scopedProject ? [scopedProject] : scopedProjectId ? [] : projects;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
+    for (const project of listedProjects) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
@@ -205,6 +207,7 @@ export function usePullRequestScope(
     preferredEnvironmentQueries,
     assignmentKey,
     linkedSelection,
+    showRepository: pullRequestProjectsSpanRepositories(listedProjects),
     expectedHosts,
     projectsKnown,
   };

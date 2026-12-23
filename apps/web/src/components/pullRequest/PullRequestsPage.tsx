@@ -231,6 +231,7 @@ export function PullRequestsPage() {
     preferredEnvironmentQueries,
     assignmentKey,
     linkedSelection,
+    showRepository,
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
@@ -1402,6 +1403,7 @@ export function PullRequestsPage() {
           environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
           query={typedParsed.text}
           selected={selected}
+          showRepository={showRepository}
           showProvider={showProvider}
           statsRef={registerStatsRow}
           onSelect={selectEntry}
