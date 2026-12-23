@@ -66,10 +66,10 @@ describe("scheduled task schedule calculation", () => {
     // The next Monday slot, saved in UTC+8, moves an hour later for UTC+7 instead of adding a run.
     { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Bangkok", moved: "2026-12-14T00:30:00.000Z" },
     { saved: "2026-12-14T00:30:00.000Z", zone: "Asia/Shanghai", moved: "2026-12-13T23:30:00.000Z" },
-    // Across the date line it stays on Monday.
-    { saved: "2026-12-14T15:30:00.000Z", zone: "Asia/Tokyo", moved: "2026-12-13T22:30:00.000Z" },
+    // No Monday 07:30 is near a slot saved in UTC-8, so the saved slot stands.
+    { saved: "2026-12-14T15:30:00.000Z", zone: "Asia/Tokyo", moved: null },
     { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Shanghai", moved: null },
-  ])("moves a slot saved at $saved to the same day in $zone", ({ saved, zone, moved }) => {
+  ])("moves a slot saved at $saved to the nearest one in $zone", ({ saved, zone, moved }) => {
     const slot = rezonedFixedTimeSlot(
       { type: "fixed_time", timeOfDay: "07:30", weekdays: [1] },
       DateTime.makeUnsafe(saved),

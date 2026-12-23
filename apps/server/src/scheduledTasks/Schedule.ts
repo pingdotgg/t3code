@@ -58,14 +58,15 @@ export function nextScheduledRunAt(
   return null;
 }
 
-const DAY_MINUTES = 24 * 60;
-const MIN_ZONE_OFFSET_MINUTES = -12 * 60;
-const MAX_ZONE_OFFSET_MINUTES = 14 * 60;
+const HALF_DAY_MS = 12 * 60 * MINUTE_MS;
+// The widest gap between two zones, from UTC-12 to UTC+14.
+const MAX_ZONE_SHIFT_MS = 26 * 60 * MINUTE_MS;
 
 /**
- * Where a fixed-time slot saved in another time zone belongs in the zone of `now`: the same
- * calendar day, at the scheduled time. Null when the slot already fits this zone, or when its
- * time here has passed; the saved slot then still stands for that day's run.
+ * Where a fixed-time slot saved in another time zone belongs in the zone of `now`: the
+ * scheduled time nearest to it, so the runs before and after stay about half a day away or
+ * more. Null when the slot already fits this zone, or when it should stand because the
+ * nearest time has passed or is another occurrence.
  */
 export function rezonedFixedTimeSlot(
   schedule: ScheduledTaskSchedule,
@@ -73,48 +74,18 @@ export function rezonedFixedTimeSlot(
   now: DateTime.Zoned,
 ): DateTime.DateTime | null {
   if (schedule.type !== "fixed_time") return null;
-  const time = parseTimeOfDay(schedule.timeOfDay);
-  if (time === null) return null;
   const slotMs = DateTime.toEpochMillis(slot);
-  const fitting = nextScheduledRunAt(
+  const nearest = nextScheduledRunAt(
     schedule,
-    DateTime.setZone(DateTime.makeUnsafe(slotMs - 1), now.zone),
+    DateTime.setZone(DateTime.makeUnsafe(slotMs - HALF_DAY_MS), now.zone),
   );
-  if (fitting === null || DateTime.toEpochMillis(fitting) === slotMs) return null;
-
-  // The old zone is not stored, but the slot was at `timeOfDay` there, which gives its offset
-  // and so its day. Offsets a day apart (-11 and +13) both fit; the nearer result wins.
-  const slotMinutes = Math.floor(slotMs / MINUTE_MS) % DAY_MINUTES;
-  let nearest: DateTime.DateTime | null = null;
-  for (
-    let offset = time.hour * 60 + time.minute - slotMinutes - DAY_MINUTES;
-    offset <= MAX_ZONE_OFFSET_MINUTES;
-    offset += DAY_MINUTES
-  ) {
-    if (offset < MIN_ZONE_OFFSET_MINUTES) continue;
-    const day = DateTime.toPartsUtc(DateTime.makeUnsafe(slotMs + offset * MINUTE_MS));
-    if (schedule.weekdays?.length && !schedule.weekdays.includes(day.weekDay)) continue;
-    const candidate = DateTime.makeZonedUnsafe(
-      {
-        year: day.year,
-        month: day.month,
-        day: day.day,
-        hour: time.hour,
-        minute: time.minute,
-        second: 0,
-        millisecond: 0,
-      },
-      { timeZone: now.zone, adjustForTimeZone: true },
-    );
-    if (
-      nearest === null ||
-      Math.abs(DateTime.toEpochMillis(candidate) - slotMs) <
-        Math.abs(DateTime.toEpochMillis(nearest) - slotMs)
-    ) {
-      nearest = candidate;
-    }
-  }
-  return nearest !== null && DateTime.isGreaterThan(nearest, now) ? nearest : null;
+  if (nearest === null) return null;
+  const nearestMs = DateTime.toEpochMillis(nearest);
+  return nearestMs !== slotMs &&
+    nearestMs > DateTime.toEpochMillis(now) &&
+    nearestMs - slotMs <= MAX_ZONE_SHIFT_MS
+    ? nearest
+    : null;
 }
 
 function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {

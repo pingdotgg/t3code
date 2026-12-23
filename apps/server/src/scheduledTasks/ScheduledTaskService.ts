@@ -1872,7 +1872,7 @@ export const layer = Layer.effect(
         yield* sql`
           UPDATE scheduled_tasks SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}
           WHERE task_id = ${row.task_id} AND next_run_at = ${row.next_run_at}
-            AND updated_at = ${row.updated_at} AND last_run_status <> 'running'
+            AND schedule_json = ${row.schedule_json} AND last_run_status <> 'running'
         `;
         yield* notifyChanged;
       }
