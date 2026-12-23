@@ -487,7 +487,10 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
 const approvalBatch = (checks: ReadonlyArray<PullRequestCheck>) => ({
   total: checks.length,
   lines: checks.slice(0, LISTED_ITEMS).map((check) => {
-    const waitsFor = isHeldStatus(check) ? `: "${snippet(check.description ?? "")}"` : "";
+    // Agents watching a PR ran the quoted command themselves until the line said whose step it is.
+    const waitsFor = isHeldStatus(check)
+      ? `: "${snippet(check.description ?? "")}" (leave this to a person unless the user asked for it)`
+      : "";
     return `  - ${check.name}${waitsFor}${check.url ? ` ${check.url}` : ""}`;
   }),
 });

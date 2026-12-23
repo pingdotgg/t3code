@@ -724,7 +724,10 @@ describe("evaluatePullRequestWatch", () => {
       headSha: held.next.headSha,
       report: held,
     });
-    assert.include(text, `\n  - terragrunt-apply: "${gate.description}" ${gate.url}\n`);
+    assert.include(
+      text,
+      `\n  - terragrunt-apply: "${gate.description}" (leave this to a person unless the user asked for it) ${gate.url}\n`,
+    );
     assert.deepEqual(evaluatePullRequestWatch(held.next, done, noRemarks).changes, []);
     const rerun = evaluatePullRequestWatch(held.next, at("success", "pending"), noRemarks);
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, done, noRemarks).changes, []);
