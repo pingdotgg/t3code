@@ -58,6 +58,12 @@ import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/Issue
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import {
+  FIRST_SLICE_CURSOR,
+  type ListSlice,
+  mergeListSlices,
+  parseResumePoint,
+} from "../sourceControl/mergedListPage.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -201,7 +207,12 @@ const unsupported = (operation: string, what: string) =>
 export class IssueService extends Context.Service<
   IssueService,
   {
-    readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly list: (
+      input: IssueListInput & {
+        /** Holds the merged list to `limit`, which otherwise bounds each scope. */
+        readonly cutToLimit?: boolean;
+      },
+    ) => Effect.Effect<IssueListResult, IssueError>;
     readonly summaries: (
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
@@ -478,7 +489,7 @@ const make = Effect.gen(function* () {
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
-    const entries: IssueListEntry[] = [];
+    const slices: ListSlice<IssueListEntry>[] = [];
     const errors: IssueListProjectError[] = [];
     const nextCursors: Record<string, string> = {};
 
@@ -539,7 +550,7 @@ const make = Effect.gen(function* () {
           const key = listCursorKey(project);
           // A continuation names the scopes it wants; one not named has nothing to add.
           if (continuing !== undefined && continuing[key] === undefined) return;
-          const cursor = continuing?.[key];
+          const from = parseResumePoint(continuing?.[key]);
           const filter: Effect.Effect<IssueInvolvementFilter, IssueTrackerError> =
             involvement === "all"
               ? Effect.succeed({ involvement })
@@ -559,14 +570,16 @@ const make = Effect.gen(function* () {
                 labels: input.labels,
                 assignee: input.assignee,
                 sort,
-                cursor,
+                cursor: from.cursor,
                 refresh: input.refresh,
               }),
             ),
             Effect.result,
           );
           if (page._tag === "Failure") {
-            if (cursor !== undefined) nextCursors[key] = cursor;
+            const retry =
+              continuing?.[key] ?? (input.cutToLimit === true ? FIRST_SLICE_CURSOR : undefined);
+            if (retry !== undefined) nextCursors[key] = retry;
             recordFailure(project, page.failure);
             // A fork or a multi-team binding reads several scopes; the failure names its own.
             const forked = supported.some(
@@ -582,17 +595,19 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
-          for (const item of page.success.items) {
-            entries.push({
+          slices.push({
+            key,
+            from,
+            rows: page.success.items.map((item) => ({
               ...item,
               tracker: project.tracker,
               host: project.host,
               scope: project.scope,
               projectId: project.project.id,
               projectTitle: project.project.title,
-            });
-          }
-          if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
+            })),
+            nextCursor: page.success.nextCursor,
+          });
         }),
       { concurrency: SCOPE_CONCURRENCY, discard: true },
     );
@@ -618,12 +633,17 @@ const make = Effect.gen(function* () {
       const time = Date.parse(iso);
       return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
     };
-    entries.sort((a, b) => {
-      const aTime = parseSortTime(a[sortField]);
-      const bTime = parseSortTime(b[sortField]);
-      if (aTime !== bTime) return bTime > aTime ? 1 : -1;
-      return b[sortField].localeCompare(a[sortField]);
+    const { rows: entries, nextCursors: readCursors } = mergeListSlices(slices, {
+      limit: input.cutToLimit === true ? limit : undefined,
+      idOf: (entry) => entry.key,
+      compare: (a, b) => {
+        const aTime = parseSortTime(a[sortField]);
+        const bTime = parseSortTime(b[sortField]);
+        if (aTime !== bTime) return bTime > aTime ? 1 : -1;
+        return b[sortField].localeCompare(a[sortField]);
+      },
     });
+    Object.assign(nextCursors, readCursors);
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],

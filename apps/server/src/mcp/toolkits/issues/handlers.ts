@@ -170,6 +170,7 @@ const make = Effect.gen(function* () {
           state: input.state ?? "open",
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.limit === undefined ? {} : { limit: input.limit }),
+          cutToLimit: true,
           ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
         });
         return {
