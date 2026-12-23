@@ -646,7 +646,7 @@ const make = Effect.gen(function* () {
       errors.push({
         projectId: project.id,
         projectTitle: project.title,
-        message: `The list of ${scope} was cut here and cannot be continued.`,
+        message: `${scope}: more issues match, but nextCursors does not continue there. To see them, start a new list with query, a narrower state, or a higher limit (up to 100).`,
       });
     }
     return {

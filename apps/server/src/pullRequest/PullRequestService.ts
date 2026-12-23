@@ -200,7 +200,13 @@ export class PullRequestService extends Context.Service<
         /** Holds the merged list to `limit`, which otherwise bounds each repository. */
         readonly cutToLimit?: boolean;
       },
-    ) => Effect.Effect<PullRequestListResult, PullRequestError>;
+    ) => Effect.Effect<
+      PullRequestListResult & {
+        /** Repositories with more rows that `nextCursors` cannot reach. */
+        readonly ended?: ReadonlyArray<string>;
+      },
+      PullRequestError
+    >;
     readonly listStats: (
       input: PullRequestListStatsInput,
     ) => Effect.Effect<PullRequestListStatsResult, PullRequestError>;
@@ -2234,6 +2240,13 @@ const make = Effect.gen(function* () {
         merged.ended.length > 0 ||
         Object.keys(nextCursors).length > 0,
       nextCursors,
+      ...(merged.ended.length === 0
+        ? {}
+        : {
+            ended: selected.flatMap((project) =>
+              merged.ended.includes(project.cursorKey) ? [project.repository] : [],
+            ),
+          }),
     };
   });
 
