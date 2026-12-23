@@ -67,7 +67,7 @@ describe("thread workflows", () => {
     },
   );
 
-  it("allows a completed thread to switch providers after its session detaches", () => {
+  it("allows a thread without an attached session to switch providers", () => {
     const projection = {
       thread: {
         id: "thread",
@@ -91,9 +91,9 @@ describe("thread workflows", () => {
     expect(
       threadSupportsProviderHandoff({
         ...projection,
-        runs: [{ ...projection.runs[0]!, status: "running" }],
+        runs: [{ ...projection.runs[0]!, status: "preparing" }],
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       threadSupportsProviderHandoff({
         ...projection,
