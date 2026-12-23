@@ -54,6 +54,9 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => MatrixNote | null;
   readonly onOpen: (row: Row) => void;
+  readonly title?: string;
+  /** False for a list right under another one with the same columns. */
+  readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
   readonly children?: ReactNode;
 }) {
@@ -63,10 +66,17 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   const { rows, environments } = props;
   const column =
     rows.length === 0 ? null : matrixColumnWidth(width, environments.length, size("body") / 16);
+  const labelled = column !== null && props.labelledColumns !== false;
   return (
     <View layout={{ gap: 8 }}>
-      {column === null ? null : <ColumnHeader environments={environments} column={column} />}
-      <GroupedSection separated {...(props.footer ? { footer: props.footer } : {})}>
+      {labelled ? (
+        <ColumnHeader environments={environments} column={column} title={props.title} />
+      ) : null}
+      <GroupedSection
+        separated
+        {...(props.title === undefined || labelled ? {} : { title: props.title })}
+        {...(props.footer ? { footer: props.footer } : {})}
+      >
         {rows.map((row) => {
           if (column !== null) {
             return (
@@ -102,6 +112,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
 function ColumnHeader(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
+  readonly title: string | undefined;
 }) {
   const theme = useTheme();
   const size = useTextRoles();
@@ -115,7 +126,13 @@ function ColumnHeader(props: {
         paddingRight: GRID_RIGHT,
       }}
     >
-      <View layout={{ flex: 1 }} />
+      <View layout={{ flex: 1, alignSelf: "flex-end" }}>
+        {props.title === undefined ? null : (
+          <Text fontSize={size("footnote")} fontWeight="medium" color={theme.muted}>
+            {props.title}
+          </Text>
+        )}
+      </View>
       {props.environments.map((environment, index) => (
         <View
           key={environment.environmentId}
@@ -167,7 +184,11 @@ function GridRow(props: {
           {name}
         </Text>
         {detail === undefined ? null : (
-          <Text fontSize={size("caption")} color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={size("caption")}
+            color={row.detailTone === "warning" ? theme.warningForeground : theme.muted}
+            numberOfLines={1}
+          >
             {detail}
           </Text>
         )}
@@ -203,6 +224,17 @@ function StateMark({ state }: { readonly state: MatrixState }) {
           {state.failed ? "?" : "…"}
         </Text>
       );
+    case "time":
+      return (
+        <Text
+          fontSize={size("caption")}
+          fontWeight={state.now ? "medium" : "regular"}
+          color={state.now ? theme.foreground : theme.muted}
+          numberOfLines={1}
+        >
+          {m(state.text)}
+        </Text>
+      );
     case "off":
       return (
         <Text fontSize={size("caption")} color={theme.muted}>
@@ -223,6 +255,8 @@ function StateMark({ state }: { readonly state: MatrixState }) {
       return <Icon name="exclamationmark.triangle" size={17} color={theme.danger} />;
     case "sign-in":
       return <Icon name="key" size={17} color={theme.warningForeground} />;
+    case "waiting":
+      return <Icon name="person.badge.plus" size={17} color={theme.warningForeground} />;
   }
 }
 

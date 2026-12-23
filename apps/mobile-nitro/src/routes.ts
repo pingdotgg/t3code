@@ -327,8 +327,11 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** Without an environment, the page lets the user pick one. */
-  Access: { readonly environmentId?: EnvironmentId } | undefined;
+  /** `side` is the list it shows; the page opens without one, on Environments. */
+  Access: { readonly side?: "environments" | "clients" } | undefined;
+  AccessEnvironment: { readonly environmentId: EnvironmentId };
+  /** One client, by its row's key. */
+  AccessClient: { readonly clientKey: string };
   PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;

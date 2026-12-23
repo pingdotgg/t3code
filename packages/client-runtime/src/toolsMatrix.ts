@@ -321,6 +321,9 @@ const STATE_RANK: Readonly<Record<MatrixState["kind"], number>> = {
   found: 5,
   none: 6,
   offline: 7,
+  // Only clients have these.
+  waiting: 8,
+  time: 8,
 };
 
 /**
