@@ -15,7 +15,7 @@ const CITATION_HIGHLIGHT_FADE_MS = 450;
 const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
-const CITATION_HIGHLIGHT_PEAK = 0.45;
+const CITATION_HIGHLIGHT_PEAK = 1;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
 /** The body belongs to this window. A pop-out mirrors the main window's root attributes. */
 const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";

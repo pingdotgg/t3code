@@ -92,7 +92,9 @@ export function ReadOnlyThreadTimeline(props: {
     activeThreadKey: threadKey,
     // Not a server thread: new turns follow the end instead of anchoring near the top.
     isServerThread: false,
-    serverProjection: null,
+    detailLoaded: false,
+    conversationRows: [],
+    workRows: [],
     threadStatus: "live",
     activeActivityRun: activityRun,
     activeRunningTurnId: runningRunId,
