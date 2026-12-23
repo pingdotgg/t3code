@@ -155,6 +155,7 @@ export function useReviewDiffData(input: {
   readonly environmentId: EnvironmentId | undefined;
   readonly cwd: string | null;
   readonly selectedSection: ReviewSectionItem | null;
+  readonly rootCwd: string | null;
   readonly draftMessage: string;
   readonly draftContext: OrchestrationMessageContext | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
@@ -328,6 +329,29 @@ export function useReviewDiffData(input: {
     setComposerDraftText(threadKey, moved.text);
   }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
+  const { rootCwd } = input;
+  const recoverComments = useMemo(() => {
+    if (
+      !threadKey ||
+      !rootCwd ||
+      !selectedSectionId ||
+      !draftContext ||
+      parsedDiff.kind !== "files"
+    )
+      return null;
+    const draft = relocateDraftReviewComments(
+      draftMessage,
+      draftContext,
+      selectedSectionId,
+      parsedDiff.files,
+      { rootCwd },
+    );
+    if (!draft) return null;
+    return () => {
+      setComposerDraftContext(threadKey, draft.context);
+      setComposerDraftText(threadKey, draft.text);
+    };
+  }, [threadKey, rootCwd, selectedSectionId, draftContext, draftMessage, parsedDiff]);
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
@@ -372,6 +396,7 @@ export function useReviewDiffData(input: {
 
   return {
     parsedDiff: fileFilter.parsed,
+    recoverComments,
     allFiles: parsedDiff.kind === "files" ? parsedDiff.files : EMPTY_REVIEW_FILES,
     fileFilter,
     /** The section's files before the repository filter. */

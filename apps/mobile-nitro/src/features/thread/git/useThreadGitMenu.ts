@@ -25,11 +25,7 @@ import { commandError } from "../../../state/forge.ts";
 import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
-import {
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-} from "../../../state/threads.ts";
+import { environmentThreadShells, threadEnvironment } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
 import {
@@ -143,8 +139,7 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, shell } = git;
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const { status, target, shell, project } = git;
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId) !== undefined,
@@ -156,7 +151,6 @@ export function useThreadGitMenu(input: {
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
-  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !isRepo && tracksRepositories;
 
   const quickAction = (() => {
@@ -342,7 +336,7 @@ export function useThreadGitMenu(input: {
       title: m(msg("Review changes")),
       icon: "text.bubble",
       disabled: !(isRepo || repositoriesOnly),
-      subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
+      subtitle: m(msg("Turn diffs and worktree changes")),
       onPress: () =>
         input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
     },

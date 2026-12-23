@@ -308,7 +308,6 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();
-  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   const linkedPrPlan = selectInlineLinkedPullRequests(
     model.linkedPullRequests,
@@ -412,9 +411,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
         subtitle:
           props.hasThread === false
             ? gt`Available after the first message`
-            : repositoriesOnly
-              ? gt`Turn diffs`
-              : gt`Turn diffs and worktree changes`,
+            : gt`Turn diffs and worktree changes`,
         onPress: model.openReview,
       },
       ...(props.onMergeBack

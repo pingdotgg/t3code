@@ -14,7 +14,6 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   buildReviewCommentContextRecord,
-  relocateReviewComment,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
@@ -239,29 +238,18 @@ export function addPullRequestContext(
   return true;
 }
 
-/** Moves pending comments on `sectionId` onto the lines they quote in refreshed `files`. */
-export function relocateReviewComments(
+export function updateReviewComments(
   ref: ScopedThreadRef,
-  sectionId: string,
-  files: ReadonlyArray<{
-    readonly path: string;
-    readonly rows: Parameters<typeof relocateReviewComment>[1];
-  }>,
-): void {
+  moved: ReadonlyMap<string, ReviewCommentContextRecord>,
+) {
   const key = threadKey(ref);
-  const current = readPending(key);
-  let moved = false;
-  const next = current.map((comment) => {
-    if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
-      return comment;
-    }
-    const file = files.find((candidate) => candidate.path === comment.record.filePath);
-    const record = file && relocateReviewComment(comment.record, file.rows);
-    if (!record) return comment;
-    moved = true;
-    return { reference: formatComposerContextReference(record), record };
-  });
-  if (moved) setPending(key, next);
+  setPending(
+    key,
+    readPending(key).map((comment) => {
+      const record = moved.get(comment.record.contextId);
+      return record ? { reference: formatComposerContextReference(record), record } : comment;
+    }),
+  );
 }
 
 export function removeReviewComment(ref: ScopedThreadRef, contextId: string): void {

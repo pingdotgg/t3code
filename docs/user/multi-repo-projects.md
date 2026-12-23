@@ -25,7 +25,8 @@ T3 Code automatically discovers every Git repository inside the project folderâ€
 
 ## Review, commit, and open pull requests
 
-- **Turn diffs**: Each turn groups changed files by repository. In the Diff pane (web/desktop), **Uncommitted**, **Changes**, and **Commits** read one repository at a time via the repository picker. See [Review turn changes](./source-control.md#review-turn-changes).
+- **Turn diffs**: Each turn groups changed files by repository. See [Review turn changes](./source-control.md#review-turn-changes).
+- **Git changes**: On mobile, open **Review changes**, select **Uncommitted** or **Changes**, then choose **Repository** in the diff menu. On web and desktop, use the repository picker in the Diff pane for those views and **Commits**.
 - To commit, push, or open a PR on web and desktop, [turn on Git actions](./source-control.md#show-git-actions) and expand a repository. If the list is hidden, turn on **Repositories** too. On mobile, open **Git controls**. Use **Other repositoriesâ€¦** to include untouched repos. PRs link under their own repository.
 
 ## Worktree threads
@@ -88,4 +89,4 @@ T3 Code prompts you to approve the exact `create` and `remove` command strings o
 ## Rewind and limits
 
 - **Rewind**: Restores every repository with an earlier snapshot. Plain-folder files outside repositories and repositories with no earlier snapshot keep their current contents (the rewind reports any skipped repos).
-- **Limits**: Git actions run one repository at a time; only the project folder's `t3.json` is read; the Diff pane repository picker and plain-folder base branch field are web/desktop only.
+- **Limits**: Git actions run one repository at a time; only the project folder's `t3.json` is read; the plain-folder base branch field is web/desktop only.

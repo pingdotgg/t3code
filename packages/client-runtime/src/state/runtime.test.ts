@@ -3,6 +3,9 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type WorkspaceListFoldersResult,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -39,7 +42,12 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { createReviewEnvironmentAtoms } from "./review.ts";
+import {
+  createReviewCheckoutAtom,
+  createReviewEnvironmentAtoms,
+  retryReviewCheckout,
+  reviewGitRepository,
+} from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
@@ -199,6 +207,60 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
     }),
   );
   return registry;
+});
+
+it("retries the selected checkout and keeps it through later failures and an offline remount", () => {
+  const scope = {
+    environmentId: QUERY_ENVIRONMENT.environmentId,
+    threadId: ThreadId.make("thread"),
+    projectId: ProjectId.make("project"),
+    cwd: "/main",
+    worktreePath: null,
+    tracksFolders: true,
+  };
+  const failed = AsyncResult.failure<WorkspaceListFoldersResult>(Cause.interrupt());
+  let answer: AsyncResult.AsyncResult<WorkspaceListFoldersResult> = failed;
+  const folders = Atom.make(() => answer);
+  const checkout = createReviewCheckoutAtom(
+    { listFolders: () => folders, taskFolder: () => Atom.make(AsyncResult.initial()) },
+    { status: () => Atom.make(AsyncResult.initial()) },
+    () => Atom.make(null),
+  );
+  const registry = AtomRegistry.make();
+  const selected = (
+    enabled: boolean,
+    threadId = scope.threadId,
+    savedPath: string | null = "/api",
+  ) =>
+    reviewGitRepository({
+      checkout: registry.get(checkout({ ...scope, threadId }, enabled)),
+      threadCwd: scope.cwd,
+      threadName: "Main",
+      savedPath,
+    });
+  const unmount = registry.mount(checkout(scope, true));
+  const root = selected(true, scope.threadId, null);
+  expect(root.cwd).toBe("/main");
+  expect(root.failure).toBeNull();
+  expect(root.listingFailure?.query).toBe(folders);
+  const initial = selected(true);
+  expect(initial.cwd).toBeNull();
+  expect.assert(initial.failure);
+  answer = AsyncResult.waiting(failed);
+  retryReviewCheckout(registry, initial);
+  expect(selected(true)).toMatchObject({ cwd: null, resolving: true, failure: null });
+  answer = AsyncResult.success<WorkspaceListFoldersResult>({
+    folders: [{ name: "API", path: "/api", state: "git" }],
+  });
+  registry.refresh(folders);
+  expect(selected(true).cwd).toBe("/api");
+  answer = failed;
+  registry.refresh(folders);
+  expect(selected(true).cwd).toBe("/api");
+  unmount();
+  expect(selected(false).cwd).toBe("/api");
+  expect(selected(false, ThreadId.make("other")).cwd).toBeNull();
+  registry.dispose();
 });
 
 it.effect("keeps complete review metadata visible while a refresh is held", () =>

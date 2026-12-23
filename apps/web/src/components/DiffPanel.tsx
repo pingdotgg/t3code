@@ -145,8 +145,8 @@ import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
+  resolveThreadGitRepository,
   threadChangedRepositories,
-  threadGitRepositories,
   turnDiffSections,
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
@@ -156,7 +156,6 @@ type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
 const ALL_REPOSITORIES = "__all_repositories__";
 const THREAD_FOLDER = "__thread_folder__";
-const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object.freeze([]);
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
@@ -423,29 +422,25 @@ export default function DiffPanel({
     repositoryStructure,
     !visible,
   );
-  const gitRepositories = threadGitRepositories({
-    changed:
-      retainedRepositoryStructure === null
-        ? NO_GIT_REPOSITORIES
-        : threadChangedRepositories(retainedRepositoryStructure.projection),
-    taskFolder: taskFolderData?.taskFolder ?? null,
-    folders: projectFoldersData?.folders ?? null,
-    threadCwd: activeCwd ?? null,
-  });
   const gitRepositoryPath = useDiffPanelStore((state) =>
     selectThreadGitRepositoryPath(state, panelThreadRef),
   );
-  const savedGitRepository = gitRepositories.find(
-    (repository) => repository.repositoryPath === gitRepositoryPath,
-  );
-  // Until the listing names the saved repository, reading the thread folder would show its history.
-  const gitRepositoryResolving =
-    gitRepositoryPath !== null &&
-    savedGitRepository === undefined &&
-    (taskFolderQuery.isPending || projectFoldersQuery.isPending);
-  const gitRepository =
-    savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
-  const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
+  const {
+    repositories: gitRepositories,
+    repository: gitRepository,
+    resolving: gitRepositoryResolving,
+    cwd: gitCwd,
+  } = resolveThreadGitRepository({
+    changed: retainedRepositoryStructure
+      ? threadChangedRepositories(retainedRepositoryStructure.projection)
+      : [],
+    taskFolder: taskFolderData?.taskFolder ?? null,
+    folders: projectFoldersData?.folders ?? null,
+    threadCwd: activeCwd ?? null,
+    threadIsRepo: threadFolderIsRepo,
+    savedPath: gitRepositoryPath,
+    listingPending: taskFolderQuery.isPending || projectFoldersQuery.isPending,
+  });
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
   const turnDiffSummaries = useThreadCheckpointSummaries(threadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {

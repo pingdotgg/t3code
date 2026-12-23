@@ -1,16 +1,26 @@
 import {
   REVIEW_FILE_GROUP_LIMIT,
+  type ComposerContextRecord,
   type EnvironmentId,
+  type ProjectId,
+  type ReviewCommentContextRecord,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
+  type ScopedThreadRef,
+  type WorkspaceListFoldersResult,
+  type WorkspaceTaskFolderResult,
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
+import { relocateReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
@@ -29,6 +39,250 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
+import type { createFilesystemEnvironmentAtoms } from "./filesystem.ts";
+import type { createVcsEnvironmentAtoms } from "./vcs.ts";
+import {
+  resolveThreadGitRepository,
+  threadChangedRepositories,
+  type ThreadGitRepository,
+} from "./threadRepositories.ts";
+
+const repositoryPathByThread = Atom.family((_key: string) =>
+  Atom.make<string | null>(null).pipe(Atom.keepAlive),
+);
+
+export function reviewRepositoryPathAtom(ref: ScopedThreadRef) {
+  return repositoryPathByThread(scopedThreadKey(ref));
+}
+
+interface ReviewCheckout extends ScopedThreadRef {
+  readonly projectId: ProjectId | null;
+  readonly cwd: string | null;
+  readonly worktreePath: string | null;
+  readonly tracksFolders: boolean;
+}
+
+type ReviewListing = WorkspaceTaskFolderResult | WorkspaceListFoldersResult;
+
+interface CheckoutFailure {
+  readonly cause: Cause.Cause<unknown>;
+  readonly query: Atom.Atom<unknown>;
+  readonly waiting: boolean;
+}
+
+interface ReviewCheckoutData {
+  readonly changed: ReadonlyArray<ThreadGitRepository>;
+  readonly listing: ReviewListing | null;
+  readonly isRepo: boolean | null;
+  readonly listingPending: boolean;
+  readonly listingFailure?: CheckoutFailure | null;
+  readonly statusFailure?: CheckoutFailure | null;
+}
+
+export function createReviewCheckoutAtom(
+  filesystem: Pick<
+    ReturnType<typeof createFilesystemEnvironmentAtoms>,
+    "taskFolder" | "listFolders"
+  >,
+  vcs: Pick<ReturnType<typeof createVcsEnvironmentAtoms>, "status">,
+  threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
+    readonly projection: Parameters<typeof threadChangedRepositories>[0];
+  } | null>,
+) {
+  // Only the answers outlive the screen. An offline remount must not subscribe to the host.
+  const last = Atom.family((_key: string) =>
+    Atom.make<ReviewCheckoutData>({
+      changed: [],
+      listing: null,
+      isRepo: null,
+      listingPending: true,
+    }).pipe(Atom.keepAlive),
+  );
+  const live = Atom.family((key: string) => {
+    const { environmentId, threadId, cwd, projectId, worktreePath, tracksFolders } = JSON.parse(
+      key,
+    ) as ReviewCheckout;
+    const kept = last(key);
+    // Thread snapshots can expire before their cached diffs. Keep only the ordered repository paths.
+    const changes = Atom.map(threadAtom({ environmentId, threadId }), (thread) =>
+      thread ? threadChangedRepositories(thread.projection) : null,
+    );
+    const statusQuery = cwd === null ? null : vcs.status({ environmentId, input: { cwd } });
+    const listingQuery: Atom.Atom<AsyncResult.AsyncResult<ReviewListing, unknown>> | null =
+      !tracksFolders || projectId === null
+        ? null
+        : worktreePath === null
+          ? filesystem.listFolders({ environmentId, input: { projectId } })
+          : filesystem.taskFolder({ environmentId, input: { worktreePath } });
+    return Atom.make((get) => {
+      const previous = get.once(kept);
+      const changed = get(changes) ?? previous.changed;
+      const status = statusQuery && get(statusQuery);
+      const folders = listingQuery && get(listingQuery);
+      const listing =
+        folders === null ? null : AsyncResult.getOrElse(folders, () => previous.listing);
+      const isRepo =
+        status === null
+          ? null
+          : (AsyncResult.getOrElse(status, () => null)?.isRepo ?? previous.isRepo);
+      if (
+        changed !== previous.changed ||
+        listing !== previous.listing ||
+        isRepo !== previous.isRepo
+      ) {
+        get.set(kept, {
+          changed,
+          listing,
+          isRepo,
+          listingPending: tracksFolders && listing === null,
+        });
+      }
+      return {
+        changed,
+        listing,
+        isRepo,
+        listingPending: folders?.waiting === true,
+        listingFailure:
+          listing === null && listingQuery && folders?._tag === "Failure"
+            ? { cause: folders.cause, query: listingQuery, waiting: folders.waiting }
+            : null,
+        statusFailure:
+          isRepo === null && statusQuery && status?._tag === "Failure"
+            ? { cause: status.cause, query: statusQuery, waiting: status.waiting }
+            : null,
+      };
+    });
+  });
+  return (scope: ReviewCheckout, enabled: boolean): Atom.Atom<ReviewCheckoutData> => {
+    const key = JSON.stringify(scope);
+    return enabled ? live(key) : last(key);
+  };
+}
+
+export function reviewGitRepository(input: {
+  readonly checkout: ReviewCheckoutData | null;
+  readonly projection?: Parameters<typeof threadChangedRepositories>[0] | undefined;
+  readonly threadCwd: string | null;
+  readonly threadName: string;
+  readonly savedPath: string | null;
+}) {
+  const { checkout, savedPath } = input;
+  if (!checkout) {
+    return {
+      options: [],
+      selected: null,
+      resolving: false,
+      failure: null,
+      listingFailure: null,
+      cwd: null,
+    };
+  }
+  const { listing, listingPending } = checkout;
+  const threadIsRepo = checkout.isRepo ?? true;
+  const { repositories, repository, resolving, cwd } = resolveThreadGitRepository({
+    changed: input.projection ? threadChangedRepositories(input.projection) : checkout.changed,
+    threadCwd: input.threadCwd,
+    savedPath,
+    threadIsRepo,
+    taskFolder: listing && "taskFolder" in listing ? listing.taskFolder : null,
+    folders: listing && "folders" in listing ? listing.folders : null,
+    listingPending,
+  });
+  const listingFailure = checkout.listingFailure ?? null;
+  const statusFailure = repository === null ? checkout.statusFailure : null;
+  // The root diff is usable without the picker, but falling back to it requires a working status.
+  const failure = statusFailure ?? (savedPath !== null || !threadIsRepo ? listingFailure : null);
+  const root =
+    threadIsRepo &&
+    input.threadCwd &&
+    (repositories.length > 0 || resolving || failure || listingFailure)
+      ? { repositoryPath: null, name: input.threadName, cwd: input.threadCwd }
+      : null;
+  return {
+    options: root ? [root, ...repositories] : repositories,
+    selected: resolving || failure ? null : (repository ?? root),
+    resolving: resolving || failure?.waiting === true,
+    failure: failure?.waiting ? null : failure,
+    listingFailure: listingFailure?.waiting ? null : listingFailure,
+    cwd: failure ? null : cwd,
+  };
+}
+
+export function retryReviewCheckout(
+  registry: AtomRegistry.AtomRegistry,
+  { failure, listingFailure }: ReturnType<typeof reviewGitRepository>,
+) {
+  if (listingFailure) registry.refresh(listingFailure.query);
+  if (failure && failure !== listingFailure) registry.refresh(failure.query);
+}
+
+export type ReviewGitSectionState = "loading" | "failed" | "unavailable" | null;
+
+/** Without a Git section, Review falls back to a turn and hides the repository picker. */
+export function reviewGitSectionState(
+  repository: ReturnType<typeof reviewGitRepository>,
+  access: { readonly canReadFiles: boolean; readonly isPending: boolean },
+  preview: { readonly isPending: boolean; readonly failed: boolean; readonly empty: boolean },
+): ReviewGitSectionState {
+  if (access.isPending) return "loading";
+  if (!access.canReadFiles) return null;
+  if (repository.resolving || preview.isPending) return "loading";
+  if (repository.failure || preview.failed) return "failed";
+  return preview.empty && repository.options.length > 0 ? "unavailable" : null;
+}
+
+function checkoutSectionId(id: string, cwd: string) {
+  return `${id}:${Hash.string(cwd)}`;
+}
+
+/** Menu ids stay stable across repositories, but comments and file state belong to one checkout. */
+export function reviewSectionForRepository<
+  T extends { readonly id: string; readonly kind: string; readonly title: string },
+>(section: T, { cwd, selected }: ReturnType<typeof reviewGitRepository>) {
+  return section.kind === "turn" || cwd === null
+    ? section
+    : {
+        ...section,
+        id: checkoutSectionId(section.id, cwd),
+        title: selected?.repositoryPath ? `${section.title} · ${selected.name}` : section.title,
+      };
+}
+
+export function reviewCommentUpdates(
+  sectionId: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  files: ReadonlyArray<{
+    readonly path: string;
+    readonly rows: Parameters<typeof relocateReviewComment>[1];
+  }>,
+  // Legacy comments lack a checkout identity. Only apply these matches on explicit request.
+  recovery?: { readonly rootCwd: string },
+) {
+  const matches = new Map<string, ReviewCommentContextRecord>();
+  for (const record of records) {
+    if (record.kind !== "review-comment" || "payload" in record || record.pullRequest !== undefined)
+      continue;
+    if (recovery) {
+      if (
+        (record.sectionId !== "git:working-tree" && record.sectionId !== "git:branch-range") ||
+        checkoutSectionId(record.sectionId, recovery.rootCwd) !== sectionId
+      )
+        continue;
+    } else if (record.sectionId !== sectionId) continue;
+    const file = files.find((candidate) => candidate.path === record.filePath);
+    if (!file) continue;
+    const moved = relocateReviewComment(record, file.rows);
+    if (recovery) {
+      if (moved || findDiffExcerptInRows(file.rows, record.diff, record.startIndex).found) {
+        matches.set(record.contextId, { ...(moved ?? record), sectionId });
+      }
+    } else if (moved) {
+      matches.set(record.contextId, moved);
+    }
+  }
+  return matches.size > 0 ? matches : null;
+}
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;
 

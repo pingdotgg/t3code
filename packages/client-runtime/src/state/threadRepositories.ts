@@ -449,17 +449,22 @@ export function threadChangedRepositories(
 /** A repository whose uncommitted and branch changes a thread can show. */
 export type ThreadGitRepository = Pick<ThreadRepositoryScope, "repositoryPath" | "name" | "cwd">;
 
-/**
- * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
- * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
- */
-export function threadGitRepositories(input: {
-  readonly changed: ReadonlyArray<ThreadGitRepository>;
+interface ThreadGitFolders {
   readonly taskFolder: Pick<TaskFolder, "repositories"> | null;
   /** The project's folders, for a thread in the project folder itself; null otherwise. */
   readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
   readonly threadCwd: string | null;
-}): ReadonlyArray<ThreadGitRepository> {
+}
+
+/**
+ * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
+ * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
+ */
+export function threadGitRepositories(
+  input: ThreadGitFolders & {
+    readonly changed: ReadonlyArray<ThreadGitRepository>;
+  },
+): ReadonlyArray<ThreadGitRepository> {
   const reached: ReadonlyArray<ThreadGitRepository> =
     input.taskFolder !== null
       ? input.taskFolder.repositories.map((repository) => ({
@@ -484,6 +489,31 @@ export function threadGitRepositories(input: {
     ),
     ...reached.filter((repository) => !listed.has(repository.repositoryPath)),
   ];
+}
+
+export function resolveThreadGitRepository(
+  input: ThreadGitFolders & {
+    readonly changed: ReadonlyArray<ThreadGitRepository>;
+    readonly threadIsRepo: boolean;
+    readonly savedPath: string | null;
+    readonly listingPending: boolean;
+  },
+) {
+  const repositories = threadGitRepositories(input);
+  const saved = repositories.find((entry) => entry.repositoryPath === input.savedPath);
+  const repository = saved ?? (input.threadIsRepo ? null : (repositories[0] ?? null));
+  // A checkpoint can match the saved path but still point at the checkout a moved thread left.
+  const path = input.savedPath ?? repository?.repositoryPath;
+  const resolving =
+    input.listingPending &&
+    path !== undefined &&
+    !(input.taskFolder
+      ? input.taskFolder.repositories.some((entry) => entry.repositoryPath === path)
+      : input.folders?.some(
+          (folder) => folder.state === "git" && folder.path === path && path !== input.threadCwd,
+        ));
+  const cwd = resolving ? null : (repository?.cwd ?? input.threadCwd);
+  return { repositories, repository, resolving, cwd };
 }
 
 /**
