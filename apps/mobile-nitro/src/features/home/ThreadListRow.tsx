@@ -1560,7 +1560,7 @@ function ThreadListRowView(props: ThreadRowData) {
         style={{
           cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
           background: multiSelected ? theme.primary : undefined,
-          borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
+          borderColor: multiSelected ? theme.primary : theme.iconMuted,
         }}
       >
         {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
