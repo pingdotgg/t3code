@@ -1135,14 +1135,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const resetRenewalRetry = Effect.sync(() => {
     renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
   });
-  const tryRenewal = Effect.gen(function* () {
-    const { waitMillis } = renewalRetry;
-    renewalRetry = {
-      notBefore: (yield* Clock.currentTimeMillis) + waitMillis,
-      waitMillis: Math.min(2 * waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
-    };
-    yield* renew();
-  });
+  const tryRenewal = renew().pipe(
+    Effect.ensuring(
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        const { waitMillis } = renewalRetry;
+        renewalRetry = {
+          notBefore: now + waitMillis,
+          waitMillis: Math.min(2 * waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
+        };
+      }),
+    ),
+  );
   /** Milliseconds until the held rows are due; undefined when the server cannot renew them. */
   const renewalDelay = Effect.gen(function* () {
     const heldOrigin = yield* Ref.get(origin);
@@ -1568,6 +1571,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ),
     ),
   );
+  // A machine that is off tries to connect again and again. Its list loads once something answers.
+  yield* Effect.addFinalizer(() => loads.report("list", environmentId, false));
+  yield* Stream.zipLatestWith(
+    SubscriptionRef.changes(state),
+    SubscriptionRef.changes(supervisor.prepared),
+    ({ status }, prepared) => status === "synchronizing" && Option.isSome(prepared),
+  ).pipe(
+    Stream.changes,
+    Stream.runForEach((loading) => loads.report("list", environmentId, loading)),
+    Effect.forkScoped,
+  );
   const isLive = SubscriptionRef.get(state).pipe(Effect.map(({ status }) => status === "live"));
   // Leaving "live" stops a renewal. Coming back or opening the app starts over with what is due then.
   yield* Stream.merge(
@@ -1632,22 +1646,15 @@ export class EnvironmentShells extends Context.Service<
 const IDLE_TIME_TO_LIVE = "30 seconds";
 
 const make = Effect.gen(function* () {
-  const loads = yield* ForegroundLoads.ForegroundLoads;
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* Effect.addFinalizer(() => loads.report("list", environmentId, false));
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
         { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
       ).pipe(
-        Stream.runForEach((next) =>
-          Effect.andThen(
-            SubscriptionRef.set(state, next),
-            loads.report("list", environmentId, next.status === "synchronizing"),
-          ),
-        ),
+        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,
       );
       return state;

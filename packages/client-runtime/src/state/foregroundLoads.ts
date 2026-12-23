@@ -49,13 +49,15 @@ const make = Effect.gen(function* () {
       return next;
     });
   if (appState !== undefined) {
-    yield* Stream.callback<void>((queue) =>
+    yield* Stream.callback<boolean>((queue) =>
       Effect.acquireRelease(
-        Effect.sync(() => appState.onChange(() => Queue.offerUnsafe(queue, undefined))),
+        Effect.sync(() =>
+          appState.onChange((state) => Queue.offerUnsafe(queue, state === "background")),
+        ),
         (stop) => Effect.sync(stop),
-      ).pipe(Effect.andThen(Queue.offer(queue, undefined))),
+      ).pipe(Effect.andThen(Effect.sync(() => Queue.offerUnsafe(queue, isClosed())))),
     ).pipe(
-      Stream.runForEach(() => Effect.suspend(() => setLoading(APP_CLOSED, isClosed()))),
+      Stream.runForEach((closed) => setLoading(APP_CLOSED, closed)),
       Effect.forkScoped,
     );
   }

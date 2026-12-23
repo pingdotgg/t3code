@@ -516,6 +516,8 @@ describe("Spec: Environment Shell Synchronization", () => {
 
   it.effect("renews only while nothing loads, and lets an opened thread stop it", () => {
     const box = Shell.familyBox("env-renewal-calm");
+    // It connects again and again, and has no list to load meanwhile.
+    const machineOff = Shell.familyBox("env-renewal-machine-off");
     const threadLoads = (loading: boolean) =>
       Story.do(`a thread ${loading ? "starts" : "stops"} loading`, (state) =>
         Context.get(state.runtimeContext(), ForegroundLoads.ForegroundLoads).report(
@@ -526,10 +528,13 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     return Story.make({
       name: "shell-renewal-calm",
-      hosts: [box],
+      hosts: [box, machineOff],
       seedStorage: seedHeldRows(box),
     })(
       Shell.setClock(NOW),
+      Shell.open(machineOff),
+      Story.Host.setSilent(machineOff, true),
+      Story.Host.dropSockets(machineOff),
       threadLoads(true),
       Shell.open(box, { http: { kind: "custom", gate: true } }),
       Shell.acceptSub(box),
@@ -539,7 +544,11 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.expectCounts(box, { http: 0 }),
       threadLoads(false),
       Story.settle(),
-      Story.advance("10 seconds"),
+      Story.advance("5 seconds"),
+      Story.Client.retryNow(machineOff),
+      Story.Client.awaitPhase(machineOff, "connecting"),
+      Story.settle(),
+      Story.advance("5 seconds"),
       Shell.awaitHttpStarted(box),
       threadLoads(true),
       Story.settle(),
