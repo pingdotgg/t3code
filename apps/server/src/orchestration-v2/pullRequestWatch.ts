@@ -48,11 +48,13 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
+const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
+// Older versions saved the bare run URL for both.
 const approvalKey = (check: PullRequestCheck) => {
   const run = workflowRunOf(check.url);
   if (run === null) return check.name;
-  return check.url?.startsWith(`${run}/job`) ? `${run} ${check.name}` : run;
+  return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
 };
 
 const runningReview = Schema.Struct({
@@ -134,6 +136,8 @@ export function evaluatePullRequestWatch(
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const failed = checks.filter(isFailedCheck);
+  const held = checks.filter((check) => check.status === "action-required");
+  const newlyAwaiting: PullRequestCheck[] = [];
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
@@ -153,42 +157,17 @@ export function evaluatePullRequestWatch(
 
     // Even the first read can find blocked CI. Runs on one head can appear in separate reads.
     const awaitingNow = new Set<string>();
-    const newlyAwaiting: PullRequestCheck[] = [];
-    for (const check of checks) {
-      if (check.status !== "action-required") continue;
+    for (const check of held) {
       const key = approvalKey(check);
       if (awaitingNow.has(key)) continue;
       awaitingNow.add(key);
-      if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
-    }
-    // A hold told while other checks ran owes one wake once nothing else runs. Queued runs are
-    // renamed when their jobs start, so only whether the owed list is empty matters.
-    const awaitingChecks = checks.filter((check) => check.status === "action-required");
-    const count = checks.length - awaitingChecks.length;
-    const othersPassed =
-      owedChecks.length > 0 &&
-      awaitingNow.size > 0 &&
-      count > 0 &&
-      !unread &&
-      !checksPending &&
-      failed.length === 0;
-    const awaiting = othersPassed ? awaitingChecks : newlyAwaiting;
-    if (othersPassed) {
-      changes.push({ kind: "checks-passed", count, required: false });
-      owedChecks = [];
-    }
-    if (awaiting.length > 0) {
-      changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-    }
-    if (newlyAwaiting.length > 0 && checksPending) {
-      owedChecks = checks.filter((check) => check.status === "pending").map((check) => check.name);
+      const saved = [key, workflowRunOf(key)];
+      if (!awaitingApproval.some((known) => saved.includes(known))) newlyAwaiting.push(check);
     }
 
-    // Reads can omit a hold. Keep a run's until its jobs finish, and a check's until it has a
+    // Reads can omit a hold. Keep a run's until its jobs show up, and a check's until it has a
     // result. GitHub shows one of several same-named checks, so any result under the name counts.
-    const checkUnfinished = (key: string) => {
-      const run = workflowRunOf(key);
-      const name = run === null ? key : key.slice(run.length + 1);
+    const nameUnfinished = (name: string) => {
       const matching = checks.filter((check) => check.name === name);
       return (
         matching.length === 0 ||
@@ -210,17 +189,25 @@ export function evaluatePullRequestWatch(
     );
     awaitingApproval = [
       ...awaitingNow,
-      ...awaitingApproval.filter(
-        (key) =>
-          !awaitingNow.has(key) &&
-          (workflowRunOf(key) === key ? !finished.has(key) : checkUnfinished(key)),
-      ),
+      ...awaitingApproval.filter((key) => {
+        const run = workflowRunOf(key);
+        if (awaitingNow.has(key)) return false;
+        if (run === null) return nameUnfinished(key);
+        if (key.startsWith(`${run} `)) return nameUnfinished(key.slice(run.length + 1));
+        return !finished.has(run) && !held.some((check) => workflowRunOf(check.url) === run);
+      }),
     ];
   }
   const required = checks.filter((check) => check.required === true);
-  const gate = required.length > 0 ? required : checks;
+  // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
+  // workflow run, whose jobs may be required, but not for an optional job.
+  const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
+  const apart = (required.length > 0 ? checks : held)
+    .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
+    .map(approvalKey);
   const passedNow =
-    awaitingApproval.length === 0 &&
+    gate.length > 0 &&
+    awaitingApproval.every((key) => apart.includes(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
@@ -230,11 +217,12 @@ export function evaluatePullRequestWatch(
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
-    // The wake clears the list, so later advisory churn never wakes. What a failure owed ends with
-    // its rerun, whose pass is news anyway.
+    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
     const owed =
-      !gateFailed && (told.length > 0 || awaitingApproval.length > 0 || failedBefore.length === 0)
-        ? owedChecks
+      !gateFailed && told.length > 0
+        ? checks
+            .filter((check) => check.required !== true && owedChecks.includes(check.name))
+            .map((check) => check.name)
         : [];
     const settled =
       failed.length === 0 &&
@@ -243,14 +231,25 @@ export function evaluatePullRequestWatch(
     owedChecks = owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
-      // pending only on optional checks, so a passed gate alone is not.
-      if (!checksBaseline || (watch.checksPending === true && settled)) {
+      // pending only on optional checks, so a passed gate alone is not. Checks that had already
+      // passed when a hold was told are not news. Older versions did not record which had.
+      const ranBefore = watch.checksPending === true || failedBefore.length > 0;
+      const toldBeside =
+        newlyAwaiting.length > 0 ||
+        watch.awaitingApproval?.some((key) => key === workflowRunOf(key)) === true;
+      const news = checksBaseline
+        ? watch.checksPending === true && (required.length === 0 || settled)
+        : required.length > 0 || held.length === 0 || ranBefore || !toldBeside;
+      if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
       }
       owedChecks =
         required.length > 0
           ? checks
-              .filter((check) => check.required !== true && check.status === "pending")
+              .filter(
+                (check) =>
+                  check.required !== true && (check.status === "pending" || held.includes(check)),
+              )
               .map((check) => check.name)
           : [];
     } else if (settled && owed.length > 0) {
@@ -286,6 +285,8 @@ export function evaluatePullRequestWatch(
           ? gateNames
           : [...new Set([...told, ...gateNames])];
   }
+  const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
+  if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
