@@ -143,6 +143,7 @@ export const definition = defineSourceControl({
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,
   githubEmoji: true,
+  pageRelativeLinks: true,
   changeRequestChecksUrl: (changeRequestUrl) => `${changeRequestUrl.replace(/\/+$/u, "")}/checks`,
   changeRequestArtifactsUrl: (url) =>
     url.startsWith("https://github.com/") ? changeRequestUrlBelow(url, "artifacts") : null,
