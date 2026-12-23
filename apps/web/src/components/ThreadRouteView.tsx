@@ -174,6 +174,14 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  // An unlisted thread already on screen stays there while the shell reconnects, as a listed one does.
+  const [openedUnlistedKey, setOpenedUnlistedKey] = useState<string | null>(null);
+  const unlistedKey = unlistedThreadRef === null ? null : scopedThreadKey(unlistedThreadRef);
+  const nextOpenedUnlistedKey =
+    renderState === "ready" || openedUnlistedKey === unlistedKey ? unlistedKey : null;
+  if (nextOpenedUnlistedKey !== openedUnlistedKey) setOpenedUnlistedKey(nextOpenedUnlistedKey);
+  const staysOpenWhileLoading =
+    serverThreadShell !== null || (nextOpenedUnlistedKey !== null && unlistedThread !== null);
   const loadFailure = useThreadLoadFailure(
     unlistedThreadRef,
     renderState,
@@ -265,7 +273,7 @@ export function ThreadRouteView({
         <PoppedOutThreadState threadRef={target.threadRef} />
       </>
     );
-  } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+  } else if (renderState === "ready" || (renderState === "loading" && staysOpenWhileLoading)) {
     view = (
       <ChatView
         key={nextHandoffKey?.key}

@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
+import * as Option from "effect/Option";
 import { T } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -130,11 +131,17 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
-  // The thread route leaves a thread for the same reasons.
+  const bootstrapComplete = isThreadRouteSnapshotAuthoritative(shellStatus);
+  const archived =
+    bootstrapComplete &&
+    shell === null &&
+    Option.exists(unlistedDetail.data, ({ thread }) => thread.archivedAt !== null);
+  // The thread route leaves a thread for the same reasons, except that it shows archived ones.
   const gone =
     hidden ||
+    archived ||
     resolveThreadRouteRenderState({
-      bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+      bootstrapComplete,
       serverThreadExists: shell !== null,
       serverThreadDeleted: shell?.deletedAt != null,
       unlistedThreadDetail: unlistedDetail,

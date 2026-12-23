@@ -23,11 +23,7 @@ import {
   announcedRun,
   isDetailBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import {
-  deriveAvailableRevertTurnCounts,
-  hasThreadStartCheckpoint,
-  presentThreadShellFromProjection,
-} from "./ChatView.logic";
+import { deriveAvailableRevertTurnCounts, hasThreadStartCheckpoint } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
@@ -59,6 +55,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useOpenThreadShell } from "../hooks/useOpenThreadShell";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -344,8 +341,6 @@ import {
   useEnvironmentSupportsServerBrowser,
   useProject,
   useQuietThreadProjection,
-  useThreadUpdatedAt,
-  useThreadLastVisitedAt,
   useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
@@ -688,17 +683,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const serverThreadProjection = useQuietThreadProjection(routeThreadDetailRef);
   const serverProjection = serverThreadProjection?.projection ?? null;
-  // Only the shell-less fallback needs these; with a shell, the shell carries them.
-  const fallbackDetailRef = serverThreadShell === null ? routeThreadDetailRef : null;
-  const fallbackUpdatedAt = useThreadUpdatedAt(fallbackDetailRef);
-  const fallbackLastVisitedAt = useThreadLastVisitedAt(fallbackDetailRef);
-  const serverThread =
-    serverThreadShell !== null || serverProjection === null || fallbackUpdatedAt === null
-      ? serverThreadShell
-      : presentThreadShellFromProjection(environmentId, threadId, serverProjection, {
-          updatedAt: fallbackUpdatedAt,
-          lastVisitedAt: fallbackLastVisitedAt,
-        });
+  const serverThread = useOpenThreadShell(routeThreadRef);
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
