@@ -125,6 +125,7 @@
       },
       "locked": true
     },
+    "subagentsInCloud": { "value": false, "locked": true },
     "textGenerationModelSelection": {
       "value": {
         "instanceId": "codex",
