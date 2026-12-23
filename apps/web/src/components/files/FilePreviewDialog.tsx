@@ -17,6 +17,7 @@ import { getClientSettings } from "../../hooks/useSettings";
 import { resolveShortcutCommand } from "../../keybindings";
 import { lazyPanel } from "../../lib/lazyPanel";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -197,7 +198,7 @@ export function FilePreviewDialogHost(props: {
       }}
     >
       <DialogPopup
-        data-file-preview-dialog={open ? "" : undefined}
+        id={open ? FILE_PREVIEW_DIALOG_ID : undefined}
         onKeyDown={(event) => passFindToCode(event, props.keybindings)}
         className="h-[min(85dvh,56rem)] max-w-5xl overflow-hidden"
         closeButtonSize="icon-xs"
