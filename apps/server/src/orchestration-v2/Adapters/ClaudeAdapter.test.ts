@@ -5218,6 +5218,49 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #31833 Claude caps stdout at 30,000 characters and saves the full output to a file
+  it.effect("keeps the end of a Claude Bash output that was saved to a file", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tool-results-" });
+      const persistedOutputPath = path.join(dir, "output.txt");
+      const fullOutput = Array.from({ length: 3_000 }, (_, i) => `build log line ${i + 1}`).join(
+        "\n",
+      );
+      yield* fileSystem.writeFileString(persistedOutputPath, fullOutput);
+
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Build it");
+      const id = "bash-persisted-output-call";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "make build" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: `Full output saved to: ${persistedOutputPath}` },
+          {
+            toolUseResult: {
+              stdout: fullOutput.slice(0, 30_000),
+              stderr: "",
+              interrupted: false,
+              persistedOutputPath,
+              persistedOutputSize: fullOutput.length,
+            },
+          },
+        ),
+      );
+      yield* h.finishTurn("Built");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      const output = item?.type === "command_execution" ? item.output : undefined;
+      assert.equal(output?.trimEnd().split("\n").at(-1), "build log line 3000");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61662 a failed Claude command records its exit code
   it.effect("records the exit code of a failed Claude Bash command", () =>
     Effect.gen(function* () {
