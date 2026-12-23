@@ -7091,5 +7091,9 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "76d971e4bb0bb02c": "The T3 Connect sign-in did not load.",
+  "55253b2649fa3c7a": "This device's T3 Connect sign-in did not load",
+  "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
+  "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings.",
   "69b9a667f6add019": ["Reference in ", ["source"]]
 }
