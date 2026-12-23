@@ -97,6 +97,8 @@ export function HostedBrowserWebview(props: {
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   /** Page of a destroyed guest, until another one registers. */
   const lostUrlRef = useRef<string | null>(null);
+  /** A config reload keeps the element and its guest, so this outlives the effect below. */
+  const registeredWebviewRef = useRef<ElectronWebview | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
@@ -155,8 +157,8 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
-  const remountCrashedWebview = useEffectEvent((url?: string) => {
-    setRecoverySrc(url ?? lostUrlRef.current ?? initialUrl ?? initialSrc);
+  const remountCrashedWebview = useEffectEvent(() => {
+    setRecoverySrc(lostUrlRef.current ?? initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
 
@@ -171,7 +173,7 @@ export function HostedBrowserWebview(props: {
     if (!clientSettingsHydrated || !webview || !config || !bridge) return;
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
-    let registeredWebContentsId: number | null = null;
+    let guestId: number | null = null;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -182,9 +184,8 @@ export function HostedBrowserWebview(props: {
           if (disposed || webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
+            guestId = webContentsId;
             await bridge.registerWebview(runtimeTabId, webContentsId);
-            registeredWebContentsId = webContentsId;
-            lostUrlRef.current = null;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
           }
         } catch {}
@@ -215,16 +216,24 @@ export function HostedBrowserWebview(props: {
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
-      if (state.webContentsId !== null) return;
-      registeredWebContentsId = null;
+      if (changedTabId !== runtimeTabId) return;
+      if (state.webContentsId !== null) {
+        // The reply to registerWebview can arrive after the guest is gone; these events are in order.
+        if (state.webContentsId !== guestId) return;
+        registeredWebviewRef.current = webview;
+        lostUrlRef.current = null;
+        return;
+      }
+      if (registeredWebviewRef.current !== webview) return;
+      registeredWebviewRef.current = null;
       lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
       recoverGuest();
     });
     guestRequests.set(runtimeTabId, (url) => {
       if (lostUrlRef.current === null) return false;
+      if (url !== undefined) lostUrlRef.current = url;
       crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
-      remountCrashedWebview(url);
+      remountCrashedWebview();
       return true;
     });
     webview.addEventListener("did-attach", register);
