@@ -717,7 +717,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
-  readonly baseline?: Effect.Effect<void>;
+  readonly baseline?: Effect.Effect<boolean>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly resume?: boolean;
@@ -777,8 +777,9 @@ export interface RunExecutionServiceV2Shape {
   /**
    * Starts the run's baseline capture on a child fiber so it overlaps provider session startup.
    * Pass the returned effect to `startRootRun`, which awaits it before prompting the provider.
+   * It succeeds with false when the capture failed.
    */
-  readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
+  readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<boolean>>;
 }
 
 export class RunExecutionServiceV2 extends Context.Service<
@@ -1268,8 +1269,8 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (input.appThread.lineage.sideChat === true) return;
-      yield* checkpointService
+      if (input.appThread.lineage.sideChat === true) return true;
+      return yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
@@ -1277,16 +1278,71 @@ export const layer: Layer.Layer<
           thread: input.appThread,
         })
         .pipe(
+          Effect.as(true),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
               : Effect.logWarning(
                   "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
                   { runId: input.run.id, cause },
-                ),
+                ).pipe(Effect.as(false)),
           ),
         );
     });
+
+    const recordMissingBaseline = Effect.fn("RunExecutionService.recordMissingBaseline")(
+      function* (input: RunExecutionServiceV2StartRootRunInput) {
+        const { id: runId, threadId, providerInstanceId } = input.run;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId: input.attemptId,
+          expectedStatus: "running",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: input.rootNode.id,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.runSignalTurnItem({ runId, signal: "baseline-failed" }),
+                threadId,
+                runId,
+                nodeId: input.rootNode.id,
+                providerThreadId: input.providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                // EventSink allocates the real position, after the run's existing items.
+                ordinal: 0,
+                status: "completed",
+                title: "Checkpoint not saved",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "system_notice",
+                level: "warning",
+                message:
+                  "Could not save a checkpoint. Restoring files to before this turn may not work.",
+              },
+            },
+          ],
+        });
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not record the missing checkpoint baseline", {
+              runId: input.run.id,
+              cause,
+            }),
+          ),
+        ),
+    );
 
     return RunExecutionServiceV2.of({
       forkBaseline: (input) =>
@@ -1341,13 +1397,14 @@ export const layer: Layer.Layer<
                   .responseStreamingMode,
             ),
           );
-          yield* input.baseline ?? captureRunBaseline(input);
+          const baselineCaptured = yield* input.baseline ?? captureRunBaseline(input);
           if (
             input.shouldStartProviderTurn !== undefined &&
             !(yield* input.shouldStartProviderTurn())
           ) {
             return null;
           }
+          if (!baselineCaptured) yield* recordMissingBaseline(input);
           return responseStreamingMode;
         }).pipe(
           Effect.catchCause((cause) =>

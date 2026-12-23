@@ -1631,7 +1631,7 @@ export const layer: Layer.Layer<
       // timed out, keep the previous checkpoint as the fallback instead of snapshotting those edits.
       const baseline =
         run.startedAt !== null
-          ? Effect.void
+          ? Effect.succeed(true)
           : yield* runExecution.forkBaseline({
               appThread: projection.thread,
               run,
