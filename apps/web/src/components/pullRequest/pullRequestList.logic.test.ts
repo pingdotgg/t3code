@@ -6,6 +6,7 @@ import type {
   PullRequestListEntry,
   PullRequestSummary,
 } from "@t3tools/contracts";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -224,6 +225,13 @@ describe("matchesPullRequestFilters", () => {
       rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
     ).toEqual(kept);
   });
+});
+
+it("matches whitespace-separated terms anywhere in a pull request", () => {
+  const pr = entry({ number: 42, title: "Fix bitbucket pull request commit links" });
+  expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
+  expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
+  expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
 });
 
 describe("ranking what a search found", () => {
