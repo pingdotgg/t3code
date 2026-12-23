@@ -260,6 +260,8 @@ interface OpenBlock {
   readonly startedAt: DateTime.Utc;
   text: string;
   published: boolean;
+  /** Who the block's node was last published for. A new call to a running child can move it. */
+  publishedFor?: ThreadState["subagent"];
 }
 
 interface ThreadState {
@@ -424,7 +426,13 @@ const mcpRules = (
   ].toSorted((left, right) => left.action.length - right.action.length),
 ];
 
+// Stored OpenCode code jobs also use the session permissions. Keep automation.list available.
+const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"].map((tool) =>
+  rule(`automation_${tool}`, "deny"),
+);
+
 interface UserToolRules {
+  readonly denyNativeScheduler: boolean;
   /** Registered names of the thread's MCP servers. */
   readonly mcpServers: ReadonlyArray<string>;
   /** Registered names OpenCode may still hold that settings no longer give the thread. */
@@ -460,6 +468,7 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -1367,7 +1376,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
       const updatedAt = yield* DateTime.now;
-      const entry = turn.texts.get(nativeId) ?? {
+      const entry: OpenBlock = turn.texts.get(nativeId) ?? {
         block: data,
         kind,
         startedAt: updatedAt,
@@ -1382,7 +1391,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turn.answer = entry.text;
         turn.closingText = entry;
       }
-      if (!completed && entry.published) {
+      if (!completed && entry.published && entry.publishedFor === state.subagent) {
         pendingText.set(entry, { state, turn });
         return yield* scheduleTextFlush;
       }
@@ -1406,7 +1415,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
       const base = itemBase(state, turn, nativeId, status, entry.startedAt, completedAt, updatedAt);
       const out: Array<ProviderAdapter.ProviderAdapterEvent> = [];
-      if (completed || !entry.published)
+      const publishedFor = state.subagent;
+      // The node carries no text, so later snapshots of an open block leave it unchanged.
+      if (completed || !entry.published || entry.publishedFor !== publishedFor)
         out.push(nodeEvent(state, turn, nativeId, nodeKind, status, entry.startedAt, completedAt));
       if (kind === "reasoning") {
         out.push({
@@ -1454,6 +1465,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (!completed && turn.texts.get(nativeId) !== entry) return;
         Queue.offerAllUnsafe(events, out);
         entry.published = true;
+        entry.publishedFor = publishedFor;
       });
     });
 
@@ -4587,6 +4599,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
+          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // server must not silently send a follow-up outside the thread.
+          denyNativeScheduler: appThreadId !== null && !connection.external,
           mcpServers,
           staleMcpServers: registered
             .map((mcp) => mcp.name)

@@ -293,9 +293,9 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
       input = input.trimStart();
     }
   }
-  // Windows drops trailing spaces from file names; POSIX keeps them, so "ws " is a sibling of "ws".
+  // Windows drops trailing ASCII spaces, but a non-breaking space can name a different folder.
   if (yield* HostProcess.isWindows) {
-    input = input.trimEnd();
+    input = input.replace(/[ \t\n\v\f\r]+$/, "");
   }
   return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
@@ -363,7 +363,12 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
       ? normalizedWorkspaceRootResult.success
       : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
-  const exactWorkspaceMatch = findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot);
+  // Stored roots are trimmed and the Windows comparison trims too, so a root ending in
+  // whitespace (also from resolving `.`) would match its sibling; only the real path can tell.
+  const exactWorkspaceMatch =
+    normalizedWorkspaceRoot === normalizedWorkspaceRoot.trimEnd()
+      ? findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot)
+      : undefined;
 
   // Stored roots keep the path the project was added with, which may pass through a
   // symlink (macOS /tmp), while a shell inside it reports the real folder for `.`.
