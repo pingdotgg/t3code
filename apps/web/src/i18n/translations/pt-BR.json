@@ -3718,6 +3718,7 @@
   "156e2b42b0b5133e": [["count", "plural", { "one": [["count"], " processo do terminal em execução. Abrir terminal"], "other": [["count"], " processos do terminal em execução. Abrir terminal"] }]],
   "e1d1f5b504ae072f": ["Worktree: ", ["path"], " (", ["branch"], ")"],
   "391fcf82f628f2a0": ["Worktree: ", ["path"]],
+  "bb96e7d5560042c1": "Aba do navegador reproduzindo áudio. Abrir aba",
   "b30fabc48dd2052e": ["+", { "i": 1, "v": "v" }, " mais"],
   "c4ad04f7777187ad": ["+", { "i": 1, "v": "v" }, " mais em Itens vinculados"],
   "4d6f7abb7c73b034": "Pilha",

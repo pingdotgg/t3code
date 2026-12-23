@@ -3780,6 +3780,7 @@
   "156e2b42b0b5133e": [["count", "plural", { "one": [["count"], " processus de terminal en cours. Ouvrir le terminal"], "other": [["count"], " processus de terminal en cours. Ouvrir le terminal"] }]],
   "e1d1f5b504ae072f": ["Worktree : ", ["path"], " (", ["branch"], ")"],
   "391fcf82f628f2a0": ["Worktree : ", ["path"]],
+  "bb96e7d5560042c1": "Un onglet du navigateur diffuse du son. Ouvrir l’onglet",
   "b30fabc48dd2052e": ["+", { "i": 1, "v": "v" }, " de plus"],
   "c4ad04f7777187ad": ["+", { "i": 1, "v": "v" }, " de plus dans Éléments associés"],
   "4d6f7abb7c73b034": "Pile",

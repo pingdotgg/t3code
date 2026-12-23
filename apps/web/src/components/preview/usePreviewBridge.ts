@@ -1,6 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopPreviewTabState } from "@t3tools/contracts/ipc";
+import type { DesktopPreviewBridge, DesktopPreviewTabState } from "@t3tools/contracts/ipc";
 import {
   type PreviewReportStatusInput,
   type PreviewSessionSnapshot,
@@ -47,8 +47,9 @@ export function usePreviewBridge(input: {
   tabId: string;
   runtimeTabId: string;
   serverDriven?: boolean;
+  bridge?: Pick<DesktopPreviewBridge, "onStateChange"> | null;
 }): void {
-  const { threadRef, tabId, runtimeTabId, serverDriven = false } = input;
+  const { threadRef, tabId, runtimeTabId, serverDriven = false, bridge = previewBridge } = input;
   const clearBrowserPointer = useBrowserPointerStore((state) => state.clear);
   const reportStatus = useAtomCommand(previewEnvironment.reportStatus, "preview status report");
   const { environmentId, threadId } = threadRef;
@@ -91,26 +92,21 @@ export function usePreviewBridge(input: {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview bridge state changes and capture activity for the current tab
   useEffect(() => {
-    if (!previewBridge || typeof window === "undefined") return;
+    if (!bridge || typeof window === "undefined") return;
     lastReportedUrl.current = null;
     lastReportedKind.current = null;
     lastReportedTitle.current = null;
     lastDesktopNavStatus.current = null;
     const activity = createCaptureActivity(runtimeTabId);
     captureActivity.current = activity;
-    const unsubscribe = previewBridge.onStateChange(handleStateChange);
+    const unsubscribe = bridge.onStateChange(handleStateChange);
     return () => {
       unsubscribe();
+      applyPreviewDesktopState({ environmentId, threadId }, tabId, null);
       activity.release();
       if (captureActivity.current === activity) captureActivity.current = null;
     };
-  }, [
-    runtimeTabId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A different tab or thread starts its status reports and pointer tracking from scratch.
-    environmentId,
-    threadId,
-    tabId,
-  ]);
+  }, [bridge, runtimeTabId, environmentId, threadId, tabId]);
 }
 
 function shouldClearBrowserPointer(

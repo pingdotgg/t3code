@@ -3512,6 +3512,7 @@
   "156e2b42b0b5133e": [["count", "plural", { "one": [["count"], " terminalprocess körs. Öppna terminalen"], "other": [["count"], " terminalprocesser körs. Öppna terminalen"] }]],
   "e1d1f5b504ae072f": ["Worktree: ", ["path"], " (", ["branch"], ")"],
   "391fcf82f628f2a0": ["Worktree: ", ["path"]],
+  "bb96e7d5560042c1": "Webbläsarflik spelar upp ljud. Öppna fliken",
   "b30fabc48dd2052e": ["+", { "i": 1, "v": "v" }, " till"],
   "c4ad04f7777187ad": ["+", { "i": 1, "v": "v" }, " till i Länkade objekt"],
   "4d6f7abb7c73b034": "Stack",
