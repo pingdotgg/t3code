@@ -9,6 +9,8 @@ import * as Schema from "effect/Schema";
 import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { T3ProjectFileFromJson } from "@t3tools/shared/t3ProjectFile";
 
+import { projectFileProbe } from "../workspace/WorkspacePaths.ts";
+
 const decodeT3ProjectFileJson = Schema.decodeEffect(T3ProjectFileFromJson);
 
 export class T3ProjectFileLoadError extends Schema.TaggedError<T3ProjectFileLoadError>()(
@@ -51,7 +53,7 @@ export const make = Effect.gen(function* () {
   const load: T3ProjectFileLoader["Service"]["load"] = Effect.fn("T3ProjectFileLoader.load")(
     function* (workspaceRoot) {
       const filePath = path.join(workspaceRoot, T3_PROJECT_FILE_NAME);
-      const raw = yield* fileSystem.readFileString(filePath).pipe(
+      const raw = yield* projectFileProbe(fileSystem.readFileString(filePath)).pipe(
         Effect.asSome,
         Effect.catchTags({
           PlatformError: (error) =>

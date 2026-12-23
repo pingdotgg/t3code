@@ -1,9 +1,13 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -103,6 +107,45 @@ export class WorkspacePaths extends Context.Service<
     >;
   }
 >()("t3/workspace/WorkspacePaths") {}
+
+const PROJECT_FILE_TIMEOUT_MS = 10_000;
+// A started file call cannot be cancelled: on a folder macOS blocks it holds one of libuv's 4
+// threads until the OS answers. So one runs at a time and keeps the permit until it returns,
+// also after its caller gave up; once it is overdue the rest fail at once instead of queueing.
+// WorkspaceFolders limits its scans apart from this, because turns wait for those.
+const projectFilePermit = Semaphore.makeUnsafe(1);
+let projectFileCallStartedAt: number | undefined;
+export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
+  call: Effect.Effect<A, E, R>,
+) {
+  const timedOut = PlatformError.systemError({
+    _tag: "TimedOut",
+    module: "FileSystem",
+    method: "projectFileProbe",
+  });
+  const now = yield* Clock.currentTimeMillis;
+  if (now - (projectFileCallStartedAt ?? now) >= PROJECT_FILE_TIMEOUT_MS) return yield* timedOut;
+  const held = Effect.gen(function* () {
+    projectFileCallStartedAt = yield* Clock.currentTimeMillis;
+    return yield* call;
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        projectFileCallStartedAt = undefined;
+      }),
+    ),
+    Effect.uninterruptible,
+    projectFilePermit.withPermit,
+  );
+  return yield* Effect.acquireUseRelease(Effect.forkDetach(held), Fiber.join, (fiber) =>
+    Effect.sync(() => fiber.interruptUnsafe()),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: PROJECT_FILE_TIMEOUT_MS,
+      orElse: () => Effect.fail(timedOut),
+    }),
+  );
+});
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

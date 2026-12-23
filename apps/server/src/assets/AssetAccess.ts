@@ -877,7 +877,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             };
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
-        const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
+        const faviconBytes = yield* WorkspacePaths.projectFileProbe(
+          fileSystem.readFile(canonicalFaviconPath),
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new AssetProjectFaviconInspectionError({

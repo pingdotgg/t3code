@@ -535,9 +535,11 @@ const make = Effect.gen(function* () {
       return null;
     }
     const source = yield* optionOnMissing(
-      fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
-        Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
-        Effect.scoped,
+      WorkspacePaths.projectFileProbe(
+        fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
+          Effect.scoped,
+        ),
       ),
     ).pipe(
       Effect.mapError(
