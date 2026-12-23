@@ -465,6 +465,9 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      # Web tests read no other app's source. pnpm still needs every workspace
+      # manifest, and docs/README.md keeps docs/ in the root listing, which is part
+      # of the task cache key that full checkouts share.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
