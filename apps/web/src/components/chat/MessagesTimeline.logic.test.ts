@@ -2603,6 +2603,43 @@ describe("streaming v2 row projection", () => {
           if (!holdsItem) expect(projection.rows[index]).toBe(row);
         }
       }
+
+      // An update that names its item leaves the rows before it unread, however long the history.
+      let historyReads = 0;
+      const [first, ...rest] = projection.rows;
+      const watched = Object.defineProperty({ ...first! }, "kind", {
+        get: () => {
+          historyReads += 1;
+          return first!.kind;
+        },
+      });
+      const itemIndex = timelineInput.visibleTurnItems.findIndex(
+        (row) => row.item.id === source.streamingItemId,
+      );
+      const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+        {
+          visibleTurnItems: replaceProjectionArrayItem(
+            timelineInput.visibleTurnItems,
+            itemIndex,
+            withStreamedText(
+              timelineInput.visibleTurnItems,
+              source.streamingItemId,
+              "Let me check the tests first",
+              source.time(23),
+            )[itemIndex]!,
+          ),
+          optimisticMessages: [],
+        },
+        timeline,
+      );
+      const patched = deriveMessagesTimelineRowsWithState(rowsInput(next.entries), {
+        ...projection,
+        rows: [watched, ...rest],
+      });
+      expect(historyReads).toBe(0);
+      expect(patched.rows.slice(1)).toEqual(
+        deriveMessagesTimelineRows(rowsInput(next.entries)).slice(1),
+      );
     },
   );
 

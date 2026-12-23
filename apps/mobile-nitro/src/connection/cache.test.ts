@@ -180,10 +180,11 @@ describe("createThreadFiles", () => {
     const save = (files: ReturnType<typeof open>, threadId: string, wanted = true) =>
       files.save(environmentId, threadId, "{}", 1, () => wanted);
 
-    sizes.set(threadFilePath(environmentId, "unlisted"), THREAD_CACHE_LIMITS.bytes + 1);
+    sizes.set(threadFilePath(environmentId, "unlisted"), 1);
     const files = open();
-    await Promise.all(["a", "b", "c", "d"].map((threadId) => save(files, threadId)));
     expect(await save(files, "superseded", false)).toBe(false);
+    expect(sizes.size).toBe(1);
+    await Promise.all(["a", "b", "c", "d"].map((threadId) => save(files, threadId)));
     await save(open(), "e");
     expect([...sizes.keys()]).toEqual(
       ["b", "c", "d", "e"].map((threadId) => threadFilePath(environmentId, threadId)),

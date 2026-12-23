@@ -1,6 +1,5 @@
 import {
   recordThreadCacheSave,
-  THREAD_CACHE_LIMITS,
   ThreadCacheLedger,
 } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -41,15 +40,15 @@ export function createThreadFiles(files: ThreadFilesBackend) {
     let saved = Option.getOrUndefined(
       decodeLedger(await files.readFile(ledgerPath(environmentId)).catch(() => undefined)),
     );
+    // Checked at each write: a reader can open the thread while the ledger loads.
+    if (!wanted()) return false;
     if (saved === undefined) {
-      // Files from before the ledger existed cannot be listed, so they stay only while they fit.
-      if ((await files.filesSize(threadsPath(environmentId))) > THREAD_CACHE_LIMITS.bytes) {
-        await files.removeFiles(threadsPath(environmentId));
-      }
+      // Files from before the ledger cannot be listed, so they go. Each thread loads from the
+      // server the next time it is opened.
+      await files.removeFiles(threadsPath(environmentId));
+      if (!wanted()) return false;
       saved = [];
     }
-    // Checked at the write: a reader can open the thread while the ledger loads.
-    if (!wanted()) return false;
     const path = threadFilePath(environmentId, threadId);
     await files.writeCompressedFile(path, contents);
     const { ledger, evicted } = recordThreadCacheSave(saved, {

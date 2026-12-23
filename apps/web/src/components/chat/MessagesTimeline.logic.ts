@@ -3305,10 +3305,9 @@ function replaceStreamingMessageRows(
     if (patched === row) continue;
     rows[index] = patched;
     changedIndexes.push(index);
-    // One changed entry has no row before its own; an answer's meta row comes after it.
-    if (replacedIndex !== undefined && (row.kind === "message" || row.kind === "proposed-plan")) {
-      break;
-    }
+    // One changed entry has no row before its own. An answer's meta row and the expanded
+    // group of a live row come after it.
+    if (replacedIndex !== undefined && row.kind !== "assistant-meta" && row.kind !== "work") break;
   }
   // Only a live row holds thinking without deriving a label from its text. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.

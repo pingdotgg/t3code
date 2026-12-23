@@ -27,7 +27,6 @@ import {
 } from "@t3tools/client-runtime/platform";
 import {
   recordThreadCacheSave,
-  THREAD_CACHE_LIMITS,
   ThreadCacheLedger,
 } from "@t3tools/client-runtime/platform/thread-cache-ledger";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
@@ -374,44 +373,23 @@ function saveThreadOnConnection(
       transaction.addEventListener("complete", () => {
         resume(Effect.succeed(wrote));
       });
-      const record = (saved: ThreadCacheLedger) => {
-        const { ledger, evicted } = recordThreadCacheSave(saved, {
-          key,
-          savedAt,
-          bytes: payload.head.length + payload.gzip.byteLength,
-        });
-        store.put(ledger, ledgerKey);
-        for (const evictedKey of evicted) store.delete(evictedKey);
-      };
       const write = () => {
-        store.put(payload, key);
         wrote = true;
         const read = store.get(ledgerKey);
         read.addEventListener("success", () => {
-          if (isThreadCacheLedger(read.result)) {
-            record(read.result);
-            return;
-          }
-          // Threads saved before the ledger existed. Reading their sizes would load every one,
-          // so each counts as an even share of the limit.
-          const keys = store.getAllKeys(
-            IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
-          );
-          keys.addEventListener("success", () => {
-            record(
-              keys.result.flatMap((stored) =>
-                typeof stored === "string" && stored !== ledgerKey
-                  ? [
-                      {
-                        key: stored,
-                        savedAt,
-                        bytes: THREAD_CACHE_LIMITS.bytes / THREAD_CACHE_LIMITS.rows,
-                      },
-                    ]
-                  : [],
-              ),
-            );
+          let saved: ThreadCacheLedger = [];
+          if (isThreadCacheLedger(read.result)) saved = read.result;
+          // Threads from before the ledger have no known size, and measuring them would load
+          // every one, so they go. Each loads from the server the next time it is opened.
+          else store.delete(IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`));
+          store.put(payload, key);
+          const { ledger, evicted } = recordThreadCacheSave(saved, {
+            key,
+            savedAt,
+            bytes: payload.head.length + payload.gzip.byteLength,
           });
+          store.put(ledger, ledgerKey);
+          for (const evictedKey of evicted) store.delete(evictedKey);
         });
       };
       if (replaces === undefined) {
