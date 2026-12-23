@@ -209,6 +209,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
 
@@ -1391,6 +1392,49 @@ describe("source file highlight quoting", () => {
       });
       expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
     });
+  });
+
+  it("shows a submitted comment inline again after the file view remounts", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const commentThread = { environmentId, threadId: ThreadId.make("comment-remount-thread") };
+    const contents = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    state.file = {
+      relativePath: "src/remount.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      commentThread,
+      buildFileReviewComment({
+        id: "remounted-comment",
+        filePath: "src/remount.ts",
+        startLine: 1,
+        endLine: 2,
+        text: "Rename these",
+        contents,
+      }),
+    );
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/remount.ts", null, null, commentThread)}
+      </div>,
+    );
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-line="2"]'),
+      ).toBeTruthy(),
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent ?? "",
+      ).toContain("Rename these"),
+    );
   });
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
