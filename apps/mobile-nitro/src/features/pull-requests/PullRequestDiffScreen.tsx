@@ -189,7 +189,8 @@ export function PullRequestDiffScreen() {
       : data.rows;
   const focusIndex =
     focusedRowIds.length === 0 ? -1 : countedRows.findIndex((row) => row.id === focusedRowIds[0]);
-  // Native scrolls to its first row again whenever rows change, so it is dropped once shown.
+  // Native scrolls to its first row again whenever rows change, so it is dropped once shown, or
+  // once the reader picks, folds or marks a file.
   const [focusShown, setFocusShown] = useState(false);
 
   const loadMoreNearEnd = (fileId: string | null) => {
@@ -201,6 +202,7 @@ export function PullRequestDiffScreen() {
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
+    setFocusShown(true);
     setFolds((current) => new Map(current).set(fileId, false));
     handle.current?.scrollToFile(fileId);
   };
@@ -328,14 +330,16 @@ export function PullRequestDiffScreen() {
             if (focusIndex >= 0 && fileId === target?.id) setFocusShown(true);
             loadMoreNearEnd(fileId);
           }}
-          onToggleFile={(fileId) =>
-            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
-          }
+          onToggleFile={(fileId) => {
+            if (focusIndex >= 0) setFocusShown(true);
+            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)));
+          }}
           {...(viewed.supported
             ? {
                 onToggleViewedFile: (fileId: string) => {
                   const file = data.files.find((entry) => entry.id === fileId);
                   if (file === undefined) return;
+                  if (focusIndex >= 0) setFocusShown(true);
                   // Marking a file viewed closes it, as on the host.
                   setFolds((current) => {
                     const next = new Map(current);

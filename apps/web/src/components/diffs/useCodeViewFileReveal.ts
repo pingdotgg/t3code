@@ -70,8 +70,10 @@ export function createCodeViewFileReveal(commit?: () => void) {
     loadingFile?: boolean;
     settling?: boolean;
   } | null = null;
+  let commitsAsked = 0;
+  let commitsDone = 0;
   const flush = () => {
-    if (pending === null || viewer === null) return;
+    if (pending === null || viewer === null || commitsDone < commitsAsked) return;
     const item = viewer.getItem(pending.id);
     if (!viewer.getInstance() || item === undefined || item.collapsed === true) return;
     const renderedItems = viewer.getInstance()?.getRenderedItems?.();
@@ -164,27 +166,32 @@ export function createCodeViewFileReveal(commit?: () => void) {
         detachedInstance = undefined;
       }
       viewer = next;
-      flush();
     },
     request(fileKey: string, range?: SelectedLineRange) {
       pending = { id: fileKey, ...(range ? { range } : {}) };
       // The viewer commits pending React state while it draws a scroll, then restores the position
-      // from before it, so the selection that comes with a range has to commit first.
-      if (range && commit) commit();
-      else flush();
+      // from before it, so nothing scrolls until the selection that comes with a range commits.
+      if (range && commit) {
+        commitsAsked += 1;
+        commit();
+      } else flush();
     },
     /** The user scrolled; a reveal still being positioned must not pull them back. */
     cancel() {
       pending = null;
     },
     flush,
+    committed(count: number) {
+      commitsDone = count;
+      flush();
+    },
   };
 }
 
 export function useCodeViewFileReveal() {
-  const [, commit] = useReducer((count: number) => count + 1, 0);
+  const [commits, commit] = useReducer((count: number) => count + 1, 0);
   const [reveal] = useState(() => createCodeViewFileReveal(commit));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested range, or a file that loads off screen, is positioned here
-  useEffect(() => reveal.flush());
+  useEffect(() => reveal.committed(commits));
   return reveal;
 }
