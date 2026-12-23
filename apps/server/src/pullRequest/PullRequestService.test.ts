@@ -4446,3 +4446,67 @@ it.effect("pauses anonymous Bitbucket reads and resumes background reads after c
     ),
   ),
 );
+
+it.effect("a caller never joins a pending deferrable summary, but shares its finished answer", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("gitlab");
+    const reads: boolean[] = [];
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        {
+          ...fakePullRequestProvider(kind, {
+            getChangeRequest: ({ number }) =>
+              Effect.gen(function* () {
+                const deferrable = yield* SourceControlRateLimit.Deferrable;
+                reads.push(deferrable);
+                if (deferrable && number === 1) {
+                  yield* Effect.sleep("1 second");
+                  return yield* new PullRequestProviderError({
+                    provider: kind,
+                    operation: "getChangeRequest",
+                    reason: "rate-limited",
+                    rateLimitResource: "deferrable",
+                    detail: "Put off.",
+                  });
+                }
+                return { ...hostedChangeRequest("body"), number };
+              }),
+          }),
+          batchesReads: "deferrable",
+        },
+      ],
+    });
+    const summary = (number: number) =>
+      service.summary(
+        {
+          projectId: "p1" as ProjectId,
+          repository: "acme/web",
+          number,
+        },
+        { recoverTransientFailure: false },
+      );
+    const sweep = (number: number) =>
+      summary(number).pipe(Effect.provideService(SourceControlRateLimit.Deferrable, true));
+
+    const swept = yield* Effect.forkChild(Effect.result(sweep(1)));
+    yield* TestClock.adjust("10 millis");
+    // The sweep is still waiting, so this answer cannot have come from it.
+    assert.strictEqual((yield* summary(1)).number, 1);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* Fiber.join(swept))._tag, "Failure");
+    assert.deepEqual(reads, [true, false]);
+
+    yield* sweep(2);
+    assert.strictEqual((yield* summary(2)).number, 2);
+    assert.deepEqual(reads, [true, false, true]);
+  }),
+);

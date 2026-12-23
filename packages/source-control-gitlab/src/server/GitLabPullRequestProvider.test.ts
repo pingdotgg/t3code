@@ -14,11 +14,11 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
 
-/** Background summary reads wait a moment to share a batch. */
-const inBackground = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+/** Deferrable summary reads wait a moment to share a batch. */
+const deferrably = <A, E, R>(read: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(
-      read.pipe(Effect.provideService(SourceControlRateLimit.Background, true)),
+      read.pipe(Effect.provideService(SourceControlRateLimit.Deferrable, true)),
     );
     yield* TestClock.adjust("10 millis");
     return yield* Fiber.join(fiber);
@@ -1148,7 +1148,7 @@ it.effect(
       const read = provider.getChangeRequestSummary;
       assert.isDefined(read);
 
-      const summaries = yield* inBackground(
+      const summaries = yield* deferrably(
         Effect.forEach(
           [1, 2],
           (number) => read({ cwd: "/repo", repository: "acme/web", host: "gitlab.com", number }),
@@ -1176,7 +1176,7 @@ it.effect(
     }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
-it.effect("puts off background summaries across projects before a panel's quota is gone", () =>
+it.effect("puts off deferrable summaries across projects before a panel's quota is gone", () =>
   Effect.gen(function* () {
     let remaining = 40;
     let sent = 0;
@@ -1237,7 +1237,7 @@ it.effect("puts off background summaries across projects before a panel's quota 
     );
     const read = provider.getChangeRequestSummary;
     assert.isDefined(read);
-    const sweep = inBackground(
+    const sweep = deferrably(
       Effect.forEach(
         Array.from({ length: 18 }, (_, index) => index),
         (index) =>
@@ -1254,10 +1254,10 @@ it.effect("puts off background summaries across projects before a panel's quota 
     const deferred = results.find((result) => result._tag === "Failure");
     // `rateLimitResource` keeps the deferral from pausing the host's other reads.
     expect(deferred).toMatchObject({
-      failure: { reason: "rate-limited", rateLimitResource: "background" },
+      failure: { reason: "rate-limited", rateLimitResource: "deferrable" },
     });
 
-    // Another background read waits for the reset without a request.
+    // Another deferrable read waits for the reset without a request.
     const before = sent;
     yield* sweep;
     expect(sent).toBe(before);

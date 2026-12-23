@@ -45,6 +45,8 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -902,6 +904,59 @@ describe("PullRequestSyncReactor", () => {
           }).pipe(Effect.provide(fixture.layer));
         }),
       ),
+  );
+
+  it.effect("starts with reads the last sweep put off, and never puts off a requested one", () =>
+    Effect.gen(function* () {
+      const reads: Array<readonly [number: number, deferrable: boolean]> = [];
+      let quota = 1;
+      const link = (number: number) =>
+        makeLink(
+          number,
+          { updatedAt: NOW },
+          {
+            host: "gitlab.com",
+            url: `https://gitlab.com/owner/repository/-/merge_requests/${number}`,
+          },
+        );
+      const fixture = yield* makeHarness({
+        threads: [makeSyncThread("one", { pullRequests: [link(1), link(2)] })],
+        summary: (input) =>
+          Effect.gen(function* () {
+            const deferrable = yield* SourceControlRateLimit.Deferrable;
+            reads.push([input.number, deferrable]);
+            if (deferrable && --quota < 0) {
+              return yield* new PullRequestOperationError({
+                operation: "summary",
+                detail: "Put off.",
+                cause: new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("gitlab"),
+                  operation: "summary",
+                  reason: "rate-limited",
+                  rateLimitResource: "deferrable",
+                  retryAt: Date.parse(NOW) + 3_600_000,
+                  detail: "Put off.",
+                }),
+              });
+            }
+            return makeSummary(input, { updatedAt: NOW });
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        const [first, second] = reads.splice(0);
+        assert.deepStrictEqual([first?.[1], second?.[1]], [true, true]);
+
+        yield* reactor.requestSync(link(second![0]));
+        yield* Queue.take(fixture.snapshotReads);
+        yield* reactor.drain;
+        assert.deepStrictEqual(reads.splice(0), [[second![0], false]]);
+
+        quota = 1;
+        yield* sweepAgain(fixture, reactor);
+        assert.deepStrictEqual(reads.splice(0), [second, first]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect("reads a backed-off link at once when a refresh asks, then keeps backing off", () =>

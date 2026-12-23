@@ -28,9 +28,12 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
-/** Reads nobody is waiting for, such as the sync sweep's, which may be put off to save quota. */
-export const Background = Context.Reference<boolean>(
-  "@t3tools/source-control-core/server/SourceControlRateLimit/Background",
+/**
+ * Reads only a timer asked for, which a host may batch, queue, or put off to save quota. One that
+ * follows something that happened, such as a turn ending or a new link, is not deferrable.
+ */
+export const Deferrable = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/Deferrable",
   { defaultValue: () => false },
 );
 

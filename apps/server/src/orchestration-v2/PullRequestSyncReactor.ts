@@ -41,6 +41,7 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -481,6 +482,15 @@ function rateLimitRetryAt(cause: Cause.Cause<unknown>): number | undefined {
   return undefined;
 }
 
+function wasDeferred(cause: Cause.Cause<unknown>): boolean {
+  let error: unknown = Cause.squash(cause);
+  while (error instanceof Error) {
+    if (isPullRequestProviderError(error)) return error.rateLimitResource === "deferrable";
+    error = error.cause;
+  }
+  return false;
+}
+
 function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): boolean {
   return thread.settledOverride !== "settled" && thread.settledAt === null;
 }
@@ -524,6 +534,8 @@ export const make = Effect.gen(function* () {
   // linking dozens of pull requests) is read together and shares the summary batches.
   let requestedSweepQueued = false;
   const retryStacks = new Set<string>();
+  // Reads the last timer sweep left for the next one to save the host's quota.
+  let deferred = new Set<string>();
   const failedReads = new Map<string, { readonly retryAtMs: number; readonly backoffMs: number }>();
   // Group keys the host answered not-found for, or this server cannot read (no CLI, signed out,
   // unsupported host); they are read on the slow cadence until a read succeeds.
@@ -678,6 +690,10 @@ export const make = Effect.gen(function* () {
       const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
       if (invalidated) yield* pullRequests.invalidate({ reference: ref });
       const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
+        Effect.provideService(
+          SourceControlRateLimit.Deferrable,
+          scope === "all" && !refreshRequested,
+        ),
         Effect.tapError((error) =>
           error.reason === "not-found" || error._tag === "PullRequestUnavailableError"
             ? Effect.sync(() => {
@@ -782,13 +798,18 @@ export const make = Effect.gen(function* () {
       );
     }, Effect.withSpan("PullRequestSyncReactor.syncGroup"));
 
+    const deferredBefore = scope === "all" ? deferred : new Set<string>();
+    if (scope === "all") deferred = new Set();
     const skips = new Map<string, { count: number; readonly key: string }>();
     const readGroup = (key: string, entries: ReadonlyArray<LinkEntry>, pauseKey: string) =>
       syncGroup(key, entries).pipe(
         Effect.catchCause((cause) => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
           const retryAt = rateLimitRetryAt(cause);
-          if (retryAt !== undefined) {
+          if (wasDeferred(cause)) {
+            // Only this read was put off, so requested ones on the host still go out.
+            deferred.add(key);
+          } else if (retryAt !== undefined) {
             pausedUntil.set(pauseKey, Math.max(retryAt, pausedUntil.get(pauseKey) ?? 0));
           } else {
             const previous = failedReads.get(key);
@@ -850,12 +871,16 @@ export const make = Effect.gen(function* () {
         return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
           Effect.flatMap((batches) => {
             const { width, reads } = batches ? pools.batched : pools.unbatched;
-            // Requested reads first, then the longest unread, so when a host's quota runs out
-            // mid-sweep the next sweep starts with what this one put off.
-            const readOrder = ([key]: (typeof hostGroups)[number]) =>
-              requested.has(key) ? -1 : (lastSyncedAt.get(key) ?? 0);
+            // Otherwise a short quota would put off the same reads every sweep.
+            const ordered =
+              deferredBefore.size === 0
+                ? hostGroups
+                : [
+                    ...hostGroups.filter(([key]) => deferredBefore.has(key)),
+                    ...hostGroups.filter(([key]) => !deferredBefore.has(key)),
+                  ];
             return Effect.forEach(
-              hostGroups.toSorted((left, right) => readOrder(left) - readOrder(right)),
+              ordered,
               ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
               {
                 concurrency: width,
@@ -877,6 +902,7 @@ export const make = Effect.gen(function* () {
       if (scope === "requested") requestedSweepQueued = false;
       return pullRequests.withSharedProjectReads(sweep(scope));
     }).pipe(
+      Effect.provideService(SourceControlRateLimit.Deferrable, scope === "all"),
       Effect.provideService(VcsProcess.Background, true),
       Effect.catchCause(logSkipped("pull request sync sweep failed", {})),
     ),

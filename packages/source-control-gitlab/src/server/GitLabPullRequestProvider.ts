@@ -142,7 +142,7 @@ function gitLabProviderFailure(
     if (error.deferredUntil !== undefined) {
       return {
         reason: "rate-limited",
-        rateLimitResource: "background",
+        rateLimitResource: "deferrable",
         retryAt: error.deferredUntil,
       };
     }
@@ -411,7 +411,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // Background reads only: the window and the follow-up reads are waits a person should not have.
+  // Deferrable reads only: the window and the follow-up reads are waits a person should not have.
   // `cwd` is in the key because glab picks the account from the checkout.
   const summaryResolver = RequestResolver.makeGrouped<SummaryRequest, string>({
     key: ({ request }) => JSON.stringify([request.cwd, request.host, request.repository]),
@@ -454,7 +454,7 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)));
 
   const provider: PullRequestProviderApi = {
-    batchesReads: true,
+    batchesReads: "deferrable",
     kind: SourceControlProviderKind.make("gitlab"),
     capabilities: CAPABILITIES,
     mergeMessageRewrite: removeAgentCredits,
@@ -531,8 +531,8 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestSummary: (input) =>
-      Effect.flatMap(SourceControlRateLimit.Background, (background) =>
-        (background
+      Effect.flatMap(SourceControlRateLimit.Deferrable, (deferrable) =>
+        (deferrable
           ? Effect.request(new SummaryRequest(input), summaryResolver).pipe(
               Effect.filterOrElse(
                 (summary) => summary !== undefined,
@@ -542,7 +542,7 @@ export const make = Effect.gen(function* () {
           : readSummaryAlone(input)
         ).pipe(
           Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
-          Effect.provideService(GitLabQuota.Paced, background),
+          Effect.provideService(GitLabQuota.Paced, deferrable),
         ),
       ).pipe(Effect.mapError(fail("getChangeRequestSummary"))),
 

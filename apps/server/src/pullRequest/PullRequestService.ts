@@ -3800,6 +3800,8 @@ const make = Effect.gen(function* () {
     };
   };
 
+  // Keys of pending reads that may wait their turn or be put off, with how many share each.
+  const deferrableReads = new Map<string, number>();
   const persistedRead = Effect.fn("PullRequestService.persistedRead")(function* <A>(
     input: CredentialRef,
     operation: string,
@@ -3821,6 +3823,10 @@ const make = Effect.gen(function* () {
     ]
       .map(encodeURIComponent)
       .join(":");
+    const deferrable =
+      project.api.batchesReads === "deferrable" && (yield* SourceControlRateLimit.Deferrable);
+    // The cache would make this caller share a pending read's wait and its deferral.
+    if (!deferrable && deferrableReads.has(key)) return yield* read;
     const lookup = yield* Effect.cached(read);
     const encodedRead = lookup.pipe(
       Effect.flatMap((value) =>
@@ -3845,13 +3851,25 @@ const make = Effect.gen(function* () {
       host: project.host,
       repository: project.repository,
     });
-    const payload = yield* readCache.get(key, encodedRead, [
+    const cached = readCache.get(key, encodedRead, [
       EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
       ...(repoRef === null ? [] : [repoRef]),
       ...(repo === null ? [] : [repo]),
     ]);
+    const payload = yield* deferrable
+      ? Effect.acquireUseRelease(
+          Effect.sync(() => deferrableReads.set(key, (deferrableReads.get(key) ?? 0) + 1)),
+          () => cached,
+          () =>
+            Effect.sync(() => {
+              const others = (deferrableReads.get(key) ?? 1) - 1;
+              if (others === 0) deferrableReads.delete(key);
+              else deferrableReads.set(key, others);
+            }),
+        )
+      : cached;
     const decoded = yield* Schema.decodeEffect(codec)(payload).pipe(Effect.option);
     return Option.isSome(decoded) ? decoded.value : yield* lookup;
   });
@@ -3882,7 +3900,9 @@ const make = Effect.gen(function* () {
   )(
     function* (input) {
       const project = yield* requireProject(input);
-      return project.api.batchesReads === true;
+      return project.api.batchesReads === "deferrable"
+        ? yield* SourceControlRateLimit.Deferrable
+        : project.api.batchesReads === true;
     },
     Effect.orElseSucceed(() => false),
   );

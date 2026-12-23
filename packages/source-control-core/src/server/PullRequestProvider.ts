@@ -418,8 +418,12 @@ export interface PullRequestProviderApi {
    * definition's `publicHost` can be read from a project with no checkout of its repository.
    */
   readonly readsPublicHostWithoutCheckout?: boolean;
-  /** Concurrent background summary reads share requests, so callers may keep many in flight. */
-  readonly batchesReads?: boolean;
+  /**
+   * Concurrent summary reads share requests, so callers may keep many in flight. With
+   * `"deferrable"` only `SourceControlRateLimit.Deferrable` reads do, and those can wait their
+   * turn or fail with `rateLimitResource: "deferrable"`, so no other caller should join one.
+   */
+  readonly batchesReads?: boolean | "deferrable";
   /**
    * Absent means every host detected as this kind is read. A host it refuses is listed as one that
    * cannot be browsed here, and nothing is sent for it.
