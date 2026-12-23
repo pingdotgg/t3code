@@ -1,13 +1,10 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import {
-  CommandId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {

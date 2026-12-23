@@ -1,4 +1,4 @@
-import type { ProviderOptionSelection } from "@t3tools/contracts";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import { withoutUltracode } from "@t3tools/shared/model";
 import { appAtomRegistry } from "./atom-registry";
 import {
