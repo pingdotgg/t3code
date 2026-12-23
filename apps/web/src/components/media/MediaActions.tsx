@@ -34,7 +34,13 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import {
+  downloadMedia,
+  isGifBlob,
+  mediaBlobToHtml,
+  mediaBlobToPng,
+  readMediaBlob,
+} from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -110,8 +116,20 @@ export function useMediaActions(source: MediaActionSource) {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
-      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      const blob = await readMediaBlob(source.copyImageSrc ?? (await actionUrl()));
+      const gif = await isGifBlob(blob);
+      // A GIF served under another type must still be decoded for its still.
+      const still = await mediaBlobToPng(gif ? new Blob([blob], { type: "image/gif" }) : blob);
+      const png = new Uint8Array(await still.arrayBuffer());
+      if (gif && desktop.writeClipboardGif) {
+        await desktop.writeClipboardGif({
+          gif: new Uint8Array(await blob.arrayBuffer()),
+          png,
+          fileName: mediaFileName(source),
+        });
+      } else {
+        await desktop.writeClipboardPng(png);
+      }
       return;
     }
     if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
@@ -120,10 +138,19 @@ export function useMediaActions(source: MediaActionSource) {
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    const png = source.copyImageSrc
-      ? readMediaPng(source.copyImageSrc)
-      : actionUrl().then(readMediaPng);
-    await focusedClipboard().write([new ClipboardItem({ "image/png": png })]);
+    const blob = (source.copyImageSrc ? Promise.resolve(source.copyImageSrc) : actionUrl()).then(
+      readMediaBlob,
+    );
+    const name = mediaFileName(source);
+    await focusedClipboard().write([
+      new ClipboardItem({
+        "image/png": blob.then(mediaBlobToPng),
+        // The formats are fixed before the bytes arrive, so the name decides.
+        ...(/\.gif$/i.test(name)
+          ? { "text/html": blob.then((gif) => mediaBlobToHtml(gif, name)) }
+          : {}),
+      }),
+    ]);
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());

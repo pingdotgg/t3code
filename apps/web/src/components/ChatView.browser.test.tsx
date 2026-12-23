@@ -37,6 +37,7 @@ import {
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
+import { base64Bytes } from "~/lib/base64";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
@@ -675,6 +676,31 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
     })
     .toHaveLength(0);
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+});
+
+it("pasting T3's browser copy of a GIF attaches the GIF from its markup, not the still beside it", async () => {
+  const thread = threadWithHistory("gif-paste", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  using _uploads = acceptAttachmentUploads();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const gif = "R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "image.png", { type: "image/png" }));
+  clipboardData.setData("text/html", `<img src="data:image/gif;base64,${gif}" alt="party.gif">`);
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "party.gif" })).toBeVisible();
+
+  const images = useComposerDraftStore
+    .getState()
+    .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.images;
+  expect(images?.map((image) => image.mimeType)).toEqual(["image/gif"]);
+  expect(new Uint8Array(await images![0]!.file.arrayBuffer())).toEqual(base64Bytes(gif));
 });
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {

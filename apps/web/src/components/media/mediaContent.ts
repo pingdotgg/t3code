@@ -1,6 +1,7 @@
 import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { base64Bytes } from "~/lib/base64";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
@@ -107,8 +108,30 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
   }
 }
 
-export async function readMediaPng(src: string): Promise<Blob> {
-  const blob = await readMediaBlob(src);
+export async function isGifBlob(blob: Blob): Promise<boolean> {
+  const head = new Uint8Array(await blob.slice(0, 6).arrayBuffer());
+  return imageMimeTypeFromBytes(head) === "image/gif";
+}
+
+/**
+ * Browsers only write PNG image files to the clipboard, so a GIF's own bytes travel as markup:
+ * rich text targets show it animated, and T3's composer attaches it in place of the still.
+ */
+export async function mediaBlobToHtml(blob: Blob, name: string): Promise<Blob> {
+  const type = (await isGifBlob(blob)) ? "image/gif" : blob.type;
+  const reader = new FileReader();
+  const read = new Promise<unknown>((resolve, reject) => {
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+  });
+  reader.readAsDataURL(new Blob([blob], { type }));
+  const image = document.createElement("img");
+  image.src = String(await read);
+  image.alt = name;
+  return new Blob([image.outerHTML], { type: "text/html" });
+}
+
+export async function mediaBlobToPng(blob: Blob): Promise<Blob> {
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
 
   const url = URL.createObjectURL(blob);
@@ -150,4 +173,8 @@ export async function readMediaPng(src: string): Promise<Blob> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function readMediaPng(src: string): Promise<Blob> {
+  return mediaBlobToPng(await readMediaBlob(src));
 }

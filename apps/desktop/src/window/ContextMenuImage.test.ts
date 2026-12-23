@@ -1,6 +1,10 @@
+// oxlint-disable effecttsgo/node-builtin-import -- reads the temporary file a GIF copy leaves for other apps.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
-import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { copyContextMenuImage, copyGifToClipboard } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -10,6 +14,7 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+  app: { getPath: () => NodeOS.tmpdir() },
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
   clipboard: { write: native.write },
@@ -40,11 +45,21 @@ const sourcePng = Buffer.from(
   "base64",
 );
 
-const copyImage = (overrides: Partial<typeof params> = {}) =>
+const sourceGif = Buffer.from(
+  "R0lGODlhAgACAPAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAACAoRRACH5BAAKAAAALAAAAAACAAIAAAIChFEAOw==",
+  "base64",
+);
+const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
+
+const copyImage = (overrides: Partial<typeof params> = {}, platform: NodeJS.Platform = "darwin") =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    platform,
   );
+const writtenBlobs = (call = 0) =>
+  native.write.mock.calls[call]?.[0][0].blobs as Record<string, Blob>;
+const blobBytes = async (blob: Blob | undefined) => Buffer.from(await blob!.arrayBuffer());
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -123,4 +138,82 @@ it("rejects large decoded dimensions before image allocation", async () => {
   expect(native.createFromBuffer).not.toHaveBeenCalled();
   expect(native.image.toPNG).not.toHaveBeenCalled();
   expect(native.write).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["darwin", "com.compuserve.gif", "public.file-url", rawFormat("public.png")],
+  ["win32", "image/gif", "#15", "image/png"],
+  ["linux", "image/gif", "text/uri-list", "image/png"],
+] as const)(
+  "copies a GIF on %s as its own bytes, a file other apps can paste, and a still",
+  async (platform, gifFormat, fileFormat, pngFormat) => {
+    await copyGifToClipboard({
+      gif: sourceGif,
+      png: sourcePng,
+      platform,
+      fileName: "../party parrot.gif",
+    });
+
+    const blobs = writtenBlobs();
+    expect(await blobBytes(blobs[rawFormat(gifFormat)])).toEqual(sourceGif);
+    expect(await blobBytes(blobs[pngFormat])).toEqual(sourcePng);
+    const reference = await blobBytes(blobs[rawFormat(fileFormat)]);
+    const path =
+      platform === "win32"
+        ? reference.subarray(20, -4).toString("utf16le")
+        : NodeURL.fileURLToPath(reference.toString().trim());
+    expect(path).toMatch(/party-parrot\.gif$/);
+    expect(NodeFS.readFileSync(path)).toEqual(sourceGif);
+
+    // The next GIF copy replaces the file the clipboard pointed at.
+    await copyGifToClipboard({ gif: sourceGif, png: sourcePng, platform, fileName: "next.gif" });
+    await vi.waitFor(() => expect(NodeFS.existsSync(path)).toBe(false));
+  },
+);
+
+it("writes a main-frame GIF once, in place of Chromium's still", async () => {
+  contents.executeJavaScriptInIsolatedWorld
+    .mockResolvedValueOnce(Uint8Array.from(sourceGif).buffer)
+    .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
+  await copyImage({ frame: mainFrame, srcURL: "https://example.com/party.gif" });
+  expect(native.write).toHaveBeenCalledTimes(1);
+  expect(await blobBytes(writtenBlobs()[rawFormat("com.compuserve.gif")])).toEqual(sourceGif);
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
+  expect(native.fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["is not a GIF", () => contents.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(null)],
+  [
+    "is a GIF that cannot be decoded",
+    () =>
+      contents.executeJavaScriptInIsolatedWorld
+        .mockResolvedValueOnce(Uint8Array.from(sourceGif).buffer)
+        .mockRejectedValueOnce(new Error("Image could not be decoded")),
+  ],
+])("leaves a main-frame image that %s to Chromium's own copy", async (_name, arrange) => {
+  arrange();
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("reads a main-frame GIF the page may not fetch as the app", async () => {
+  contents.executeJavaScriptInIsolatedWorld
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Uint8Array.from(sourcePng).buffer);
+  native.fetch.mockResolvedValueOnce(new Response(Uint8Array.from(sourceGif)));
+  await copyImage({ frame: mainFrame, srcURL: "https://example.com/party.gif" });
+  expect(await blobBytes(writtenBlobs()[rawFormat("com.compuserve.gif")])).toEqual(sourceGif);
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
+});
+
+it("copies an iframe GIF with its animation", async () => {
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourceGif)));
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+  await copyImage({ srcURL: "https://example.com/a/party.gif?size=2" }, "linux");
+  expect(await blobBytes(writtenBlobs()[rawFormat("image/gif")])).toEqual(sourceGif);
+  expect((await blobBytes(writtenBlobs()[rawFormat("text/uri-list")])).toString()).toMatch(
+    /\/party\.gif\r\n$/,
+  );
 });

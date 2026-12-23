@@ -18,9 +18,15 @@ import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
+import { base64Bytes } from "../../lib/base64";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import {
+  GENERIC_MIME_TYPES,
+  imageMimeType,
+  imageMimeTypeFromBytes,
+  isSvgAttachment,
+} from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -312,6 +318,32 @@ export function clipboardHtmlImageContent(html: string): "only-image" | "image-a
   const body = new DOMParser().parseFromString(html, "text/html").body;
   if (body.querySelector("img") === null) return "none";
   return (body.textContent ?? "").trim().length === 0 ? "only-image" : "image-and-text";
+}
+
+const HTML_GIF_PREFIX = "data:image/gif;base64,";
+
+/**
+ * A browser can only put a still PNG file on the clipboard, so T3's Copy image sends a GIF's bytes
+ * in the markup beside it. Null unless the paste is exactly that pair.
+ */
+export function clipboardHtmlGifFile(html: string, files: ReadonlyArray<File>): File | null {
+  if (files.length !== 1 || files[0]?.type !== "image/png" || !html.includes(HTML_GIF_PREFIX)) {
+    return null;
+  }
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  const images = body.querySelectorAll("img");
+  const src = images[0]?.getAttribute("src") ?? "";
+  if (images.length !== 1 || !src.startsWith(HTML_GIF_PREFIX) || body.textContent?.trim()) {
+    return null;
+  }
+  try {
+    const bytes = base64Bytes(src.slice(HTML_GIF_PREFIX.length));
+    if (imageMimeTypeFromBytes(bytes) !== "image/gif") return null;
+    const name = (images[0]?.alt ?? "").replace(/^.*[\\/]/, "");
+    return new File([bytes], /\.gif$/i.test(name) ? name : "image.gif", { type: "image/gif" });
+  } catch {
+    return null;
+  }
 }
 
 function isPastedImageFile(file: File): boolean {

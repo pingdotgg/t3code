@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
   mint: vi.fn(),
   download: vi.fn(),
-  png: vi.fn(),
+  blob: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
   clipboard: vi.fn(),
@@ -49,7 +49,14 @@ vi.mock("../../rpc/atomRegistry", () => ({
     },
   },
 }));
-vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
+vi.mock("./mediaContent", () => ({
+  downloadMedia: state.download,
+  readMediaBlob: state.blob,
+  isGifBlob: async (blob: Blob) => (await blob.text()).startsWith("GIF89a"),
+  mediaBlobToPng: async () => new Blob(["png"], { type: "image/png" }),
+  mediaBlobToHtml: async (blob: Blob, name: string) =>
+    new Blob([`${name}:${await blob.text()}`], { type: "text/html" }),
+}));
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",
@@ -114,7 +121,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }));
   state.download.mockReset().mockResolvedValue(undefined);
-  state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  state.blob.mockReset().mockResolvedValue(new Blob(["source"], { type: "image/png" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
@@ -143,7 +150,7 @@ it("saves the original image and copies the decoded preview", async () => {
   await copyImage();
 
   expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
-  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+  expect(state.blob).toHaveBeenCalledWith("blob:decoded-preview");
 });
 
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
@@ -157,9 +164,50 @@ it("copies through the desktop main process, which works while the window is unf
 
   await copyImage();
 
-  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(state.blob).toHaveBeenCalledWith("https://host.test/image.png");
   expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
   expect(state.clipboard).not.toHaveBeenCalled();
+});
+
+it("hands a GIF's own bytes to the desktop shell, and only a still to a shell that predates them", async () => {
+  state.blob.mockResolvedValue(new Blob(["GIF89a-frames"], { type: "image/gif" }));
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  const writeClipboardGif = vi.fn().mockResolvedValue(undefined);
+  const source = { kind: "image", name: "party.gif", src: "https://host.test/party.gif" } as const;
+
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng, writeClipboardGif } });
+  await useMediaActions(source).copyImage();
+  expect(writeClipboardGif).toHaveBeenCalledWith({
+    gif: new TextEncoder().encode("GIF89a-frames"),
+    png: new TextEncoder().encode("png"),
+    fileName: "party.gif",
+  });
+  expect(writeClipboardPng).not.toHaveBeenCalled();
+
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  await useMediaActions(source).copyImage();
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+});
+
+it("adds a GIF's bytes as markup to a browser copy, beside the still", async () => {
+  state.blob.mockResolvedValue(new Blob(["GIF89a-frames"], { type: "image/gif" }));
+  await useMediaActions({
+    kind: "image",
+    name: "party.gif",
+    src: "https://host.test/party.gif",
+  }).copyImage();
+  await useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  }).copyImage();
+
+  const [gifCopy, pngCopy] = state.clipboard.mock.calls.map(
+    ([items]) => (items as { items: Record<string, Promise<Blob>> }[])[0]!.items,
+  );
+  expect(Object.keys(gifCopy!)).toEqual(["image/png", "text/html"]);
+  expect(await (await gifCopy!["text/html"]!).text()).toBe("party.gif:GIF89a-frames");
+  expect(Object.keys(pngCopy!)).toEqual(["image/png"]);
 });
 
 it.each(["workspace-file"] as const)(

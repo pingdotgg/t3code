@@ -183,6 +183,7 @@ import {
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
   isPreviewableComposerVideo,
+  clipboardHtmlGifFile,
   clipboardHtmlImageContent,
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
@@ -4244,7 +4245,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
         const draftKey = attachmentTargetKeyRef.current;
-        void addComposerAttachments(files, {
+        const gif =
+          plainText.length === 0 && files.length === 1
+            ? clipboardHtmlGifFile(clipboardData.getData("text/html"), files)
+            : null;
+        void addComposerAttachments(gif ? [gif] : files, {
           skipImageInlineChip: bypassAutoAttachment,
         }).then((inserted) => {
           if (!appendAtEnd || inserted) return;

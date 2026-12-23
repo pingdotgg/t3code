@@ -1109,6 +1109,14 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const DesktopClipboardGifSchema = Schema.Struct({
+  gif: Schema.Uint8Array,
+  /** The still that targets without GIF support paste. */
+  png: Schema.Uint8Array,
+  fileName: Schema.String,
+});
+export type DesktopClipboardGif = typeof DesktopClipboardGifSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1247,6 +1255,8 @@ export interface DesktopBridge {
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** Writes a GIF with its animation; absent on desktop shells older than the web app they load. */
+  writeClipboardGif?: (input: DesktopClipboardGif) => Promise<void>;
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;

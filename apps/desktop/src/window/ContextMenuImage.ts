@@ -1,38 +1,194 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs in promise code outside the Effect runtime; a clipboard file reference needs a real file.
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins the temporary directory and the file name.
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
 import decodeImageScript from "./decodeContextMenuImage.js?raw";
+import readGifScript from "./readContextMenuGif.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const GIF_CHECK_MS = 1_000;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
+let clipboardWrites: Promise<void> = Promise.resolve();
+let gifFileDir: string | null = null;
 
-export async function copyContextMenuImage(
-  contents: Electron.WebContents,
-  params: Electron.ContextMenuParams,
-): Promise<void> {
-  const frame = params.frame;
-  if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
-  const copy = ++latestCopy;
-  if (frame === contents.mainFrame) {
-    contents.copyImageAt(params.x, params.y);
-    return;
+// A write commits when its blobs are read, so two in flight can land in either order.
+function writeLatest(copy: number, write: () => Promise<void>): Promise<void> {
+  const run = clipboardWrites.then(() => (copy === latestCopy ? write() : undefined));
+  clipboardWrites = run.catch(() => undefined);
+  return run;
+}
+
+const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
+const isGif = (bytes: Uint8Array) => imageMimeTypeFromBytes(bytes) === "image/gif";
+const removeDir = (dir: string) =>
+  void NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+
+function gifFileName(name: string | undefined): string {
+  const stem = (name ?? "")
+    .replace(/^.*[\\/]/, "")
+    .replace(/\.[^.]*$/, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 64);
+  // Windows refuses device names whatever the extension.
+  return `${stem === "" || /^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(stem) ? "image" : stem}.gif`;
+}
+
+async function writeGifFile(gif: Buffer, name: string | undefined) {
+  const dir = await NodeFSP.mkdtemp(
+    NodePath.join(Electron.app.getPath("temp"), "t3code-copied-gif-"),
+  ).catch(() => null);
+  if (dir === null) return null;
+  const path = NodePath.join(dir, gifFileName(name));
+  try {
+    await NodeFSP.writeFile(path, gif, { mode: 0o600 });
+    return { dir, path };
+  } catch {
+    removeDir(dir);
+    return null;
   }
+}
 
-  const url = new URL(params.srcURL);
+// Win32 CF_HDROP: a 20-byte DROPFILES header (offset to the list, wide characters), then the path.
+function dropFiles(path: string): Buffer {
+  const list = Buffer.from(`${path}\0\0`, "utf16le");
+  const buffer = Buffer.alloc(20 + list.byteLength);
+  buffer.writeUInt32LE(20, 0);
+  buffer.writeUInt32LE(1, 16);
+  list.copy(buffer, 20);
+  return buffer;
+}
+
+/**
+ * Chromium apps (Slack, Discord, T3 Code) only paste an animated GIF from a file reference, native
+ * apps read the GIF type, and everything else takes the still PNG.
+ */
+function gifClipboardItem(input: {
+  readonly gif: Buffer;
+  readonly png: Uint8Array;
+  readonly platform: NodeJS.Platform;
+  readonly path: string | null;
+}): Electron.ClipboardItem {
+  const gif = new Blob([Uint8Array.from(input.gif)], { type: "image/gif" });
+  const png = new Blob([Uint8Array.from(input.png)], { type: "image/png" });
+  const url = input.path === null ? null : NodeURL.pathToFileURL(input.path).href;
+  if (input.platform === "darwin") {
+    return new Electron.ClipboardItem({
+      [rawFormat("com.compuserve.gif")]: gif,
+      ...(url === null ? {} : { [rawFormat("public.file-url")]: new Blob([url]) }),
+      [rawFormat("public.png")]: png,
+    });
+  }
+  if (input.platform === "win32") {
+    return new Electron.ClipboardItem({
+      // "#15" is the CF_HDROP format number; Windows has no name for it.
+      ...(input.path === null
+        ? {}
+        : { [rawFormat("#15")]: new Blob([Uint8Array.from(dropFiles(input.path))]) }),
+      [rawFormat("image/gif")]: gif,
+      "image/png": png,
+    });
+  }
+  return new Electron.ClipboardItem({
+    [rawFormat("image/gif")]: gif,
+    ...(url === null ? {} : { [rawFormat("text/uri-list")]: new Blob([`${url}\r\n`]) }),
+    "image/png": png,
+  });
+}
+
+interface GifCopy {
+  readonly gif: Buffer;
+  readonly png: Uint8Array;
+  readonly platform: NodeJS.Platform;
+  readonly fileName: string | undefined;
+}
+
+function writeGif(copy: number, input: GifCopy): Promise<void> {
+  return writeLatest(copy, async () => {
+    const file = await writeGifFile(input.gif, input.fileName);
+    try {
+      await Electron.clipboard.write([gifClipboardItem({ ...input, path: file?.path ?? null })]);
+    } catch (cause) {
+      if (file) removeDir(file.dir);
+      throw cause;
+    }
+    // The clipboard no longer points at the previous copy's file.
+    if (gifFileDir !== null) removeDir(gifFileDir);
+    gifFileDir = file?.dir ?? null;
+  });
+}
+
+function writePng(copy: number, png: Uint8Array): Promise<void> {
+  return writeLatest(copy, () =>
+    Electron.clipboard.write([
+      new Electron.ClipboardItem({
+        "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      }),
+    ]),
+  );
+}
+
+export function copyPngToClipboard(png: Uint8Array): Promise<void> {
+  return writePng(++latestCopy, png);
+}
+
+/** Copies a GIF with its animation, beside a still PNG for targets that cannot take one. */
+export function copyGifToClipboard(input: GifCopy): Promise<void> {
+  const copy = ++latestCopy;
+  return isGif(input.gif) && input.gif.byteLength <= MAX_IMAGE_BYTES
+    ? writeGif(copy, input)
+    : writePng(copy, input.png);
+}
+
+function fileNameFromUrl(srcURL: string): string | undefined {
+  if (!/^https?:/i.test(srcURL)) return undefined;
+  const name = new URL(srcURL).pathname.split("/").at(-1) ?? "";
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/** Reads an image as the app, without the page's cookies; null when `gifOnly` meets another type. */
+async function readSourceImage(srcURL: string, gifOnly = false): Promise<Buffer | null> {
+  const url = new URL(srcURL);
   if (
     !["https:", "http:", "data:"].includes(url.protocol) ||
     url.username ||
     url.password ||
-    (url.protocol === "data:" && params.srcURL.length > MAX_IMAGE_BYTES * 3)
+    (url.protocol === "data:" && srcURL.length > MAX_IMAGE_BYTES * 3)
   ) {
     throw new Error("Unsupported image URL");
   }
   const fetchImage = url.protocol === "data:" ? globalThis.fetch : Electron.net.fetch;
-  const response = await fetchImage(url.href, {
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
+  // A source too slow to show its type must not hold back the copy of the still.
+  const undecided = new AbortController();
+  // oxlint-disable-next-line effecttsgo/global-timers -- Promise code outside the Effect runtime; the timer is cleared once the type is known.
+  const undecidedTimer = gifOnly ? setTimeout(() => undecided.abort(), GIF_CHECK_MS) : undefined;
+  try {
+    return await readImageResponse(
+      await fetchImage(url.href, {
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.any([undecided.signal, AbortSignal.timeout(10_000)]),
+      }),
+      gifOnly ? () => clearTimeout(undecidedTimer) : null,
+    );
+  } finally {
+    clearTimeout(undecidedTimer);
+  }
+}
+
+async function readImageResponse(
+  response: Response,
+  onGif: (() => void) | null,
+): Promise<Buffer | null> {
   if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
     await response.body?.cancel();
     throw new Error("Image request failed or exceeded the size limit");
@@ -42,6 +198,7 @@ export async function copyContextMenuImage(
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
+  let sniffed = onGif === null;
   try {
     while (true) {
       const chunk = await reader.read();
@@ -52,12 +209,92 @@ export async function copyContextMenuImage(
         throw new Error("Image exceeded the size limit");
       }
       chunks.push(chunk.value);
+      if (!sniffed && byteLength >= 6) {
+        sniffed = true;
+        if (!isGif(Buffer.concat(chunks, byteLength))) {
+          await reader.cancel();
+          return null;
+        }
+        onGif?.();
+      }
     }
   } finally {
     reader.releaseLock();
   }
+  return sniffed ? Buffer.concat(chunks, byteLength) : null;
+}
 
-  const bytes = Buffer.concat(chunks, byteLength);
+/** The GIF a main-frame image shows, or null when it shows anything else. */
+async function readMainFrameGif(
+  contents: Electron.WebContents,
+  srcURL: string,
+): Promise<Buffer | null> {
+  try {
+    // The page reaches its own blob: URLs and HTTP cache, which the app cannot.
+    const bytes: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
+      {
+        code: readGifScript
+          .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+          .replace("__checkMs__", String(GIF_CHECK_MS))
+          .replace("__src__", () => JSON.stringify(srcURL)),
+      },
+    ]);
+    return bytes instanceof ArrayBuffer ? Buffer.from(bytes) : null;
+  } catch {
+    // An <img> can show an image that CORS or CSP keeps the page from fetching.
+    return contents.isDestroyed() ? null : readSourceImage(srcURL, true);
+  }
+}
+
+async function decodeToPng(contents: Electron.WebContents, bytes: Buffer): Promise<Buffer> {
+  const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
+    {
+      code: decodeImageScript
+        .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+        .replace("__base64__", bytes.toString("base64")),
+    },
+  ]);
+  if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");
+  return Buffer.from(decoded);
+}
+
+export async function copyContextMenuImage(
+  contents: Electron.WebContents,
+  params: Electron.ContextMenuParams,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  const frame = params.frame;
+  if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
+  const copy = ++latestCopy;
+  const isCurrent = () => !contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy;
+  const copyGif = async (gif: Buffer) => {
+    // Only the logical screen is decoded for the still, however many frames follow it.
+    if (gif.byteLength < 10 || gif.readUInt16LE(6) * gif.readUInt16LE(8) > MAX_IMAGE_BYTES / 4) {
+      throw new Error("Image dimensions exceed the size limit");
+    }
+    const png = await decodeToPng(contents, gif);
+    if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
+    if (isCurrent()) {
+      await writeGif(copy, { gif, png, platform, fileName: fileNameFromUrl(params.srcURL) });
+    }
+  };
+  if (frame === contents.mainFrame) {
+    // copyImageAt does not say when its still lands, so it runs only when no GIF will be written.
+    const gif = await readMainFrameGif(contents, params.srcURL).catch(() => null);
+    const copied =
+      gif !== null &&
+      isCurrent() &&
+      (await copyGif(gif).then(
+        () => true,
+        () => false,
+      ));
+    if (!copied && isCurrent()) contents.copyImageAt(params.x, params.y);
+    return;
+  }
+
+  const bytes = await readSourceImage(params.srcURL);
+  if (bytes === null) return;
+  if (isGif(bytes)) return copyGif(bytes);
   const dimensions = sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
   if (
     !dimensions ||
@@ -69,25 +306,7 @@ export async function copyContextMenuImage(
   }
   if (contents.isDestroyed() || frame.isDestroyed()) return;
   const image = Electron.nativeImage.createFromBuffer(bytes);
-  let png: Buffer;
-  if (image.isEmpty()) {
-    const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
-      {
-        code: decodeImageScript
-          .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
-          .replace("__base64__", bytes.toString("base64")),
-      },
-    ]);
-    if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");
-    png = Buffer.from(decoded);
-  } else {
-    png = image.toPNG();
-  }
+  const png = image.isEmpty() ? await decodeToPng(contents, bytes) : image.toPNG();
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-  if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await Electron.clipboard.write([
-    new Electron.ClipboardItem({
-      "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-    }),
-  ]);
+  if (isCurrent()) await writePng(copy, png);
 }

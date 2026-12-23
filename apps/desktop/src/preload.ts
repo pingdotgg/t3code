@@ -293,6 +293,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     : {}),
   writeClipboardPng: (png: Uint8Array) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
+  writeClipboardGif: (input) => ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_GIF_CHANNEL, input),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
   appleSpeech: {
