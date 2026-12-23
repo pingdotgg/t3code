@@ -647,6 +647,22 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  // regression: #64257
+  it.effect("queues a settle for a thread that was running when its machine went offline", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, status: "running" }],
+      });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      expect(yield* queued(h)).toHaveLength(1);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
+        settledOverride: "settled",
+      });
+    }),
+  );
+
   it.effect("un-settling a queued settle cancels it without contacting the server", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
