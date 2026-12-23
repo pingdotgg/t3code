@@ -21,7 +21,7 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 /**
  * Places a selection toolbar with its first action under `release`, where a mouse drag let go.
  * Near the right edge it drops just below `release` instead, so a later action is never under the
- * cursor. Without `release` (keyboard, touch, multi-click, scroll restore) it sits above the
+ * cursor. Without `release` (keyboard, touch, multi-click, scroll or focus restore) it sits above the
  * selection at `anchorLeft`, or below it. It stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
@@ -103,6 +103,7 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let restoreOnFocus = false;
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
@@ -209,6 +210,17 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
 
+  const onBlur = () => {
+    restoreOnFocus = timer !== null || frame !== null || Boolean(getActionElement?.());
+    dismiss();
+  };
+  const onFocus = () => {
+    if (!restoreOnFocus) return;
+    restoreOnFocus = dismissed = false;
+    // A click that also focuses the window cancels this in onPointerDown.
+    schedule(0);
+  };
+
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
@@ -219,7 +231,8 @@ export function observeSelectionActions({
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
-  view.addEventListener("blur", dismiss);
+  view.addEventListener("blur", onBlur);
+  view.addEventListener("focus", onFocus);
   view.addEventListener("resize", dismiss);
 
   return {
@@ -247,7 +260,8 @@ export function observeSelectionActions({
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
-      view.removeEventListener("blur", dismiss);
+      view.removeEventListener("blur", onBlur);
+      view.removeEventListener("focus", onFocus);
       view.removeEventListener("resize", dismiss);
     },
   };
