@@ -72,13 +72,13 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
 };
 
 describe("runtime choices when switching models", () => {
-  it("keeps supported modes and falls back to supervised when auto is unavailable", () => {
+  it("keeps supported modes and steps down to auto-accept edits when auto is unavailable", () => {
     const choices = runtimeModeChoicesForSupportedModes([
       "approval-required",
       "auto-accept-edits",
       "full-access",
     ]);
-    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("auto-accept-edits");
     expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
   });
 });

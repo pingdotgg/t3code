@@ -36,6 +36,18 @@ describe("draftSupportedRuntimeModes", () => {
   });
 });
 
+describe("resolveCompatibleRuntimeMode", () => {
+  // regression: #30538
+  it("shows Auto as Auto-accept edits on a provider without Auto", () => {
+    const { mode } = resolveCompatibleRuntimeMode("auto", [
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
+    ]);
+    expect(mode).toBe("auto-accept-edits");
+  });
+});
+
 describe("draftRuntimeModeLimitsInstance", () => {
   const claude = { instanceId: "claude" };
   const codex = { instanceId: "codex" };
