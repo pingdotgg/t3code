@@ -129,6 +129,13 @@ describe("parsePullRequestReference", () => {
     );
   });
 
+  it("accepts glab's default co alias for mr checkout", () => {
+    expect(parsePullRequestReference("glab mr checkout 42")).toBe("42");
+    expect(parsePullRequestReference("glab co 42")).toBe("42");
+    const url = "https://gitlab.com/acme/api/-/merge_requests/7";
+    expect(parsePullRequestReference(`glab co ${url}`)).toBe(url);
+  });
+
   it("accepts fj pr checkout commands", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
