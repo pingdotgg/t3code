@@ -613,9 +613,6 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   // no legacy key, with no fallback) or a SQLite write on top of one. Only this store writes
   // these keys.
   let clean: Preferences | null = null;
-  // The complete fallback this store wrote after SQLite refused a save. No row can be newer, so
-  // it stands in for one that cannot be read.
-  let currentFallbackAt: number | null = null;
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -648,7 +645,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     const preferences = parsePayload(payload ?? null);
     return payload === undefined || updatedAt === undefined || preferences === null
       ? { fallback: null, changes }
-      : { fallback: { payload, updatedAt, preferences }, changes };
+      : { fallback: { updatedAt, preferences }, changes };
   };
 
   const encode = Effect.fn("MobilePreferencesStore.encode")(function* (
@@ -679,10 +676,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-      currentFallbackAt = timestamp;
       return false;
     }
-    currentFallbackAt = null;
     if (fallbackAbsent) return true;
     yield* secureStorage
       .removeItem(PREFERENCES_FALLBACK_KEY)
@@ -790,9 +785,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
       clean = preferences;
     }
-    const known =
-      databaseAvailable || (fallback !== null && fallback.updatedAt === currentFallbackAt);
-    return { preferences, unread: known ? null : { fallback, changes } };
+    const seenAt = parsed === null ? undefined : parsedAt;
+    return { preferences, unread: databaseAvailable ? null : { seenAt, changes } };
   });
 
   const loadUnlocked = Effect.suspend(() =>
@@ -818,20 +812,20 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
             const next: Preferences = { ...current, ...patch };
+            const payload = yield* encode(PREFERENCES_KEY, next);
             if (unread !== null) {
-              // `next` lacks what the unreadable row holds, so only the patch is saved. Without a
-              // payload, older versions ignore this fallback instead of copying it over the row.
+              // A complete copy the caller saw takes the patch and keeps its time, so a newer row
+              // still wins. Without one, `next` lacks what the row holds, so only the patch is saved.
               const savedAt = yield* nextUpdatedAt;
               const added = Object.entries(patch).map(([key, value]) => [key, { value, savedAt }]);
               const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, {
-                payload: unread.fallback?.payload,
-                updatedAt: unread.fallback?.updatedAt,
+                payload: unread.seenAt === undefined ? undefined : payload,
+                updatedAt: unread.seenAt,
                 changes: { ...unread.changes, ...Object.fromEntries(added) },
               });
               yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
               return next;
             }
-            const payload = yield* encode(PREFERENCES_KEY, next);
             clean = null;
             const savedToDatabase = yield* saveJson(payload, undefined, wasClean);
             if (wasClean && savedToDatabase) {
