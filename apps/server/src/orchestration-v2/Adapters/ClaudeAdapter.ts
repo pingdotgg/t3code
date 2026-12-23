@@ -4744,27 +4744,6 @@ function claudeTaskTypeFromSdkMessage(message: SDKMessage): string | null {
   return typeof taskType === "string" ? taskType : null;
 }
 
-// Claude's own session-long socket watchers (e.g. the live-updates socket it
-// arms on an Artifact publish) run until the session ends. They are neither
-// subagents nor work the thread waits on. Ambient subagents stay subagents.
-function isClaudeAmbientTaskStarted(message: SDKMessage): boolean {
-  return (
-    message.type === "system" &&
-    message.subtype === "task_started" &&
-    Reflect.get(message, "ambient") === true &&
-    claudeTaskTypeFromSdkMessage(message) === "monitor_ws"
-  );
-}
-
-// Task frames after task_started carry only the task id.
-function claudeTaskIdFromSdkMessage(message: SDKMessage): string | null {
-  if (message.type !== "system") {
-    return null;
-  }
-  const taskId = Reflect.get(message, "task_id");
-  return typeof taskId === "string" ? taskId : null;
-}
-
 function isClaudeNonSubagentTask(message: SDKMessage): boolean {
   return isClaudeOpaqueBackgroundTaskType(claudeTaskTypeFromSdkMessage(message));
 }
@@ -7567,8 +7546,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Nested subagent completions notify their owner and never wake the root.
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
-        // Ambient tasks (see isClaudeAmbientTaskStarted); their frames are dropped.
-        const ambientTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
           Ref.get(nestedSubagentTaskIds).pipe(Effect.map((ids) => ids.has(taskId)));
         const recordWakeReport = (
@@ -15221,25 +15198,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly message: SDKMessage;
         }) {
           const message = input.message;
-          if (isClaudeAmbientTaskStarted(message)) {
-            const taskId = claudeTaskIdFromSdkMessage(message);
-            if (taskId !== null) {
-              yield* Ref.update(ambientTaskIds, (current) => new Set(current).add(taskId));
-            }
-            return;
-          }
-          const taskId = claudeTaskIdFromSdkMessage(message);
-          if (taskId !== null && (yield* Ref.get(ambientTaskIds)).has(taskId)) {
-            // task_notification is a task's last frame.
-            if (message.type === "system" && message.subtype === "task_notification") {
-              yield* Ref.update(ambientTaskIds, (current) => {
-                const next = new Set(current);
-                next.delete(taskId);
-                return next;
-              });
-            }
-            return;
-          }
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
           // The API answering again is recovery; a long text or tool input block emits nothing
@@ -16769,6 +16727,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* markOpenedNativeThread(nativeThreadId);
           }
           const newestTaskRuns = new Map<string, string>();
+          const ambientWatcherTaskIds = new Set<string>();
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
@@ -16783,6 +16742,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     // Run ids of one task sort in the order its runs opened, so an older one is late.
                     if (message.run_id < (newestTaskRuns.get(message.task_id) ?? "")) return;
                     newestTaskRuns.set(message.task_id, message.run_id);
+                  }
+                  // Claude's live-update watchers (one is armed on every Artifact publish) run until the
+                  // process ends and are not activity. Only task_started says a task is one.
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "task_started" &&
+                    message.task_type === "monitor_ws" &&
+                    message.ambient === true
+                  ) {
+                    ambientWatcherTaskIds.add(message.task_id);
+                    return;
+                  }
+                  if (
+                    message.type === "system" &&
+                    (message.subtype === "task_progress" ||
+                      message.subtype === "task_updated" ||
+                      message.subtype === "task_notification") &&
+                    ambientWatcherTaskIds.has(message.task_id)
+                  ) {
+                    return;
                   }
                   let firstInit = false;
                   if (

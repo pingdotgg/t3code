@@ -10333,8 +10333,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.awaitTerminal(1);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
 
-      // The watcher outlives its turn: its later frames, which carry only the task id, can
-      // arrive during the next one and must not reach routing.
+      // The watcher outlives its turn, and its later frames carry only the task id.
       yield* h.startTurn("Thanks.");
       yield* h.claude.emitAll([
         F.taskProgress({ taskId, description: "comment received" }),
