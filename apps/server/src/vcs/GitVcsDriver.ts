@@ -3103,10 +3103,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           yield* fileSystem.realPath(cwd),
           located.stdout.replace(/\n$/, ""),
         );
-        const directory = yield* fileSystem.makeTempDirectoryScoped({
-          directory: path.dirname(index),
-          prefix: "t3-index-",
-        });
+        const directory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          (created) =>
+            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+        );
         // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
         const copy = path.join(directory, "index");
         const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);

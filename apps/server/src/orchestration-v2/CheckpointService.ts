@@ -998,6 +998,10 @@ export const layer: Layer.Layer<
                   cwd: target.scope.cwd,
                   checkpointRef: preRewindRef,
                 });
+                // Next to a kept snapshot, the index may be what the earlier attempt left behind.
+                const putIndexBack = kept
+                  ? Effect.void
+                  : yield* checkpointStore.saveIndex(folder.cwd);
                 if (!kept) {
                   yield* checkpointStore.captureCheckpoint({
                     ...folder,
@@ -1005,10 +1009,6 @@ export const layer: Layer.Layer<
                   });
                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
                 }
-                // Next to a kept snapshot, the index may be what the earlier attempt left behind.
-                const putIndexBack = kept
-                  ? Effect.void
-                  : yield* checkpointStore.saveIndex(folder.cwd);
                 snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
