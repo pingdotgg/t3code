@@ -3029,104 +3029,139 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("asks Command Code's ask_user_question as a question with its options", () =>
-    Effect.gen(function* () {
-      const session = yield* openClaudeReplaySession(
-        [
-          ...claudeFrames.open.map((entry) =>
-            entry.frame.method === "initialize" && entry.type === "emit_inbound"
-              ? {
-                  ...entry,
-                  frame: {
-                    ...entry.frame,
-                    result: {
-                      protocolVersion: 1,
-                      agentCapabilities: {},
-                      authMethods: [],
-                      agentInfo: { name: "Command Code", version: "1.96.1" },
+  it.effect.each(["approval-required", "full-access"] as const)(
+    "asks Command Code's ask_user_question as a question with its options in %s",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open.map((entry) =>
+              entry.frame.method === "initialize" && entry.type === "emit_inbound"
+                ? {
+                    ...entry,
+                    frame: {
+                      ...entry.frame,
+                      result: {
+                        protocolVersion: 1,
+                        agentCapabilities: {},
+                        authMethods: [],
+                        agentInfo: { name: "Command Code", version: "1.96.1" },
+                      },
                     },
-                  },
-                }
-              : entry,
-          ),
-          {
-            type: "expect_outbound",
-            frame: { kind: "request", method: "session/prompt", params: "<any>" },
-          },
-          claudeFrames.update(CLAUDE_ROOT_SESSION, {
-            sessionUpdate: "tool_call",
-            toolCallId: "toolu_question",
-            title: "ask_user_question",
-            kind: "think",
-            status: "pending",
-            rawInput: {
-              questions: [
-                {
-                  question: "Which option do you pick?",
-                  header: "Pick one",
-                  options: [
-                    { label: "A", description: "Option A" },
-                    { label: "B", description: "Option B" },
-                  ],
-                },
-              ],
+                  }
+                : entry,
+            ),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
             },
-          }),
-          {
-            type: "emit_inbound",
-            frame: {
-              kind: "request",
-              method: "session/request_permission",
-              // Command Code 1.96.1 sends each question as a permission request whose
-              // allow_once options are the answers.
-              params: {
-                sessionId: CLAUDE_ROOT_SESSION,
-                toolCall: {
-                  toolCallId: "toolu_question",
-                  title: "Pick one: Which option do you pick?",
-                  kind: "other",
-                  status: "pending",
-                  rawInput: { question: "Which option do you pick?", options: ["A", "B"] },
-                },
-                options: [
-                  { optionId: "option_0", name: "A: Option A", kind: "allow_once" },
-                  { optionId: "option_1", name: "B: Option B", kind: "allow_once" },
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "tool_call",
+              toolCallId: "toolu_question",
+              title: "ask_user_question",
+              kind: "think",
+              status: "pending",
+              rawInput: {
+                questions: [
+                  {
+                    question: "Which option do you pick?",
+                    header: "Pick one",
+                    options: [
+                      { label: "A", description: "Option A" },
+                      { label: "B", description: "Option B" },
+                    ],
+                  },
                 ],
               },
+            }),
+            // Both questions of one tool call arrive under its id.
+            ...[1, 2].flatMap(() => [
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "request",
+                  method: "session/request_permission",
+                  // Command Code 1.96.1 sends each question as a permission request whose
+                  // allow_once options are the answers.
+                  params: {
+                    sessionId: CLAUDE_ROOT_SESSION,
+                    toolCall: {
+                      toolCallId: "toolu_question",
+                      title: "Pick one: Which option do you pick?",
+                      kind: "other",
+                      status: "pending",
+                      rawInput: { question: "Which option do you pick?", options: ["A", "B"] },
+                    },
+                    options: [
+                      { optionId: "option_0", name: "A: Option A", kind: "allow_once" },
+                      { optionId: "option_1", name: "B: Option B", kind: "allow_once" },
+                    ],
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: {
+                  kind: "response",
+                  method: "session/request_permission",
+                  result: "<any>",
+                },
+              },
+            ]),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
             },
-          },
-          {
-            type: "expect_outbound",
-            frame: {
-              kind: "response",
-              method: "session/request_permission",
-              result: "<any>",
-            },
-          },
-          {
-            type: "emit_inbound",
-            frame: {
-              kind: "response",
-              method: "session/prompt",
-              result: { stopReason: "end_turn" },
-            },
-          },
-          claudeFrames.closeRequest,
-          claudeFrames.closed,
-        ],
-        undefined,
-        false,
-        { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
-      );
-      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
-      const seen = yield* session.until(
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-      );
-      const request = seen.at(-1)!;
-      if (request.type !== "runtime_request.updated") throw new Error("Missing request");
-      assert.equal(request.runtimeRequest.kind, "user_input");
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          false,
+          { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+          undefined,
+          runtimeMode,
+        );
+        yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+        const itemIds = new Set<string>();
+        for (const optionId of ["option_1", "option_0"]) {
+          const seen = yield* session.until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "user_input_request" &&
+              event.turnItem.status === "waiting",
+          );
+          const request = seen.findLast((event) => event.type === "runtime_request.updated");
+          assert.equal(request?.runtimeRequest.kind, "user_input");
+          const item = seen.at(-1)!;
+          if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request") {
+            throw new Error("Missing question");
+          }
+          itemIds.add(item.turnItem.id);
+          const question = item.turnItem.questions[0]!;
+          assert.deepEqual(
+            question.options.map((option) => option.label),
+            ["A: Option A", "B: Option B"],
+          );
+          yield* session.runtime.respondToRuntimeRequest({
+            requestId: item.turnItem.requestId,
+            answers: { [question.id]: optionId },
+          });
+          let answer: unknown;
+          while (answer === undefined) {
+            const frame = (yield* Queue.take(session.outgoing)) as {
+              readonly result?: { readonly outcome?: unknown };
+            };
+            answer = frame.result?.outcome;
+          }
+          assert.deepEqual(answer, { outcome: "selected", optionId });
+        }
+        assert.equal(itemIds.size, 2);
+        assert.equal((yield* session.terminal).status, "completed");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect.each(["error", "end_turn"])(

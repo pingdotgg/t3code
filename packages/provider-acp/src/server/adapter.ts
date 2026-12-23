@@ -108,7 +108,9 @@ import {
   unreadToolCallUpdate,
   withTrackedChangedPaths,
   withUnknownChangedPaths,
+  extractAcpPermissionQuestion,
   withTrackedPermissionToolCall,
+  type AcpPermissionQuestion,
   type AcpPermissionRequest,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
@@ -619,14 +621,10 @@ export interface AcpAdapterV2Flavor {
       cwd: string | null,
     ) => Effect.Effect<EffectAcpSchema.WriteTextFileResponse, EffectAcpErrors.AcpError>;
   };
-  readonly extractPermissionQuestion?: (request: EffectAcpSchema.RequestPermissionRequest) =>
-    | {
-        readonly question: OrchestrationV2UserInputQuestion;
-        readonly respond: (
-          answers: ProviderUserInputAnswers,
-        ) => EffectAcpSchema.RequestPermissionResponse | undefined;
-      }
-    | undefined;
+  /** Replaces the shared `extractAcpPermissionQuestion`. */
+  readonly extractPermissionQuestion?: (
+    request: EffectAcpSchema.RequestPermissionRequest,
+  ) => AcpPermissionQuestion | undefined;
   /** Grok Auto asks only about classifier refusals; T3 policy must not auto-approve them. */
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -9516,14 +9514,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     )
                   : nativeParams;
               const transportRequestId = requestContext.requestId;
-              const permissionQuestion = flavor.extractPermissionQuestion?.(params);
+              const answerableParams =
+                flavor.answerablePermissionOptions === undefined
+                  ? params
+                  : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const permissionQuestion = (
+                flavor.extractPermissionQuestion ?? extractAcpPermissionQuestion
+              )(answerableParams);
               if (permissionQuestion !== undefined) {
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
                     applySteerBoundaryPermissionRequest(context, params).pipe(
                       Effect.as({
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
+                        // One tool call can ask several questions, each in its own request.
+                        nativeItemId: `${context.nativeTurnId}:question:${params.toolCall.toolCallId}:${transportRequestId}`,
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
@@ -9539,10 +9544,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
-              const answerableParams =
-                flavor.answerablePermissionOptions === undefined
-                  ? params
-                  : { ...params, options: flavor.answerablePermissionOptions(params) };
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,

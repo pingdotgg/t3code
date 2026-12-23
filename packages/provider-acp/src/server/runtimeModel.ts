@@ -18,6 +18,8 @@ import {
 } from "./clientPolicy.ts";
 import type {
   OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2UserInputQuestion,
+  ProviderUserInputAnswers,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
 } from "@t3tools/contracts";
@@ -1352,6 +1354,51 @@ export function embeddedTerminalIdsFromSessionUpdate(
 
 function isEmptyRecord(value: unknown): boolean {
   return isRecord(value) && Object.keys(value).length === 0;
+}
+
+export interface AcpPermissionQuestion {
+  readonly question: OrchestrationV2UserInputQuestion;
+  readonly respond: (
+    answers: ProviderUserInputAnswers,
+  ) => EffectAcpSchema.RequestPermissionResponse | undefined;
+}
+
+/**
+ * Several one-time choices and no way to reject are answers to a question, not an approval.
+ * Only kind `other` counts, so a command or an edit always stays under the runtime policy.
+ */
+export function extractAcpPermissionQuestion(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): AcpPermissionQuestion | undefined {
+  const { options, subject, toolCall } = request;
+  if (
+    toolCall.kind !== "other" ||
+    subject?.type === "command" ||
+    options.length < 2 ||
+    options.some((option) => option.kind !== "allow_once" || !option.optionId.trim()) ||
+    new Set(options.map((option) => option.optionId)).size !== options.length
+  ) {
+    return undefined;
+  }
+  const id = toolCall.toolCallId;
+  return {
+    question: {
+      id,
+      header: "Question",
+      question: toolCall.title?.trim() || "Choose an option.",
+      multiSelect: false,
+      allowCustomAnswer: false,
+      options: options.map((option) => {
+        const label = option.name.trim() || option.optionId;
+        return { value: option.optionId, label, description: label };
+      }),
+    },
+    respond: (answers) => {
+      const answer = answers[id];
+      const selected = options.find((option) => option.optionId === answer);
+      return selected && { outcome: { outcome: "selected", optionId: selected.optionId } };
+    },
+  };
 }
 
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
