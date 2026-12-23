@@ -78,6 +78,8 @@ export interface SelectableMarkdownTextProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly preserveSoftBreaks?: boolean;
+  /** A file or forge body, where `~text~` strikes through as on GitHub. In chat a single `~` is text. */
+  readonly singleTildeStrikethrough?: boolean;
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
   readonly onCopyThought?: () => void;

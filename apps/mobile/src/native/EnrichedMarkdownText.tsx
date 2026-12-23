@@ -494,6 +494,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
             hardSoftBreaks: props.preserveSoftBreaks ?? false,
             admonitions: true,
             preserveWindowsPaths: true,
+            doubleTildeStrikethrough: props.singleTildeStrikethrough !== true,
           }}
           enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
           onTaskListItemPress={props.onTaskListItemPress}

@@ -51,16 +51,18 @@ const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
-const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
-const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
-const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
-
-const NO_EXTENSIONS: MarkdownExtensions = {};
+const FILE_MARKDOWN: MarkdownExtensions = { singleTildeStrikethrough: true };
+const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { ...FILE_MARKDOWN, footnotes: "omit" };
+const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = {
+  ...FILE_MARKDOWN,
+  footnotes: "omit-seeded",
+};
+const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { ...FILE_MARKDOWN, footnotes: "only" };
 
 function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
   if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
   if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
-  return undefined;
+  return FILE_MARKDOWN;
 }
 
 interface LinkBase {
@@ -115,7 +117,7 @@ export function renderedMarkdownText(
   markdown: string,
   math: boolean,
   base: LinkBase,
-  extensions = NO_EXTENSIONS,
+  extensions = FILE_MARKDOWN,
 ): string {
   const root = wordsHast(markdown, {
     math,
@@ -546,7 +548,7 @@ export function ChunkedMarkdown(props: {
         breaks: false,
         escapeHtml: false,
         insights: false,
-        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+        extensions: chunkExtensions(footnotesMode),
       }),
     );
     fragmentsByPiece.set(item.chunk, fragments);

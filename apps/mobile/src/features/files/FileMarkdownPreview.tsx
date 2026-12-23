@@ -250,6 +250,7 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
+      singleTildeStrikethrough
       fileEmbedLabel={(href) =>
         markdownFileEmbedLabel(
           href,

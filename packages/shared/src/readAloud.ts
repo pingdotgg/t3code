@@ -24,7 +24,7 @@ import { parseThreadLinkHref } from "./threadLinks.ts";
 // Drive paths keep their backslashes as the reply's renderers do, so the same paths are files.
 const parser = unified()
   .use(remarkParse)
-  .use(remarkGfm)
+  .use(remarkGfm, { singleTilde: false })
   .use(remarkEndAutolinksAtScriptPunctuation)
   .use(remarkKeepWindowsPaths)
   .use(remarkCodexDirectives)

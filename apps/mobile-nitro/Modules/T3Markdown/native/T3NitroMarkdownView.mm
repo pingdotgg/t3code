@@ -678,6 +678,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _flags.latexMath = NO;
 #endif
     _flags.preserveWindowsPaths = YES;
+    // A single `~` is text, as in the Android renderer, which strikes through only `~~text~~`.
+    _flags.doubleTildeStrikethrough = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
     _linkMenus = [[ENRMLinkContextMenus alloc] init];
@@ -2262,6 +2264,7 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
           bgFlags.latexMath = NO;
 #endif
           bgFlags.preserveWindowsPaths = YES;
+          bgFlags.doubleTildeStrikethrough = YES;
         });
         MarkdownASTNode *ast = [bgParser parseMarkdown:mdCopy
                                                  flags:bgFlags

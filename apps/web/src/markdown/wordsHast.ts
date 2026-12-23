@@ -37,10 +37,15 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a written list number that breaks the sequence stays, so the bubble
+   * shows what the composer showed.
    */
   readonly userMessage?: boolean;
+  /**
+   * A file, notebook or forge body, where `~text~` strikes through as on GitHub. In chat a single
+   * `~` is text: people and agents write it for "about", ranges and home paths.
+   */
+  readonly singleTildeStrikethrough?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
   /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
@@ -1908,7 +1913,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    singleTilde: extensions.singleTildeStrikethrough === true,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,

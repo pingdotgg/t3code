@@ -123,7 +123,8 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   ];
 }
 
-const NO_EXTENSIONS: MarkdownExtensions = {};
+// Forges strike through `~text~`, so their bodies and comments do too.
+export const FORGE_MARKDOWN: MarkdownExtensions = { singleTildeStrikethrough: true };
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
 
 /** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
@@ -131,7 +132,7 @@ export function pullRequestFootnoteExtensions(
   extensions: MarkdownExtensions | undefined,
   footnotes: FootnoteMode,
 ): MarkdownExtensions {
-  const base = extensions ?? NO_EXTENSIONS;
+  const base = extensions ?? FORGE_MARKDOWN;
   let byMode = footnoteExtensions.get(base);
   if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
   let withMode = byMode.get(footnotes);
@@ -147,10 +148,10 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
 export function pullRequestMarkdownExtensions(
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
-  if (changeRequest === null) return NO_EXTENSIONS;
+  if (changeRequest === null) return FORGE_MARKDOWN;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  if (repositoryUrl === undefined) return FORGE_MARKDOWN;
   const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
@@ -161,6 +162,7 @@ export function pullRequestMarkdownExtensions(
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: sourceControlClients.get(changeRequest.provider).githubEmoji ?? false,
+      singleTildeStrikethrough: true,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -172,11 +174,11 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
+  extensions: FORGE_MARKDOWN,
 };
 const EMOJI_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTildeStrikethrough: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */

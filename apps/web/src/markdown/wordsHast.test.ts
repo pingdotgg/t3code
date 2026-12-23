@@ -310,6 +310,16 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps single tildes in replies and strikes them through in file and forge bodies", () => {
+    const markdown = "About ~4.5L, then (~£500). 10~20ms, was 80~90ms. ~~gone~~";
+    expect(wordsHtml(markdown)).toBe(
+      '<p dir="ltr">About ~4.5L, then (~£500). 10~20ms, was 80~90ms. <del>gone</del></p>',
+    );
+    expect(wordsHtml("~old~", { extensions: { singleTildeStrikethrough: true } })).toBe(
+      '<p dir="ltr"><del>old</del></p>',
+    );
+  });
+
   it("keeps the composer's tildes and list numbers in user messages", () => {
     const markdown = "Install as ~/a/x, then (~/b.md). ~one~ ~~two~~\n\n3. three\n5. five";
     expect(wordsHtml(markdown, { extensions: { userMessage: true } })).toBe(

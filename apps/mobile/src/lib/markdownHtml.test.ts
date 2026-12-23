@@ -305,3 +305,37 @@ it("keeps backslashes in drive paths in mobile Markdown prose", () => {
     { type: "paragraph", children: [{ type: "text", value: `${path} Then *this*.` }] },
   ]);
 });
+
+describe("single tildes in chat", () => {
+  const types = (node: Awaited<ReturnType<typeof parseMarkdown>>): string[] => [
+    node.type,
+    ...(node.children ?? []).flatMap(types),
+  ];
+  const chat = { preserveWindowsPaths: true, doubleTildeStrikethrough: true };
+
+  it.each([
+    "Latency is around 10~20ms (about 80~90% faster), saved under com~apple~CloudDocs.",
+    "Install as ~/folder-a/skills/x, then follow the guide (~/folder-a/guide.md).",
+    "- Run `ps aux | grep node`\n  - p50 is 10~20ms, was 80~90ms\n    - deeper 1~2 and 3~4",
+    "1. Run `ps aux | grep node`\n    - p50 is 10~20ms, was 80~90ms",
+    "- Type `string | null`:\n    - takes 10~20ms, was 80~90ms",
+    "1.\tp50 is 10~20ms, was 80~90ms",
+  ])("stay text in %j", async (markdown) => {
+    for (const source of [
+      markdown,
+      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+    ]) {
+      expect(types(await parseMarkdown(source, chat))).not.toContain("Strikethrough");
+      // GitHub's rule, which file and forge previews keep.
+      expect(types(await parseMarkdown(source, { preserveWindowsPaths: true }))).toContain(
+        "Strikethrough",
+      );
+    }
+  });
+
+  it("still strikes through double tildes", async () => {
+    const tree = await parseMarkdown("About ~5 min, ~~old~~ and ~10 more.", chat);
+    expect(types(tree).filter((type) => type === "Strikethrough")).toHaveLength(1);
+    expect(JSON.stringify(tree)).toContain("About ~5 min, ");
+  });
+});
