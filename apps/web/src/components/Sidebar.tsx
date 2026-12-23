@@ -51,6 +51,7 @@ import {
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
+  threadGroupEditTargets,
   threadGroupPinTargets,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
@@ -170,6 +171,7 @@ import {
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
+  readThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -264,7 +266,6 @@ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
   openThreadGroupDialog,
-  groupMembers,
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
@@ -4239,7 +4240,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               );
                               if (!checkThreadOperations(members, undefined, messages)) return;
                               if (kind === "dissolve" && !confirmThreadUngroup) {
-                                void setThreadGroups(ungrouped(groupMembers(outline.group.id)));
+                                void setThreadGroups(
+                                  ungrouped(
+                                    threadGroupEditTargets(readThreadShells(), outline.group.id),
+                                  ),
+                                );
                                 return;
                               }
                               openThreadGroupDialog({
