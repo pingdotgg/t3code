@@ -66,6 +66,9 @@ interface Owner {
   address: string | undefined;
 }
 
+/** How many attachments the clients upload to one environment at once. */
+export const ATTACHMENT_UPLOADS_PER_ENVIRONMENT = 3;
+
 /**
  * Every upload of an attachment, shared by key. Holders keep an upload running, and anyone who
  * needs its result joins the running upload instead of starting another. An upload is
