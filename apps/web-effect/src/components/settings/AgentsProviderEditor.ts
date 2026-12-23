@@ -1201,7 +1201,14 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
   const binaryPath = configValue(row.instance.config, "binaryPath");
   const usesCustomBinary = typeof binaryPath === "string" && binaryPath.trim() !== "";
   const installed = row.live?.installed === true;
-  const canInstall = row.live?.canInstall === true && !usesCustomBinary;
+  // client-runtime's isProviderCheckPending: until its first check (also after a settings change)
+  // a provider reads as not installed, though nothing is known yet.
+  const checking =
+    row.live !== undefined &&
+    !installed &&
+    row.live.status === "warning" &&
+    row.live.authStatus === "unknown";
+  const canInstall = row.live?.canInstall === true && !usesCustomBinary && !checking;
   // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH. The vendor
   // scripts (Claude Code, and Codex outside ChatGPT account mode) stop at an installed CLI.
   const offersInstall =
@@ -1220,19 +1227,21 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
         : m(msg`Checking ${{ name }}.`)
     : state?.phase === "failed"
       ? (state.message ?? m(msg("Install failed.")))
-      : usesCustomBinary
-        ? m(msg("Uses the custom binary path below. Installation keeps that path."))
-        : !installed && !canInstall
-          ? m(
-              msg(
-                "Automatic installation unavailable. Set a binary path or use another environment.",
-              ),
-            )
-          : installed
-            ? state?.installedVersion
-              ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
-              : m(msg("Installed."))
-            : m(msg`Install and manage ${{ name }}.`);
+      : checking
+        ? m(msg`Checking ${{ name }}.`)
+        : usesCustomBinary
+          ? m(msg("Uses the custom binary path below. Installation keeps that path."))
+          : !installed && !canInstall
+            ? m(
+                msg(
+                  "Automatic installation unavailable. Set a binary path or use another environment.",
+                ),
+              )
+            : installed
+              ? state?.installedVersion
+                ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
+                : m(msg("Installed."))
+              : m(msg`Install and manage ${{ name }}.`);
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,

@@ -98,6 +98,11 @@ export const WelcomeModel = Schema.Struct({
   /** Which found projects to import, by path. */
   picked: Schema.Record(Schema.String, Schema.Boolean),
   reviewingProjects: Schema.Boolean,
+  /**
+   * A `#agents:` visit with an earlier entry of this app to return to, which Back and Escape go
+   * back to. A browser sign-in that returns here has none: the entry before it is the sign-in site.
+   */
+  backInHistory: Schema.Boolean,
   /** Settings opened the page to import projects, which then show without a ready agent. */
   importOnly: Schema.Boolean,
   /** Agent history is read only after the user asks, with "Find my projects". */
@@ -128,7 +133,7 @@ export type WelcomeModel = typeof WelcomeModel.Type;
 
 export const WelcomeMessage = UiSchema.TaggedEnum({
   /** The page's `#hash`: Settings and setup links resume it at a section of one computer. */
-  ReadResumeHash: { hash: Schema.String },
+  ReadResumeHash: { hash: Schema.String, canGoBack: Schema.Boolean },
   PassedSignInStep: {},
   SucceededLoadWelcome: { environment: WelcomeAgentsEnvironment },
   FailedLoadWelcome: { message: Schema.String },
@@ -152,7 +157,7 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   /** The computer's stored project choices, from a visit cut short. */
   ReadImportSelection: { selection: Schema.NullOr(WelcomeImportSelection) },
   PressedStart: {},
-  /** Settings opened the page to import projects; Back or Escape returns there. */
+  /** Back or Escape: to Settings after a project review, or to the entry a `#agents:` visit left. */
   PressedBackToSettings: {},
   /** The import ran: what it brought, kept for a second Start, and what it could not. */
   FinishedImport: {
@@ -298,7 +303,10 @@ class ReadResumeHash extends Command.Service<ReadResumeHash>()("onboarding/ReadR
       Router.Router,
       (router) => () =>
         Effect.sync(() =>
-          WelcomeMessage.ReadResumeHash({ hash: router.location().hash.replace(/^#/, "") }),
+          WelcomeMessage.ReadResumeHash({
+            hash: router.location().hash.replace(/^#/, ""),
+            canGoBack: router.location().index > 0,
+          }),
         ),
     ),
   );
@@ -552,6 +560,7 @@ export const WelcomeView = Html.component({
         scanError: null,
         picked: {},
         reviewingProjects: false,
+        backInHistory: false,
         importOnly: false,
         scanRequested: false,
         includeUsage: true,
@@ -564,7 +573,7 @@ export const WelcomeView = Html.component({
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
       // the client knows it; a project review for an unknown one never falls back to another.
-      ReadResumeHash: ($, { hash }) => {
+      ReadResumeHash: ($, { hash, canGoBack }) => {
         const reviewProjects = hash.startsWith("projects:");
         const named =
           reviewProjects || hash.startsWith("agents:") ? hash.slice(hash.indexOf(":") + 1) : null;
@@ -581,7 +590,8 @@ export const WelcomeView = Html.component({
           reviewProjects || hash.startsWith("agents:") || setupInstanceId !== null
             ? ("passed" as const)
             : ("show" as const);
-        const step = $.evolve({ environmentId, setupInstanceId, signInStep }).run(
+        const backInHistory = hash.startsWith("agents:") && canGoBack;
+        const step = $.evolve({ environmentId, setupInstanceId, signInStep, backInHistory }).run(
           LoadWelcome.make({ environmentId, refresh: true }),
           ...(environmentId === null ? [] : [ReadImportSelection.make({ environmentId })]),
         );
@@ -691,14 +701,18 @@ export const WelcomeView = Html.component({
         return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
       },
       PressedBackToSettings: ($) =>
-        $.model.finishing || !$.model.reviewingProjects
+        $.model.finishing
           ? $.model
-          : $.run(
-              Router.replace(
-                AppRoute,
-                AppRoute.SettingsSection({ params: { section: "projects" } }),
-              ).pipe(Command.asNoop),
-            ),
+          : $.model.reviewingProjects
+            ? $.run(
+                Router.replace(
+                  AppRoute,
+                  AppRoute.SettingsSection({ params: { section: "projects" } }),
+                ).pipe(Command.asNoop),
+              )
+            : $.model.backInHistory
+              ? $.run(Router.Back.make({}).pipe(Command.asNoop))
+              : $.model,
       PressedStart: ($) => {
         // While the projects are hidden, starting skips them.
         const projectsOpen =
@@ -814,7 +828,7 @@ export const WelcomeView = Html.component({
     },
     subscriptions: ({ model }) => [
       // On the document, after popups and the sign-in terminal, which take Escape first.
-      model.reviewingProjects &&
+      (model.reviewingProjects || model.backInHistory) &&
         HtmlSubscription.onDocument("keydown", (press) =>
           press.key === "Escape" && !press.defaultPrevented && !press.composing
             ? WelcomeMessage.PressedBackToSettings()
@@ -1192,7 +1206,7 @@ export const WelcomeView = Html.component({
                           .class("text-sm text-muted-foreground/60")
                           .children(m(msg("Projects · after your first agent is ready"))),
                     h.div.class("flex items-center gap-3").children(
-                      model.reviewingProjects
+                      model.reviewingProjects || model.backInHistory
                         ? InlineButton(h, {
                             tone: "muted",
                             disabled: starting,

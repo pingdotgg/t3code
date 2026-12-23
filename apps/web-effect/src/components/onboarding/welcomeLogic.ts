@@ -7,7 +7,10 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isProviderCheckPending,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import * as Schema from "effect/Schema";
 
@@ -23,7 +26,7 @@ export type WelcomeAgentState =
 export function welcomeAgentState(provider: ServerProvider): WelcomeAgentState {
   if (!isProviderAvailable(provider)) return "attention";
   if (!provider.enabled || provider.status === "disabled") return "disabled";
-  if (!provider.installed && provider.status === "warning" && provider.auth.status === "unknown") {
+  if (isProviderCheckPending(provider)) {
     return provider.driver === "acpRegistry" ? "attention" : "checking";
   }
   if (!provider.installed) return "install";
