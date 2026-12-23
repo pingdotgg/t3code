@@ -135,7 +135,6 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { withoutUnfinishedHtmlTag } from "@t3tools/client-runtime/markdown-html";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import {
@@ -2215,10 +2214,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   );
   const renderedText = liveText ?? message.text;
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
-  const shownMarkdown = useMemo(() => {
-    const markdown = blankCodexQuestionFences(renderedText);
-    return message.streaming ? withoutUnfinishedHtmlTag(markdown) : markdown;
-  }, [renderedText, message.streaming]);
+  const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
     return null;
   }

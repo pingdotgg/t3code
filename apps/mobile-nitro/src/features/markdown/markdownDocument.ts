@@ -1033,6 +1033,10 @@ function plainText(node: MarkdownNode): string {
   return node.type === "break" ? " " : "value" in node ? node.value : "";
 }
 
+function holdsImage(node: MarkdownNode): boolean {
+  return node.type === "image" || ("children" in node && node.children.some(holdsImage));
+}
+
 /** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
 function markdownForAndroid(markdown: string): string {
   const [, source] = splitLeadingBom(markdown);
@@ -1040,19 +1044,19 @@ function markdownForAndroid(markdown: string): string {
   const visit = (node: MarkdownNode) => {
     const start = node.position?.start.offset ?? 0;
     const end = node.position?.end.offset ?? 0;
-    const written = source.slice(start, end);
     if (node.type === "image") {
-      edits.push({ start, end, content: written.replace(/\\&/g, "&") });
-      return;
-    }
-    const image = written.includes("![");
-    if (node.type === "link" && written.includes("](") && (image || written.endsWith(">)"))) {
+      edits.push({ start, end, content: source.slice(start, end).replace(/\\&/g, "&") });
+    } else if (node.type === "link" && source[start] === "[") {
+      const image = holdsImage(node);
       const words = plainText(node).replace(/\s+/g, " ").trim();
+      const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
+      const destination = source.slice(labelEnd, end);
+      // A named Markdown link stays as written; a converted `<a>` has its address in `<>`.
+      if (words && !image && !destination.startsWith("](<")) return;
       // An image without a name leaves the address, and a link with nothing in it goes.
       const label = (words || (image ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
-      const labelEnd = (node.children.at(-1)?.position?.end.offset ?? start) - start;
-      const destination = written.slice(written.indexOf("](", labelEnd)).replace(/\\&|&amp;/g, "&");
-      edits.push({ start, end, content: label && `[${label}${destination}` });
+      const content = label && `[${label}${destination.replace(/\\&|&amp;/g, "&")}`;
+      edits.push({ start, end, content });
     } else if ("children" in node) node.children.forEach(visit);
   };
   visit(parseMarkdownSource(markdown));

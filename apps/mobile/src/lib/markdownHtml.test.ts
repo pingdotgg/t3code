@@ -4,7 +4,6 @@ import {
   markdownHtmlContent,
   markdownWithHtml,
   type MarkdownNode,
-  withoutUnfinishedHtmlTag,
 } from "@t3tools/client-runtime/markdown-html";
 import {
   markdownForNativeParsing,
@@ -157,23 +156,6 @@ describe("HTML in native Markdown", () => {
 
   it("leaves no empty line after the checkbox of a task that opens with a block tag", () => {
     expect(markdownWithHtml("- [x] <h2>A</h2>").trimEnd()).toBe("- [x] A");
-  });
-
-  it("holds back a tag that is still being written, but no code or prose", () => {
-    const reply = 'Press <kbd class="x">Ctrl</kbd><!-- a > b --> now';
-    for (let end = 1; end <= reply.length; end += 1)
-      expect(markdownWithHtml(withoutUnfinishedHtmlTag(reply.slice(0, end)))).not.toMatch(/[<>]/);
-    for (const kept of [
-      "```html\n<div class=",
-      "`<div` and",
-      "Use `<div class=",
-      "a < b",
-      "i<n;",
-      "a <kbd\r\n\r\nb",
-    ])
-      expect(withoutUnfinishedHtmlTag(kept)).toBe(kept);
-    const fence = "```html\n<!-- open\n```\n\n";
-    expect(withoutUnfinishedHtmlTag(`${fence}Press <kbd cla`)).toBe(`${fence}Press `);
   });
 
   it("keeps anchor text unlinked for unsafe hrefs", () => {

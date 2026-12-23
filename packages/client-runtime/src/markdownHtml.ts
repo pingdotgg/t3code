@@ -3,7 +3,6 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
-import { splitMarkdownStreamBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 export const markdownParser = unified()
@@ -407,33 +406,6 @@ export function markdownHasHtml(markdown: string): boolean {
   const holdsHtml = (node: MarkdownNode): boolean =>
     node.type === "html" || ("children" in node && node.children.some(holdsHtml));
   return holdsHtml(parseMarkdownSource(markdown));
-}
-
-// The name must end like a tag's, so `i<n;` in a loop is not one.
-const UNFINISHED_TAG =
-  /<(?:!(?:-(?:-(?:(?!-->)[\s\S])*)?)?|\/?(?:[a-z][\w:-]*(?:[\s/](?:[^<>"']|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?)?)?)$/i;
-
-// A comment that opens its line runs past blank lines.
-const UNFINISHED_COMMENT_BLOCK = /^ {0,3}<!--(?:(?!-->)[\s\S])*(?![\s\S])/m;
-
-function blankedCode(node: MarkdownNode): MarkdownEdit[] {
-  if ("children" in node) return node.children.flatMap(blankedCode);
-  if (node.type !== "code" && node.type !== "inlineCode") return [];
-  const [start, end] = [node.position!.start.offset!, node.position!.end.offset!];
-  return [{ start, end, content: " ".repeat(end - start) }];
-}
-
-/** A streaming reply without the HTML tag or comment still being written at its end. */
-export function withoutUnfinishedHtmlTag(markdown: string): string {
-  const tail = markdown.slice(splitMarkdownStreamBlocks(markdown)?.finishedLength ?? 0);
-  if (!tail.includes("<")) return markdown;
-  const prose = applyMarkdownEdits(tail, blankedCode(parseMarkdownSource(tail)));
-  const comment = prose.search(UNFINISHED_COMMENT_BLOCK);
-  const open = comment < 0 ? prose.split(/\r?\n[ \t]*\r?\n/).at(-1)! : prose.slice(comment);
-  const tag = UNFINISHED_TAG.exec(open);
-  // A backtick left over opens a code span that is still being written.
-  const inCode = /(?<!\\)`/.test(open.slice(0, tag?.index).replace(/(`+)[^`]+\1/g, ""));
-  return tag && !inCode ? markdown.slice(0, -tag[0].length) : markdown;
 }
 
 /** What a line in the block at `start` begins with to stay in its quotes and list items. */
