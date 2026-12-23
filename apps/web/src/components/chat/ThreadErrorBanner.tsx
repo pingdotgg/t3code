@@ -1,4 +1,5 @@
 import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts";
+import { isNetworkFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
@@ -100,6 +101,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+  const message = getThreadErrorBannerMessage(error);
+  const network = isNetworkFailure({ class: errorClass, code: errorCode, message });
+  const withNetworkLabel = (text: string) =>
+    network ? gt`Network error: ${{ message: text }}` : text;
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
@@ -121,7 +126,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <ExpandableText
+              text={withNetworkLabel(error)}
+              collapsedText={withNetworkLabel(message)}
+            />
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (

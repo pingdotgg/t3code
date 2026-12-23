@@ -490,6 +490,7 @@
   "52faf41995975ee3": "Gotowe",
   "b5c3f1ccd2e94ddb": "Ty:",
   "94b8ad6efba40687": "Agent:",
+  "bb4618e0ce4f63fd": "Błąd sieci",
   "3b5b5a99c61ce092": "Obudzony",
   "1afc6188772d29dd": "Nie udało się uśpić wątku",
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
@@ -5541,6 +5542,7 @@
   "bd4f319919f61b8c": "Uruchomienie przerwane",
   "499d4cb718be8538": "Osiągnięto limit użycia",
   "257edec5a125ff6e": "Błąd dostawcy",
+  "d861fdd46a2cb46b": ["Błąd sieci, ponawianie (", ["progress"], ")"],
   "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
   "263afa19a3ef31de": [["attempt", "plural", { "few": ["Dostawca odzyskany (", ["progress"], " ponowne próby)"], "many": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"], "one": ["Dostawca odzyskany (", ["progress"], " ponowna próba)"], "other": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"] }]],
   "52d574b7f1eaf3ce": [

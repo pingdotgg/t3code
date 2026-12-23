@@ -5881,7 +5881,7 @@ function providerFailureFromResult(
   const apiErrorMessage =
     message.subtype === "success" &&
     message.terminal_reason === "api_error" &&
-    message.result.trim().startsWith("API Error:")
+    /^(?:API Error:|Request timed out)/.test(message.result.trim())
       ? withoutTrailingHighSurrogate(
           makeProviderFailure({ message: message.result }).message.slice(0, 500),
         )
@@ -5935,7 +5935,11 @@ function providerFailureFromResult(
 }
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
-  const errorName = message.error.replaceAll("_", " ");
+  // A null status is a connection error: no HTTP response arrived.
+  const errorName =
+    message.error_status === null && message.error === "unknown"
+      ? "connection error"
+      : message.error.replaceAll("_", " ");
   return makeProviderFailure({
     message: `Claude API ${errorName}.`,
     code:

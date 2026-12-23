@@ -21,6 +21,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { isNetworkFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
@@ -107,12 +108,15 @@ export function providerErrorPresentation(
   resolve: M = mSource,
   locale?: string,
 ): { readonly label: string; readonly detail: string } {
+  const network = isNetworkFailure(item.failure);
   if (item.retry === undefined) {
     return {
       label:
         item.failure.class === "usage_limit"
           ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
+          : network
+            ? resolve(msg("Network error"))
+            : item.title?.trim() || resolve(msg("Provider error")),
       detail: item.failure.message,
     };
   }
@@ -123,7 +127,9 @@ export function providerErrorPresentation(
   const counts = { progress, attempt: item.retry.attempt };
   const label =
     item.status === "running"
-      ? resolve(msg`Retrying provider (${{ progress }})`)
+      ? network
+        ? resolve(msg`Network error, retrying (${{ progress }})`)
+        : resolve(msg`Retrying provider (${{ progress }})`)
       : item.status === "completed"
         ? resolve(
             msg`${plural(
@@ -145,15 +151,17 @@ export function providerErrorPresentation(
                   },
                 )}`,
               )
-            : resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Provider error after ${{ progress: counts.progress }} retry`,
-                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
+            : network
+              ? resolve(msg("Network error"))
+              : resolve(
+                  msg`${plural(
+                    { attempt: counts.attempt },
+                    {
+                      one: part`Provider error after ${{ progress: counts.progress }} retry`,
+                      other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                    },
+                  )}`,
+                )
           : resolve(msg`Provider retry stopped (${{ progress }})`);
   const retryDelay =
     item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
