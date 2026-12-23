@@ -9,8 +9,8 @@ import {
   commandTimeLeft,
   hasCommandProgress,
 } from "@t3tools/client-runtime/state/command-progress-display";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";

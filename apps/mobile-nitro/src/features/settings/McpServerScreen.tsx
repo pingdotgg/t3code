@@ -4,10 +4,13 @@ import {
   draftProblemSection,
   keepsSavedValue,
   newVariableDraft,
+  STARTUP_HINT,
+  STARTUP_LABEL,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
+import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -58,6 +61,9 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { id, mode, draft, saving } = editor;
   const names = useServerNames(editor);
+  const startup = mcpStartupChoice(
+    useAtomValue(serverEnvironment.configValueAtom(editor.environmentId))?.managedPolicy,
+  );
   const [failure, setFailure] = useState<string | null>(null);
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
@@ -235,6 +241,16 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
+        {http || startup === null ? null : (
+          <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
+            <ToggleRow
+              title={m(STARTUP_LABEL)}
+              value={draft.eager}
+              disabled={saving || startup === "locked"}
+              onChange={(eager) => update({ eager })}
+            />
+          </GroupedSection>
+        )}
         {http ? (
           <GroupedSection
             key="client"

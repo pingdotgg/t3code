@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2CommandProgress,
   OrchestrationV2CommandProgressHint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export type CommandProgress = OrchestrationV2CommandProgress;
 

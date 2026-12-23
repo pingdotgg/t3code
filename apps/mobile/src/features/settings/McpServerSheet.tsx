@@ -9,6 +9,8 @@ import {
   keepsSavedValue,
   newVariableDraft,
   saveServerDraft,
+  STARTUP_HINT,
+  STARTUP_LABEL,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
@@ -19,7 +21,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";
@@ -54,10 +58,12 @@ export function McpServerSheet(props: {
   const quiet = { reportFailure: false, reportDefect: false };
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, quiet);
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, quiet);
-  const names = Object.keys(
-    useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const names = Object.keys(settings?.mcpServers ?? {});
+  const startup = mcpStartupChoice(
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
   );
-  const [draft, setDraft] = useState(() => initialDraft(mode));
+  const [draft, setDraft] = useState(() => initialDraft(mode, settings?.eagerMcpServers ?? []));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -105,6 +111,7 @@ export function McpServerSheet(props: {
           appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
           server,
         ),
+      canSetStartup: startup === "editable",
     });
     if (result === null) {
       setSaving(false);
@@ -298,6 +305,16 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         </View>
+        {http || startup === null ? null : (
+          <ListSection footer={m(STARTUP_HINT)}>
+            <ListToggleRow
+              label={m(STARTUP_LABEL)}
+              value={draft.eager}
+              disabled={saving || startup === "locked"}
+              onValueChange={(eager) => update({ eager })}
+            />
+          </ListSection>
+        )}
         {http ? (
           <View
             onLayout={({ nativeEvent }) => {

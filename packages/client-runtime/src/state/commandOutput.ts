@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2CommandProgress,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,

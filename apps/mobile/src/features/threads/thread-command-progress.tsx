@@ -8,7 +8,7 @@ import {
   commandTimeLeft,
   hasCommandProgress,
 } from "@t3tools/client-runtime/state/command-progress-display";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 

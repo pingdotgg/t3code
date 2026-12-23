@@ -10,14 +10,10 @@ import {
   commandTimeLeft,
   hasCommandProgress,
 } from "@t3tools/client-runtime/state/command-progress-display";
-import type {
-  EnvironmentId,
-  OrchestrationV2CommandProgress,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CommandProgress } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useLocale, useMessages } from "gt-react";
 
 import { tickTextContent } from "~/lib/tickTextContent";
