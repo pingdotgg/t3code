@@ -161,6 +161,7 @@ import {
   stripT3PromptInstructions,
   t3RuntimeSuffixStart,
   unwrapT3PromptEnvelope,
+  t3AcpInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -297,6 +298,8 @@ export interface AcpAdapterRuntimeInput {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
+  /** T3's instructions as this runtime opens; only `sessionCarriesInstructions` flavors use them. */
+  readonly sessionInstructions: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
@@ -852,10 +855,11 @@ export interface AcpAdapterFlavor {
    */
   readonly supportsImagePrompts?: boolean;
   /**
-   * True when this session's native system prompt carries T3's PR-linking instructions, so
-   * turns omit them. Must use the same negotiated check that sent them on session setup.
+   * True when this session's native system prompt carries T3's PR-linking instructions and
+   * `sessionInstructions`, so turns omit them until the mode or tools change. Must use the
+   * same negotiated check that sent them on session setup.
    */
-  readonly sessionCarriesPullRequestLinking?: (
+  readonly sessionCarriesInstructions?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => boolean;
 }
@@ -3831,6 +3835,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeGeneration: number,
           agentRequests: Set<string>,
           mcpContext: AcpMcpContext,
+          instructionState: T3AcpInstructionState,
           resumeSessionId?: string,
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
@@ -3848,6 +3853,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+            sessionInstructions: t3AcpInstructions(instructionState),
             interruptPromptOnCancel: false,
             clientCapabilities: {
               fs: {
@@ -3911,6 +3917,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let runtimeStartedAt = 0;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
+        let runtimeInstructionState: T3AcpInstructionState | undefined;
+        const readInstructionState = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          interactionMode: ProviderInteractionMode,
+        ) {
+          const mcpSession = threadId === null ? undefined : yield* mcpSessions.read(threadId);
+          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          return {
+            interactionMode,
+            hasT3Mcp: mcpSession !== undefined,
+            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            ...(toolExposure === undefined ? {} : { toolExposure }),
+          } satisfies T3AcpInstructionState;
+        });
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
         yield* Effect.addFinalizer(() =>
@@ -9348,11 +9369,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeThreadId = threadId;
           const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
+          runtimeInstructionState = yield* readInstructionState(
+            threadId,
+            input.runtimePolicy.interactionMode,
+          );
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
+              makeRuntimeInput(
+                runtimeGeneration,
+                openAgentRequests,
+                mcpContext,
+                runtimeInstructionState,
+                resumeSessionId,
+              ),
             )
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
@@ -9420,6 +9451,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stagedSessionUpdates.push(notification);
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
+          const replacementInstructionState = yield* readInstructionState(
+            threadId,
+            input.runtimePolicy.interactionMode,
+          );
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readSessionMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
@@ -9429,6 +9464,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   replacementGeneration,
                   replacementAgentRequests,
                   mcpContext,
+                  replacementInstructionState,
                   undefined,
                   handleCandidateTermination,
                 ),
@@ -9487,6 +9523,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
                   runtimeMcpBridge = replacementMcpBridge;
+                  runtimeInstructionState = replacementInstructionState;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
                   prepareTerminalEnvironment(
@@ -11176,15 +11213,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
-          const instructionState = {
-            interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasT3Mcp: mcpSession !== undefined,
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
-            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
-            ...(toolExposure === undefined ? {} : { toolExposure }),
-          } satisfies T3AcpInstructionState;
+          const instructionState = yield* readInstructionState(
+            turnInput.threadId,
+            turnInput.runtimePolicy.interactionMode,
+          );
           const userText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
@@ -11209,8 +11241,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
-          const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
+          const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const sessionCarriesInstructions =
+            sessionSetup !== null &&
+            flavor.sessionCarriesInstructions?.(sessionSetup.initializeResult) === true;
+          // Compaction drops what prompts delivered, never what the system prompt carries.
+          const previousInstructionState =
+            (compactionMarker === undefined
+              ? (yield* Ref.get(promptInstructionStates)).get(sessionId)
+              : undefined) ?? (sessionCarriesInstructions ? runtimeInstructionState : undefined);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(
             turnInput.appContext,
@@ -11222,11 +11262,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : t3AcpPromptWithInstructions({
                 prompt: messageText,
                 state: instructionState,
-                ...(previousInstructionState === undefined || compactionMarker !== undefined
+                ...(previousInstructionState === undefined
                   ? {}
                   : { previousState: previousInstructionState }),
               });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
           // The live value includes the agent's default; only the spec's category is named as effort.
           const thoughtLevel = (yield* runtime.getConfigOptions).find(
             (option) => option.type === "select" && option.category === "thought_level",
@@ -11238,9 +11277,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             reasoningEffort:
               thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined,
             runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+            pullRequestLinking: !sessionCarriesInstructions,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
@@ -11270,7 +11307,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             prompt,
-            instructionState: text === messageText ? undefined : instructionState,
+            instructionState: isNativeSlashCommand ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             appContextEntries,
             compactionMarker,

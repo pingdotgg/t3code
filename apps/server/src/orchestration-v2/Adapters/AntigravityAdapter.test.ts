@@ -3357,6 +3357,49 @@ describe("AntigravityAdapter session system prompt", () => {
         assert.isUndefined(agy.controller().attachedInput().sessionMeta?.(agyInit("1.5.1")));
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("keeps instructions out of a resumed session's turns until the mode changes", () =>
+    Effect.gen(function* () {
+      const appended: Array<string | undefined> = [];
+      const agy = yield* openAgyHarness({
+        initialNativeThreadId: SESSION_ID,
+        runtime: (_index, input) => {
+          appended.push(input.sessionSystemPromptAppend);
+          return {
+            initializeResult: agyInit("1.6.2", {
+              agentCapabilities: {
+                loadSession: true,
+                sessionCapabilities: { resume: {} },
+                _meta: { antigravity: { systemPrompt: { append: true } } },
+              },
+            }),
+          };
+        },
+      });
+      const sent = () => encodeJson(agy.controller().prompts().at(-1)?.prompt);
+      assert.include(appended[0], "<pull_request_linking>");
+      assert.include(appended[0], "T3 Code interaction mode: Default");
+
+      yield* agy.thread.turn("first");
+      assert.notInclude(sent(), "<t3_code_instructions>");
+
+      yield* agy.controller().emitSessionUpdate({
+        sessionUpdate: "compaction_update",
+        compactionId: "compact-1",
+        status: "completed",
+      });
+      yield* agy.thread.turn("after compaction");
+      assert.notInclude(sent(), "<t3_code_instructions>");
+      assert.include(sent(), "<runtime_info>");
+      yield* agy.thread.turn("again");
+      assert.notInclude(sent(), "<runtime_info>");
+
+      yield* agy.thread.turn("plan it", { runtimePolicy: { interactionMode: "plan" } });
+      assert.include(sent(), "T3 Code interaction mode: Plan");
+      yield* agy.thread.turn("build it");
+      assert.include(sent(), "T3 Code interaction mode: Default");
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter update_steps checklist", () => {
