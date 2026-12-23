@@ -19,6 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -97,14 +98,12 @@ interface HarnessOptions {
     request: HttpClientRequest.HttpClientRequest,
   ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
-  readonly arch?: NodeJS.Architecture;
   readonly path?: string;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
-  readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
   readonly useDefaultValidation?: boolean;
-  readonly connectTimeout?: boolean;
+  readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
   readonly manifest?: Effect.Effect<ModelManifest.ModelManifestData>;
   readonly native?: boolean;
   readonly nativeVersion?: string;
@@ -122,11 +121,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const baseDir =
     options.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" }));
   const platform = options.platform ?? hostPlatform;
-  const arch = options.arch ?? "x64";
   const archive = options.archive ?? completeArchive;
   const asset =
     options.asset === undefined ? yield* releaseAsset(archive, platform) : options.asset;
-  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-${arch}`);
+  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-x64`);
   if (options.baseDir === undefined && HostProcess.Platform.defaultValue() !== "win32") {
     const versionsDir = path.join(managedDirectory, "versions");
     yield* Effect.addFinalizer(() =>
@@ -185,7 +183,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
       : (effect) => effect,
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(HostProcess.Architecture, arch),
+    Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: options.manifest ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -214,16 +212,6 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
                 new Response(JSON.stringify(options.nativeManifest?.(manifest) ?? manifest)),
               );
             });
-          }
-          if (options.connectTimeout) {
-            return Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: new Error("Connect Timeout Error (attempted address: dl.google.com:443)"),
-                }),
-              }),
-            );
           }
           if (options.download) return Effect.succeed(options.download(request));
           const response = HttpClientResponse.fromWeb(
@@ -1485,6 +1473,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* fs.readFileString(externalExecutable)).toBe("external cli");
         expect(yield* fs.readFileString(profilePath)).toBe("{}");
       }),
+  );
+
+  it.effect("installs on Windows when the validation process exits during cleanup", () =>
+    Effect.gen(function* () {
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const initializeResult = {
+        protocolVersion: 1,
+        agentInfo: { name: "Antigravity ACP Server", version: assetVersion },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {} },
+          auth: { logout: {} },
+        },
+        authMethods: [{ id: "oauth-personal", name: "Google" }],
+      };
+      const agent = `
+        const result = ${JSON.stringify(initializeResult)};
+        require("node:readline")
+          .createInterface({ input: process.stdin })
+          .once("line", (line) => {
+            const { id } = JSON.parse(line);
+            const response = JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n";
+            process.stdout.write(response);
+          });
+      `;
+      const node = yield* HostProcess.ExecutablePath;
+      const { installation } = yield* makeHarness({
+        platform: "win32",
+        archive: Buffer.from(serverContents),
+        useDefaultValidation: true,
+        spawner: ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.command.endsWith("agy.exe")) {
+            return nodeSpawner.spawn(command);
+          }
+          return nodeSpawner.spawn(ChildProcess.make(node, ["-e", agent])).pipe(
+            Effect.map((child) =>
+              ChildProcessSpawner.makeHandle({
+                ...child,
+                // The process exits while taskkill is running, so the fallback kill fails.
+                kill: () =>
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "ChildProcess",
+                      method: "kill",
+                      description: "Failed to kill child process",
+                    }),
+                  ),
+              }),
+            ),
+          );
+        }),
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: assetVersion,
+      });
+    }),
   );
 
   it.effect("publishes a Windows release once a transient EPERM on the release rename clears", () =>
