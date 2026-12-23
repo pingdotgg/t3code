@@ -14,6 +14,7 @@ import {
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
+  markdownWithoutFileLinks,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -239,10 +240,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = preparedForRenderer(props.text, props.windowsDrivePaths);
+  const forge = props.variant === "forge";
+  const preparedText = forge
+    ? markdownWithoutFileLinks(props.text, Platform.OS === "ios")
+    : preparedForRenderer(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+    forge ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
   );
   const {
     citationGroup,

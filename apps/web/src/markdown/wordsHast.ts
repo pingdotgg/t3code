@@ -83,6 +83,7 @@ export interface WordsHastOptions {
   readonly insights: boolean;
   /** An agent's reply: a Codex question block that ends it renders without its `:::` lines. */
   readonly questions?: boolean;
+  readonly localFileLinks?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -935,7 +936,8 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
-  for (const { index, path } of absoluteFilePathMatches(value)) {
+  const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
+  for (const { index, path } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A path in prose holds no escapes: `%20` in it is part of the file's name.
     const href = path.replaceAll("%", "%25");
