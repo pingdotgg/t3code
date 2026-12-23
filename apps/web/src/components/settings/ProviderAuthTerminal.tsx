@@ -13,14 +13,21 @@ export default function ProviderAuthTerminal({
 }: {
   readonly output: string;
   readonly outputOffset?: number | undefined;
-  readonly onResponse: (response: Extract<ProviderAuthResponse, { type: "terminal" }>) => void;
+  /** `onError` shows inside this terminal, so it goes away when sign-in moves to another step. */
+  readonly onResponse: (
+    response: Extract<ProviderAuthResponse, { type: "terminal" }>,
+    onError: (message: string) => void,
+  ) => void;
 }) {
   const gt = useGT();
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);
   const written = useRef(0);
   const [error, setError] = useState<string | null>(null);
   // The surface captures its callbacks once at creation.
-  const respond = useStableCallback(onResponse);
+  const respond = useStableCallback(
+    (response: Extract<ProviderAuthResponse, { type: "terminal" }>) =>
+      onResponse(response, setError),
+  );
   const offset = outputOffset ?? output.length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes new auth output into the imperative Ghostty terminal surface
   useEffect(() => {

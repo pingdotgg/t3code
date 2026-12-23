@@ -130,7 +130,7 @@ const check = (
 
 describe("KiroProvider", () => {
   // `whoami` outputs recorded from Kiro CLI 2.27.0.
-  it.effect("asks for kiro-cli login when Kiro is signed out", () =>
+  it.effect("asks for a sign-in when Kiro is signed out", () =>
     Effect.gen(function* () {
       const { snapshot } = yield* check({
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
@@ -139,7 +139,7 @@ describe("KiroProvider", () => {
       assert.equal(snapshot.status, "error");
       assert.equal(snapshot.version, "2.27.0");
       assert.equal(snapshot.auth.status, "unauthenticated");
-      assert.include(snapshot.message ?? "", "kiro-cli login");
+      assert.include(snapshot.message ?? "", "Sign in to continue");
     }),
   );
 

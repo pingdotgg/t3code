@@ -424,7 +424,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
       version,
       status: "error",
       auth,
-      message: "Kiro CLI is installed but not signed in. Run `kiro-cli login`.",
+      message: "Kiro CLI is installed but not signed in. Sign in to continue.",
     });
   }
   // Signed out, `--list-models` starts a browser login instead, and the agent
