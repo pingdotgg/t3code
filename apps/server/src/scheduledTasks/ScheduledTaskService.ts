@@ -1964,15 +1964,19 @@ export const layer = Layer.effect(
     const rezoneSlots = Effect.fn("ScheduledTaskService.rezoneSlots")(function* (
       now: DateTime.Zoned,
     ) {
-      const rows = yield* selectAllRows();
+      const rows = yield* sql<{
+        readonly task_id: string;
+        readonly schedule_json: string;
+        readonly next_run_at: string;
+      }>`
+        SELECT task_id, schedule_json, next_run_at FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+      `.pipe(NodeSqliteClient.readOnly);
       for (const row of rows) {
-        if (row.enabled !== 1 || row.next_run_at === null || row.last_run_status === "running") {
-          continue;
-        }
-        const decoded = yield* Effect.result(decodeRow(row));
+        const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
         const saved = DateTime.make(row.next_run_at);
-        if (Result.isFailure(decoded) || Option.isNone(saved)) continue;
-        const slot = rezonedFixedTimeSlot(decoded.success.schedule, saved.value, now);
+        if (Option.isNone(schedule) || Option.isNone(saved)) continue;
+        const slot = rezonedFixedTimeSlot(schedule.value, saved.value, now);
         if (slot === null) continue;
         yield* sql`
           UPDATE scheduled_tasks SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}
