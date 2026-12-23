@@ -39,7 +39,12 @@ import { vi } from "vite-plus/test";
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import {
+  CURSOR_TEST_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  openCursorHarness,
+} from "./fakeCursorRunner.ts";
 import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -470,7 +475,8 @@ describe("CursorAdapter", () => {
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
-      const { harness, thread } = yield* openCursorHarness({
+      const openedModels: Array<string | undefined> = [];
+      const runner = makeCursorRunner({
         agentId: "native-cursor-error",
         onSend: ({ input, agentId, runId, sendIndex }) =>
           Effect.sync(() => {
@@ -492,6 +498,12 @@ describe("CursorAdapter", () => {
             };
           }),
       });
+      const { harness, thread, instanceId } = yield* openCursorHarness({
+        open: (openInput) => {
+          openedModels.push(openInput.options.model?.id);
+          return runner.open(openInput);
+        },
+      });
       const first = yield* thread.turn("continue");
       assert.equal(first.terminal.status, "failed");
       assert.equal(first.terminal.failure?.class, "transport_error");
@@ -503,6 +515,12 @@ describe("CursorAdapter", () => {
         JSON.stringify(harness.events().slice(beforeCompact)),
         "Summary of the conversation so far",
       );
+
+      // summarize() runs on the agent's own model, so a switched model reopens the agent.
+      assert.deepEqual(openedModels, ["composer-2.5"]);
+      const modelSelection = { instanceId, model: "composer-2" };
+      yield* (yield* thread.compact("/compact", { modelSelection })).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

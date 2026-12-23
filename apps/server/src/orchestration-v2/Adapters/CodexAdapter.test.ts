@@ -2581,7 +2581,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
+      const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "native-compaction",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
@@ -2634,8 +2634,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
-      const turn = yield* thread.compact("/compact");
+      const turn = yield* thread.compact("/compact", {
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-switched-to" },
+      });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      // The compact request names no model, so the switched one has to reach the thread first.
+      const [settings, compact] = controller.requests().slice(-2);
+      assert.equal(settings?.method, "thread/settings/update");
+      assert.propertyVal(settings?.params, "model", "gpt-switched-to");
+      assert.equal(compact?.method, "thread/compact/start");
       const items = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));

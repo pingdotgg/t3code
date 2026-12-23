@@ -11758,11 +11758,15 @@ export const ServerRequest = Schema.suspend(() =>
 export type ThreadSettingsUpdateParams = {
   readonly threadId: string;
   readonly serviceTier?: string | null;
+  readonly model?: string;
+  readonly effort?: string;
 };
 export const ThreadSettingsUpdateParams = Schema.suspend(() =>
   Schema.Struct({
     threadId: Schema.String,
     serviceTier: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
   }).annotate({ title: "ThreadSettingsUpdateParams", identifier: "ThreadSettingsUpdateParams" }),
 );
 

@@ -10,6 +10,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -1042,10 +1043,15 @@ const addCursorTurnUsage = (
   };
 };
 
+const isCompressCommand = (message: ProviderAdapter.ProviderAdapterTurnMessage) =>
+  message.text.trim() === "/compress" && message.attachments.length === 0;
+
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  /** The SDK's own model for this agent: from opening it, then from each send. */
+  readonly modelSelection: ModelSelection;
 }
 
 export interface CursorAdapterOptions {
@@ -2921,6 +2927,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
+          readonly summarize?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
@@ -2936,7 +2943,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
-            existing.session.isAlive?.() !== false
+            existing.session.isAlive?.() !== false &&
+            // agent.summarize() takes no model and runs on the agent's own, so a switched model
+            // needs a reopened agent. Closing one stops its background shells, so those keep it.
+            (openInput.summarize !== true ||
+              backgroundShells.size > 0 ||
+              modelSelectionsEqual(existing.modelSelection, openInput.modelSelection))
           ) {
             return existing;
           }
@@ -2986,6 +2998,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             nativeThreadId: sdkSession.agentId,
             storeCwd,
             session: sdkSession,
+            modelSelection: openInput.modelSelection,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
           if (sdkSession.ended !== undefined) {
@@ -3053,7 +3066,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           interrupted: string | undefined,
         ) {
           const rawText = turnInput.message.text;
-          if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
+          if (isCompressCommand(turnInput.message)) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
           const newText = t3OrchestrationPrompt({
@@ -3156,6 +3169,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
               reportLaunch: true,
+              summarize: isCompressCommand(turnInput.message),
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const known = yield* Ref.get(told);
@@ -3332,6 +3346,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
               });
+            }
+            if (!compacted) {
+              yield* Ref.update(liveAgent, (live) =>
+                live?.session === agent.session
+                  ? { ...live, modelSelection: turnInput.modelSelection }
+                  : live,
+              );
             }
             if (!compacted && resume !== "native") {
               yield* Ref.set(interruptedPrompt, null);
