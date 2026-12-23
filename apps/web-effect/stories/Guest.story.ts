@@ -21,10 +21,18 @@ it.effect(
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // The page's content sits in a main landmark, as in apps/web.
+      yield* play
+        .expect(Locator.inside(HtmlLocator.role("main"), HtmlLocator.label("Your name")))
+        .toExist();
       yield* play.type(HtmlLocator.label("Your name"), "Ada");
       yield* play.click(HtmlLocator.role("button", { name: "Join" }));
 
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play
+        .expect(
+          Locator.inside(HtmlLocator.role("main"), Locator.text("Added clamp to src/math.ts.")),
+        )
+        .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Load earlier turns" })).toExist();
       yield* play.expect(Locator.text("Can you add tests too?")).toExist();
       yield* play.expect(Locator.text("Waiting for approval")).toExist();

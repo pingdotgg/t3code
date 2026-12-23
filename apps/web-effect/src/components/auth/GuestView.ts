@@ -460,7 +460,7 @@ export const GuestView = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const theme = h.props.theme ?? "dark";
       const Notice = (title: string, detail: string | null = null) =>
-        h.div
+        h.main
           .class("m-auto flex max-w-sm flex-col gap-1 p-6 text-center")
           .children(
             h.p.class("text-sm font-medium").children(title),
@@ -478,43 +478,46 @@ export const GuestView = Html.component({
       if (model.access === "name") {
         const joining = h.isRunning(RedeemInvite);
         return frame.children(
-          h.form
-            .class("m-auto flex w-full max-w-xs flex-col gap-3 p-6")
-            .on("submit", GuestMessage.SubmittedName())
-            .children(
-              h.h1.class("text-base font-medium").children(m(msg("Join a shared thread"))),
-              h.label
-                .attr("for", "guest-name")
-                .class("flex flex-col gap-1.5 text-sm")
-                .children(
-                  m(msg("Your name")),
-                  Input(h, {
-                    value: model.name,
-                    disabled: joining,
-                    onUpdate: (value) => GuestMessage.UpdatedName({ value }),
-                  })
-                    .attr("id", "guest-name")
-                    .attr("aria-label", m(msg("Your name")))
-                    .attr("dir", "auto")
-                    .attr("autocomplete", "name")
-                    .attr("maxlength", String(GUEST_NAME_MAX_LENGTH)),
-                ),
-              model.joinError === null
-                ? null
-                : Alert(h, { variant: "error", size: "sm" }).children(model.joinError),
-              Button(h, { type: "submit", disabled: joining || model.name.trim() === "" }).children(
-                m(msg({ context: "verb, join a shared thread" })`Join`),
-              ),
-              h.p
-                .class("text-xs text-muted-foreground")
-                .children(
-                  m(
-                    msg(
-                      "The owner sees your name and approves each message before the agent gets it.",
+          h.main.class("m-auto w-full max-w-xs").children(
+            h.form
+              .class("flex flex-col gap-3 p-6")
+              .on("submit", GuestMessage.SubmittedName())
+              .children(
+                h.h1.class("text-base font-medium").children(m(msg("Join a shared thread"))),
+                h.label
+                  .attr("for", "guest-name")
+                  .class("flex flex-col gap-1.5 text-sm")
+                  .children(
+                    m(msg("Your name")),
+                    Input(h, {
+                      value: model.name,
+                      disabled: joining,
+                      onUpdate: (value) => GuestMessage.UpdatedName({ value }),
+                    })
+                      .attr("id", "guest-name")
+                      .attr("aria-label", m(msg("Your name")))
+                      .attr("dir", "auto")
+                      .attr("autocomplete", "name")
+                      .attr("maxlength", String(GUEST_NAME_MAX_LENGTH)),
+                  ),
+                model.joinError === null
+                  ? null
+                  : Alert(h, { variant: "error", size: "sm" }).children(model.joinError),
+                Button(h, {
+                  type: "submit",
+                  disabled: joining || model.name.trim() === "",
+                }).children(m(msg({ context: "verb, join a shared thread" })`Join`)),
+                h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(
+                    m(
+                      msg(
+                        "The owner sees your name and approves each message before the agent gets it.",
+                      ),
                     ),
                   ),
-                ),
-            ),
+              ),
+          ),
         );
       }
 
@@ -585,170 +588,172 @@ export const GuestView = Html.component({
               .class("shrink-0 text-xs text-muted-foreground tabular-nums")
               .children(formatGuestExpiry(view.expiresAt, nowMs, m)),
           ),
-        h.div.class("relative flex min-h-0 flex-1 flex-col").children(
-          h.div.class("min-h-0 flex-1 overflow-y-auto").children(
-            h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-4").children(
-              h.section.attr("aria-label", m(msg("Shared thread"))).children(
-                ThreadTimeline(h, {
-                  props: {
-                    rows: guestRows(stream.projection),
-                    threadId: stream.projection.thread.id,
-                    theme,
-                    busy: false,
-                    findQuery: "",
-                    readOnly: true,
-                    guestShareId: shareId,
-                    hasEarlier: stream.historyCursor !== null,
-                    loadingEarlier: h.isRunning(LoadEarlierTurns),
-                    earlierError: model.historyError,
-                    scrollRequest: model.scrollRequest,
-                  },
-                  // The guest's waiting messages follow the rows inside the list, so following
-                  // the end keeps them in view.
-                  slots: {
-                    footer:
-                      unplaced.length === 0
-                        ? null
-                        : h.ol
-                            .attr("aria-label", m(msg("Your waiting messages")))
-                            .class("flex flex-col gap-4")
-                            .children(
-                              unplaced.map((message) =>
-                                h.li
-                                  .key(message.id)
-                                  .class("flex flex-col items-end gap-1")
-                                  .children(
-                                    h.span
-                                      .class("me-1 text-[11px] text-muted-foreground")
-                                      .children(m(msg("You"))),
-                                    Bubble(
-                                      "bubble",
-                                      message.text,
-                                      message.status === "dismissed"
-                                        ? []
-                                        : (message.attachments ?? []).map((attachment) => ({
-                                            id: attachment.id,
-                                            name: attachment.name,
-                                          })),
-                                      message.status !== "sent",
+        h.main.class("flex min-h-0 flex-1 flex-col").children(
+          h.div.class("relative flex min-h-0 flex-1 flex-col").children(
+            h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+              h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-4").children(
+                h.section.attr("aria-label", m(msg("Shared thread"))).children(
+                  ThreadTimeline(h, {
+                    props: {
+                      rows: guestRows(stream.projection),
+                      threadId: stream.projection.thread.id,
+                      theme,
+                      busy: false,
+                      findQuery: "",
+                      readOnly: true,
+                      guestShareId: shareId,
+                      hasEarlier: stream.historyCursor !== null,
+                      loadingEarlier: h.isRunning(LoadEarlierTurns),
+                      earlierError: model.historyError,
+                      scrollRequest: model.scrollRequest,
+                    },
+                    // The guest's waiting messages follow the rows inside the list, so following
+                    // the end keeps them in view.
+                    slots: {
+                      footer:
+                        unplaced.length === 0
+                          ? null
+                          : h.ol
+                              .attr("aria-label", m(msg("Your waiting messages")))
+                              .class("flex flex-col gap-4")
+                              .children(
+                                unplaced.map((message) =>
+                                  h.li
+                                    .key(message.id)
+                                    .class("flex flex-col items-end gap-1")
+                                    .children(
+                                      h.span
+                                        .class("me-1 text-[11px] text-muted-foreground")
+                                        .children(m(msg("You"))),
+                                      Bubble(
+                                        "bubble",
+                                        message.text,
+                                        message.status === "dismissed"
+                                          ? []
+                                          : (message.attachments ?? []).map((attachment) => ({
+                                              id: attachment.id,
+                                              name: attachment.name,
+                                            })),
+                                        message.status !== "sent",
+                                      ),
+                                      h.p
+                                        .class("me-1 text-[10px] text-muted-foreground")
+                                        .children(m(STATUS_LABEL[message.status])),
                                     ),
-                                    h.p
-                                      .class("me-1 text-[10px] text-muted-foreground")
-                                      .children(m(STATUS_LABEL[message.status])),
-                                  ),
+                                ),
                               ),
-                            ),
-                  },
-                  onEmit: (event) =>
-                    event._tag === "RequestedLoadEarlier"
-                      ? GuestMessage.PressedLoadEarlier()
-                      : event._tag === "Scrolled"
-                        ? GuestMessage.ChangedScrollPosition({ atBottom: event.atEnd })
-                        : undefined,
-                }),
-              ),
-            ),
-          ),
-          !model.atBottom &&
-            h.div
-              .class("pointer-events-none absolute inset-x-0 bottom-3 flex justify-center")
-              .children(
-                Button(h, {
-                  variant: "outline",
-                  size: "icon-sm",
-                  shape: "round",
-                  shadow: "md",
-                  onPress: GuestMessage.PressedScrollToBottom(),
-                })
-                  .attr("aria-label", m(msg("Scroll to end")))
-                  .class("pointer-events-auto")
-                  .children(Icons.chevronDown(h, 14)),
-              ),
-        ),
-        h.div.class("mx-auto w-full max-w-3xl shrink-0 px-4 pb-4").children(
-          h.form
-            .class(
-              "flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-sm",
-            )
-            .on("submit", GuestMessage.SubmittedMessage())
-            .children(
-              model.files.length === 0
-                ? null
-                : h.ul
-                    .attr("aria-label", m(msg("Attached files")))
-                    .class("flex flex-wrap gap-2")
-                    .children(
-                      model.files.map((file, index) =>
-                        h.li
-                          .key(`${index}:${file.name}`)
-                          .class(
-                            "flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-background/70 ps-2 pe-1 text-sm",
-                          )
-                          .children(
-                            h.span
-                              .class("max-w-40 truncate")
-                              .attr("dir", textDirection(file.name))
-                              .children(file.name),
-                            Button(h, {
-                              variant: "ghost-muted",
-                              size: "icon-xs",
-                              onPress: GuestMessage.PressedRemoveFile({ index }),
-                            })
-                              .attr("aria-label", m(msg`Remove ${{ name: file.name }}`))
-                              .children(Icons.x(h, 12)),
-                          ),
-                      ),
-                    ),
-              Textarea(h, { appearance: "composer" })
-                .attr("aria-label", m(msg("Message")))
-                .attr("placeholder", m(msg("Message")))
-                .attr("rows", "2")
-                .attr("maxlength", String(GUEST_MESSAGE_MAX_LENGTH))
-                .attr("dir", markdownProseDirection(model.text))
-                .value(model.text)
-                .on("input", ({ value }) => GuestMessage.UpdatedText({ value }))
-                .on(
-                  "keydown",
-                  (press) =>
-                    sendsGuestMessage(press) ? GuestMessage.SubmittedMessage() : undefined,
-                  { preventDefault: true },
+                    },
+                    onEmit: (event) =>
+                      event._tag === "RequestedLoadEarlier"
+                        ? GuestMessage.PressedLoadEarlier()
+                        : event._tag === "Scrolled"
+                          ? GuestMessage.ChangedScrollPosition({ atBottom: event.atEnd })
+                          : undefined,
+                  }),
                 ),
-              h.div.class("flex items-center gap-3").children(
-                h.label
-                  .class(
-                    "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )
-                  .attr("title", m(msg("Attach files")))
-                  .children(
-                    Icons.paperclip(h, 14),
-                    h.input
-                      .attr("type", "file")
-                      .attr("multiple", "")
-                      .attr("aria-label", m(msg("Attach files")))
-                      .class("sr-only")
-                      .on("change", ({ files }) => GuestMessage.ChoseFiles({ files })),
-                  ),
-                h.span
-                  .class("min-w-0 truncate text-xs text-muted-foreground")
-                  .children(view.model.shortName ?? view.model.name),
-                model.sendError === null
-                  ? h.p
-                      .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
-                      .children(m(msg("The owner approves each message")))
-                  : h.p
-                      .attr("role", "alert")
-                      .class("min-w-0 flex-1 text-xs text-destructive")
-                      .children(model.sendError),
-                Button(h, {
-                  size: "icon-sm",
-                  shape: "round",
-                  type: "submit",
-                  disabled: sending || (model.text.trim() === "" && model.files.length === 0),
-                })
-                  .attr("aria-label", m(msg("Send")))
-                  .children(sending ? Spinner(h) : Icons.arrowUp(h, 14)),
               ),
             ),
+            !model.atBottom &&
+              h.div
+                .class("pointer-events-none absolute inset-x-0 bottom-3 flex justify-center")
+                .children(
+                  Button(h, {
+                    variant: "outline",
+                    size: "icon-sm",
+                    shape: "round",
+                    shadow: "md",
+                    onPress: GuestMessage.PressedScrollToBottom(),
+                  })
+                    .attr("aria-label", m(msg("Scroll to end")))
+                    .class("pointer-events-auto")
+                    .children(Icons.chevronDown(h, 14)),
+                ),
+          ),
+          h.div.class("mx-auto w-full max-w-3xl shrink-0 px-4 pb-4").children(
+            h.form
+              .class(
+                "flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-sm",
+              )
+              .on("submit", GuestMessage.SubmittedMessage())
+              .children(
+                model.files.length === 0
+                  ? null
+                  : h.ul
+                      .attr("aria-label", m(msg("Attached files")))
+                      .class("flex flex-wrap gap-2")
+                      .children(
+                        model.files.map((file, index) =>
+                          h.li
+                            .key(`${index}:${file.name}`)
+                            .class(
+                              "flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-background/70 ps-2 pe-1 text-sm",
+                            )
+                            .children(
+                              h.span
+                                .class("max-w-40 truncate")
+                                .attr("dir", textDirection(file.name))
+                                .children(file.name),
+                              Button(h, {
+                                variant: "ghost-muted",
+                                size: "icon-xs",
+                                onPress: GuestMessage.PressedRemoveFile({ index }),
+                              })
+                                .attr("aria-label", m(msg`Remove ${{ name: file.name }}`))
+                                .children(Icons.x(h, 12)),
+                            ),
+                        ),
+                      ),
+                Textarea(h, { appearance: "composer" })
+                  .attr("aria-label", m(msg("Message")))
+                  .attr("placeholder", m(msg("Message")))
+                  .attr("rows", "2")
+                  .attr("maxlength", String(GUEST_MESSAGE_MAX_LENGTH))
+                  .attr("dir", markdownProseDirection(model.text))
+                  .value(model.text)
+                  .on("input", ({ value }) => GuestMessage.UpdatedText({ value }))
+                  .on(
+                    "keydown",
+                    (press) =>
+                      sendsGuestMessage(press) ? GuestMessage.SubmittedMessage() : undefined,
+                    { preventDefault: true },
+                  ),
+                h.div.class("flex items-center gap-3").children(
+                  h.label
+                    .class(
+                      "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )
+                    .attr("title", m(msg("Attach files")))
+                    .children(
+                      Icons.paperclip(h, 14),
+                      h.input
+                        .attr("type", "file")
+                        .attr("multiple", "")
+                        .attr("aria-label", m(msg("Attach files")))
+                        .class("sr-only")
+                        .on("change", ({ files }) => GuestMessage.ChoseFiles({ files })),
+                    ),
+                  h.span
+                    .class("min-w-0 truncate text-xs text-muted-foreground")
+                    .children(view.model.shortName ?? view.model.name),
+                  model.sendError === null
+                    ? h.p
+                        .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
+                        .children(m(msg("The owner approves each message")))
+                    : h.p
+                        .attr("role", "alert")
+                        .class("min-w-0 flex-1 text-xs text-destructive")
+                        .children(model.sendError),
+                  Button(h, {
+                    size: "icon-sm",
+                    shape: "round",
+                    type: "submit",
+                    disabled: sending || (model.text.trim() === "" && model.files.length === 0),
+                  })
+                    .attr("aria-label", m(msg("Send")))
+                    .children(sending ? Spinner(h) : Icons.arrowUp(h, 14)),
+                ),
+              ),
+          ),
         ),
       );
     },
