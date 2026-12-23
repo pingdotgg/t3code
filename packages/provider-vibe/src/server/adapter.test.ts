@@ -137,6 +137,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
     readonly method: string;
     readonly params: Record<string, unknown>;
   }>();
+  const seenRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const encoder = new TextEncoder();
   const frame = (message: object) =>
     encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -175,6 +176,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
               }
               const method = String(message["method"]);
               const params = (message["params"] ?? {}) as Record<string, unknown>;
+              seenRequests.push({ method, params });
               yield* Queue.offer(requests, { method, params });
               const custom = reply(method, params);
               if (custom !== undefined) {
@@ -228,6 +230,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
     withSpawner: Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     send,
     responses,
+    seenRequests,
     takeRequest,
   };
 });
@@ -236,8 +239,9 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
 const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   reply?: (method: string, params: Record<string, unknown>) => FakeReply | undefined,
   existingProviderThread?: OrchestrationV2ProviderThread,
+  promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
-  const { withSpawner, send, responses, takeRequest } = yield* fakeVibeProcess(reply);
+  const { withSpawner, send, responses, seenRequests, takeRequest } = yield* fakeVibeProcess(reply);
   const instanceId = ProviderInstanceId.make("vibe");
   const threadId = ThreadId.make("vibe-thread");
   const modelSelection = { instanceId, model: "mistral-large" };
@@ -258,6 +262,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     providerSessionId: ProviderSessionId.make("session"),
     modelSelection,
     runtimePolicy,
+    promptSuggestions,
   });
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
@@ -339,6 +344,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     turnStarted,
     turnInput,
     responses,
+    seenRequests,
     takeNextEvent: Queue.take(events),
     takeEvent,
     takeRequest,
@@ -384,6 +390,108 @@ const rollbackToFirstTurn = (
 const describeVibe = it.layer(layerTest, { buildPerTest: true });
 
 describeVibe("Vibe adapter against an in-memory app-server", (it) => {
+  it.effect("offers a Vibe prompt suggestion after a completed human turn", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe(
+        (method, params) => {
+          if (method === "session/suggestPrompt") {
+            expect(params).toEqual({ sessionId: "native-session" });
+            return { result: { text: "Run the tests" } };
+          }
+          return undefined;
+        },
+        undefined,
+        Effect.succeed(true),
+      );
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      yield* vibe.notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({ status: "completed" });
+      expect(yield* vibe.takeRequest("session/suggestPrompt")).toEqual({
+        sessionId: "native-session",
+      });
+      expect(yield* vibe.takeEvent("prompt_suggestion.updated")).toMatchObject({
+        threadId: vibe.threadId,
+        runId: RunId.make("run-1"),
+        text: "Run the tests",
+      });
+    }),
+  );
+
+  it.effect("does not sample after an interrupted turn", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe(
+        (method) =>
+          method === "session/suggestPrompt"
+            ? { result: { text: "Should not appear" } }
+            : undefined,
+        undefined,
+        Effect.succeed(true),
+      );
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      yield* vibe.notify("turn/interrupted", { turn: { id: "turn-1", status: "interrupted" } });
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({ status: "interrupted" });
+      expect(
+        vibe.seenRequests.filter(({ method }) => method === "session/suggestPrompt"),
+      ).toHaveLength(0);
+    }),
+  );
+
+  it.effect("does not call Vibe when prompt suggestions are disabled", () =>
+    Effect.gen(function* () {
+      const checked = yield* Deferred.make<void>();
+      const vibe = yield* openFakeVibe(
+        (method) =>
+          method === "session/suggestPrompt"
+            ? { result: { text: "Should not appear" } }
+            : undefined,
+        undefined,
+        Effect.succeed(false).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
+      );
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      yield* vibe.notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      yield* vibe.takeEvent("turn.terminal");
+      yield* Deferred.await(checked);
+      expect(
+        vibe.seenRequests.filter(({ method }) => method === "session/suggestPrompt"),
+      ).toHaveLength(0);
+    }),
+  );
+
+  it.effect("discards a pending sample when a newer turn starts", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const read = yield* Deferred.make<void>();
+      const vibe = yield* openFakeVibe(
+        (method) =>
+          method === "session/suggestPrompt" ? { result: { text: "Stale" } } : undefined,
+        undefined,
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(Deferred.succeed(read, undefined)),
+          Effect.andThen(Effect.succeed(true)),
+        ),
+      );
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      yield* vibe.notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      yield* vibe.takeEvent("turn.terminal");
+      yield* Deferred.await(started);
+
+      yield* vibe.runtime.startTurn(vibe.turnInput(2));
+      yield* vibe.notify("turn/interrupted", { turn: { id: "turn-2", status: "interrupted" } });
+      yield* vibe.takeEvent("turn.terminal");
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(read);
+      expect(
+        vibe.seenRequests.filter(({ method }) => method === "session/suggestPrompt"),
+      ).toHaveLength(0);
+    }),
+  );
+
   it.effect("reads unique recent Vibe session totals and resolves model pins for pricing", () =>
     Effect.gen(function* () {
       const host = { mistral_api_key: "ambient-key", VIBE_HOME: "/vibe-home" };

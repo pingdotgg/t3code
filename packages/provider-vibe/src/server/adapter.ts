@@ -46,6 +46,10 @@ import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@t3tools/provider-core/server/attachmentPrompt";
+import {
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { withAgentDeviceEnvironment } from "@t3tools/provider-core/server/mcpSession";
@@ -157,6 +161,15 @@ interface RunIdentity {
   readonly model: string;
 }
 
+interface VibeConnection {
+  readonly client: VibeClient;
+  readonly scope: Scope.Closeable;
+  closing: boolean;
+  attachedSessionId: string | undefined;
+  unreconciledSessionId: string | undefined;
+  fileToolCwd: string | undefined;
+}
+
 const isTurnTerminalNotification = (method: string) =>
   method === "turn/completed" || method === "turn/interrupted" || method === "turn/failed";
 
@@ -234,6 +247,7 @@ interface AdapterState {
         readonly nativeTurnId: string;
         readonly run: RunIdentity | undefined;
         readonly runOrdinal: number;
+        readonly input?: ProviderAdapter.ProviderAdapterTurnInput;
       }
     | undefined;
   recoveredStop: AdapterState["activeTurn"];
@@ -244,6 +258,7 @@ interface AdapterState {
     { readonly turn: OrchestrationV2ProviderTurn; readonly run: RunIdentity | undefined }
   >;
   startingRun: RunIdentity | undefined;
+  startingInput: ProviderAdapter.ProviderAdapterTurnInput | undefined;
   adoptingThread: AdoptionEvent[] | undefined;
   /** History entries by native id, so `history/entryUpdated` patches can be applied. */
   entries: Map<string, Record<string, unknown>>;
@@ -544,6 +559,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       childSessions: new Map(),
       observedTurns: new Map(),
       startingRun: undefined,
+      startingInput: undefined,
       adoptingThread: undefined,
       entries: new Map(),
       historyEventIds: new Map(),
@@ -568,6 +584,40 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         : method === "history/entryAdded"
           ? nonEmpty(asRecord(record["entry"])?.["id"])
           : undefined;
+
+    const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+    const runPromptSampler = makeLatestPromptSampler(
+      sessionScope,
+      "orchestration-v2.vibe-prompt-suggestion-failed",
+    );
+    const samplePromptSuggestion = Effect.fn("VibeAdapter.samplePromptSuggestion")(function* (
+      client: VibeClient,
+      nativeSessionId: string,
+      nativeTurnId: string,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+      isCurrent: () => boolean,
+    ) {
+      if (!(yield* promptSuggestionsEnabled) || !isCurrent()) return;
+      const result = yield* client
+        .sessionSuggestPrompt({ sessionId: nativeSessionId })
+        .pipe(Effect.timeout("15 seconds"));
+      const text = offerablePromptSuggestion(turnInput, result.text ?? "");
+      if (
+        text === null ||
+        !(yield* promptSuggestionsEnabled) ||
+        !isCurrent() ||
+        state.observedTurns.get(nativeTurnId)?.run?.runId !== turnInput.runId
+      ) {
+        return;
+      }
+      yield* emit({
+        type: "prompt_suggestion.updated",
+        driver: VIBE_PROVIDER,
+        threadId: turnInput.threadId,
+        runId: turnInput.runId,
+        text,
+      });
+    });
 
     const updateThread = Effect.fnUntraced(function* (
       status: "active" | "idle",
@@ -660,7 +710,9 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           });
         if (state.observedTurns.has(nativeTurnId)) return;
         const run = state.startingRun;
+        const startingInput = state.startingInput;
         state.startingRun = undefined;
+        state.startingInput = undefined;
         let ordinal =
           run?.providerTurnOrdinal ??
           persistedTurn?.ordinal ??
@@ -693,6 +745,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           nativeTurnId,
           run,
           runOrdinal: run?.ordinal ?? state.thread.lastRunOrdinal ?? 1,
+          ...(startingInput === undefined ? {} : { input: startingInput }),
         };
         state.observedTurns.set(nativeTurnId, { turn: providerTurn, run });
         yield* updateThread("active", nativeTurnId);
@@ -719,7 +772,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         if (!tracked) return;
         // A held terminal can be replayed after another one already settled its turn.
         if (state.observedTurns.get(nativeTurnId)?.turn.completedAt != null) return;
-        const { providerTurn, runOrdinal, run } = tracked;
+        const { providerTurn, runOrdinal, run, input: turnInput } = tracked;
         const providerTurnId = providerTurn.id;
         if (
           state.steering > 0 ||
@@ -780,6 +833,39 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
               }
             : { status: terminalStatus, failure: null }),
         });
+        if (
+          terminalStatus === "completed" &&
+          turnInput !== undefined &&
+          run?.runId === turnInput.runId &&
+          !turnInput.resume &&
+          turnInput.restartContinuationOfRunId === undefined &&
+          !(
+            turnInput.message.createdBy === "agent" &&
+            turnInput.message.creationSource === "provider"
+          ) &&
+          !turnInput.message.text.trim().startsWith("/")
+        ) {
+          const attached = connection;
+          const nativeSessionId = sessionIdOf();
+          if (nativeSessionId !== undefined) {
+            yield* runPromptSampler(
+              turnInput.threadId,
+              samplePromptSuggestion(
+                attached.client,
+                nativeSessionId,
+                nativeTurnId,
+                turnInput,
+                // The RPC names only a session, so publish only while this is still the latest turn.
+                () =>
+                  connection === attached &&
+                  attached.attachedSessionId === nativeSessionId &&
+                  state.activeTurn === undefined &&
+                  state.startingRun === undefined &&
+                  [...state.observedTurns.keys()].at(-1) === nativeTurnId,
+              ),
+            );
+          }
+        }
         return;
       }
       if (method === "history/entryAdded") {
@@ -1023,13 +1109,13 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         Effect.provideService(Scope.Scope, scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      const connection = {
+      const connection: VibeConnection = {
         client,
         scope,
         closing: false,
-        attachedSessionId: undefined as string | undefined,
-        unreconciledSessionId: undefined as string | undefined,
-        fileToolCwd: undefined as string | undefined,
+        attachedSessionId: undefined,
+        unreconciledSessionId: undefined,
+        fileToolCwd: undefined,
       };
       const acceptsEvents = () =>
         !connection.closing &&
@@ -1077,7 +1163,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       );
       return connection;
     });
-    let connection = yield* openConnection();
+    let connection: VibeConnection = yield* openConnection();
 
     const retireConnection = Effect.fn("VibeAdapter.retireConnection")(function* (
       retiring: typeof connection,
@@ -1751,6 +1837,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           providerTurnOrdinal: turnInput.providerTurnOrdinal,
           model: resolveVibeModelId(turnInput.modelSelection.model),
         };
+        state.startingInput = turnInput;
         return yield* onNotification(
           "turn/started",
           { sessionId: connection.attachedSessionId, turn: { id: adopted.nativeTurnId } },
@@ -1833,6 +1920,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         model: modelAlias,
       } satisfies RunIdentity;
       state.startingRun = startingRun;
+      state.startingInput = turnInput;
       const startingConnection = connection;
       const retireUnconfirmedStart = (error: ProviderAdapter.ProviderAdapterProtocolError) =>
         retireConnection(startingConnection).pipe(
@@ -1891,7 +1979,10 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           ),
           Effect.onError(() =>
             Effect.sync(() => {
-              if (state.startingRun === startingRun) state.startingRun = undefined;
+              if (state.startingRun === startingRun) {
+                state.startingRun = undefined;
+                state.startingInput = undefined;
+              }
             }),
           ),
         );
