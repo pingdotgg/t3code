@@ -1,10 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   AuthSessionId,
-  CommandId,
   IsoDateTime,
   MessageId,
-  NodeId,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -20,6 +18,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { VoiceLiveSessionId } from "@t3tools/contracts/voiceBridge";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,8 +29,18 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -52,6 +61,13 @@ const RUN_AUTH = RunId.make("run-auth-1");
 const APPROVAL_AUTH = RuntimeRequestId.make("req-auth-1");
 const APPROVAL_SECRET = RuntimeRequestId.make("req-secret-1");
 const SESSION_ID = VoiceLiveSessionId.make("live-sess-1");
+const AUTH_REPLY =
+  "Found the expiry race in `tokenStore.ts`. Running `pnpm test` next.\n```ts\nconst x = 1;\n```";
+
+const layerStore = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provide(SqlitePersistence.layerMemory),
+);
 
 const makeProject = (id: ProjectId, title: string, workspaceRoot: string): Project => ({
   id,
@@ -70,7 +86,7 @@ const makeProject = (id: ProjectId, title: string, workspaceRoot: string): Proje
 });
 
 const makeShell = (
-  overrides: Partial<OrchestrationV2ThreadShell> & {
+  overrides: Partial<Omit<OrchestrationV2ThreadShell, "latestVisibleMessage">> & {
     readonly id: ThreadId;
     readonly projectId: ProjectId;
     readonly title: string;
@@ -122,12 +138,15 @@ interface TestHarnessOptions {
   readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly approvalPromptByRequestId?: Readonly<Record<string, string | undefined>>;
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Serves shells and records from stored threads instead of `shells`. */
+  readonly store?: ProjectionStore.ProjectionStoreV2["Service"];
 }
 
 const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
   options: TestHarnessOptions = {},
 ) {
-  const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+  // Replay covers events published before the bridge's forked watcher subscribes.
+  const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
   const dispatchedCommands: Array<Record<string, unknown>> = [];
   const launchCalls: Array<Record<string, unknown>> = [];
 
@@ -151,12 +170,6 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
         createdAt: NOW,
         blocking: true,
         userOnly: false,
-      },
-      latestVisibleMessage: {
-        id: MessageId.make("msg-auth-1"),
-        role: "assistant",
-        text: "Found the expiry race in `tokenStore.ts`. Running `pnpm test` next.\n```ts\nconst x = 1;\n```",
-        updatedAt: NOW,
       },
     }),
     makeShell({
@@ -204,15 +217,9 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
       const projection = {
         thread: { id: threadId, title: shell?.title ?? "Thread" },
         messages:
-          shell?.latestVisibleMessage === null || shell?.latestVisibleMessage === undefined
-            ? []
-            : [
-                {
-                  id: shell.latestVisibleMessage.id,
-                  role: shell.latestVisibleMessage.role,
-                  text: shell.latestVisibleMessage.text,
-                },
-              ],
+          threadId === THREAD_AUTH
+            ? [makeMessage(THREAD_AUTH, MessageId.make("msg-auth-1"), NOW, { text: AUTH_REPLY })]
+            : [],
         turnItems,
       } as unknown as OrchestrationV2ThreadProjection;
       return Effect.succeed(projection);
@@ -222,6 +229,11 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
       return Effect.succeed({ sequence: dispatchedCommands.length, storedEvents: [] });
     },
     streamDomainEvents: Stream.fromPubSub(domainEvents),
+    ...(options.store && {
+      getShellSnapshot: options.store.getShellSnapshot,
+      getThreadShell: options.store.getThreadShell,
+      getThreadRecords: options.store.getThreadRecords,
+    }),
   } as unknown as Orchestrator.OrchestratorV2["Service"]);
 
   const launchLayer = Layer.succeed(ThreadLaunchService.ThreadLaunchService, {
@@ -690,77 +702,76 @@ describe("VoiceBridge", () => {
     }),
   );
 
-  it.effect(
-    "emits spoken hand-backs for watched thread completions and drops stale run ordinals",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* Effect.gen(function* () {
-          const bridge = yield* VoiceBridge.VoiceBridge;
-          yield* bridge.openSession({
-            sessionId: SESSION_ID,
-            ownerSessionId: OWNER_A,
-            frontendKind: "gpt-live",
-          });
+  it.effect("speaks the finished run's stored reply and drops stale run ordinals", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const harness = yield* makeHarness({ store });
+      const run = (ordinal: number, status: "running" | "completed") =>
+        makeRun(THREAD_AUTH, RunId.make(`run-auth-${ordinal}`), NOW, { ordinal, status });
+      const reply = (ordinal: number, text: string) =>
+        messageUpdatedEvent(
+          `evt-reply-${ordinal}`,
+          makeMessage(THREAD_AUTH, MessageId.make(`msg-auth-${ordinal}`), NOW, {
+            runId: RunId.make(`run-auth-${ordinal}`),
+            text,
+          }),
+        );
+      const emit = (event: OrchestrationV2DomainEvent) =>
+        store.apply(event).pipe(Effect.andThen(PubSub.publish(harness.domainEvents, event)));
 
-          const collectedFiber = yield* bridge
-            .streamEvents(SESSION_ID, OWNER_A)
-            .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
-          // Yield once so the PubSub subscriber attaches before publishing domain events.
-          yield* Effect.yieldNow;
+      yield* store.apply(
+        threadCreatedEvent(
+          "evt-thread",
+          makeThread(THREAD_AUTH, NOW, { projectId: PROJECT_API, title: "Fix auth token refresh" }),
+        ),
+      );
+      yield* store.apply(runEvent("evt-1", "run.created", run(1, "running")));
 
-          // Newer run (ordinal 2) starts first, then stale run (ordinal 1) completes -> must be dropped.
-          yield* PubSub.publish(harness.domainEvents, {
-            id: CommandId.make("evt-1"),
-            sequence: 1,
-            threadId: THREAD_AUTH,
-            occurredAt: NOW,
-            type: "run.updated",
-            payload: {
-              id: RunId.make("run-auth-2"),
-              ordinal: 2,
-              status: "running",
-            },
-          } as unknown as OrchestrationV2DomainEvent);
-          yield* PubSub.publish(harness.domainEvents, {
-            id: CommandId.make("evt-2"),
-            sequence: 2,
-            threadId: THREAD_AUTH,
-            occurredAt: NOW,
-            type: "run.updated",
-            payload: {
-              id: RUN_AUTH,
-              ordinal: 1,
-              status: "completed",
-            },
-          } as unknown as OrchestrationV2DomainEvent);
-          // Current run (ordinal 2) finishes -> should emit spoken hand-back.
-          yield* PubSub.publish(harness.domainEvents, {
-            id: CommandId.make("evt-3"),
-            sequence: 3,
-            threadId: THREAD_AUTH,
-            occurredAt: NOW,
-            type: "run.updated",
-            payload: {
-              id: RunId.make("run-auth-2"),
-              ordinal: 2,
-              status: "completed",
-            },
-          } as unknown as OrchestrationV2DomainEvent);
+      yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+        const spokenUpdates = yield* bridge
+          .streamEvents(SESSION_ID, OWNER_A)
+          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
 
-          const events = [...(yield* Fiber.join(collectedFiber))];
-          assert.equal(events.length, 1);
-          const first = events[0]!;
-          assert.equal(first.type, "spoken_update");
-          if (first.type === "spoken_update") {
-            assert.equal(first.update.kind, "handback");
-            assert.equal(first.update.threadId, THREAD_AUTH);
-            assert.isTrue(first.update.spoken.includes("Fix auth token refresh finished"));
-          }
+        // Run 1 completes after run 2 started, so only run 2 is handed back.
+        yield* emit(reply(1, "Stale answer."));
+        yield* emit(runEvent("evt-2", "run.updated", run(2, "running")));
+        yield* emit(runEvent("evt-3", "run.updated", run(1, "completed")));
+        yield* emit(reply(2, AUTH_REPLY));
+        yield* emit(runEvent("evt-4", "run.updated", run(2, "completed")));
+        // Run 3 says nothing, so run 2's answer must not be spoken as its reply.
+        yield* emit(runEvent("evt-5", "run.updated", run(3, "running")));
+        yield* emit(runEvent("evt-6", "run.updated", run(3, "completed")));
 
-          assert.isDefined(NodeId.make("node-1"));
-          yield* bridge.closeSession(SESSION_ID, OWNER_A);
-        }).pipe(Effect.provide(harness.layer));
-      }),
+        const events = [...(yield* Fiber.join(spokenUpdates))];
+        assert.deepEqual(
+          events.map((event) =>
+            event.type === "spoken_update" ? [event.update.kind, event.update.spoken] : event.type,
+          ),
+          [
+            [
+              "handback",
+              "Fix auth token refresh finished. Found the expiry race in tokenStore.ts.",
+            ],
+            ["handback", "Fix auth token refresh finished."],
+          ],
+        );
+
+        const summary = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+          callId: "summary",
+          name: "voice_summarise",
+          argumentsJson: JSON.stringify({ thread: null }),
+        });
+        assert.include(
+          (JSON.parse(summary.outputJson) as { spoken: string }).spoken,
+          "Latest on Fix auth token refresh: Found the expiry race in tokenStore.ts.",
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(layerStore)),
   );
 });

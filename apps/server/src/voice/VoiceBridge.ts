@@ -240,10 +240,6 @@ const make = Effect.gen(function* () {
     const threads: Array<VoiceBridgeThreadSnapshot> = shells.map((shell) => {
       const project = projectById.get(shell.projectId);
       const pending = shell.pendingRuntimeRequest;
-      const latestText =
-        shell.latestVisibleMessage === null
-          ? null
-          : formatSpokenSummary(shell.latestVisibleMessage.text, 160) || null;
       return {
         threadId: shell.id,
         projectId: shell.projectId,
@@ -263,7 +259,6 @@ const make = Effect.gen(function* () {
                 userOnly: pending.userOnly ?? false,
                 summary: describeApprovalKind(pending.kind),
               },
-        latestReplySnippet: latestText,
       };
     });
 
@@ -310,6 +305,18 @@ const make = Effect.gen(function* () {
     session.activeProjectId = snapshot.activeProjectId;
     return snapshot;
   });
+
+  const latestReplySnippet = Effect.fn("VoiceBridge.latestReplySnippet")(
+    function* (threadId: ThreadId, runId?: RunId) {
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["assistant"],
+        recentMessageLimit: 1,
+        ...(runId === undefined ? {} : { messageRunIds: [runId] }),
+      });
+      return formatSpokenSummary(messages[0]?.text ?? "", 160);
+    },
+    Effect.orElseSucceed(() => ""),
+  );
 
   /**
    * Inspects the thread projection so approvals are never confirmed blind: returns a concise
@@ -420,9 +427,7 @@ const make = Effect.gen(function* () {
       if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) return;
 
       const replySnippet =
-        shell.latestVisibleMessage?.role === "assistant"
-          ? formatSpokenSummary(shell.latestVisibleMessage.text, 160)
-          : "";
+        run.status === "completed" ? yield* latestReplySnippet(event.threadId, run.id) : "";
       const errorSnippet = shell.lastError ? formatSpokenSummary(shell.lastError, 140) : "";
       const spoken =
         run.status === "failed"
@@ -1229,6 +1234,8 @@ const make = Effect.gen(function* () {
                 spoken: "There are no active threads right now.",
               });
             }
+            const latestReply =
+              approvals.length > 0 ? "" : yield* latestReplySnippet(recent[0]!.threadId);
             const summary = formatSpokenSummary(
               [
                 running.length > 0
@@ -1239,8 +1246,8 @@ const make = Effect.gen(function* () {
                   : "No threads are currently running.",
                 approvals.length > 0
                   ? `${approvals.length} waiting on approval.`
-                  : recent[0]?.latestReplySnippet
-                    ? `Latest on ${recent[0].title}: ${recent[0].latestReplySnippet}`
+                  : latestReply
+                    ? `Latest on ${recent[0]!.title}: ${latestReply}`
                     : "",
               ]
                 .filter((part) => part.length > 0)
@@ -1284,9 +1291,7 @@ const make = Effect.gen(function* () {
                   .reverse()
                   .find((entry) => entry.role === "assistant" && entry.text.trim().length > 0);
           const snippet =
-            latestAssistant !== undefined
-              ? formatSpokenSummary(latestAssistant.text)
-              : (match.item.latestReplySnippet ?? "");
+            latestAssistant !== undefined ? formatSpokenSummary(latestAssistant.text) : "";
           const state = match.item.activeRunStatus ?? match.item.status;
           const spoken = formatSpokenSummary(
             match.item.lastError

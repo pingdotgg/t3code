@@ -67,7 +67,6 @@ export const VoiceBridgeThreadSnapshot = Schema.Struct({
   activeRunStatus: Schema.NullOr(OrchestrationV2RunStatus),
   lastError: Schema.NullOr(Schema.String),
   pendingApproval: Schema.NullOr(VoiceBridgePendingApproval),
-  latestReplySnippet: Schema.NullOr(Schema.String),
 });
 export type VoiceBridgeThreadSnapshot = typeof VoiceBridgeThreadSnapshot.Type;
 
