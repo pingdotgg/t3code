@@ -9522,7 +9522,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepStrictEqual(yield* originAt(35), {
         secondThreadId: otherThreadId,
         formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds: 35 })),
-        returnedAt: DateTime.toEpochMillis(original.requestedAt),
+        returnedAt: DateTime.toEpochMillis(failedAt),
       });
       // Retrying setup keeps the original ordinal, even when the retry finishes last.
       for (const [run, status, start, at] of [
@@ -9568,7 +9568,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // The same failure was already visible when the clock stepped back before formation.
       yield* sql`UPDATE orchestration_events SET occurred_at = ${stamp(28)}
         WHERE event_id = 'event:limit-shell:later'`;
-      assert.equal((yield* originAt(28))?.returnedAt, DateTime.toEpochMillis(original.requestedAt));
+      assert.equal(
+        (yield* originAt(28))?.returnedAt,
+        DateTime.toEpochMillis(retried.latestRunCompletedAt!),
+      );
       // The request precedes formation by commit order even though its time is later.
       yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${otherThreadId}`;
       yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,

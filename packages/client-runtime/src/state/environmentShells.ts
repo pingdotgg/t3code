@@ -257,10 +257,25 @@ function reconcileGroupOrigins(
           delta.patch.settledOverride !== undefined)),
   );
   if (!mayChangeGroup) return next;
-  // Loading a compact row changes neither membership nor the visible anchor pair.
+  const before = shellGroupAnchors(previous.threads, compact);
+  const after = shellGroupAnchors(next.threads, compact);
+  // Active groups retain both anchors. Later members supply their own ordering
+  // context, even when other settled siblings are compact.
   if (omitted === null || omitted?.length) {
-    const paged = (row: OrchestrationV2ThreadShell) =>
-      row.group && !compact?.has(row.id) && (omitted === null || omitted.includes(row.group.id));
+    const paged = (row: OrchestrationV2ThreadShell) => {
+      if (!row.group || compact?.has(row.id)) return false;
+      const id = row.group.id;
+      if (omitted !== null && !omitted.includes(id)) return false;
+      const old = before.get(id);
+      const current = after.get(id);
+      return (
+        !compact ||
+        !old?.unsettled ||
+        !old.second ||
+        old.first.id !== current?.first.id ||
+        old.second.id !== current.second?.id
+      );
+    };
     const remaining = new Map(previous.threads.filter(paged).map((row) => [row.id, row]));
     for (const row of next.threads) {
       if (!paged(row)) continue;
@@ -278,9 +293,8 @@ function reconcileGroupOrigins(
     }
     if (remaining.size) return null;
   }
-  const before = shellGroupAnchors(previous.threads, compact);
   const recovered = new Map<ThreadId, OrchestrationV2ThreadShell>();
-  for (const [id, { first, second, unsettled }] of shellGroupAnchors(next.threads, compact)) {
+  for (const [id, { first, second, unsettled }] of after) {
     // Settled groups can anchor active siblings on another host. Only a partial
     // settled group lacks a reliable pair here. Its membership changes reload above.
     const paged = omitted === null || omitted?.includes(id);

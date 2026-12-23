@@ -1,5 +1,5 @@
 import { StoredThreadTags } from "@t3tools/contracts/threadTags";
-import { groupReturnAt, needsGroupOrigin, shellGroupAnchors } from "@t3tools/shared/threadSort";
+import { needsGroupOrigin, shellGroupAnchors } from "@t3tools/shared/threadSort";
 import { pendingSubagentRequestsByThread } from "@t3tools/shared/threadChildRequests";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
@@ -15392,8 +15392,7 @@ function makeShellRunQueries(
         )
       )`;
   };
-  // Commit order decides visibility. groupReturnAt handles completions dated
-  // after formation when the clock moved back.
+  // Commit order decides visibility even when the clock moved back.
   const completedBy = (
     end: Statement.Fragment,
     sequence: Statement.Fragment,
@@ -15787,13 +15786,11 @@ function makeShellRunQueries(
       const blocked =
         typeof row.blocking_message === "string" &&
         (row.error_hash === null || (yield* errorHash(row.blocking_message)) === row.error_hash);
-      const priorReturn = groupReturnAt(
-        formedAt,
+      const priorReturn = Math.max(
         row.requested_at ? isoMillis(row.requested_at) : 0,
         row.completed_at ? isoMillis(row.completed_at) : 0,
       );
-      const blockingReturn = groupReturnAt(
-        formedAt,
+      const blockingReturn = Math.max(
         row.blocking_requested_at ? isoMillis(row.blocking_requested_at) : 0,
         row.blocking_completed_at ? isoMillis(row.blocking_completed_at) : 0,
       );
