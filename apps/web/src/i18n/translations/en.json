@@ -2284,6 +2284,8 @@
   "42ca532c7d78db39": "Unable to resize browser viewport",
   "1559aff73eae2b24": "Saved browser settings could not be loaded.",
   "34c59c18996e6305": "The integrated browser is unavailable in this runtime.",
+  "0657398292e5cb26": ["localhost:", ["port"], " may be on another machine"],
+  "d0b7754b300fc836": "T3 Code can't tell whether this browser is on the same computer as the server. If it is, open the link.",
   "1045cbe6ba1ca0f2": "Link opening is unavailable.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " runs on another machine, and port forwarding isn't available for it right now."],
   "fe1dd442722d35a9": "Could not read T3 Connect link state.",

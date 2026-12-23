@@ -2536,6 +2536,8 @@
   "42ca532c7d78db39": "Det gick inte att ändra storlek på webbläsarens visningsyta",
   "1559aff73eae2b24": "Sparade webbläsarinställningar kunde inte läsas in.",
   "34c59c18996e6305": "Den integrerade webbläsaren är inte tillgänglig i den här körmiljön.",
+  "0657398292e5cb26": ["localhost:", ["port"], " kan finnas på en annan dator"],
+  "d0b7754b300fc836": "T3 Code kan inte avgöra om den här webbläsaren finns på samma dator som servern. Om den gör det, öppna länken.",
   "1045cbe6ba1ca0f2": "Det går inte att öppna länkar.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " körs på en annan dator, och portvidarebefordring är inte tillgänglig för den just nu."],
   "fe1dd442722d35a9": "Kunde inte läsa T3 Connect-länkens status.",

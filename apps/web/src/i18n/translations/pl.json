@@ -3202,6 +3202,8 @@
   "42ca532c7d78db39": "Nie można zmienić rozmiaru viewportu przeglądarki",
   "1559aff73eae2b24": "Nie udało się wczytać zapisanych ustawień przeglądarki.",
   "34c59c18996e6305": "Zintegrowana przeglądarka jest niedostępna w tym środowisku uruchomieniowym.",
+  "0657398292e5cb26": ["localhost:", ["port"], " może być na innym komputerze"],
+  "d0b7754b300fc836": "T3 Code nie może ustalić, czy ta przeglądarka działa na tym samym komputerze co serwer. Jeśli tak, otwórz link.",
   "1045cbe6ba1ca0f2": "Otwieranie linków jest niedostępne.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " działa na innym komputerze, a przekierowanie portów nie jest dla niego teraz dostępne."],
   "fe1dd442722d35a9": "Nie udało się odczytać stanu linku T3 Connect.",

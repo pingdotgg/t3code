@@ -2730,6 +2730,8 @@
   "42ca532c7d78db39": "Não foi possível redimensionar a viewport do navegador",
   "1559aff73eae2b24": "Não foi possível carregar as configurações salvas do navegador.",
   "34c59c18996e6305": "O navegador integrado não está disponível neste runtime.",
+  "0657398292e5cb26": ["localhost:", ["port"], " pode estar em outra máquina"],
+  "d0b7754b300fc836": "O T3 Code não consegue saber se este navegador está no mesmo computador que o servidor. Se estiver, abra o link.",
   "1045cbe6ba1ca0f2": "Não é possível abrir links.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " roda em outra máquina, e o encaminhamento de portas não está disponível para ela agora."],
   "fe1dd442722d35a9": "Não foi possível ler o estado do vínculo com o T3 Connect.",

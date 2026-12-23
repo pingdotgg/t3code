@@ -2880,6 +2880,8 @@
   "42ca532c7d78db39": "Größe des Browser-Viewports kann nicht geändert werden",
   "1559aff73eae2b24": "Gespeicherte Browsereinstellungen konnten nicht geladen werden.",
   "34c59c18996e6305": "Der integrierte Browser ist in dieser Laufzeitumgebung nicht verfügbar.",
+  "0657398292e5cb26": ["localhost:", ["port"], " läuft möglicherweise auf einem anderen Rechner"],
+  "d0b7754b300fc836": "T3 Code kann nicht erkennen, ob dieser Browser auf demselben Computer wie der Server läuft. Falls ja, öffne den Link.",
   "1045cbe6ba1ca0f2": "Links können nicht geöffnet werden.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " läuft auf einem anderen Rechner, und Portweiterleitung ist dafür gerade nicht verfügbar."],
   "fe1dd442722d35a9": "Der Verknüpfungsstatus von T3 Connect konnte nicht gelesen werden.",

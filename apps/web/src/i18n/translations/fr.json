@@ -2792,6 +2792,8 @@
   "42ca532c7d78db39": "Impossible de redimensionner la fenêtre d’affichage du navigateur",
   "1559aff73eae2b24": "Impossible de charger les paramètres du navigateur enregistrés.",
   "34c59c18996e6305": "Le navigateur intégré n’est pas disponible dans cet environnement d’exécution.",
+  "0657398292e5cb26": ["localhost:", ["port"], " est peut-être sur une autre machine"],
+  "d0b7754b300fc836": "T3 Code ne peut pas savoir si ce navigateur est sur le même ordinateur que le serveur. Si c’est le cas, ouvrez le lien.",
   "1045cbe6ba1ca0f2": "L’ouverture de liens n’est pas disponible.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " tourne sur une autre machine, et la redirection de ports n’est pas disponible pour elle pour le moment."],
   "fe1dd442722d35a9": "Impossible de lire l’état de l’association T3 Connect.",

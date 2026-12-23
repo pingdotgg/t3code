@@ -2766,6 +2766,8 @@
   "42ca532c7d78db39": "No se puede cambiar el tamaño del viewport",
   "1559aff73eae2b24": "No se pudieron cargar los ajustes guardados del navegador.",
   "34c59c18996e6305": "El navegador integrado no está disponible en este entorno de ejecución.",
+  "0657398292e5cb26": ["localhost:", ["port"], " puede estar en otro equipo"],
+  "d0b7754b300fc836": "T3 Code no puede saber si este navegador está en el mismo equipo que el servidor. Si lo está, abre el enlace.",
   "1045cbe6ba1ca0f2": "No se pueden abrir enlaces.",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " se ejecuta en otro equipo y el reenvío de puertos no está disponible para él ahora."],
   "fe1dd442722d35a9": "No se pudo leer el estado del vínculo con T3 Connect.",
