@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { EXECUTION_TURN_ITEM_TYPES } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -139,6 +140,41 @@ export const layer: Layer.Layer<
         const excludePaths = nested?.get(target.id);
         return excludePaths === undefined ? {} : { excludePaths };
       };
+      // Read once, and only when a folder holds a change older than this turn. A run the provider
+      // started, or one continuing a run the server lost, has worked before it was recorded. One
+      // that was stopped or failed can write past its end, and open work writes between turns.
+      const agentWasIdle = yield* Effect.cached(
+        Effect.gen(function* () {
+          const message = yield* projections.getRunMessage(input.threadId, run.id);
+          if (message === undefined || message.creationSource === "provider") return false;
+          const { runs, providerThreads, turnItems } = yield* projections.getThreadRecords(
+            input.threadId,
+            ["runs", "providerThreads", "turnItems"],
+            {
+              latestRunLimit: 4,
+              turnItemTypes: [...EXECUTION_TURN_ITEM_TYPES],
+              turnItemStatuses: ["pending", "running", "waiting"],
+              providerThreadsWithPendingBackgroundTasksOnly: true,
+            },
+          );
+          const previous = runs.filter(
+            (candidate) =>
+              candidate.ordinal === run.ordinal - 1 && candidate.status !== "rolled_back",
+          );
+          return (
+            previous.length > 0 &&
+            previous.every((candidate) => candidate.status === "completed") &&
+            turnItems.every((item) => item.runId === run.id) &&
+            providerThreads.every((thread) =>
+              (thread.pendingBackgroundTasks ?? []).every((task) => task.runId === run.id),
+            )
+          );
+        }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      const earlierEdits =
+        sideChat || run.ordinal < 2 || run.restartContinuationOfRunId !== undefined
+          ? {}
+          : { earlierEdits: { turnStartedAt: run.requestedAt, agentWasIdle } };
       // Each scope is checked on its own, so a retried capture fills only what is missing.
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
@@ -158,6 +194,7 @@ export const layer: Layer.Layer<
           forceMissing: sideChat,
           capturesBeforeLock,
           ...excluded(scope),
+          ...earlierEdits,
         });
         return { threadStartCheckpoint, baselineCheckpoint, checkpoint };
       });
@@ -193,6 +230,7 @@ export const layer: Layer.Layer<
           baselineCapturedAt: run.requestedAt,
           baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
           ...excluded(target),
+          ...earlierEdits,
         });
         // Only a repository with something to show is recorded, so the rest cost no events,
         // rows or bytes on the wire.

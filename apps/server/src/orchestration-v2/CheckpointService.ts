@@ -174,6 +174,17 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+/**
+ * Leaves what changed in the folder before a turn began out of that turn's files: another thread's
+ * edits, or a person's. Omitted where the turn's start cannot be placed.
+ */
+export interface EarlierEdits {
+  /** When the turn's message was sent: the agent has written nothing of the turn before it. */
+  readonly turnStartedAt: DateTime.Utc;
+  /** Whether nothing of the thread's own was still writing between its checkpoints. */
+  readonly agentWasIdle: Effect.Effect<boolean>;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -234,6 +245,7 @@ export interface CheckpointServiceV2Shape {
     readonly excludePaths?: ReadonlyArray<string>;
     /** `capturesSoFar` from before an earlier wait on the folder's lock, when there was one. */
     readonly capturesBeforeLock?: number;
+    readonly earlierEdits?: EarlierEdits;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
@@ -252,6 +264,7 @@ export interface CheckpointServiceV2Shape {
     readonly baselineCapturedAt: DateTime.Utc;
     readonly baselineRecorded: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
+    readonly earlierEdits?: EarlierEdits;
   }) => Effect.Effect<
     Option.Option<{
       readonly baseline: OrchestrationV2Checkpoint | null;
@@ -760,6 +773,7 @@ export const layer: Layer.Layer<
                 capturedAt: input.capturedAt,
               }),
               summaryFailed: false,
+              leftOutEarlierEdits: false,
             };
           }
 
@@ -827,6 +841,7 @@ export const layer: Layer.Layer<
                 capturedAt: input.capturedAt,
               }),
               summaryFailed: false,
+              leftOutEarlierEdits: false,
             };
           }
 
@@ -854,22 +869,54 @@ export const layer: Layer.Layer<
             toCheckpointRef: checkpointRef,
             ...(range === undefined || range === null ? {} : { range }),
           };
+          const numstat = (turn: typeof refs) =>
+            checkpointStore.diffCheckpoints({
+              ...turn,
+              fallbackFromToHead: false,
+              ignoreWhitespace: false,
+              format: "numstat",
+              // An earlier checkpoint can predate a nested folder getting its own scope.
+              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+            });
+          let leftOutEarlierEdits = false;
           // A pull or rebase can change thousands of files the turn did not write.
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
+              : yield* Effect.gen(function* () {
+                  let turn = refs;
+                  let diff = yield* numstat(turn);
+                  const earlierEdits = input.earlierEdits;
+                  const start =
+                    earlierEdits === undefined || range === undefined || range === null
+                      ? null
+                      : yield* checkpointStore
+                          .leaveOutEarlierEdits({
+                            cwd: input.scope.cwd,
+                            checkpointRef,
+                            range,
+                            paths: parseTurnDiffFilesFromNumstat(diff).flatMap((file) =>
+                              file.previousPath === undefined
+                                ? [file.path]
+                                : [file.previousPath, file.path],
+                            ),
+                            turnStartedAt: DateTime.toEpochMillis(earlierEdits.turnStartedAt),
+                            agentWasIdle: earlierEdits.agentWasIdle,
+                          })
+                          .pipe(
+                            Effect.catch((cause) =>
+                              Effect.logWarning(
+                                "orchestration V2 checkpoint earlier edits kept in the turn",
+                                { scopeId: input.scope.id, checkpointRef, cause: String(cause) },
+                              ).pipe(Effect.as(null)),
+                            ),
+                          );
+                  if (start !== null) {
+                    leftOutEarlierEdits = true;
+                    turn = { ...refs, range: start };
+                    diff = start.unchanged ? "" : yield* numstat(turn);
+                  }
+                  const authoredPaths = yield* checkpointStore.listAuthoredPaths(turn).pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
                         scopeId: input.scope.id,
@@ -877,18 +924,16 @@ export const layer: Layer.Layer<
                         cause: String(cause),
                       }).pipe(Effect.as(null)),
                     ),
-                  ),
-                ]).pipe(
-                  Effect.map(([diff, authoredPaths]) =>
-                    parseTurnDiffFilesFromNumstat(diff)
-                      .filter((file) => !isGitImport(file, authoredPaths))
-                      .map((file) => ({
-                        path: file.path,
-                        kind: "modified",
-                        additions: file.additions,
-                        deletions: file.deletions,
-                      })),
-                  ),
+                  );
+                  return parseTurnDiffFilesFromNumstat(diff)
+                    .filter((file) => !isGitImport(file, authoredPaths))
+                    .map((file) => ({
+                      path: file.path,
+                      kind: "modified",
+                      additions: file.additions,
+                      deletions: file.deletions,
+                    }));
+                }).pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
                       scopeId: input.scope.id,
@@ -913,6 +958,7 @@ export const layer: Layer.Layer<
               capturedAt: input.capturedAt,
             }),
             summaryFailed: files === null,
+            leftOutEarlierEdits,
           };
         }),
       ).pipe(
@@ -1232,7 +1278,7 @@ export const layer: Layer.Layer<
             nodeId: input.nodeId,
             capturedAt: input.baselineCapturedAt,
           });
-      const { checkpoint, summaryFailed } = yield* captureSummarized({
+      const { checkpoint, summaryFailed, leftOutEarlierEdits } = yield* captureSummarized({
         scope: input.scope,
         runId: input.runId,
         nodeId: input.nodeId,
@@ -1242,14 +1288,17 @@ export const layer: Layer.Layer<
         capturesBeforeLock,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
+        ...(input.earlierEdits === undefined ? {} : { earlierEdits: input.earlierEdits }),
       });
       if (checkpoint.status !== "ready") {
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
       yield* noteRepositoryState(id, settled);
-      // A pull or a commit of what was already there moves the snapshot and lists no file.
+      // A pull or a commit of what was already there moves the snapshot and lists no file. Edits
+      // from before the turn list none either, but a range of several turns still shows them.
       return !summaryFailed &&
+        !leftOutEarlierEdits &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
         ? Option.none()

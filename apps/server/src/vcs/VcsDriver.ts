@@ -30,7 +30,10 @@ export interface VcsCaptureCheckpointInput {
  * refs: a later capture cannot move them.
  */
 export interface VcsCheckpointRange {
-  /** Where the turn started: the previous checkpoint, or its turn start after a branch switch. */
+  /**
+   * Where the turn started: the previous checkpoint, or its turn start after a branch switch or
+   * after edits made before the turn began.
+   */
   readonly from: string;
   /** The checkpoint just captured. */
   readonly to: string;
@@ -41,6 +44,24 @@ export interface VcsCheckpointRange {
   readonly endHead: string;
   /** `to` holds the same files as `from`, so the turn changed nothing. */
   readonly unchanged: boolean;
+  /** The repository's root, which the range's paths are relative to, when Git named it. */
+  readonly topLevel?: string;
+}
+
+export interface VcsLeaveOutEarlierEditsInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  /** The range the capture of `checkpointRef` returned. */
+  readonly range: VcsCheckpointRange;
+  /** The range's changed paths, relative to the repository's root. */
+  readonly paths: ReadonlyArray<string>;
+  /** When the turn's message was sent, in epoch milliseconds: nothing of the turn is older. */
+  readonly turnStartedAt: number;
+  /**
+   * Whether nothing of the thread's own was still writing between its checkpoints. Read only once
+   * a changed path predates the turn, so a turn without such a path costs no lookup.
+   */
+  readonly agentWasIdle: Effect.Effect<boolean>;
 }
 
 export interface VcsCaptureHeadCheckpointInput {
@@ -80,6 +101,8 @@ export interface VcsDiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** See `VcsListAuthoredPathsInput.spansTurns`. */
+  readonly spansTurns?: boolean;
 }
 
 export interface VcsListAuthoredPathsInput {
@@ -88,6 +111,12 @@ export interface VcsListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /**
+   * The range was asked for as several turns. A repository records only the turns that changed
+   * it, so such a range can name the same two refs as its last turn alone; edits made before
+   * that turn began are then part of the range.
+   */
+  readonly spansTurns?: boolean;
 }
 
 export interface VcsDeleteCheckpointRefsInput {
@@ -118,7 +147,7 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
@@ -127,7 +156,7 @@ export interface VcsCheckpointOps {
    * without a capture.
    */
   readonly copyCheckpointRefIfUnchanged: (
-    input: Omit<VcsListAuthoredPathsInput, "range"> & {
+    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns"> & {
       /** Folders below `cwd` left out, as in a capture. */
       readonly excludePaths?: ReadonlyArray<string>;
     },
@@ -147,6 +176,15 @@ export interface VcsCheckpointOps {
   readonly deleteCheckpointRefs: (
     input: VcsDeleteCheckpointRefsInput,
   ) => Effect.Effect<void, VcsError>;
+  /**
+   * Starts the turn of `checkpointRef` after the changes that were on disk before it began: the
+   * paths whose file, and every folder above it, last changed before `turnStartedAt`. The start
+   * is the checkpoint's second parent, so a single-turn range reads it and a restore does not.
+   * Returns the turn's new range, or null when every changed path stays the turn's.
+   */
+  readonly leaveOutEarlierEdits?: (
+    input: VcsLeaveOutEarlierEditsInput,
+  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
 }
 
 export class VcsDriver extends Context.Service<

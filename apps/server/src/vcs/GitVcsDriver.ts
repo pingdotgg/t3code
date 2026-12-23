@@ -1,4 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem does not expose a file's inode
+// change time, the one time a tool cannot set back.
 import * as NodeBuffer from "node:buffer";
+import * as NodeFSP from "node:fs/promises";
 
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -647,6 +650,12 @@ const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
 const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
+const TURN_START_SUBJECT = "t3 checkpoint turn start ";
+const EARLIER_EDITS_START_SUBJECT = "t3 checkpoint earlier edits start ";
+// A file's times can trail the clock by its file system's resolution: two seconds on FAT.
+const FILE_TIME_RESOLUTION_MS = 2_000;
+// Each path costs an lstat per folder above it, so a turn that changed more keeps them all.
+const EARLIER_EDITS_MAX_PATHS = 2_000;
 const parseCheckpointIndexCreatedAt = (name: string): number | null => {
   if (!name.startsWith(CHECKPOINT_INDEX_PREFIX)) return null;
   const rest = name.slice(CHECKPOINT_INDEX_PREFIX.length);
@@ -1295,8 +1304,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
-  // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
-  // the switch applied, which is where that turn started. Other ranges start at `from` itself.
+  // A checkpoint's second parent is where its turn started, when that is not the checkpoint
+  // before it: that checkpoint with a branch switch applied, and on top of either, with the edits
+  // made before the turn began. Other ranges start at `from` itself.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveTurnStart",
@@ -1306,18 +1316,37 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log.showSignature=false",
         "log",
         "--no-walk=unsorted",
-        "--format=%H %P",
+        "--format=%H %P%x09%s",
         `${input.fromCheckpointRef}^{commit}`,
         `${input.toCheckpointRef}^2`,
+        // What an earlier-edits start was built on. Git lists a commit named twice once.
+        `${input.toCheckpointRef}^2^2`,
       ],
       allowNonZeroExit: true,
     }).pipe(
       Effect.map((result): string => {
-        const [fromLine = "", startLine = ""] = result.stdout.trimEnd().split("\n");
-        const [start = "", , startedFrom] = startLine.split(" ");
-        return result.exitCode === 0 && startedFrom === fromLine.split(" ")[0]
-          ? start
-          : input.fromCheckpointRef;
+        if (result.exitCode !== 0) return input.fromCheckpointRef;
+        const [from, ...starts] = result.stdout
+          .trimEnd()
+          .split("\n")
+          .map((line) => {
+            const [commits = "", subject = ""] = line.split("\t");
+            const [commit = "", , startedFrom] = commits.split(" ");
+            return { commit, startedFrom, subject };
+          });
+        const switched = starts.find(
+          (start) =>
+            start.subject.startsWith(TURN_START_SUBJECT) && start.startedFrom === from?.commit,
+        );
+        const earlierEdits = starts.find((start) =>
+          start.subject.startsWith(EARLIER_EDITS_START_SUBJECT),
+        );
+        return input.spansTurns !== true &&
+          earlierEdits !== undefined &&
+          (earlierEdits.startedFrom === from?.commit ||
+            (switched !== undefined && earlierEdits.startedFrom === switched.commit))
+          ? earlierEdits.commit
+          : (switched?.commit ?? input.fromCheckpointRef);
       }),
     );
 
@@ -2719,6 +2748,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           startHead: turnStart?.landedOn ?? previous.head,
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
+          ...(topLevel === undefined ? {} : { topLevel }),
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(
         Effect.ensuring(
@@ -2848,6 +2878,194 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         });
       },
     ),
+
+    leaveOutEarlierEdits: Effect.fn("GitVcsDriver.checkpoints.leaveOutEarlierEdits")(function* (
+      input,
+    ) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const { range } = input;
+      const root = range.topLevel;
+      if (
+        root === undefined ||
+        // A start names the HEAD it began on as its first parent.
+        range.startHead === "" ||
+        range.endHead === "" ||
+        input.paths.length === 0 ||
+        input.paths.length > EARLIER_EDITS_MAX_PATHS
+      ) {
+        return null;
+      }
+      // The later of a path's content and inode times, null where nothing is on disk. A tool
+      // can set the first back; only the second moves when a file is renamed into place.
+      const changeTimes = new Map<string, number | null>();
+      const lastChange = Effect.fnUntraced(function* (target: string) {
+        const known = changeTimes.get(target);
+        if (known !== undefined) return known;
+        const changedAt = yield* Effect.tryPromise({
+          try: () => NodeFSP.lstat(target),
+          catch: (cause) => {
+            const code: unknown = Reflect.get(Object(cause), "code");
+            return { missing: code === "ENOENT" || code === "ENOTDIR" };
+          },
+        }).pipe(
+          Effect.map((stat) => Math.max(stat.mtimeMs, stat.ctimeMs)),
+          // Unreadable is not gone: only a missing path is known to have no later change.
+          Effect.catch(({ missing }) => Effect.succeed(missing ? null : Number.POSITIVE_INFINITY)),
+        );
+        changeTimes.set(target, changedAt);
+        return changedAt;
+      });
+      // A path changes through its own inode, or by a folder above it being moved into place,
+      // which changes that folder. A path that is gone left the folder that held it. The root
+      // is only ever that folder: a new file in it says nothing about the files beside it.
+      const olderThan = Effect.fnUntraced(function* (relativePath: string, before: number) {
+        let target = root;
+        for (const part of relativePath.split("/")) {
+          const parent = target;
+          target = path.join(parent, part);
+          const changedAt = yield* lastChange(target);
+          if (changedAt === null) {
+            const parentChangedAt = yield* lastChange(parent);
+            return parentChangedAt !== null && parentChangedAt < before;
+          }
+          if (changedAt >= before) return false;
+        }
+        return true;
+      });
+      const earlierThan = (paths: ReadonlyArray<string>, before: number) =>
+        Effect.filter(paths, (relativePath) => olderThan(relativePath, before));
+
+      const before = input.turnStartedAt - FILE_TIME_RESOLUTION_MS;
+      const candidates = yield* earlierThan(input.paths, before);
+      if (candidates.length === 0 || !(yield* input.agentWasIdle)) return null;
+
+      const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
+      const indexPath = path.join(
+        gitCommonDir,
+        `${CHECKPOINT_INDEX_PREFIX}${yield* Clock.currentTimeMillis}-${yield* random.uuidV4()}`,
+      );
+      const indexFiles = [indexPath, `${indexPath}.lock`];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => indexFiles.forEach((file) => activeScratch.add(file))),
+        () =>
+          Effect.forEach(indexFiles, (file) => removeScratch(file, false), {
+            discard: true,
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => indexFiles.forEach((file) => activeScratch.delete(file))),
+            ),
+          ),
+      );
+      const env = { ...checkpointIdentity, GIT_INDEX_FILE: indexPath };
+      const index = [...indexConfig, "-c", "index.sparse=false"];
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...index, "read-tree", `${range.from}^{tree}`],
+        env,
+      });
+      // The folder's clock, read off the file just written: a mounted folder's can run behind
+      // this process's, which would date the turn's first writes before its start.
+      const written = yield* lastChange(indexPath);
+      const clockLag = Math.max(0, (yield* Clock.currentTimeMillis) - (written ?? 0));
+      const earlier = new Set(yield* earlierThan(candidates, before - clockLag));
+      if (
+        earlier.size === 0 ||
+        // The turn changed which files Git records or how, so an untouched file can differ.
+        input.paths.some(
+          (changed) => !earlier.has(changed) && /(?:^|\/)\.git(?:ignore|attributes)$/.test(changed),
+        )
+      ) {
+        return null;
+      }
+
+      const changes = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "-c",
+          "core.quotePath=true",
+          "diff-tree",
+          "-r",
+          "--no-renames",
+          range.from,
+          range.to,
+        ],
+        maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      // Each such path starts the turn as the checkpoint holds it. Mode 000000 drops the path.
+      const entries = changes.stdout.split("\n").flatMap((line) => {
+        const [, mode, oid, changedPath] =
+          /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t(.*)$/.exec(line) ?? [];
+        return mode === undefined ||
+          oid === undefined ||
+          changedPath === undefined ||
+          // A submodule's checkout has checkpoints of its own.
+          mode === "160000" ||
+          !earlier.has(unquoteGitPatchPath(changedPath))
+          ? []
+          : [`${mode} ${oid}\t${changedPath}`];
+      });
+      if (entries.length === 0) return null;
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...index, "update-index", "--index-info"],
+        stdin: `${entries.join("\n")}\n`,
+        env,
+      });
+      const startTree = (yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...index, ...durableWrite, "write-tree"],
+        env,
+      })).stdout.trim();
+      const checkpoint = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "-c",
+          "log.showSignature=false",
+          "log",
+          "--no-walk",
+          "--format=%T %ct%n%B",
+          range.to,
+        ],
+      });
+      const [, tree, capturedAt, message] =
+        /^([0-9a-f]+) (\d+)\n([\s\S]*)$/.exec(checkpoint.stdout) ?? [];
+      if (startTree === "" || tree === undefined || message === undefined) return null;
+      const commitTree = (
+        args: ReadonlyArray<string>,
+        commitMessage: string,
+        committedAt: string | undefined,
+      ) =>
+        execute({
+          operation,
+          cwd: input.cwd,
+          args: [...durableWrite, "commit-tree", ...args, "-m", commitMessage],
+          // listAuthoredPaths reads commits newer than the start as the turn's own.
+          env: { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${committedAt} +0000` },
+        }).pipe(Effect.map((result) => result.stdout.trim()));
+      const start = yield* commitTree(
+        [startTree, "-p", range.startHead, "-p", range.from],
+        `${EARLIER_EDITS_START_SUBJECT}ref=${input.checkpointRef}`,
+        range.fromCapturedAt,
+      );
+      const to = yield* commitTree(
+        [tree, "-p", range.endHead, "-p", start],
+        message.trimEnd(),
+        capturedAt,
+      );
+      if (start === "" || to === "") return null;
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...durableWrite, "update-ref", input.checkpointRef, to, range.to],
+      });
+      return { ...range, from: start, to, unchanged: startTree === tree };
+    }, Effect.scoped),
 
     hasCheckpointRef: (input) =>
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(

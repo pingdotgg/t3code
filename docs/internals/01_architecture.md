@@ -67,6 +67,13 @@ an outbox effect, ordered behind the thread's earlier effects. Until that captur
 checkpoint as pending, and command decisions still see the run as `waiting`, so steers, queued
 turns, rollback and restore line up behind the capture.
 
+A turn's diff leaves out what a person or another thread changed in the folder before the turn
+began. No snapshot is taken when a message is sent, which must not wait for one: the turn-end
+capture reads the changed files' times instead, and records where the turn started only when one of
+them is older than the message. A range of several turns still shows those edits. Anything that
+cannot be placed before the turn stays the turn's, as does everything when the agent may not have
+been idle.
+
 Checkpoints use hidden Git refs so workspace snapshots never add commits to the user's branch.
 Reverting a checkpoint must coordinate workspace state with the provider conversation: if the
 provider cannot roll back its conversation, reject the revert before touching the filesystem.

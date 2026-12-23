@@ -11,6 +11,7 @@ import type {
   VcsCaptureCheckpointInput,
   VcsCheckpointOps,
   VcsCheckpointRange,
+  VcsLeaveOutEarlierEditsInput,
 } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -54,6 +55,8 @@ export interface DiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** Asked for as several turns: edits made before the last of them began stay in. */
+  readonly spansTurns?: boolean;
 }
 
 export interface ListAuthoredPathsInput {
@@ -62,6 +65,8 @@ export interface ListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
+  /** Asked for as several turns: edits made before the last of them began stay in. */
+  readonly spansTurns?: boolean;
 }
 
 export interface DeleteCheckpointRefsInput {
@@ -120,6 +125,11 @@ export class CheckpointStore extends Context.Service<
     readonly deleteCheckpointRefs: (
       input: DeleteCheckpointRefsInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
+
+    /** Null when every changed path stays the turn's, or the driver cannot tell. */
+    readonly leaveOutEarlierEdits: (
+      input: VcsLeaveOutEarlierEditsInput,
+    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
   }
 >()("t3/checkpointing/CheckpointStore") {}
 
@@ -240,6 +250,13 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.deleteCheckpointRefs(input);
   });
 
+  const leaveOutEarlierEdits: CheckpointStore["Service"]["leaveOutEarlierEdits"] = Effect.fn(
+    "CheckpointStore.leaveOutEarlierEdits",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.leaveOutEarlierEdits?.(input) ?? Effect.succeed(null);
+  });
+
   return CheckpointStore.of({
     isGitRepository,
     prepareProjectCheckpoint,
@@ -254,6 +271,7 @@ export const make = Effect.gen(function* () {
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,
+    leaveOutEarlierEdits,
   });
 });
 

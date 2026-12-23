@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -42,9 +43,11 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import {
+  makeMessage,
   makeProviderThread,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   nodeUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -654,6 +657,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly turn: (
         ordinal: number,
         edits: Effect.Effect<void>,
+        /** When a person sent the turn's message. A turn without one has no message. */
+        sentAt?: DateTime.Utc,
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly type: string;
@@ -801,11 +806,20 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) => {
+        const seedRun = (ordinal: number, sentAt?: DateTime.Utc) => {
           const runId = RunId.make(`run:${name}:${ordinal}`);
           const nodeId = NodeId.make(`node:${name}:${ordinal}`);
+          const messageId = MessageId.make(`message:${runId}`);
           return Effect.forEach(
             [
+              ...(sentAt === undefined
+                ? []
+                : [
+                    messageUpdatedEvent(
+                      `event:${name}:message:${ordinal}`,
+                      makeMessage(repositoryThreadId, messageId, sentAt, { role: "user", runId }),
+                    ),
+                  ]),
               runEvent(
                 `event:${name}:run:${ordinal}`,
                 "run.updated",
@@ -816,6 +830,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   providerThreadId: repositoryProviderThreadId,
                   rootNodeId: nodeId,
                   status: "waiting",
+                  userMessageId: messageId,
+                  requestedAt: sentAt ?? now,
                 }),
                 now,
               ),
@@ -844,9 +860,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               scopeId: repositoryRootScopeId,
             })
             .pipe(Effect.orDie);
-        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
+        const turn = (ordinal: number, edits: Effect.Effect<void>, sentAt?: DateTime.Utc) =>
           Effect.gen(function* () {
-            yield* seedRun(ordinal);
+            yield* seedRun(ordinal, sentAt);
             yield* checkpoints.captureBaseline({
               scope: rootScope,
               ordinalWithinScope: ordinal - 1,
@@ -1084,6 +1100,108 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
         assert.include(wholeThread.repositories?.[0]?.diff, "b/README.md");
         assert.include(wholeThread.repositories?.[0]?.diff, "b/src/main.ts");
+      }),
+    ),
+  );
+
+  // regression: #22315 what a person or another thread changed between two turns was listed as
+  // the next turn's work, and a fix that hid it from the whole thread too was worse.
+  it.effect("leaves edits made before a turn out of that turn, not out of the thread", () =>
+    withTrackedRepositories("capture-earlier-edits", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        yield* Effect.forEach(["api", "web"], (name) => thread.initRepository(`${root}/${name}`));
+        yield* Ref.set(
+          thread.folders,
+          ["api", "web"].map((name) => ({
+            name,
+            path: `${root}/${name}`,
+            isGitRepository: true,
+          })),
+        );
+        yield* thread.turn(1, thread.write(`${root}/api/README.md`, "# first\n"));
+
+        // File times are the only record of when an edit was made and a test cannot set them
+        // back, so a message sent a minute from now stands for one sent after the edits.
+        const sent = (after: "after the edits" | "now") =>
+          TestClock.withLive(DateTime.now).pipe(
+            Effect.map(DateTime.add({ minutes: after === "now" ? 0 : 1 })),
+          );
+        const ownFiles = (recorded: Effect.Success<ReturnType<typeof thread.turn>>) =>
+          recorded.flatMap((entry) =>
+            entry.run === true ? [{ label: entry.label, files: entry.files }] : [],
+          );
+
+        // By hand while the thread is idle: one repository the thread has changed, one it has not.
+        yield* thread.write(`${root}/api/notes.txt`, "by hand\n");
+        yield* thread.write(`${root}/web/notes.txt`, "by hand\n");
+        // Recorded with no file, so that the whole thread still has them to show.
+        assert.deepEqual(
+          ownFiles(yield* thread.turn(2, Effect.void, yield* sent("after the edits"))),
+          [
+            { label: "api", files: [] },
+            { label: "web", files: [] },
+            { label: "root", files: [] },
+          ],
+        );
+        const lastTurn = yield* thread.diffs.getTurnDiff({
+          threadId: thread.threadId,
+          fromTurnCount: 1,
+          toTurnCount: 2,
+        });
+        assert.deepEqual(lastTurn.repositories, []);
+        // `web` has only this turn on record, so both ranges name the same two checkpoints.
+        const wholeThread = yield* thread.diffs.getFullThreadDiff({
+          threadId: thread.threadId,
+          toTurnCount: 2,
+        });
+        assert.deepEqual(
+          wholeThread.repositories?.map((repository) => repository.name),
+          ["api", "web"],
+        );
+        assert.include(wholeThread.repositories?.[0]?.diff, "b/README.md");
+        assert.include(wholeThread.repositories?.[0]?.diff, "b/notes.txt");
+        assert.include(wholeThread.repositories?.[1]?.diff, "b/notes.txt");
+
+        // What is written once the message is sent is the turn's, whoever wrote it.
+        assert.deepEqual(
+          ownFiles(
+            yield* thread.turn(
+              3,
+              thread.write(`${root}/api/src/main.ts`, "export {};\n"),
+              yield* sent("now"),
+            ),
+          ),
+          [
+            { label: "api", files: ["src/main.ts"] },
+            { label: "root", files: [] },
+          ],
+        );
+
+        // A run that was stopped can still be writing after its checkpoint, so what changes
+        // before the next turn stays that turn's.
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const stopped = yield* store.getRun(
+          thread.threadId,
+          RunId.make("run:capture-earlier-edits:3"),
+        );
+        if (stopped?.status !== "completed") return assert.fail("The third run did not settle.");
+        yield* store.apply(
+          runEvent(
+            "event:capture-earlier-edits:stop",
+            "run.updated",
+            { ...stopped, status: "interrupted" },
+            stopped.requestedAt,
+          ),
+        );
+        yield* thread.write(`${root}/api/late.txt`, "after Stop\n");
+        assert.deepEqual(
+          ownFiles(yield* thread.turn(4, Effect.void, yield* sent("after the edits"))),
+          [
+            { label: "api", files: ["late.txt"] },
+            { label: "root", files: [] },
+          ],
+        );
       }),
     ),
   );

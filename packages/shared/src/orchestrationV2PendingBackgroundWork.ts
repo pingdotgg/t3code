@@ -19,7 +19,7 @@ const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
 ]);
 
 // Plans and text streams can stay open across tool calls without executing work.
-const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+export const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   ...BACKGROUND_TURN_ITEM_TYPES,
   "file_change",
   "file_search",
