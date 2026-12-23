@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -619,6 +620,42 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("[#63583] an answer leaves merged fork context to the conversation", () => {
+    const t = Thread.ref("scheduled-question-merge");
+    const fork = Thread.ref("scheduled-question-fork");
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.fork(t, fork)),
+      Story.when(Thread.send(fork, "explore")),
+      Story.call(codex.forkThread, { threadId: fork }),
+      Story.succeed(codex.forkThread),
+      Story.turnStarts(fork, /explore/),
+      Story.emit(Provider.assistantMessage(fork, "FORK_FINDINGS")),
+      Story.emit(Provider.turnCompleted(fork)),
+      ...scheduledQuestion(t).slice(2),
+      Story.when(Thread.mergeBack(fork, t)),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /FORK_FINDINGS[\s\S]*Delete these\?\nYes$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "apply the fork findings")),
+      Story.turnStarts(t, "apply the fork findings"),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+    );
+  });
+
+  it.effect("[#63583] a message id that only looks like an answer's is an ordinary message", () => {
+    const t = Thread.ref("answer-like-message-id");
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "hello", { messageId: MessageId.make("async-answer:") })),
+      Story.turnStarts(t, "hello"),
+    );
+  });
 
   it.effect("[#63583] a reply typed after the answered session's report quotes that report", () => {
     const t = Thread.ref("scheduled-question-reply");

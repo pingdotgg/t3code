@@ -8675,13 +8675,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /** The run whose question a message answers. Reads nothing unless a fresh-session schedule ran here. */
   const readAskingRun = Effect.fnUntraced(function* (
-    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "turnItems" | "contextTransfers"
+    >,
     messageId: MessageId,
     knownRunId?: RunId,
   ) {
     const requestId = answeredRequestId(messageId);
     if (
       requestId === undefined ||
+      // The next start takes pending fork or merge context, which belongs to the conversation.
+      pendingForkTransferForThread(projection) !== undefined ||
+      pendingMergeBackTransfersForThread(projection).length > 0 ||
       !projection.runs.some((run) => isScheduledFreshRun(run, projection.turnItems))
     ) {
       return undefined;

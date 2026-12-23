@@ -6,6 +6,7 @@ import type {
   ScheduledTaskId,
 } from "@t3tools/contracts";
 import { RuntimeRequestId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
@@ -24,12 +25,14 @@ export function isScheduledFreshRun(
 }
 
 const ANSWER_MESSAGE_PREFIX = "async-answer:";
+const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 
 /** The question a card answer replies to; undefined for every other message. */
 export function answeredRequestId(messageId: string): RuntimeRequestId | undefined {
-  return messageId.startsWith(ANSWER_MESSAGE_PREFIX)
-    ? RuntimeRequestId.make(messageId.slice(ANSWER_MESSAGE_PREFIX.length))
-    : undefined;
+  if (!messageId.startsWith(ANSWER_MESSAGE_PREFIX)) return undefined;
+  // Clients choose message ids, so the rest need not be a request id.
+  const requestId = messageId.slice(ANSWER_MESSAGE_PREFIX.length);
+  return isRuntimeRequestId(requestId) ? requestId : undefined;
 }
 
 /** The schedule that sent the run's prompt, when one did. */
