@@ -3092,6 +3092,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Once a turn opens Codex may answer without its servers, so only a thread still
         // starting counts its MCP servers.
         const appThreadByNativeThread = new Map<string, ThreadId>();
+        // T3 may save a thread before Codex opens it, so its id isn't the one derived from Codex's.
+        const savedProviderThreadIds = new Map<string, OrchestrationV2ProviderThread["id"]>();
         const startingMcpServers = new Map<string, Set<string>>();
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
@@ -3290,6 +3292,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
             const providerThreadId =
               root?.id ??
+              savedProviderThreadIds.get(nativeThreadId) ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
             yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
               // Codex splits config override keys on every dot.
@@ -10027,6 +10030,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
+                if (threadInput.existingProviderThread !== undefined) {
+                  savedProviderThreadIds.set(
+                    response.thread.id,
+                    threadInput.existingProviderThread.id,
+                  );
+                }
                 return reportStartupPhase().pipe(
                   Effect.andThen(reportMcpStartup(response.thread.id)),
                 );
