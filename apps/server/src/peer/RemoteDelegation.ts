@@ -609,7 +609,10 @@ const make = Effect.gen(function* () {
     target: RemoteTarget,
   ) {
     const profileId = placementProfileOfTags(thread.tags);
-    if (profileId === null || targetPinsRun(target)) return undefined;
+    // A launch there takes a profile or a model with options, so options keep this thread's model.
+    if (profileId === null || targetPinsRun(target) || target.options !== undefined) {
+      return undefined;
+    }
     const { placement } = yield* forwarding.call(
       scope,
       RemoteCapabilitiesTool,
@@ -668,13 +671,7 @@ const make = Effect.gen(function* () {
           (placed === undefined
             ? yield* inheritedProfile(scope, parent.thread, target)
             : undefined));
-    if (
-      placed === undefined &&
-      placementProfile !== undefined &&
-      (target.driverKind !== undefined ||
-        target.providerInstanceId !== undefined ||
-        target.model !== undefined)
-    ) {
+    if (placed === undefined && placementProfile !== undefined && targetPinsRun(target)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message:

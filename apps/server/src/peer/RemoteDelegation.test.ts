@@ -1601,10 +1601,21 @@ it.effect.each<{
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each<{ readonly name: string; readonly profile: string; readonly asked: object }>([
+it.effect.each<{
+  readonly name: string;
+  readonly profile: string;
+  readonly asked: object;
+  readonly options?: ModelSelection["options"];
+}>([
   { name: "opts out of the profile", profile: "review", asked: { placementProfile: "" } },
   { name: "is in a profile the box lacks", profile: "laptop-only", asked: {} },
-])("a task whose parent $name runs the parent's model on the box", ({ profile, asked }) =>
+  {
+    name: "sets an option",
+    profile: "review",
+    asked: { target: { environmentId: box.environmentId, options: { effort: "high" } } },
+    options: [{ id: "effort", value: "high" }],
+  },
+])("a task whose parent $name runs the parent's model on the box", ({ profile, asked, options }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -1630,7 +1641,10 @@ it.effect.each<{ readonly name: string; readonly profile: string; readonly asked
         ...asked,
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(modelSelection);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+        ...modelSelection,
+        ...(options === undefined ? {} : { options }),
+      });
       expect(yield* Ref.get(thread.tags)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

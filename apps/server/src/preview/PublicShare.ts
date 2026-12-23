@@ -373,17 +373,3 @@ const withoutKey = <V>(map: ReadonlyMap<number, V>, key: number): ReadonlyMap<nu
 };
 
 export const layer = Layer.effect(PublicShare, make);
-
-/** Shares nothing, for tests that build the RPC layer without NetBird. */
-export const layerTest = Layer.effect(
-  PublicShare,
-  Effect.map(SubscriptionRef.make<ReadonlyMap<number, string>>(new Map()), (urls) =>
-    PublicShare.of({
-      share: Effect.fn("PublicShare.share")(function* () {
-        return yield* new PreviewPublicShareError({ reason: "unavailable" });
-      }),
-      stop: Effect.fn("PublicShare.stop")(function* () {}),
-      urls,
-    }),
-  ),
-);

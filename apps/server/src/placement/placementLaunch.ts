@@ -27,12 +27,14 @@ export function launchProfileId(input: {
   return input.settings.placementProfiles[profileId] === undefined ? null : profileId;
 }
 
-/** Whether a target says what its thread runs on, and so keeps it out of the parent's profile. */
+/**
+ * Whether a target says what its thread runs on, and so keeps it out of the parent's profile.
+ * Options alone do not: they go over those of the account the profile picks.
+ */
 export const targetPinsRun = (target: OrchestratorMcpTarget | undefined) =>
   target?.driverKind !== undefined ||
   target?.providerInstanceId !== undefined ||
-  target?.model !== undefined ||
-  target?.options !== undefined;
+  target?.model !== undefined;
 
 /**
  * The account a new thread in the profile starts on now, with the entry's options. With no
