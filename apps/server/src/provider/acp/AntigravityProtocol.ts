@@ -34,6 +34,7 @@ import {
 
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityAnnouncedPatch,
   antigravityEditPatch,
   antigravityWholeFilePatch,
   isAntigravityLegacySnippetEdit,
@@ -870,12 +871,9 @@ function wholeFilePatchBeforeCut(
   // A patch holds at least the size difference, so skip diffing one that cannot fit.
   if (Math.abs(entry.newText.length - (entry.oldText?.length ?? 0)) > patchBudget.remaining)
     return null;
-  const patch = antigravityWholeFilePatch(
-    entry.path,
-    entry.oldText,
-    entry.newText,
-    patchBudget.gitHeaders,
-  );
+  const patch = antigravityWholeFilePatch(entry.path, entry.oldText, entry.newText, {
+    gitHeaders: patchBudget.gitHeaders,
+  });
   if (patch === undefined) return undefined;
   // The ACP formatter joins sections with a newline. Never fall back to a partial diff.
   const bytes =
@@ -1115,6 +1113,7 @@ function withAntigravityEditPatches(
       const cut =
         Predicate.isObject(patch) &&
         patch.format !== "omitted" &&
+        !(patch.format === "snippet" && patch.text === undefined) &&
         (typeof patch.text !== "string" || patch.text.startsWith(TOOL_TEXT_TRUNCATED));
       return cut ? { ...entry, patch: { format: "omitted" } } : entry;
     }
@@ -1142,11 +1141,12 @@ function withAntigravityEditPatches(
   });
 }
 
-/**
- * agy 1.5+ announces edit_file before sending the whole-file content. The preview stays
- * unlocated: finding its line would read the file on the event loop for every edit.
- */
-function announcedEditDiff(data: Record<string, unknown>) {
+/** agy 1.5+ announces edit_file before sending the whole-file content. */
+function announcedEditDiff(
+  data: Record<string, unknown>,
+  status: AcpToolCallState["status"],
+  readFile: (path: string) => string | undefined,
+) {
   const omitted = { type: "diff", patch: { format: "omitted" } };
   const location: unknown = Array.isArray(data.locations) ? data.locations[0] : undefined;
   const path =
@@ -1155,17 +1155,23 @@ function announcedEditDiff(data: Record<string, unknown>) {
       : undefined) ?? firstNonBlankString(data.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
   const edit = antigravityEditFileInput(data.rawInput);
   if (typeof path !== "string" || edit === undefined || hasTruncatedText(edit)) return omitted;
-  const text = antigravityEditPatch({
-    path,
-    rawInput: { TargetContent: edit.Target, ReplacementContent: edit.Replacement },
-  });
-  if (typeof text !== "string" || text.length > TOOL_TEXT_LIMIT) return omitted;
+  const text =
+    status === "pending" || status === "inProgress"
+      ? antigravityAnnouncedPatch({
+          path,
+          target: edit.Target,
+          replacement: edit.Replacement,
+          running: status === "inProgress",
+          readFile,
+        })
+      : undefined;
   return {
     type: "diff",
     path,
+    preview: true,
     oldText: edit.Target,
     newText: edit.Replacement,
-    patch: { format: "snippet", text },
+    patch: text === undefined ? { format: "snippet" } : { text },
   };
 }
 
@@ -1330,8 +1336,9 @@ export function normalizeAntigravityToolCall(
         !failed ||
         !(
           Predicate.isObject(entry) &&
-          Predicate.isObject(entry.patch) &&
-          (entry.patch.format === "omitted" || entry.patch.format === "snippet")
+          (entry.preview === true ||
+            (Predicate.isObject(entry.patch) &&
+              (entry.patch.format === "omitted" || entry.patch.format === "snippet")))
         ),
     );
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
@@ -1344,7 +1351,7 @@ export function normalizeAntigravityToolCall(
         )
       : failed
         ? content
-        : [...content, announcedEditDiff(data)];
+        : [...content, announcedEditDiff(data, toolCall.status, readPreEditFile)];
   }
   if (kind === "execute") {
     data.item = {

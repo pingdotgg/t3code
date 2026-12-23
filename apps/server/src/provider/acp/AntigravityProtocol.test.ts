@@ -751,7 +751,7 @@ describe("Antigravity tool results", () => {
     const path = "/workspace/big.ts";
     const fileOf = (lines: number, anchor: string) =>
       Array.from({ length: lines }, (_, i) =>
-        i === lines - 3 ? anchor : `const line${i + 1} = ${i + 1}; // padding padding`,
+        i === 200 ? anchor : `const line${i + 1} = ${i + 1}; // padding padding`,
       ).join("\n") + "\n";
 
     const target = "const target = 10;";
@@ -760,29 +760,42 @@ describe("Antigravity tool results", () => {
     const before = fileOf(400, target);
     const after = fileOf(400, replacement);
 
-    const running = normalizeAntigravityToolCall(
+    const frame = (status: "in_progress" | "pending") =>
       parseToolUpdate({
         sessionId: "session-1",
         update: {
           sessionUpdate: "tool_call",
           toolCallId: "edit-large-run",
           kind: "edit",
-          status: "in_progress",
+          status,
           title: "File big.ts",
           locations: [{ path }],
           rawInput,
         },
-      }).toolCall,
-    );
-    expect(running.data.content).toMatchObject([
-      {
-        type: "diff",
-        path,
-        oldText: target,
-        newText: replacement,
-        patch: { format: "snippet" },
-      },
-    ]);
+      }).toolCall;
+    // The edit's line comes from the file before the write, and stays once the write lands.
+    const reads: string[] = [];
+    let disk = before;
+    let running: ReturnType<typeof normalizeAntigravityToolCall> | undefined;
+    for (const status of ["in_progress", "pending", "in_progress"] as const) {
+      running = normalizeAntigravityToolCall(
+        mergeToolCallState(running, frame(status)),
+        (file) => (reads.push(file), disk),
+      );
+      expect(acpToolCallDiffPatch(running.data.content)).toBe(
+        `--- ${path}\n+++ ${path}\n@@ -201,1 +201,1 @@\n-${target}\n+${replacement}\n`,
+      );
+      if (status === "pending") disk = after;
+    }
+    expect(reads).toEqual([path]);
+    // Without a certain place, the preview keeps the texts and claims no line.
+    for (const file of [after, after + target, before + target, undefined]) {
+      const unplaced = normalizeAntigravityToolCall(frame("in_progress"), () => file);
+      expect(acpToolCallDiffPatch(unplaced.data.content)).toBeUndefined();
+      expect(unplaced.data.content).toMatchObject([
+        { oldText: target, newText: replacement, patch: { format: "snippet" } },
+      ]);
+    }
 
     // Completed with whole-file oldText/newText over 8 KB: patch is built before bounding.
     const completed = normalizeAntigravityToolCall(
@@ -804,7 +817,7 @@ describe("Antigravity tool results", () => {
       ),
     );
     const patch = acpToolCallDiffPatch(completed.data.content);
-    expect(patch).toContain("@@ -395,6 +395,6 @@\n");
+    expect(patch).toContain("@@ -198,7 +198,7 @@\n");
     expect(patch).toContain("\n-const target = 10;\n+const target = 100;\n");
 
     const failed = normalizeAntigravityToolCall(

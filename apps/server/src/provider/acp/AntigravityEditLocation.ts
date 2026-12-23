@@ -166,15 +166,15 @@ export function antigravityWholeFilePatch(
   path: string,
   oldText: string | null | undefined,
   newText: string,
-  gitHeaders = false,
+  { gitHeaders = false, context = 3 } = {},
 ): string | undefined {
   if ((oldText?.length ?? 0) > PRE_EDIT_FILE_LIMIT || newText.length > PRE_EDIT_FILE_LIMIT)
     return undefined;
   const isNewFile = oldText == null;
-  const { line, before, after } = changedWindow(oldText ?? "", newText, 3);
+  const { line, before, after } = changedWindow(oldText ?? "", newText, context);
   const diff = (from: string, to: string, maxEditLength: number) =>
     structuredPatch(isNewFile ? "/dev/null" : path, path, from, to, undefined, undefined, {
-      context: 3,
+      context,
       maxEditLength,
     });
   let patch = diff(before, after, before && after ? WHOLE_FILE_EDIT_BUDGET : Infinity);
@@ -197,6 +197,28 @@ export function antigravityWholeFilePatch(
   if (!isNewFile && !gitHeaders) return text;
   const header = `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n`;
   return header + (isNewFile ? "new file mode 100644\n" : "") + text;
+}
+
+/**
+ * Places an announced edit at its only match in the file. A running edit may already be on disk,
+ * where a match can be another line, so it is placed only while the replacement is absent.
+ */
+export function antigravityAnnouncedPatch(input: {
+  readonly path: string;
+  readonly target: string;
+  readonly replacement: string;
+  readonly running: boolean;
+  readonly readFile: (path: string) => string | undefined;
+}): string | undefined {
+  const target = input.target.replaceAll("\r\n", "\n");
+  const replacement = input.replacement.replaceAll("\r\n", "\n");
+  if (target === "" || (input.running && replacement === "")) return undefined;
+  const file = input.readFile(input.path)?.replaceAll("\r\n", "\n");
+  const at = file?.indexOf(target) ?? -1;
+  if (file === undefined || at === -1 || file.includes(target, at + 1)) return undefined;
+  if (input.running && file.includes(replacement)) return undefined;
+  const edited = file.slice(0, at) + replacement + file.slice(at + target.length);
+  return antigravityWholeFilePatch(input.path, file, edited, { context: 0 });
 }
 
 const changedLines = (hunks: ReadonlyArray<StructuredPatchHunk>) =>
