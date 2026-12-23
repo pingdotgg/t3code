@@ -1047,8 +1047,18 @@ function threadCreateInitialMessage(
 
 // Provider wakes can start follow-up work; monitor updates only report progress.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
-function mayStartSubagentFollowup(
-  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+export function mayStartSubagentFollowup(
+  command: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    | "text"
+    | "attachments"
+    | "createdBy"
+    | "creationSource"
+    | "notification"
+    | "scheduledTaskId"
+    | "restartContinuationOfRunId"
+    | "usageLimitContinuationOfRunId"
+  >,
 ): boolean {
   if (command.scheduledTaskId !== undefined || command.restartContinuationOfRunId !== undefined)
     return false;
@@ -12093,6 +12103,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /**
+   * Stop disposed the results `owner` was owed at the time; a follow-up started after it is owed
+   * a wake again.
+   */
+  const reopenStoppedCompletions = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    owner: OrchestrationV2Run,
+    now: DateTime.Utc,
+  ) {
+    if (owner.delegatedCompletion?.disposition !== "stopped") return;
+    // Re-read the owner so a terminal update since it was read is kept.
+    const current = (yield* projectionStore
+      .getThreadRecords(owner.threadId, ["runs"], { runIds: [owner.id] })
+      .pipe(mapDispatchError(command))).runs[0];
+    if (current?.delegatedCompletion?.disposition !== "stopped") return;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "run.updated",
+      threadId: owner.threadId,
+      runId: current.id,
+      ...(owner.rootNodeId === null ? {} : { nodeId: owner.rootNodeId }),
+      providerInstanceId: current.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...current,
+        delegatedCompletion: {
+          ...current.delegatedCompletion,
+          disposition: "open",
+          reopenedAfterStop: true,
+        },
+      },
+    });
+  });
+
   const recordSubagentFollowup = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -12272,32 +12319,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       result: null,
     };
     const emitEvent = emit(events, command);
-    // Stop disposed the results owed at the time; a follow-up started after it is owed a wake again.
-    // Re-read the owner so a terminal update since `parent` was read is kept.
-    const currentOwner =
-      owner.delegatedCompletion?.disposition === "stopped"
-        ? (yield* projectionStore
-            .getThreadRecords(parentThreadId, ["runs"], { runIds: [owner.id] })
-            .pipe(mapDispatchError(command))).runs[0]
-        : undefined;
-    if (currentOwner?.delegatedCompletion?.disposition === "stopped") {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: parentThreadId,
-        runId: currentOwner.id,
-        nodeId: owner.rootNodeId,
-        providerInstanceId: currentOwner.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          ...currentOwner,
-          delegatedCompletion: {
-            ...currentOwner.delegatedCompletion,
-            disposition: "open",
-            reopenedAfterStop: true,
-          },
-        },
-      });
-    }
+    yield* reopenStoppedCompletions(command, events, owner, now);
     yield* emitEvent({
       type: "run.updated",
       threadId: child.id,
@@ -12562,7 +12584,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Parent run ${command.parentRunId} is not active.`,
       });
     }
-    if (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)) {
+    // A follow-up may bind to a run that was stopped and has ended, as one to a child here does.
+    if (
+      isActiveRun(parentRun) &&
+      (yield* stopReachedRun(command, command.parentThreadId, parentRun.id))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -12597,6 +12623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
     const status = command.queued === true ? "pending" : "running";
     const emitEvent = emit(events, command);
+    yield* reopenStoppedCompletions(command, events, parentRun, now);
     yield* emitEvent({
       ...common,
       type: "node.updated",
@@ -12767,9 +12794,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })).subagents[0];
     const now = yield* DateTime.now;
+    const followsAfterRunId = command.endedRunId ?? remoteChild.runId;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      remoteChild,
+      remoteChild: {
+        ...remoteChild,
+        ...(followsAfterRunId === undefined ? {} : { followsAfterRunId }),
+      },
       status: command.status,
       result: command.result,
       ...(command.remoteResultRunId === undefined

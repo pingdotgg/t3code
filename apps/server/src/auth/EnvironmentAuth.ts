@@ -58,6 +58,7 @@ import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
+import { NEXT_RUN_HEADER } from "../mcp/McpInvocationContext.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
@@ -1751,7 +1752,10 @@ export const make = Effect.gen(function* () {
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
           return {
             ...client,
-            linkExpiresAt: yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
+            linkExpiresAt:
+              request.headers[NEXT_RUN_HEADER] === "1"
+                ? DateTime.toUtc(session.expiresAt)
+                : yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
           } satisfies McpClientSession;
         }),
       ),

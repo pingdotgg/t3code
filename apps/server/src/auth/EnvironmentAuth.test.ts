@@ -463,6 +463,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* TestClock.adjust("468 hours");
         expect(yield* use(used)).toBe(issuedAt + 50 * day);
         expect(yield* listedExpiry(used)).toBe(issuedAt + 50 * day);
+        // A watch for later runs asks unprompted, so it does not keep an idle link.
+        const watch = makeBearerRequest(idle.token);
+        const watched = yield* serverAuth.authenticateMcpClient({
+          ...watch,
+          headers: { ...watch.headers, "t3-next-run": "1" },
+        });
+        expect(watched.linkExpiresAt?.epochMilliseconds).toBe(issuedAt + 30 * day);
         expect(yield* use(outside)).toBeNull();
         expect(yield* listedExpiry(outside)).toBe(issuedAt + 30 * day);
         expect(yield* serverAuth.revokeSession(revoked.sessionId)).toBe(true);

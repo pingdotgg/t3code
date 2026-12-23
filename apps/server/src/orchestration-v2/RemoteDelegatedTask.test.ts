@@ -334,6 +334,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           status: "completed",
           result,
           stoppedThere: "ran-out",
+          endedRunId: RunId.make("run:on-the-box"),
         });
       yield* complete("All 412 tests pass on the box.");
       // A second report is refused, so the first result stands.
@@ -346,8 +347,19 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(task?.result, "All 412 tests pass on the box.");
       // The live parent run claimed it, so task_status acknowledges it as for a local child.
       assert.equal(task?.completionDelivery?.state, "claimed");
-      // Nothing is left for the follower to pick up after a restart.
+      // Nothing is left for the follower to pick up after a restart, but a later message there
+      // may still continue it.
       assert.deepEqual(yield* openFor, []);
+      const continuable = Effect.all([
+        projections.getContinuableRemoteDelegatedTasks(parent.threadId),
+        projections
+          .getContinuableRemoteDelegatedTasks()
+          .pipe(
+            Effect.map((tasks) => tasks.filter((task) => task.parentThreadId === parent.threadId)),
+          ),
+      ]);
+      const finished = [{ parentThreadId: parent.threadId, taskId: taskId! }];
+      assert.deepEqual(yield* continuable, [finished, finished]);
       const item = projection.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === taskId,
       );
@@ -370,6 +382,65 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(archived.subagents[0]?.result, task?.result);
       assert.equal(archived.subagents[0]?.completionDelivery?.state, "disposed");
       assert.isNull(archived.runs[0]?.delegatedCompletion?.delivery);
+      assert.deepEqual(yield* continuable, [[], []]);
+    }),
+  );
+
+  it.effect("wakes a parent that was stopped with a follow-up started there since", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = yield* seedLiveThread("stopped");
+      const runTask = Effect.fnUntraced(function* (name: string) {
+        const recorded = yield* orchestrator.dispatch({
+          type: "delegated_task.remote.request",
+          commandId: CommandId.make(`command:remote-delegate:stopped:${name}`),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task: name,
+          driver: ProviderDriverKind.make("remote"),
+          modelSelection,
+          remoteChild: { ...remoteChild, runId: RunId.make(`run:box:${name}`) },
+          completionWake: "always",
+        });
+        const taskId = recorded.storedEvents.flatMap(({ event }) =>
+          event.type === "subagent.updated" ? [event.payload.id] : [],
+        )[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make(`command:remote-complete:stopped:${name}`),
+          parentThreadId: parent.threadId,
+          taskId,
+          status: "completed",
+          result: `${name} done`,
+          stoppedThere: "ran-out",
+        });
+        const { subagents } = yield* orchestrator.getThreadProjection(parent.threadId);
+        return subagents.find((task) => task.id === taskId);
+      });
+      yield* runTask("first");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:stop:stopped"),
+        threadId: parent.threadId,
+      });
+      const now = yield* DateTime.now;
+      const run = (yield* orchestrator.getThreadProjection(parent.threadId)).runs[0]!;
+      assert.equal(run.delegatedCompletion?.disposition, "stopped");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:stopped:ended"),
+            type: "run.updated",
+            threadId: parent.threadId,
+            runId: parent.runId,
+            occurredAt: now,
+            payload: { ...run, status: "interrupted", completedAt: now },
+          },
+        ],
+      });
+      assert.equal((yield* runTask("second"))?.completionDelivery?.state, "claimed");
     }),
   );
 });

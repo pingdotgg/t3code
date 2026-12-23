@@ -1185,6 +1185,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * Set once the task has its result: the run there that ended it. The next run a message
+   * starts there after this one is a new task here. Absent on tasks finished before it was kept.
+   */
+  followsAfterRunId: Schema.optional(RunId),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4371,6 +4376,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
     remoteResultRunId: Schema.optional(RunId),
+    /** The task's own run there as it ended, after restarts; absent when that is not known. */
+    endedRunId: Schema.optional(RunId),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already

@@ -49,6 +49,7 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly questionCursor?: string | undefined;
+      readonly nextRun?: boolean | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
@@ -254,6 +255,8 @@ const make = Effect.gen(function* () {
       const resolved = yield* links.resolve(input.environmentId);
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
+        // On the handshake too, so that does not renew the link either.
+        ...(input.nextRun === true ? { [McpInvocationContext.NEXT_RUN_HEADER]: "1" } : {}),
       };
       const senderHeader =
         input.sender === undefined

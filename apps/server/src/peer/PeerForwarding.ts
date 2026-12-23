@@ -9,7 +9,9 @@ import {
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
+  type RunId,
   RuntimeMode,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -74,6 +76,15 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadWaitInput,
       questionCursor?: string,
+    ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
+    /**
+     * Waits there for the next run a message starts after `runId`. Times out without one, and
+     * an older peer answers with `runId` at once.
+     */
+    readonly waitForNextRun: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      input: { readonly threadId: ThreadId; readonly runId: RunId; readonly timeoutMs: number },
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
@@ -174,6 +185,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
     questionCursor?: string,
+    nextRun?: boolean,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -204,6 +216,7 @@ const make = Effect.gen(function* () {
       environmentId,
       tool: toolName,
       questionCursor,
+      nextRun,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
@@ -255,6 +268,22 @@ const make = Effect.gen(function* () {
         ),
       },
       questionCursor,
+    );
+
+  const waitForNextRun: PeerForwarding["Service"]["waitForNextRun"] = (
+    scope,
+    environmentId,
+    input,
+  ) =>
+    forward<OrchestratorMcpThreadWaitResult>(
+      scope,
+      "t3_thread_wait",
+      OrchestratorMcpThreadWaitInput,
+      OrchestratorMcpThreadWaitResult,
+      environmentId,
+      { ...input, timeoutMs: Math.min(MAX_WAIT_TIMEOUT_MS, input.timeoutMs) },
+      undefined,
+      true,
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -327,6 +356,7 @@ const make = Effect.gen(function* () {
     readThread,
     interruptThread,
     waitForThread,
+    waitForNextRun,
     links: listLinks,
   });
 });

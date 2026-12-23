@@ -1099,6 +1099,16 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
   >;
+  /**
+   * The last finished task on each thread in a linked environment that a later message there may
+   * continue, for parents that can still be woken: all of them, or `parentThreadId` alone.
+   */
+  readonly getContinuableRemoteDelegatedTasks: (
+    parentThreadId?: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -13625,6 +13635,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const getContinuableRemoteDelegatedTasks: ProjectionStoreV2Shape["getContinuableRemoteDelegatedTasks"] =
+      Effect.fn("ProjectionStore.getContinuableRemoteDelegatedTasks")(
+        function* (parentThreadId) {
+          // SQLite takes the bare columns from the row that holds MAX.
+          const rows = yield* sql<{
+            readonly thread_id: string;
+            readonly subagent_id: string;
+          }>`
+            SELECT thread_id, subagent_id, MAX(json_extract(payload_json, '$.completedAt'))
+            FROM orchestration_v2_projection_subagents
+              ${parentThreadId === undefined ? sql`INDEXED BY orchestration_v2_projection_subagents_remote_idx` : sql``}
+            WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
+              ${parentThreadId === undefined ? sql`` : sql`AND thread_id = ${parentThreadId}`}
+              AND json_type(payload_json, '$.remoteChild.followsAfterRunId') = 'text'
+              AND thread_id IN (
+                SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL AND archived_at IS NULL
+              )
+            GROUP BY
+              thread_id,
+              json_extract(payload_json, '$.remoteChild.environmentId'),
+              json_extract(payload_json, '$.remoteChild.threadId')
+          `;
+          return rows.map((row) => ({
+            parentThreadId: ThreadId.make(row.thread_id),
+            taskId: NodeId.make(row.subagent_id),
+          }));
+        },
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
     const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
@@ -14790,6 +14831,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      getContinuableRemoteDelegatedTasks: (parentThreadId) =>
+        getContinuableRemoteDelegatedTasks(parentThreadId).pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),

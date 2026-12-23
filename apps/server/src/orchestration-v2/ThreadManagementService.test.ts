@@ -856,6 +856,81 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread nextRun answers with the next run a message starts, not a wake", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const at = (seconds: number) => DateTime.add(now, { seconds });
+    const thread = makeThread(ThreadId.make("thread:next-run"), now);
+    const ended = (name: string, ordinal: number, startedAt: DateTime.Utc) =>
+      makeRun(thread.id, RunId.make(name), now, {
+        ordinal,
+        userMessageId: MessageId.make(`message:${name}`),
+        status: "completed",
+        startedAt,
+        completedAt: startedAt,
+      });
+    const first = ended("first", 1, at(1));
+    const wake = ended("wake", 2, at(2));
+    // Queued before the message that overtook it.
+    const held = {
+      ...ended("held", 3, at(4)),
+      status: "queued" as const,
+      startedAt: null,
+      completedAt: null,
+    };
+    const overtook = ended("overtook", 4, at(3));
+    const user = (run: typeof first) =>
+      makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("first", "run.created", first),
+        messageUpdatedEvent("first-message", user(first)),
+        runEvent("wake", "run.created", wake),
+        messageUpdatedEvent("wake-message", {
+          ...user(wake),
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+        }),
+        runEvent("held", "run.created", held),
+        messageUpdatedEvent("held-message", user(held)),
+      ],
+    });
+    const nextAfter = (runId: RunId) =>
+      threads
+        .waitForThread({
+          projectId: thread.projectId,
+          threadId: thread.id,
+          runId,
+          timeoutMs: 15_000,
+          nextRun: true,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+    const nothing = yield* nextAfter(first.id);
+    yield* TestClock.adjust(15_000);
+    expect(yield* Fiber.join(nothing)).toMatchObject({ timedOut: true, run: { id: first.id } });
+
+    const waiter = yield* nextAfter(first.id);
+    yield* sink.write({
+      events: [
+        messageUpdatedEvent("overtook-message", user(overtook)),
+        runEvent("overtook", "run.updated", overtook),
+      ],
+    });
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: overtook.id } });
+    yield* sink.write({
+      events: [
+        runEvent("held-started", "run.updated", { ...held, status: "running", startedAt: at(4) }),
+      ],
+    });
+    const last = yield* nextAfter(overtook.id);
+    expect(yield* Fiber.join(last)).toMatchObject({ timedOut: false, run: { id: held.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");
   const threadId = ThreadId.make("thread:thread-management:force-stop");

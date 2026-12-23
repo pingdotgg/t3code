@@ -224,6 +224,11 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  /**
+   * Wait instead for the first run a message started after `runId` did, as a follow-up to a
+   * delegated task does. The other options are then not used.
+   */
+  readonly nextRun?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
@@ -1273,9 +1278,104 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const waitForNextRun = Effect.fn("ThreadManagementService.waitForNextRun")(function* (
+    input: ThreadManagementWaitInput & { readonly runId: RunId },
+  ) {
+    const loadError = (cause: unknown) =>
+      new ThreadManagementProjectionLoadError({
+        projectId: input.projectId,
+        threadId: input.threadId,
+        cause,
+      });
+    // Taken before the first read, so a run that starts in between still replays.
+    const afterSequence = yield* orchestrator
+      .getThreadEventSequence(input.threadId)
+      .pipe(Effect.mapError(loadError));
+    // A held or reordered queue starts runs out of ordinal order.
+    const startOf = (run: OrchestrationV2Run) =>
+      DateTime.toEpochMillis(run.startedAt ?? run.completedAt ?? run.requestedAt);
+    const startOrder = (left: OrchestrationV2Run, right: OrchestrationV2Run) =>
+      startOf(left) - startOf(right) || left.ordinal - right.ordinal;
+    const read = Effect.gen(function* () {
+      const { runs } = yield* getProjectThreadRecords(input, ["runs"]);
+      const after = runs.find((run) => run.id === input.runId);
+      if (after === undefined) {
+        return yield* new ThreadManagementRunNotFoundError({
+          threadId: input.threadId,
+          runId: input.runId,
+        });
+      }
+      const later = runs
+        .filter(
+          (run) =>
+            run.status !== "queued" &&
+            run.status !== "rolled_back" &&
+            !cancelledBeforeStart(run) &&
+            startOrder(run, after) > 0,
+        )
+        .toSorted(startOrder);
+      if (later.length === 0) return { after, next: undefined };
+      const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
+        messageIds: later.map((run) => run.userMessageId),
+      });
+      const messagesById = new Map(messages.map((message) => [message.id, message]));
+      const next = later.find((run) => {
+        const message = messagesById.get(run.userMessageId);
+        // A wake continues the work of the run it reports to, whose own wait covers it.
+        return (
+          message !== undefined &&
+          message.notification === undefined &&
+          (message.createdBy === "user" ||
+            run.usageLimitContinuationOfRunId !== undefined ||
+            message.senderThreadId !== input.threadId) &&
+          Orchestrator.mayStartSubagentFollowup({
+            ...message,
+            restartContinuationOfRunId: run.restartContinuationOfRunId,
+            usageLimitContinuationOfRunId: run.usageLimitContinuationOfRunId,
+          })
+        );
+      });
+      return { after, next };
+    });
+    const found = yield* read;
+    if (found.next !== undefined) {
+      return { threadId: input.threadId, run: found.next, timedOut: false };
+    }
+    const waited = yield* Stream.mergeAll(
+      (["run.updated", "thread.deleted"] as const).map((eventType) =>
+        orchestrator.streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence,
+          eventType,
+        }),
+      ),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Stream.mapError(loadError),
+      Stream.filter(
+        ({ event }) =>
+          event.type !== "run.updated" ||
+          (event.payload.id !== input.runId && event.payload.status !== "queued"),
+      ),
+      Stream.mapEffect(() => read),
+      Stream.filterMap(({ next }) => (next === undefined ? Result.failVoid : Result.succeed(next))),
+      Stream.runHead,
+      Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
+      Effect.map(Option.flatten),
+    );
+    return {
+      threadId: input.threadId,
+      run: Option.getOrElse(waited, () => found.after),
+      timedOut: Option.isNone(waited),
+    };
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
+    if (input.nextRun === true && input.runId !== undefined) {
+      return yield* waitForNextRun({ ...input, runId: input.runId });
+    }
     const loadError = (cause: unknown) =>
       new ThreadManagementProjectionLoadError({
         projectId: input.projectId,

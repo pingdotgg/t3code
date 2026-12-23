@@ -85,6 +85,13 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
 /**
+ * `T3-Next-Run: 1` makes `t3_thread_wait` answer with the next run a message starts after `runId`.
+ * Older peers ignore it and answer with `runId` itself. The watch that sends it runs unasked,
+ * so it does not count as using the link, which would never expire.
+ */
+export const NEXT_RUN_HEADER = "t3-next-run";
+
+/**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
  * session keeps the name it had when it paired, so a rename reaches here this way.
  * Read only from a linked client.
@@ -160,6 +167,7 @@ export const withRuntimeModeCeiling = (
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
   readonly questionCursor?: string | undefined;
+  readonly nextRun?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;
