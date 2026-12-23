@@ -8,6 +8,7 @@ import {
 import { msg, type Msg } from "gt-react";
 
 import { useStableCallback } from "./useStableCallback";
+import { forgetRenderedCopy } from "../lib/renderedCopy";
 import { focusedClipboard } from "../threadPopoutStore";
 
 /** `msg()` sentences, resolved when the error is shown, so users read whole ones. */
@@ -200,6 +201,7 @@ export async function writeTextToClipboard(
             ),
           }),
         ]);
+        forgetRenderedCopy();
         return true;
       } catch {
         // Safari/native bridges may accept HTML but reject Chromium's custom web flavor.
@@ -212,6 +214,7 @@ export async function writeTextToClipboard(
                 "text/html": new Blob([html], { type: "text/html" }),
               }),
             ]);
+            forgetRenderedCopy();
             return true;
           } catch {}
         }
@@ -222,6 +225,7 @@ export async function writeTextToClipboard(
       throw new Error("HTML clipboard writing is unavailable or was rejected");
     }
     await focusedClipboard().writeText(value);
+    forgetRenderedCopy();
     return true;
   } catch (cause) {
     if (!options?.requireHtml && writeTextWithExecCommand(value, extraFlavors)) {
