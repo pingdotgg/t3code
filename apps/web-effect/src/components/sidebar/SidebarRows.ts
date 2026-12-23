@@ -1624,8 +1624,9 @@ export function SlimRow(
                 IssueBadge(h, m, thread, view.issueState),
               h.span
                 .class(
-                  "relative ml-auto flex h-6 shrink-0 items-center justify-end text-xs text-secondary-label",
-                  outline === null ? "min-w-8" : "",
+                  "relative flex h-6 shrink-0 items-center justify-end text-xs text-secondary-label",
+                  // A group member's empty slot takes back the row's gap, so pins sit flush.
+                  outline === null ? "ml-auto min-w-8" : "-ml-2.5 *:not-empty:ml-2.5",
                   view.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
                 )
                 .children(
