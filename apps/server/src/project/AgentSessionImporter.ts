@@ -22,13 +22,17 @@ import {
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -37,6 +41,10 @@ import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenanc
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import {
+  importAntigravityMessageAttachments,
+  importAntigravitySessionState,
+} from "../provider/acp/AntigravitySessionImport.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -146,6 +154,10 @@ function historyTruncatedEvent(input: {
 
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -270,7 +282,9 @@ const make = Effect.gen(function* () {
           const driver = ProviderDriverKind.make(thread.source);
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
-            thread.source === "pi" ? source.filePath : thread.providerSessionId;
+            thread.source === "pi"
+              ? source.filePath
+              : (thread.nativeSessionId ?? thread.providerSessionId);
           const persistRuntime = runtimes.upsert({
             threadId,
             providerName: driver,
@@ -428,7 +442,7 @@ const make = Effect.gen(function* () {
               strength: "strong",
             },
             nativeConversationHeadRef: null,
-            status: "idle",
+            status: thread.source === "antigravity" ? "not_loaded" : "idle",
             firstRunOrdinal: null,
             lastRunOrdinal: null,
             handoffIds: [],
@@ -437,6 +451,46 @@ const make = Effect.gen(function* () {
             createdAt,
             updatedAt,
           };
+
+          let timelineEvents: ReadonlyArray<OrchestrationV2DomainEvent>;
+          if (thread.historyItems !== undefined) {
+            const materializedItems: Array<ImportedHistory.ImportedHistoryItem> = [];
+            let userMessageCounter = 0;
+            for (const item of thread.historyItems) {
+              if (item.kind === "message" && item.mediaRefs !== undefined) {
+                const attachments = yield* importAntigravityMessageAttachments({
+                  attachmentsDir: serverConfig.attachmentsDir,
+                  threadId,
+                  conversationId: thread.nativeSessionId ?? thread.providerSessionId,
+                  sourceFilePath: source.filePath,
+                  messageIndex: userMessageCounter,
+                  media: item.mediaRefs,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                );
+                userMessageCounter += 1;
+                materializedItems.push({
+                  kind: "message",
+                  message: attachments.length > 0 ? { ...item.message, attachments } : item.message,
+                });
+              } else if (item.kind === "message") {
+                if (item.message.role === "user") userMessageCounter += 1;
+                materializedItems.push({ kind: "message", message: item.message });
+              } else {
+                materializedItems.push(item);
+              }
+            }
+            timelineEvents = ImportedHistory.importedHistoryEvents({
+              prefix: IMPORT_EVENT_PREFIX,
+              threadId,
+              items: materializedItems,
+            });
+          } else {
+            timelineEvents = thread.messages.flatMap((message, index) =>
+              messageEvents({ threadId, index, message }),
+            );
+          }
 
           const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
             {
@@ -456,9 +510,7 @@ const make = Effect.gen(function* () {
                   }),
                 ]
               : []),
-            ...thread.messages.flatMap((message, index) =>
-              messageEvents({ threadId, index, message }),
-            ),
+            ...timelineEvents,
             {
               id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
               type: "provider-thread.updated",
@@ -501,6 +553,30 @@ const make = Effect.gen(function* () {
               );
           if (committed === null) return "thread-deleting" as const;
           if (committed.length === 0) return "existing" as const;
+          if (thread.source === "antigravity") {
+            yield* importAntigravitySessionState({
+              stateDir: serverConfig.stateDir,
+              providerInstanceId: thread.providerInstanceId,
+              conversationId: thread.nativeSessionId ?? thread.providerSessionId,
+              sourceFilePath: source.filePath,
+              sourceFilePaths: thread.nativeStateSourceFilePaths,
+              childConversationIds: thread.childConversationIds,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(Digest.Digest, digest),
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Could not copy Antigravity session state for native resume; imported history only.",
+                  {
+                    providerInstanceId: thread.providerInstanceId,
+                    sessionId: thread.providerSessionId,
+                    cause,
+                  },
+                ),
+              ),
+            );
+          }
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });
           return "imported" as const;

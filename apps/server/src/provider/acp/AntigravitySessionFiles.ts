@@ -53,21 +53,11 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
   }
 }
 
-async function readDatabaseWorkspacePaths(
-  profileDirectory: string,
-  sessionId: string,
-): Promise<ReadonlyArray<string> | undefined> {
-  const profileRoot = await antigravityProfileRoot(profileDirectory);
-  if (profileRoot === undefined) return undefined;
-  const databasePath = (
-    await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${sessionId}.db`],
-      "file",
-    )
-  )?.path;
-  if (databasePath === undefined) return undefined;
-
+/** Reads file paths recorded in a native Antigravity conversation database's trajectory metadata blob. */
+export function readAntigravityConversationWorkspacePaths(
+  databasePath: string,
+  expectedSessionId?: string,
+): ReadonlyArray<string> | undefined {
   let database: NodeSqlite.DatabaseSync | undefined;
   try {
     database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
@@ -89,16 +79,43 @@ async function readDatabaseWorkspacePaths(
     if (
       metadata === undefined ||
       metadata.workspaceUris.length === 0 ||
-      (metadata.sessionId !== undefined && metadata.sessionId !== sessionId)
+      (expectedSessionId !== undefined &&
+        metadata.sessionId !== undefined &&
+        metadata.sessionId.toLowerCase() !== expectedSessionId.toLowerCase())
     ) {
       return undefined;
     }
-    return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+    const paths: Array<string> = [];
+    for (const uri of metadata.workspaceUris) {
+      try {
+        paths.push(NodeURL.fileURLToPath(uri));
+      } catch {
+        // Ignore non-file or malformed URIs in older trajectories.
+      }
+    }
+    return paths.length > 0 ? paths : undefined;
   } catch {
     return undefined;
   } finally {
     database?.close();
   }
+}
+
+async function readDatabaseWorkspacePaths(
+  profileDirectory: string,
+  sessionId: string,
+): Promise<ReadonlyArray<string> | undefined> {
+  const profileRoot = await antigravityProfileRoot(profileDirectory);
+  if (profileRoot === undefined) return undefined;
+  const databasePath = (
+    await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${sessionId}.db`],
+      "file",
+    )
+  )?.path;
+  if (databasePath === undefined) return undefined;
+  return readAntigravityConversationWorkspacePaths(databasePath, sessionId);
 }
 
 // The runtime may store the resolved path (macOS `/var` -> `/private/var`) or another drive-letter case.

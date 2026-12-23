@@ -33,17 +33,17 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Con
 
 ## Projects and conversation import
 
-T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
+T3 Code scans directories used by Claude Code, Codex, Pi, and Antigravity. If Antigravity is not enabled, select **Set up** next to it to include its sessions (when it is already ready, its sessions are already eligible for scanning); turn on Pi under **Add more agents** to include Pi sessions.
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
 - Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
 - Codex chats kept in its scratch folder count toward their Codex project.
-- Conversations active in the last 30 days are imported so you can continue them in T3 Code.
+- Conversations active in the last 30 days are imported so you can continue them in T3 Code. Antigravity imports preserve reasoning traces, tool calls and results, local attachments, compactions, errors, and user-facing plan artifacts, and copy the original native ACP session state (including WAL-safe SQLite database backups, brain files, and subagent state) when available. If destination state already exists for a conversation, it is left untouched. T3 resumes the native session when its profile and workspace match; otherwise it starts a new session seeded with the imported history.
 
 ### Import limits
 
 Conversation import is best-effort:
 
-- Keeps the first user prompt and the most recent visible user/assistant messages (up to 200 messages total), omitting tool activity and attachments.
+- Keeps the first user prompt and the most recent visible user/assistant messages (up to 200 messages total; Claude Code, Codex, and Pi imports omit tool activity and attachments, while Antigravity imports include bounded reasoning, tool activity, attachments, and plan artifacts).
 - Skips malformed/empty sessions, files over 4 GiB, sessions over 32 MiB of kept text/metadata, or sessions with over 100,000 records.
 - Each import pass reads up to 100 conversations and 4 GiB per project. Reopen the Welcome page and select the project in **Review all** to continue importing a larger batch; already-imported conversations are skipped.

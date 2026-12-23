@@ -58,6 +58,16 @@ import {
   createTranscriptJsonSelector,
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
+import { discoverAntigravityTranscripts } from "./AntigravitySessionDiscovery.ts";
+import {
+  AntigravityTranscriptMediaSchema,
+  AntigravityTranscriptToolCallSchema,
+  compactAntigravityRecord,
+  isRetainedAntigravityRecord,
+  parseAntigravityTranscriptRecords,
+  readAntigravityPlanArtifacts,
+  type AntigravityParsedHistoryItem,
+} from "./AntigravityTranscriptParser.ts";
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
@@ -146,6 +156,21 @@ const TranscriptRecord = Schema.Struct({
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
+  // Antigravity transcript records carry content/thinking/tools/media directly.
+  created_at: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.Unknown),
+  thinking: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  error_code: Schema.optional(Schema.Unknown),
+  exit_code: Schema.optional(Schema.Number),
+  input_tokens: Schema.optional(Schema.Number),
+  cache_read_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
+  step_index: Schema.optional(Schema.Number),
+  tool_calls: Schema.optional(Schema.Array(AntigravityTranscriptToolCallSchema)),
+  media: Schema.optional(Schema.Array(AntigravityTranscriptMediaSchema)),
   message: Schema.optional(TranscriptMessage),
   attachment: Schema.optional(
     Schema.Struct({
@@ -233,11 +258,32 @@ const decodeCodexSessionIndexEntry = Schema.decodeUnknownOption(
 
 type DecodedTranscriptRecord = typeof TranscriptRecord.Type;
 
+const ANTIGRAVITY_ONLY_RECORD_FIELDS = new Set<string | number | null>([
+  "created_at",
+  "content",
+  "thinking",
+  "model",
+  "status",
+  "error",
+  "error_code",
+  "exit_code",
+  "input_tokens",
+  "cache_read_tokens",
+  "output_tokens",
+  "step_index",
+  "tool_calls",
+  "media",
+]);
+
 interface AgentSessionTranscriptMetadata {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly fallbackSessionId: string;
   readonly lastActiveAtMs: number;
+  readonly initialTitle?: string | undefined;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
+  readonly childConversationIds?: ReadonlyArray<string> | undefined;
 }
 
 export interface AgentSessionThreadMessage {
@@ -250,11 +296,15 @@ export interface AgentSessionThread {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerSessionId: string;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
+  readonly childConversationIds?: ReadonlyArray<string> | undefined;
   readonly title: string;
   readonly model: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
+  readonly historyItems?: ReadonlyArray<AntigravityParsedHistoryItem> | undefined;
   readonly omittedMessageCount: number;
 }
 
@@ -301,6 +351,12 @@ interface RawCandidate {
     readonly filePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly cwd?: string | undefined;
+    readonly sessionId?: string | undefined;
+    readonly nativeSessionId?: string | undefined;
+    readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
+    readonly childConversationIds?: ReadonlyArray<string> | undefined;
+    readonly title?: string | undefined;
   }>;
 }
 
@@ -311,6 +367,12 @@ interface TranscriptCandidate {
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
+  readonly cwd?: string | undefined;
+  readonly sessionId?: string | undefined;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
+  readonly childConversationIds?: ReadonlyArray<string> | undefined;
+  readonly title?: string | undefined;
 }
 
 interface MetadataReadBudget {
@@ -612,7 +674,9 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
-        : piRequestText(text)
+        : source === "pi"
+          ? piRequestText(text)
+          : text
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n", 1)[0] ?? "";
   return graphemePrefix(line, 100).trim() || undefined;
@@ -676,6 +740,36 @@ function parseAgentSessionRecords(
   if (input.source === "claudeAgent" && claudeFields.customTitle === CLAUDE_COMPACTION_TITLE)
     return "empty";
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
+  if (input.source === "antigravity") {
+    const parsed = parseAntigravityTranscriptRecords({
+      records,
+      fallbackTimestamp,
+      maxMessages: MAX_IMPORTED_MESSAGES,
+    });
+    if (parsed === "empty" || parsed === null) return parsed;
+    const providerSessionId = input.fallbackSessionId.toLowerCase();
+    if (providerSessionId.trim().length === 0) return null;
+    const title = input.initialTitle?.trim() || parsed.derivedTitle || "Imported thread";
+    return {
+      source: input.source,
+      providerInstanceId: input.providerInstanceId,
+      providerSessionId,
+      ...(input.nativeSessionId !== undefined ? { nativeSessionId: input.nativeSessionId } : {}),
+      ...(input.nativeStateSourceFilePaths !== undefined
+        ? { nativeStateSourceFilePaths: input.nativeStateSourceFilePaths }
+        : {}),
+      ...(input.childConversationIds !== undefined
+        ? { childConversationIds: input.childConversationIds }
+        : {}),
+      title,
+      model: parsed.model,
+      createdAt: parsed.messages[0]?.createdAt ?? fallbackTimestamp,
+      updatedAt: fallbackTimestamp,
+      messages: parsed.messages,
+      historyItems: parsed.historyItems,
+      omittedMessageCount: parsed.omittedMessageCount,
+    };
+  }
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
   let providerSessionId =
@@ -934,6 +1028,9 @@ function shouldRetainDecodedRecord(
 ): boolean {
   // Any Pi entry can be a link on the active branch.
   if (source === "pi") return true;
+  if (source === "antigravity") {
+    return isRetainedAntigravityRecord(record);
+  }
   if (source === "claudeAgent") {
     if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
       return false;
@@ -1192,6 +1289,15 @@ export const make = Effect.gen(function* () {
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+  const isCanonicalPath = (target: string) =>
+    fileSystem.realPath(target).pipe(
+      Effect.map(
+        (realPath) =>
+          normalizeProjectPathForComparison(realPath) ===
+          normalizeProjectPathForComparison(path.resolve(target)),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
 
   const transcriptChunkReader = Effect.fn("AgentSessionScanner.transcriptChunkReader")(function* (
     file: FileSystem.File,
@@ -1614,6 +1720,7 @@ export const make = Effect.gen(function* () {
       fileSystem.open(filePath, { flag: "r" }).pipe(
         Effect.flatMap((file) =>
           Effect.gen(function* () {
+            if (source === "antigravity" && !(yield* isCanonicalPath(filePath))) return null;
             if (!sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))) {
               return null;
             }
@@ -1622,18 +1729,53 @@ export const make = Effect.gen(function* () {
             const claudeHistory = createClaudeHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
+            let antigravityRecordType: string | undefined;
             let historyBytes = prefix?.historyBytes ?? 0;
             let recordBytes = 0;
             let bytesRead = 0;
             const reserve = (bytes: number) => {
               recordBytes += bytes;
-              if (historyBytes + recordBytes > MAX_IMPORT_HISTORY_BYTES) {
+              const deferAntigravityBudget =
+                source === "antigravity" &&
+                (antigravityRecordType === undefined ||
+                  antigravityRecordType === "SYSTEM_MESSAGE" ||
+                  antigravityRecordType === "GENERIC");
+              const limit = deferAntigravityBudget
+                ? MAX_IMPORT_HISTORY_BYTES * 2
+                : MAX_IMPORT_HISTORY_BYTES;
+              const used = deferAntigravityBudget ? recordBytes : historyBytes + recordBytes;
+              if (used > limit) {
                 throw new TranscriptJsonLimitError({
                   message: "Transcript selected history exceeds the 32 MiB memory budget",
                 });
               }
             };
-            let reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+            const createReader = () =>
+              createTranscriptJsonReader(
+                reserve,
+                (jsonPath, kind) => {
+                  if (!selectTranscriptPath(jsonPath)) return false;
+                  const topKey = jsonPath[0];
+                  if (source !== "antigravity") {
+                    return !ANTIGRAVITY_ONLY_RECORD_FIELDS.has(topKey ?? null);
+                  }
+                  if (antigravityRecordType === "SYSTEM_MESSAGE") {
+                    return topKey === "type";
+                  }
+                  if (topKey === "content") {
+                    return kind === "string";
+                  }
+                  return true;
+                },
+                {
+                  onTopLevelString: (key, value) => {
+                    if (source === "antigravity" && key === "type") {
+                      antigravityRecordType = value;
+                    }
+                  },
+                },
+              );
+            let reader = createReader();
             let decoder = new TextDecoder();
             let recordStarted = false;
 
@@ -1665,6 +1807,26 @@ export const make = Effect.gen(function* () {
                     // Tool output can dwarf the conversation; keep only the tree links.
                     const { message: _message, ...links } = decoded.value;
                     records.push(links);
+                  } else if (source === "antigravity") {
+                    const compact = compactAntigravityRecord(decoded.value);
+                    const retainedBytes =
+                      compact === decoded.value
+                        ? recordBytes
+                        : Math.min(
+                            recordBytes,
+                            (typeof compact.content === "string" ? compact.content.length * 2 : 0) +
+                              (typeof compact.thinking === "string"
+                                ? compact.thinking.length * 2
+                                : 0) +
+                              4096,
+                          );
+                    if (historyBytes + retainedBytes > MAX_IMPORT_HISTORY_BYTES) {
+                      throw new TranscriptJsonLimitError({
+                        message: "Transcript selected history exceeds the 32 MiB memory budget",
+                      });
+                    }
+                    records.push(compact);
+                    historyBytes += retainedBytes;
                   } else {
                     records.push(decoded.value);
                     historyBytes += recordBytes;
@@ -1672,7 +1834,8 @@ export const make = Effect.gen(function* () {
                 }
               }
               recordBytes = 0;
-              reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+              antigravityRecordType = undefined;
+              reader = createReader();
               decoder = new TextDecoder();
               recordStarted = false;
               return records.length <= MAX_IMPORT_RECORDS;
@@ -2067,6 +2230,7 @@ export const make = Effect.gen(function* () {
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
+        transcript.cwd ??
         (source === "codex"
           ? undefined
           : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
@@ -2074,7 +2238,8 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        )?.cwd ??
+        (yield* readCwd(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2117,7 +2282,7 @@ export const make = Effect.gen(function* () {
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of ["claudeAgent", "codex", "pi", "antigravity"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2147,15 +2312,21 @@ export const make = Effect.gen(function* () {
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
-        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
+        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GEMINI_HOME") => {
           const configured = instance.environment?.findLast(
-            (variable) => variable.name === name,
+            (variable) => (isWindows ? variable.name.toUpperCase() : variable.name) === name,
           )?.value;
           return typeof configured === "string" ? configured : hostEnvironment[name];
         };
 
         let homePath: string;
-        if (source === "pi") {
+        if (source === "antigravity") {
+          const geminiHome = environmentHome("GEMINI_HOME")?.trim();
+          const resolvedHome = geminiHome
+            ? path.resolve(expandHomePath(geminiHome, homeDir))
+            : path.join(homeDir, ".gemini");
+          homePath = yield* realPathOf(resolvedHome);
+        } else if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
@@ -2231,7 +2402,40 @@ export const make = Effect.gen(function* () {
           ? discoverClaudeTranscripts
           : source === "codex"
             ? discoverCodexTranscripts
-            : discoverPiTranscripts;
+            : source === "antigravity"
+              ? (
+                  homePath: string,
+                  providerInstanceId: ProviderInstanceId,
+                  operationBudget: number,
+                ) =>
+                  discoverAntigravityTranscripts(
+                    homePath,
+                    providerInstanceId,
+                    operationBudget,
+                  ).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                    Effect.map((result) => ({
+                      transcripts: result.transcripts.map((item): TranscriptCandidate => ({
+                        filePath: item.filePath,
+                        mtimeMs: item.mtimeMs,
+                        providerInstanceId: item.providerInstanceId,
+                        homePath: item.homePath,
+                        identity: transcriptIdentity(item.filePath, item.stats),
+                        cwd: item.cwd,
+                        sessionId: item.sessionId,
+                        nativeSessionId: item.nativeSessionId,
+                        nativeStateSourceFilePaths: item.nativeStateSourceFilePaths,
+                        ...(item.childConversationIds !== undefined
+                          ? { childConversationIds: item.childConversationIds }
+                          : {}),
+                        ...(item.title !== undefined ? { title: item.title } : {}),
+                      })),
+                      truncated: result.truncated,
+                      operationsUsed: result.operationsUsed,
+                    })),
+                  )
+              : discoverPiTranscripts;
       const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
       const discovered: Array<{
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
@@ -2254,6 +2458,7 @@ export const make = Effect.gen(function* () {
         discovered.reduce((total, result) => total + result.operationsUsed, 0);
       let starved = discovered.flatMap((result, index) => (result.truncated ? [index] : []));
       while (unused > 0 && starved.length > 0) {
+        const progressed = new Set<number>();
         for (const [position, index] of starved.entries()) {
           if (unused <= 0) break;
           const home = homes[index]!;
@@ -2262,8 +2467,9 @@ export const make = Effect.gen(function* () {
           const result = yield* discover(home.homePath, home.providerInstanceId, before + extra);
           discovered[index] = result;
           unused -= result.operationsUsed - before;
+          if (result.operationsUsed > before) progressed.add(index);
         }
-        starved = starved.filter((index) => discovered[index]!.truncated);
+        starved = starved.filter((index) => discovered[index]!.truncated && progressed.has(index));
       }
       for (const result of discovered) {
         truncated ||= result.truncated;
@@ -2670,11 +2876,17 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
 
-          if (Option.isNone(snapshot.cwd)) {
+          const resolvedCwd =
+            candidate.source === "antigravity" && transcript.cwd !== undefined
+              ? transcript.cwd
+              : Option.isSome(snapshot.cwd)
+                ? snapshot.cwd.value
+                : transcript.cwd;
+          if (resolvedCwd === undefined) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
           const expandedCwd = expandHomePath(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
+            yield* projectCwd(resolvedCwd, transcript.projectRoots),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
@@ -2699,13 +2911,19 @@ export const make = Effect.gen(function* () {
             {
               source: candidate.source,
               providerInstanceId: candidate.providerInstanceId,
-              fallbackSessionId: path.basename(
-                transcript.filePath,
-                isCompressedTranscript(transcript.filePath)
-                  ? COMPRESSED_TRANSCRIPT_SUFFIX
-                  : ".jsonl",
-              ),
+              fallbackSessionId:
+                transcript.sessionId ??
+                path.basename(
+                  transcript.filePath,
+                  isCompressedTranscript(transcript.filePath)
+                    ? COMPRESSED_TRANSCRIPT_SUFFIX
+                    : ".jsonl",
+                ),
               lastActiveAtMs: transcript.mtimeMs,
+              initialTitle: transcript.title,
+              nativeSessionId: transcript.nativeSessionId,
+              nativeStateSourceFilePaths: transcript.nativeStateSourceFilePaths,
+              childConversationIds: transcript.childConversationIds,
             },
             inheritedRecords === null
               ? snapshot.records
@@ -2752,10 +2970,30 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
           }
           importedSessions.add(sessionKey);
+          let enrichedThread: AgentSessionThread =
+            savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle };
+          if (
+            enrichedThread.source === "antigravity" &&
+            enrichedThread.historyItems !== undefined
+          ) {
+            const planArtifacts = yield* readAntigravityPlanArtifacts({
+              conversationId: enrichedThread.nativeSessionId ?? enrichedThread.providerSessionId,
+              sourceFilePath: transcript.filePath,
+              fallbackTimestamp: enrichedThread.updatedAt,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            if (planArtifacts.length > 0) {
+              enrichedThread = {
+                ...enrichedThread,
+                historyItems: [...enrichedThread.historyItems, ...planArtifacts],
+              };
+            }
+          }
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
-            thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+            thread: enrichedThread,
             source,
             worktree,
           });

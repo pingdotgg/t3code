@@ -1,9 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
 import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { EventId, ProjectId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  ProjectId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -19,8 +28,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -44,6 +55,8 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
+import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { importAntigravitySessionState } from "../provider/acp/AntigravitySessionImport.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -238,7 +251,14 @@ const makeImporter = Effect.fn(function* (
     ServerSettings.ServerSettingsService,
     ServerSettingsError
   > = ServerSettings.layerTest(),
+  options: {
+    readonly workspaceRoot?: string;
+    readonly realScanner?: boolean;
+    readonly seedProject?: boolean;
+    readonly baseDir?: string;
+  } = {},
 ) {
+  const workspaceRoot = options.workspaceRoot ?? "/workspace/project";
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -246,36 +266,40 @@ const makeImporter = Effect.fn(function* (
   const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
-  const layerConfig = ServerConfig.layerTest("/workspace/project", {
-    prefix: "t3-agent-importer-",
-  }).pipe(Layer.provide(layerNode));
+  const configuredLayer = ServerConfig.layerTest(
+    workspaceRoot,
+    options.baseDir ?? { prefix: "t3-agent-importer-" },
+  ).pipe(Layer.provide(layerNode));
   const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
-  const layerSeedProject = Layer.effectDiscard(
-    Effect.gen(function* () {
-      const store = yield* ProjectStore.ProjectStoreV2;
-      yield* store.apply({
-        type: "project.created",
-        eventId: EventId.make(`seed:project:${projectId}`),
-        sequence: 1,
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: timestamp,
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        payload: {
-          projectId,
-          title: "Project",
-          workspaceRoot: "/workspace/project",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        },
-      });
-    }),
-  ).pipe(Layer.provide(layerProjectStore));
+  const layerSeedProject =
+    options.seedProject === false
+      ? Layer.empty
+      : Layer.effectDiscard(
+          Effect.gen(function* () {
+            const store = yield* ProjectStore.ProjectStoreV2;
+            yield* store.apply({
+              type: "project.created",
+              eventId: EventId.make(`seed:project:${projectId}`),
+              sequence: 1,
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: timestamp,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              payload: {
+                projectId,
+                title: "Project",
+                workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: timestamp,
+                updatedAt: timestamp,
+              },
+            });
+          }),
+        ).pipe(Layer.provide(layerProjectStore));
   const baseSinkLayer = Layer.fresh(EventSink.layerFromStores).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -319,7 +343,7 @@ const makeImporter = Effect.fn(function* (
         baseSinkLayer,
         Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(baseSinkLayer)),
-        layerConfig,
+        configuredLayer,
         settings,
         ProjectEnrichmentService.layer.pipe(
           Layer.provide(
@@ -346,6 +370,34 @@ const makeImporter = Effect.fn(function* (
       ),
     ),
   );
+  const projects = Context.get(
+    yield* Layer.build(layerProjectService),
+    ProjectService.ProjectService,
+  );
+  const scanner = options.realScanner
+    ? Context.get(
+        yield* Layer.build(
+          AgentSessionScanner.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                settings,
+                configuredLayer,
+                layerProjectStore,
+                Layer.succeed(
+                  ProviderSessionRuntime.ProviderSessionRuntimeRepository,
+                  yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
+                ),
+                NodeServices.layer,
+              ),
+            ),
+          ),
+        ),
+        AgentSessionScanner.AgentSessionScanner,
+      )
+    : AgentSessionScanner.AgentSessionScanner.of({
+        scan: Effect.die("unused in AgentSessionImporter tests"),
+        recentThreads: () => Stream.fromIterable(candidates),
+      });
   const layerAdapterRegistry =
     getAdapter === undefined
       ? ProviderAdapterRegistry.layerFromAdapters([])
@@ -366,7 +418,9 @@ const makeImporter = Effect.fn(function* (
       Layer.provide(
         Layer.mergeAll(
           layerOrchestrator,
-          layerProjectService,
+          configuredLayer,
+          layerNode,
+          Layer.succeed(ProjectService.ProjectService, projects),
           layerAdapterRegistry,
           sinkLayer,
           settings,
@@ -379,13 +433,7 @@ const makeImporter = Effect.fn(function* (
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
             yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
           ),
-          Layer.succeed(
-            AgentSessionScanner.AgentSessionScanner,
-            AgentSessionScanner.AgentSessionScanner.of({
-              scan: Effect.die("unused in AgentSessionImporter tests"),
-              recentThreads: () => Stream.fromIterable(candidates),
-            }),
-          ),
+          Layer.succeed(AgentSessionScanner.AgentSessionScanner, scanner),
           Layer.succeed(
             ThreadCommandExecutor.ThreadCommandExecutor,
             threadCommands ?? (yield* ThreadCommandExecutor.make),
@@ -399,6 +447,8 @@ const makeImporter = Effect.fn(function* (
     run: importer.importRecentAgentThreads({ projectId }),
     importNativeHistory: importer.importNativeHistory,
     published,
+    scan: scanner.scan,
+    projects,
   };
 });
 
@@ -1089,4 +1139,409 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
     expect((yield* projections.getThread(threadId)).runtimeMode).toBe("auto-accept-edits");
     expect((yield* runtimeOf(threadId))?.runtimeMode).toBe("auto-accept-edits");
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "imports Antigravity sessions end to end with rich timeline, attachments, plan artifacts, and WAL-safe native state copy",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const events = yield* EventStore.EventStoreV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+
+      const temporaryHomeDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3code-antigravity-e2e-",
+      });
+      const homeDir = yield* fs.realPath(temporaryHomeDir);
+      const workspace = path.join(homeDir, "my project");
+      const geminiHome = path.join(homeDir, ".gemini");
+      const serverBaseDir = path.join(homeDir, "server");
+      const stateDir = path.join(serverBaseDir, "userdata");
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      const workspaceUri = NodeURL.pathToFileURL(workspace).href;
+
+      const writeFile = (filePath: string, contents: string, mtimeMs: number) =>
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+          yield* fs.writeFileString(filePath, contents);
+          yield* fs.utimes(filePath, mtimeMs / 1000, mtimeMs / 1000);
+        });
+
+      const writeTranscript = (
+        store: string,
+        conversationId: string,
+        fileName: string,
+        lines: ReadonlyArray<Record<string, unknown>>,
+        mtimeMs: number,
+      ) =>
+        writeFile(
+          path.join(
+            geminiHome,
+            store,
+            "brain",
+            conversationId,
+            ".system_generated",
+            "logs",
+            fileName,
+          ),
+          lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+          mtimeMs,
+        );
+
+      const openWalSessionDb = (store: string, conversationId: string, value: string) =>
+        Effect.gen(function* () {
+          const storeDir = path.join(geminiHome, store);
+          yield* fs.makeDirectory(path.join(storeDir, "conversations"), { recursive: true });
+          const databasePath = path.join(storeDir, "conversations", `${conversationId}.db`);
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const connection = new NodeSqlite.DatabaseSync(databasePath);
+              connection.exec("PRAGMA journal_mode = WAL");
+              connection.exec("CREATE TABLE native_state (value TEXT NOT NULL)");
+              connection.prepare("INSERT INTO native_state VALUES (?)").run(value);
+              return connection;
+            }),
+            (connection) => Effect.sync(() => connection.close()),
+          );
+          return databasePath;
+        });
+
+      const appId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const subagentId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const cliId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+      const projectConfigId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+      // Config project JSON mapping projectConfigId -> workspace
+      yield* writeFile(
+        path.join(geminiHome, "config", "projects", `${projectConfigId}.json`),
+        JSON.stringify({
+          id: projectConfigId,
+          name: "my project",
+          projectResources: { resources: [{ gitFolder: { folderUri: workspaceUri } }] },
+        }),
+        nowMs,
+      );
+
+      // App conversation_summaries.db (empty workspace_uris resolved via project_id + subagent child)
+      const appStore = path.join(geminiHome, "antigravity");
+      yield* fs.makeDirectory(appStore, { recursive: true });
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(path.join(appStore, "conversation_summaries.db"));
+        try {
+          db.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, project_id TEXT, parent_conversation_id TEXT)",
+          );
+          db.exec(
+            "CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL)",
+          );
+          db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)").run(
+            appId,
+            "App rich chat",
+            "",
+            projectConfigId,
+            "",
+          );
+          db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)").run(
+            subagentId,
+            "Child subagent",
+            JSON.stringify([workspaceUri]),
+            projectConfigId,
+            appId,
+          );
+          db.prepare("INSERT INTO conversation_parents VALUES (?, ?)").run(subagentId, appId);
+        } finally {
+          db.close();
+        }
+      });
+
+      // CLI conversation_summaries.db (modern Antigravity CLI without history.jsonl)
+      const cliStore = path.join(geminiHome, "antigravity-cli");
+      yield* fs.makeDirectory(cliStore, { recursive: true });
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(path.join(cliStore, "conversation_summaries.db"));
+        try {
+          db.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, project_id TEXT, parent_conversation_id TEXT)",
+          );
+          db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)").run(
+            cliId,
+            "Renamed CLI chat",
+            JSON.stringify([workspaceUri]),
+            "",
+            "",
+          );
+        } finally {
+          db.close();
+        }
+      });
+
+      // Uploaded image + plan artifact for appId
+      const uploadedPng = path.join(appStore, "brain", appId, ".user_uploaded", "screen.png");
+      yield* fs.makeDirectory(path.dirname(uploadedPng), { recursive: true });
+      yield* fs.writeFile(
+        uploadedPng,
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+
+      const planMd = path.join(appStore, "brain", appId, "plan.md");
+      yield* writeFile(planMd, "# Plan\n\nShip full Antigravity import.\n", nowMs - 1_500);
+      yield* writeFile(
+        `${planMd}.metadata.json`,
+        JSON.stringify({
+          summary: "Full Antigravity Import Plan",
+          updatedAt: "2026-08-24T11:02:00.000Z",
+          userFacing: true,
+        }),
+        nowMs - 1_500,
+      );
+
+      yield* writeTranscript(
+        "antigravity",
+        appId,
+        "transcript_full.jsonl",
+        [
+          {
+            step_index: 0,
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: "2026-08-24T11:00:00.000Z",
+            content: "<USER_REQUEST>Build the importer</USER_REQUEST>",
+            media: [{ mime_type: "image/png", uri: NodeURL.pathToFileURL(uploadedPng).href }],
+          },
+          {
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-08-24T11:00:10.000Z",
+            model: "gemini-4-neon-xhigh",
+            thinking: "Checking tests first.",
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: "vp test", toolSummary: "Run tests" } },
+            ],
+          },
+          {
+            step_index: 2,
+            source: "MODEL",
+            type: "GENERIC",
+            status: "DONE",
+            exit_code: 0,
+            created_at: "2026-08-24T11:00:15.000Z",
+            content: "All tests passed",
+          },
+          {
+            step_index: 3,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-08-24T11:00:20.000Z",
+            model: "gemini-4-neon-xhigh",
+            content: "Done building the importer.",
+          },
+        ],
+        nowMs - 1_000,
+      );
+
+      yield* writeTranscript(
+        "antigravity",
+        subagentId,
+        "transcript_full.jsonl",
+        [
+          {
+            type: "USER_INPUT",
+            created_at: "2026-08-24T11:00:05.000Z",
+            content: "<USER_REQUEST>Subagent task</USER_REQUEST>",
+          },
+        ],
+        nowMs - 900,
+      );
+
+      yield* writeTranscript(
+        "antigravity-cli",
+        cliId,
+        "transcript_full.jsonl",
+        [
+          {
+            type: "USER_INPUT",
+            created_at: "2026-08-24T11:05:00.000Z",
+            content: "<USER_REQUEST>CLI prompt</USER_REQUEST>",
+          },
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: "2026-08-24T11:05:05.000Z",
+            model: "gemini-4-neon-medium",
+            content: "CLI reply",
+          },
+        ],
+        nowMs - 500,
+      );
+
+      yield* openWalSessionDb("antigravity", appId, "live-parent-wal");
+      yield* openWalSessionDb("antigravity", subagentId, "live-subagent-wal");
+
+      const emptyHome = (name: string) => path.join(homeDir, name);
+      const importer = yield* makeImporter(
+        [],
+        Effect.void,
+        undefined,
+        undefined,
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { homePath: emptyHome("claude-home") },
+            },
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { homePath: emptyHome("codex-home") },
+            },
+            [ProviderInstanceId.make("pi")]: {
+              driver: ProviderDriverKind.make("pi"),
+              enabled: true,
+              environment: [
+                { name: "PI_CODING_AGENT_DIR", value: emptyHome("pi-agent"), sensitive: false },
+                { name: "PI_CODING_AGENT_SESSION_DIR", value: "", sensitive: false },
+              ],
+              config: {},
+            },
+            [ProviderInstanceId.make("antigravity")]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              enabled: true,
+              environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
+              config: {},
+            },
+          },
+        }),
+        {
+          workspaceRoot: workspace,
+          realScanner: true,
+          seedProject: false,
+          baseDir: serverBaseDir,
+        },
+      );
+
+      // Scan discovers both App (project-mapped) and CLI summary DB threads, excluding subagent
+      expect((yield* importer.scan).candidates).toEqual([
+        {
+          path: workspace,
+          title: "my project",
+          sources: ["antigravity"],
+          threadCount: 2,
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 500)),
+          alreadyImported: false,
+          git: null,
+        },
+      ]);
+
+      yield* importer.projects.create({
+        commandId: CommandId.make("create:antigravity-e2e"),
+        projectId,
+        title: "my project",
+        workspaceRoot: workspace,
+      });
+
+      expect(yield* importer.run).toEqual({ importedCount: 2, skippedCount: 0 });
+
+      const appThreadId = ThreadId.make(`import:antigravity:${appId}`);
+      const appRecords = yield* projections.getThreadRecords(appThreadId, [
+        "messages",
+        "turnItems",
+        "providerThreads",
+      ]);
+      expect(appRecords.thread).toMatchObject({
+        projectId,
+        title: "App rich chat",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon-xhigh",
+        },
+        historyOrigin: "v1_import",
+      });
+      expect(appRecords.messages.map((m) => m.text)).toEqual([
+        "Build the importer",
+        "Done building the importer.",
+      ]);
+      expect(appRecords.messages[0]?.attachments).toHaveLength(1);
+      expect(appRecords.messages[0]?.attachments[0]).toMatchObject({
+        type: "image",
+        name: "screen.png",
+        mimeType: "image/png",
+      });
+      expect(appRecords.turnItems.map((item) => item.type)).toEqual([
+        "user_message",
+        "reasoning",
+        "command_execution",
+        "assistant_message",
+        "proposed_plan",
+      ]);
+      expect(appRecords.providerThreads[0]).toMatchObject({
+        driver: ProviderDriverKind.make("antigravity"),
+        status: "not_loaded",
+        nativeThreadRef: { nativeId: appId, strength: "strong" },
+      });
+
+      // Verify WAL-safe parent and child subagent native DBs were copied
+      const antigravityDirs = yield* resolveAntigravityInstanceDirectories(
+        stateDir,
+        ProviderInstanceId.make("antigravity"),
+      );
+      const readNative = (id: string) =>
+        Effect.sync(() => {
+          const db = new NodeSqlite.DatabaseSync(
+            path.join(antigravityDirs.profile, "antigravity-acp", "conversations", `${id}.db`),
+            { readOnly: true },
+          );
+          try {
+            return db.prepare("SELECT value FROM native_state").get() as { value: string };
+          } finally {
+            db.close();
+          }
+        });
+      expect(yield* readNative(appId)).toEqual({ value: "live-parent-wal" });
+      expect(yield* readNative(subagentId)).toEqual({ value: "live-subagent-wal" });
+
+      // Verify traversal ID is rejected
+      const traversalRejected = yield* importAntigravitySessionState({
+        stateDir,
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        conversationId: "../escape",
+        sourceFilePath: path.join(
+          geminiHome,
+          "antigravity",
+          "brain",
+          "../escape",
+          "transcript.jsonl",
+        ),
+      }).pipe(Effect.isFailure);
+      expect(traversalRejected).toBe(true);
+
+      // Second import is idempotent and preserves newer destination native state
+      const eventCountBefore = (yield* events
+        .read({ threadId: appThreadId })
+        .pipe(Stream.runCollect)).length;
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(
+          path.join(antigravityDirs.profile, "antigravity-acp", "conversations", `${appId}.db`),
+        );
+        try {
+          db.prepare("UPDATE native_state SET value = ?").run("updated-in-t3");
+        } finally {
+          db.close();
+        }
+      });
+      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+      expect(yield* readNative(appId)).toEqual({ value: "updated-in-t3" });
+      expect((yield* events.read({ threadId: appThreadId }).pipe(Stream.runCollect)).length).toBe(
+        eventCountBefore,
+      );
+      expect(yield* runtimes.list()).toHaveLength(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+    ),
 );
