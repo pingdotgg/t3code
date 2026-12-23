@@ -9585,9 +9585,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode.type === "defer_start")
     ) {
       if (yield* worktreeSetupTracker.workspaceIsHeld(command.threadId)) {
-        return yield* new OrchestratorDispatchError({
+        return yield* new OrchestratorCommandRejectedError({
           commandId: command.commandId,
           commandType: command.type,
+          retryable: true,
           cause: `Thread ${command.threadId} is still preparing its worktree. Send the message once its worktree is set up.`,
         });
       }
