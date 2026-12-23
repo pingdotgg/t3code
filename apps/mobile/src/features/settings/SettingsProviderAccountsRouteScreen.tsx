@@ -30,8 +30,10 @@ export function SettingsProviderAccountsRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsEnvironmentFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
-  const { featured, more } = newProviderOptions(newProviderEnvironments(online, projectSelected));
-  const canAdd = featured.length + more.length > 0;
+  const { featured, more, agents } = newProviderOptions(
+    newProviderEnvironments(online, projectSelected),
+  );
+  const canAdd = featured.length + more.length + agents.length > 0;
   const readOnly = providersReadOnlyNote(online);
   const [adding, setAdding] = useState(false);
   const insets = useSafeAreaInsets();

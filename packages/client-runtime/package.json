@@ -902,6 +902,10 @@
     "./provider-install": {
       "types": "./src/providerInstall.ts",
       "default": "./src/providerInstall.ts"
+    },
+    "./acp-agents": {
+      "types": "./src/acpAgents.ts",
+      "default": "./src/acpAgents.ts"
     }
   },
   "scripts": {

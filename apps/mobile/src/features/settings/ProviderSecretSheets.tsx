@@ -5,6 +5,7 @@ import {
   keepsStoredVariable,
   providerSecretDraft,
   type ProviderSecretSetting,
+  type ProviderVariableForm,
   providerVariableForm,
   settleProviderSecret,
   settleProviderVariable,
@@ -18,6 +19,7 @@ import {
 import {
   isSecretReference,
   type ProviderInstanceConfig,
+  type ProviderInstanceEnvironmentVariable,
   type SecretReference,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
@@ -218,6 +220,9 @@ export function SecretValueSections(props: {
 export function ProviderSecretSheet(props: {
   readonly environment: SettingsTarget;
   readonly setting: ProviderSecretSetting;
+  /** What an earlier sheet was left with when its connection dropped. */
+  readonly typed: SecretSettingDraft | undefined;
+  readonly onType: (draft: SecretSettingDraft) => void;
   readonly onSave: Save;
   readonly onClose: () => void;
 }) {
@@ -225,13 +230,14 @@ export function ProviderSecretSheet(props: {
   const m = useMessages();
   const { environment, setting } = props;
   const { label, saved } = setting;
-  const [draft, setDraft] = useState(() => providerSecretDraft(setting));
+  const [draft, setDraft] = useState(() => props.typed ?? providerSecretDraft(setting));
   const { saving, problem, setProblem, submit } = useFormSave(props.onSave, props.onClose);
   const sources = setting.acceptsReference
     ? settingSecretSources(environment.serverConfig, saved, m)
     : [];
   const change = (next: SecretSettingDraft) => {
     setDraft(next);
+    props.onType(next);
     setProblem(null);
   };
   return (
@@ -278,29 +284,102 @@ export function ProviderSecretSheet(props: {
   );
 }
 
+/** Where a variable's value comes from, its name and the value. */
+export function ProviderVariableSections(props: {
+  readonly original: ProviderInstanceEnvironmentVariable | null;
+  readonly form: ProviderVariableForm;
+  readonly sources: ReadonlyArray<SecretRequestSource>;
+  readonly problem: string | undefined;
+  readonly saving: boolean;
+  readonly onChange: (patch: Partial<ProviderVariableForm>) => void;
+}) {
+  const gt = useGT();
+  const { original, form, sources, problem, saving, onChange } = props;
+  const keepsStored = keepsStoredVariable(original, form);
+  return (
+    <>
+      <SourceSection
+        draft={form.value}
+        sources={sources}
+        disabled={saving}
+        onChange={(value) => onChange({ value })}
+      />
+      <ListSection
+        separated
+        problem={problem}
+        footer={
+          original?.valueRedacted
+            ? gt(
+                "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
+              )
+            : gt("Sensitive values are stored separately and never returned to the app.")
+        }
+      >
+        <ListInputRow
+          label={gt("Name")}
+          accessibilityLabel={gt("Variable name")}
+          value={form.name}
+          keyboard="verbatim"
+          placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
+          disabled={saving || keepsStored}
+          onChangeText={(next) => onChange({ name: next })}
+        />
+        <ValueRow
+          name={form.name}
+          draft={form.value}
+          sources={sources}
+          secret={form.sensitive}
+          stored={keepsStored}
+          saving={saving}
+          onChange={(value) => onChange({ value })}
+        />
+        {form.value.sourceId === null ? (
+          <ListToggleRow
+            label={gt("Sensitive", { $context: "an environment variable whose value is a secret" })}
+            value={form.sensitive}
+            disabled={saving || keepsStored}
+            onValueChange={(sensitive) => onChange({ sensitive })}
+          />
+        ) : null}
+      </ListSection>
+    </>
+  );
+}
+
+export interface TypedVariable {
+  readonly original: ProviderInstanceEnvironmentVariable | null;
+  readonly form: ProviderVariableForm;
+}
+
 /** Adds an environment variable, or edits the one called `name`. */
 export function ProviderVariableSheet(props: {
   readonly environment: SettingsTarget;
   readonly description: ProviderInstanceDescription;
   readonly name: string | null;
+  /** What an earlier sheet was left with when its connection dropped. */
+  readonly typed: TypedVariable | undefined;
+  readonly onType: (typed: TypedVariable) => void;
   readonly onSave: Save;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { environment, description, name } = props;
+  const { environment, description, name, typed } = props;
   // As it was opened, so a change made elsewhere is noticed on Save and not silently edited.
-  const [original] = useState(
-    () => description.environment.find((variable) => variable.name === name) ?? null,
+  const [original] = useState(() =>
+    typed === undefined
+      ? (description.environment.find((variable) => variable.name === name) ?? null)
+      : typed.original,
   );
-  const [form, setForm] = useState(() => providerVariableForm(original));
+  const [form, setForm] = useState(() => typed?.form ?? providerVariableForm(original));
   const { saving, problem, setProblem, submit } = useFormSave(props.onSave, props.onClose);
   const sources = form.sensitive
     ? settingSecretSources(environment.serverConfig, original?.value, m)
     : [];
-  const keepsStored = keepsStoredVariable(original, form);
   const change = (patch: Partial<typeof form>) => {
-    setForm((current) => ({ ...current, ...patch }));
+    const next = { ...form, ...patch };
+    setForm(next);
+    props.onType({ original, form: next });
     setProblem(null);
   };
   return (
@@ -320,52 +399,14 @@ export function ProviderVariableSheet(props: {
       onClose={props.onClose}
     >
       <SheetFormScrollView>
-        <SourceSection
-          draft={form.value}
+        <ProviderVariableSections
+          original={original}
+          form={form}
           sources={sources}
-          disabled={saving}
-          onChange={(value) => change({ value })}
-        />
-        <ListSection
-          separated
           problem={problem}
-          footer={
-            original?.valueRedacted
-              ? gt(
-                  "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
-                )
-              : gt("Sensitive values are stored separately and never returned to the app.")
-          }
-        >
-          <ListInputRow
-            label={gt("Name")}
-            accessibilityLabel={gt("Variable name")}
-            value={form.name}
-            keyboard="verbatim"
-            placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
-            disabled={saving || keepsStored}
-            onChangeText={(next) => change({ name: next })}
-          />
-          <ValueRow
-            name={form.name}
-            draft={form.value}
-            sources={sources}
-            secret={form.sensitive}
-            stored={keepsStored}
-            saving={saving}
-            onChange={(value) => change({ value })}
-          />
-          {form.value.sourceId === null ? (
-            <ListToggleRow
-              label={gt("Sensitive", {
-                $context: "an environment variable whose value is a secret",
-              })}
-              value={form.sensitive}
-              disabled={saving || keepsStored}
-              onValueChange={(sensitive) => change({ sensitive })}
-            />
-          ) : null}
-        </ListSection>
+          saving={saving}
+          onChange={change}
+        />
         {original !== null && isSecretReference(original.value) ? (
           <SecretCheckSection
             environment={environment}

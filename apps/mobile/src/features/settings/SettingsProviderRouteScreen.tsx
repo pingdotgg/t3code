@@ -30,6 +30,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { canQueryProviderSubscriptionUsage } from "@t3tools/client-runtime/state/subscription-usage";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { providerSecretSettings } from "@t3tools/client-runtime/provider-secret-forms";
+import type { SecretSettingDraft } from "@t3tools/client-runtime/secret-request";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
@@ -55,13 +56,21 @@ import {
   ProviderEnvironmentSection,
   ProviderSetupSections,
 } from "./ProviderFields";
-import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
+import {
+  ProviderSecretSheet,
+  ProviderVariableSheet,
+  type TypedVariable,
+} from "./ProviderSecretSheets";
 import { PROVIDER_ACCENT_COLORS } from "./providerAccentColors";
 import { ProviderSubscriptionUsage } from "./ProviderSubscriptionUsage";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
+
+type OpenSheet =
+  | { readonly kind: "secret"; readonly id: string; readonly typed?: SecretSettingDraft }
+  | { readonly kind: "variable"; readonly name: string | null; readonly typed?: TypedVariable };
 
 export function SettingsProviderRouteScreen({
   route,
@@ -78,6 +87,7 @@ export function SettingsProviderRouteScreen({
   const navigation = useNavigation();
   // Held here so a dropped connection, which replaces the page below, keeps what was typed.
   const [draft, setDraft] = useState(EMPTY_PROVIDER_DRAFT);
+  const [sheet, setSheet] = useState<OpenSheet | null>(null);
   const guarded = hasProviderDraft(draft);
   const leavingRef = useRef(false);
   usePreventRemove(guarded, ({ data }) => {
@@ -138,6 +148,8 @@ export function SettingsProviderRouteScreen({
       readOnly={access.kind === "read-only"}
       draft={draft}
       setDraft={setDraft}
+      sheet={sheet}
+      setSheet={setSheet}
       leavingRef={leavingRef}
     />
   );
@@ -199,9 +211,11 @@ function ProviderDetail(props: {
   readonly readOnly: boolean;
   readonly draft: ProviderInstanceDraft;
   readonly setDraft: (update: (draft: ProviderInstanceDraft) => ProviderInstanceDraft) => void;
+  readonly sheet: OpenSheet | null;
+  readonly setSheet: (sheet: OpenSheet | null) => void;
   readonly leavingRef: RefObject<boolean>;
 }) {
-  const { environment, instanceId, readOnly, draft, setDraft, leavingRef } = props;
+  const { environment, instanceId, readOnly, draft, setDraft, sheet, setSheet, leavingRef } = props;
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -224,11 +238,6 @@ function ProviderDetail(props: {
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [sheet, setSheet] = useState<
-    | { readonly kind: "secret"; readonly id: string }
-    | { readonly kind: "variable"; readonly name: string | null }
-    | null
-  >(null);
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
@@ -502,11 +511,13 @@ function ProviderDetail(props: {
           </SettingsSection>
         )}
       </ProviderPage>
-      {secret ? (
+      {sheet?.kind === "secret" && secret ? (
         <ProviderSecretSheet
           key={secret.id}
           environment={environment}
           setting={secret}
+          typed={sheet.typed}
+          onType={(typed) => setSheet({ ...sheet, typed })}
           onSave={save}
           onClose={closeSheet}
         />
@@ -515,6 +526,8 @@ function ProviderDetail(props: {
           environment={environment}
           description={description}
           name={sheet.name}
+          typed={sheet.typed}
+          onType={(typed) => setSheet({ ...sheet, typed })}
           onSave={save}
           onClose={closeSheet}
         />
