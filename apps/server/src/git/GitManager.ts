@@ -4736,7 +4736,6 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        // Not `removeWorktree`: it prunes every missing worktree when another checkout got here first.
         yield* gitCore.execute({
           operation: "GitManager.preparePullRequestThread.releaseWorktree",
           cwd: input.cwd,
