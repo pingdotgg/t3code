@@ -573,6 +573,60 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("[#63583] an answer waits for another run instead of steering into its session", () => {
+    const t = Thread.ref("scheduled-question-busy");
+    return story(
+      ...scheduledQuestion(t),
+      Story.when(Thread.send(t, "check the build", daily)),
+      Story.turnStarts(t, /check the build/),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.runs(t, ["completed", "completed", "running", "queued"]),
+      Story.emit(Provider.assistantMessage(t, "REPORT_2")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /^Delete these\?\nYes$/),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+    );
+  });
+
+  it.effect(
+    "[#63583] an answer continues the asking session after the thread changes provider",
+    () => {
+      const t = Thread.ref("scheduled-question-switched");
+      return story(
+        ...scheduledQuestion(t),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        // The main and the scheduled native thread both unload.
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /^Delete these\?\nYes$/, { provider: codex }),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect("[#63583] a reply typed after the answered session's report quotes that report", () => {
+    const t = Thread.ref("scheduled-question-reply");
+    return story(
+      ...scheduledQuestion(t),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.emit(Provider.assistantMessage(t, "Deleted. Prune the tags too?")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "yes")),
+      Story.turnStarts(t, /Prune the tags too\?[\s\S]*User message:\nyes$/),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+    );
+  });
 });
 
 describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {

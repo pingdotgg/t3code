@@ -5,6 +5,7 @@ import type {
   OrchestrationV2TurnItem,
   ScheduledTaskId,
 } from "@t3tools/contracts";
+import { RuntimeRequestId } from "@t3tools/contracts";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
@@ -20,6 +21,15 @@ export function isScheduledFreshRun(
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): boolean {
   return run.freshContext === true && scheduledRunTaskId(run, turnItems) !== undefined;
+}
+
+const ANSWER_MESSAGE_PREFIX = "async-answer:";
+
+/** The question a card answer replies to; undefined for every other message. */
+export function answeredRequestId(messageId: string): RuntimeRequestId | undefined {
+  return messageId.startsWith(ANSWER_MESSAGE_PREFIX)
+    ? RuntimeRequestId.make(messageId.slice(ANSWER_MESSAGE_PREFIX.length))
+    : undefined;
 }
 
 /** The schedule that sent the run's prompt, when one did. */

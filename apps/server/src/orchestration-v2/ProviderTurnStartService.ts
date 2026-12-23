@@ -80,7 +80,11 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import {
+  answeredRequestId,
+  contextBoundaryOrdinal,
+  isScheduledFreshRun,
+} from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1952,14 +1956,25 @@ export const layer: Layer.Layer<
         reply.createdBy === "user" &&
         reply.scheduledTaskId === undefined &&
         reply.notification === undefined &&
+        // An answer carries its own question, which another run's report could contradict.
+        answeredRequestId(reply.id) === undefined &&
         !reply.context?.records.some((record) => record.kind === "response") &&
         !isSlashCommandMessage(reply);
       let scheduledContext = "";
+      // An answered question continues the schedule's session in a run that is not fresh itself.
+      const scheduledRun =
+        previous === undefined || previous.providerThreadId === providerThread.id
+          ? undefined
+          : projection.runs.find(
+              (source) =>
+                source.freshContext === true &&
+                source.providerThreadId === previous?.providerThreadId,
+            );
       if (
-        previous?.freshContext === true &&
+        previous !== undefined &&
+        scheduledRun !== undefined &&
         previous.ordinal === firstSend.ordinal - 1 &&
         previous.status === "completed" &&
-        previous.providerThreadId !== providerThread.id &&
         previous.completedAt !== null &&
         DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
         !run.freshContext &&
@@ -1971,17 +1986,18 @@ export const layer: Layer.Layer<
       ) {
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemRunIds: [previous.id],
+          turnItemRunIds: [previous.id, scheduledRun.id],
           turnItemTypes: ["user_message", "assistant_message"],
         });
         const original =
           firstSend === followUp
             ? providerMessage
             : yield* projectionStore.getRunMessage(threadId, firstSend.id);
-        if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+        if (original && eligibleReply(original) && isScheduledFreshRun(scheduledRun, turnItems)) {
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
+              item.runId === previous.id &&
               item.providerThreadId === previous.providerThreadId,
           );
           if (
