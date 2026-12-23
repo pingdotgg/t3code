@@ -128,89 +128,119 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
-        ...ReviewThreadPage
-      }
-      viewerCanUpdate
-      viewerDidAuthor
-      ...Reactors
-      author {
-        __typename
-        login
-        avatarUrl
-      }
-      ...Reactions
-      comments(first: 100) {
-        nodes {
-          id
-          lastEditedAt
-          author {
-            __typename
-            login
-            avatarUrl
-          }
-          ...Reactions
-        }
-      }
-      # For their reactions and edit times: the words and the verdict arrive with the activity read.
-      reviews(first: 100) {
-        nodes {
-          id
-          lastEditedAt
-          author {
-            __typename
-            login
-            avatarUrl
-          }
-          ...Reactions
-        }
-      }
+      ...ReviewThreadsFields
       reviewRequests(first: $requestedReviewers) {
         nodes {
-          # Null for nobody. A team goes by its `org/slug`; a mannequin answers with neither and
-          # names nobody to show. A team's name and avatar are aliased apart from a person's,
-          # since their nullability differs.
           requestedReviewer {
-            ... on User {
-              login
-              name
-              avatarUrl
-            }
             ... on Bot {
               login
               avatarUrl
-            }
-            ... on Team {
-              combinedSlug
-              teamName: name
-              teamAvatarUrl: avatarUrl
             }
           }
         }
       }
       latestReviews(first: 50) {
         nodes {
-          state
           isMinimized
-          author {
-            __typename
-            login
-            avatarUrl
-          }
         }
       }
-      reviewDismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT], first: 100) {
-        pageInfo {
-          hasNextPage
-          endCursor
+    }
+  }
+}
+
+query ReviewThreadsLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $requestedReviewers: Int!
+) {
+  viewer {
+    login
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...ReviewThreadsFields
+    }
+  }
+}
+
+fragment ReviewThreadsFields on PullRequest {
+  reviewThreads(first: 100) {
+    ...ReviewThreadPage
+  }
+  viewerCanUpdate
+  viewerDidAuthor
+  ...Reactors
+  author {
+    __typename
+    login
+    avatarUrl
+  }
+  ...Reactions
+  comments(first: 100) {
+    nodes {
+      id
+      lastEditedAt
+      author {
+        __typename
+        login
+        avatarUrl
+      }
+      ...Reactions
+    }
+  }
+  # For their reactions and edit times: the words and the verdict arrive with the activity read.
+  reviews(first: 100) {
+    nodes {
+      id
+      lastEditedAt
+      author {
+        __typename
+        login
+        avatarUrl
+      }
+      ...Reactions
+    }
+  }
+  reviewRequests(first: $requestedReviewers) {
+    nodes {
+      # Null for nobody. A team goes by its `org/slug`; a mannequin answers with neither and
+      # names nobody to show. A team's name and avatar are aliased apart from a person's,
+      # since their nullability differs.
+      requestedReviewer {
+        ... on User {
+          login
+          name
+          avatarUrl
         }
-        nodes {
-          ... on ReviewDismissedEvent {
-            dismissalMessage
-            review {
-              id
-            }
-          }
+        ... on Team {
+          combinedSlug
+          teamName: name
+          teamAvatarUrl: avatarUrl
+        }
+      }
+    }
+  }
+  latestReviews(first: 50) {
+    nodes {
+      state
+      author {
+        __typename
+        login
+        avatarUrl
+      }
+    }
+  }
+  reviewDismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT], first: 100) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ... on ReviewDismissedEvent {
+        dismissalMessage
+        review {
+          id
         }
       }
     }
@@ -321,7 +351,8 @@ query PullRequestConversation(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+      ...PullRequestConversationFields
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
         pageInfo {
           hasNextPage
           endCursor
@@ -332,12 +363,33 @@ query PullRequestConversation(
             login
           }
           body
-          createdAt
+          state
+          isMinimized
+          submittedAt
           lastEditedAt
           url
-          isMinimized
         }
       }
+    }
+  }
+}
+
+query PullRequestConversationLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $withComments: Boolean!
+  $commentsAfter: String
+  $withReviews: Boolean!
+  $reviewsAfter: String
+  $withThreads: Boolean!
+  $threadsAfter: String
+  $withDismissals: Boolean!
+  $dismissalsAfter: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...PullRequestConversationFields
       reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
         pageInfo {
           hasNextPage
@@ -353,28 +405,47 @@ query PullRequestConversation(
           submittedAt
           lastEditedAt
           url
-          isMinimized
         }
       }
-      reviewThreads(first: 100, after: $threadsAfter) @include(if: $withThreads) {
-        ...ConversationThreads
+    }
+  }
+}
+
+fragment PullRequestConversationFields on PullRequest {
+  comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      id
+      author {
+        login
       }
-      reviewDismissals: timelineItems(
-        itemTypes: [REVIEW_DISMISSED_EVENT]
-        first: 100
-        after: $dismissalsAfter
-      ) @include(if: $withDismissals) {
-        pageInfo {
-          hasNextPage
-          endCursor
-        }
-        nodes {
-          ... on ReviewDismissedEvent {
-            dismissalMessage
-            review {
-              id
-            }
-          }
+      body
+      createdAt
+      lastEditedAt
+      url
+      isMinimized
+    }
+  }
+  reviewThreads(first: 100, after: $threadsAfter) @include(if: $withThreads) {
+    ...ConversationThreads
+  }
+  reviewDismissals: timelineItems(
+    itemTypes: [REVIEW_DISMISSED_EVENT]
+    first: 100
+    after: $dismissalsAfter
+  ) @include(if: $withDismissals) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ... on ReviewDismissedEvent {
+        dismissalMessage
+        review {
+          id
         }
       }
     }
