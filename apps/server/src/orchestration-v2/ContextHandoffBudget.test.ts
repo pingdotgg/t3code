@@ -620,11 +620,22 @@ describe("handoff delivery", () => {
       const candidates = [
         message("start", "user", "Prepare the export."),
         message("format", "user", "Use CSV only."),
-        ...Array.from({ length: 5 }, (_, i) => ({
-          ...message(`error-${i}`, "assistant", "Connection failed. ".repeat(40)),
-          kind: "error" as const,
-          status: "failed" as const,
-        })),
+        ...Array.from({ length: 5 }, (_, i) => {
+          const reply = {
+            ...message(`reply-${i}`, "assistant", "Connection failed. ".repeat(40)),
+            runId: RunId.make(`run:${i}`),
+          };
+          return [
+            reply,
+            {
+              ...reply,
+              itemId: TurnItemId.make(`error-${i}`),
+              text: reply.text.slice(0, 500),
+              kind: "error" as const,
+              status: "failed" as const,
+            },
+          ];
+        }).flat(),
       ];
       const result = yield* deliverContextHandoffs({
         handoffs: [
@@ -632,14 +643,14 @@ describe("handoff delivery", () => {
           { ...handoff, id: ContextHandoffId.make("handoff:fork"), strategy: "fork_delta_summary" },
         ],
         providerThread,
-        budget: 4_300,
+        budget: 5_200,
         alreadyDeliveredItemIds: new Set(),
         persist: () => Effect.void,
       });
       assert.include(result.context, "Use CSV only.");
       assert.include(result.context, "Partial work:");
       assert.include(result.context, "item=error-4");
-      assert.include(result.context, "omitted 4 items");
+      assert.include(result.context, "omitted 7 items");
     }),
   );
 
