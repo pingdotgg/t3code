@@ -15,8 +15,10 @@ const indexFrom = (pattern: RegExp, text: string, from: number): number => {
 /** Whether two single tildes of one paragraph may strike the text between them. */
 function mayStrike(text: string): boolean {
   let opener = indexFrom(OPENER, text, 0);
+  let closer = -1;
   while (opener >= 0) {
-    const closer = indexFrom(CLOSER, text, opener + 1);
+    // A closer found past this paragraph is still the next one for the paragraphs before it.
+    if (closer <= opener) closer = indexFrom(CLOSER, text, opener + 1);
     if (closer < 0) return false;
     const end = indexFrom(PARAGRAPH_END, text, opener);
     if (end < 0 || closer < end) return true;
@@ -43,9 +45,9 @@ function codeSpanEnds(text: string): Map<number, number> | null {
 const OWN_LINES = /\||\n[ \t]*(?:[-+*>#=]|\d+[.)])/;
 // Code to md4c that the line scan may call prose: a list item's first line, or after a table row.
 const INDENTED_ITEM = /^[ \t>]*(?:[-+*]|\d+[.)])(?: {5}| *\t)/m;
-const INDENTED_AFTER_ROW = /\|[^]*\n[ >]*(?: {4}|\t)/;
+const INDENTED_LINE = /\n[ >]*(?: {4}|\t)/;
 // An HTML block runs to a blank line, over a fence the line scan would see open there.
-const HTML_LINE = /^[ \t>]*<\/?[a-z][a-z\d-]*[\s/>]/im;
+const HTML_LINE = /^[ \t>]*<\/?[a-z][a-z\d-]*[\s/>]/i;
 const FENCE = /`{3}|~{3}/;
 // A table runs to a blank line too.
 const TABLE_DELIMITER = /^[ >]*\|?[ \t]*:?-+:?[ \t]*\|[-:| \t\r]*$/;
@@ -58,7 +60,8 @@ const TOKEN_OR_LABEL = new RegExp(`\\[[^[\\]\\n]*\\](?!\\()|${TOKEN.source}`, "g
 
 function escapeProse(text: string, math: boolean, definitions: boolean): string {
   if (!mayStrike(text) || text.includes("\\`")) return text;
-  if (INDENTED_ITEM.test(text) || INDENTED_AFTER_ROW.test(text)) return text;
+  const row = text.indexOf("|");
+  if (INDENTED_ITEM.test(text) || (row >= 0 && INDENTED_LINE.test(text.slice(row)))) return text;
   const spans = codeSpanEnds(text);
   if (spans === null) return text;
   if (spans.size > 0 && OWN_LINES.test(text) && !text.split("\n").every(codeSpanEnds)) return text;
@@ -89,14 +92,14 @@ function escapeProse(text: string, math: boolean, definitions: boolean): string 
  * differently than md4c. So this scans lines, and leaves text with unclear backticks as it is.
  */
 export function markdownWithLiteralTildes(markdown: string, math: boolean): string {
-  if (!mayStrike(markdown) || (HTML_LINE.test(markdown) && FENCE.test(markdown))) return markdown;
+  if (!mayStrike(markdown)) return markdown;
   const definitions = markdown.includes("]:");
   const parts: string[] = [];
   let cursor = 0;
   let start = 0;
   let end = -1;
   let previousEnd = -1;
-  let inTable = false;
+  let overFence = false;
   let ambiguous = false;
   const flush = () => {
     if (end < 0) return;
@@ -109,10 +112,10 @@ export function markdownWithLiteralTildes(markdown: string, math: boolean): stri
   };
   // Same offsets with every line ending a `\n`.
   visitMarkdownLines(markdown.replace(/\r(?!\n)/g, "\n"), (line, lineStart, code) => {
-    if (lineStart !== previousEnd + 1) inTable = false;
+    if (lineStart !== previousEnd + 1) overFence = false;
     previousEnd = lineStart + line.length;
-    if (inTable && code && FENCE.test(line)) ambiguous = true;
-    if (TABLE_DELIMITER.test(line)) inTable = true;
+    if (overFence && code && FENCE.test(line)) ambiguous = true;
+    if (TABLE_DELIMITER.test(line) || (!code && HTML_LINE.test(line))) overFence = true;
     // Lines of one paragraph follow each other; blank lines are not visited.
     if (code || lineStart !== end + 1) flush();
     if (code) return;
