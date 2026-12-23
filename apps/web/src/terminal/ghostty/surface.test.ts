@@ -613,16 +613,36 @@ describe("GhosttyTerminalSurface visibility", () => {
   it("activates an accepted shorter Alt-click file fallback with mouse tracking", async () => {
     const harness = createHarness();
     const onLinkActivate = vi.fn();
+    const validateLink = vi.fn(async () => true);
     const surface = await harness.create({
       canActivateLink: (text) => text === "no/f.md",
+      validateLink,
       onLinkActivate,
     });
-    surface.write("Q&A no/f.md");
+    surface.write("\"'Q&A no/f.md'\"");
     harness.flushFrame();
     surface.write("\x1b[?1000h\x1b[?1006h");
-    harness.pointer("pointerdown", 40, 1, { altKey: true });
-    harness.pointer("pointerup", 40, 0, { altKey: true });
+    harness.pointer("pointerdown", 56, 1, { altKey: true });
+    harness.pointer("pointerup", 56, 0, { altKey: true });
     expect(onLinkActivate).toHaveBeenCalledWith("no/f.md", expect.anything());
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
+  it("activates an accepted middle Alt-click file candidate with mouse tracking", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const validateLink = vi.fn(async () => true);
+    const surface = await harness.create({
+      canActivateLink: (text) => text === "/build my dir/a.xyz:3",
+      validateLink,
+      onLinkActivate,
+    });
+    surface.write('"prefix /build my dir/a.xyz:3"');
+    harness.flushFrame();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.pointer("pointerdown", 72, 1, { altKey: true });
+    harness.pointer("pointerup", 72, 0, { altKey: true });
+    expect(onLinkActivate).toHaveBeenCalledWith("/build my dir/a.xyz:3", expect.anything());
     expect(harness.onData).not.toHaveBeenCalled();
   });
 

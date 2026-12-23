@@ -2205,8 +2205,7 @@ export class GhosttyTerminalSurface {
         const currentLink = this.linkAt(event.clientX, event.clientY, true);
         if (
           link &&
-          (isSameTerminalLink(link, currentLink) ||
-            (link.fallback === undefined && containsTerminalLink(link, currentLink)))
+          (isSameTerminalLink(link, currentLink) || containsTerminalLink(link, currentLink))
         ) {
           this.activateLink(link, event, validation);
         }
