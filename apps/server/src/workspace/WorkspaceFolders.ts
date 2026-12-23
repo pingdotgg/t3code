@@ -1,21 +1,20 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectId,
-  type ProjectTrackedFolder,
   type TaskFolder,
   type WorkspaceFolder,
-  WorkspaceFoldersError,
   type WorkspaceListFoldersInput,
   type WorkspaceListFoldersResult,
   type WorkspaceScanFoldersInput,
   type WorkspaceScanFoldersResult,
-} from "@t3tools/contracts";
+  WorkspaceFoldersError,
+} from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
