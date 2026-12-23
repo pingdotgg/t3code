@@ -10717,7 +10717,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             name: "Agent",
             input: { description: "Nested check", prompt: "Reply with NESTED_OK" },
           },
-          { parentToolUseId: OUTER_TOOL },
+          { parentToolUseId: OUTER_TOOL, model: "claude-haiku-5-5" },
         ),
         subagentStarted({
           taskId: NESTED_TASK,
@@ -10727,8 +10727,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           prompt: "Reply with NESTED_OK",
         }),
       ]);
-      yield* h.claude.emitAndWait(
+      yield* h.claude.emit(
         F.taskProgress({ taskId: OUTER_TASK, description: "Waiting on the nested check" }),
+      );
+      yield* h.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.progress === "Waiting on the nested check",
       );
       const whileIdle = latest(NESTED_TASK)?.status;
 
@@ -10763,6 +10767,80 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           status: "completed",
         },
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a nested subagent launched after a follow-up in its owner's run", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      const latest = (taskId: string) =>
+        h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === taskId)?.subagent;
+
+      yield* h.startTurn("Audit in the background.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "toolu-run-outer",
+          name: "Agent",
+          input: { description: "Outer", prompt: "Audit" },
+        }),
+        subagentStarted({ taskId: "task-run-outer", toolUseId: "toolu-run-outer" }),
+        F.result({ result: "Auditing in the background." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* h.startTurn("Any news?");
+      yield* h.finishTurn("Not yet.");
+
+      yield* h.claude.emitAll([
+        F.assistantToolUse(
+          {
+            id: "toolu-run-nested",
+            name: "Agent",
+            input: { description: "Nested check", prompt: "Check" },
+          },
+          { parentToolUseId: "toolu-run-outer" },
+        ),
+        subagentStarted({
+          taskId: "task-run-nested",
+          toolUseId: "toolu-run-nested",
+          description: "Nested check",
+          spawnDepth: 2,
+        }),
+      ]);
+      yield* h.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.nativeTaskRef?.nativeId === "task-run-nested",
+      );
+      const permission = yield* h.claude
+        .requestToolPermission({
+          toolName: "Bash",
+          toolInput: { command: "rm -f stale.log" },
+          toolUseID: "nested-command",
+          agentID: "task-run-nested",
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* h.harness.awaitRequest();
+      yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* Fiber.join(permission))?.behavior, "allow");
+      yield* h.claude.emit(
+        F.taskNotification({ taskId: "task-run-nested", toolUseId: "toolu-run-nested" }),
+      );
+      yield* h.harness.awaitEventOf(
+        "subagent.updated",
+        (e) =>
+          e.subagent.nativeTaskRef?.nativeId === "task-run-nested" &&
+          e.subagent.status === "completed",
+      );
+
+      const outer = latest("task-run-outer");
+      const nested = latest("task-run-nested");
+      assert.equal(nested?.runId, outer?.runId);
+      const created = h.harness
+        .eventsOf("app_thread.created")
+        .find((e) => e.appThread.id === nested?.childThreadId);
+      assert.equal(created?.runId, outer?.runId);
+      assert.lengthOf(h.continuationRequests, 0);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
