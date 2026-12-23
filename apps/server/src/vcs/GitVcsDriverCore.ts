@@ -10973,7 +10973,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const git = (cwd: string, ...args: string[]) =>
             runGit("GitVcsDriver.createWorktree.useEarly", cwd, args);
           const { commitSha } = yield* resolveCommit({ cwd: input.cwd, revision: ref });
-          // Only one move can succeed, so neither a second send nor the deletion can share it.
+          // Only one move can succeed, so neither a second send nor its deletion can share it.
           const used = Deferred.await(early.ready).pipe(
             Effect.andThen(
               git(input.cwd, "worktree", "move", "--", early.path, worktreePath).pipe(
@@ -11171,19 +11171,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const parent = resolveWorktreesDirectory(custom, worktreesDir, path, home) ?? worktreesDir;
       // Beside the final one, so moving it never leaves the drive or needs a new folder.
       const folder = path.join(parent, path.basename(cwd), `.early-${yield* random.uuidV4()}`);
+      const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: early.path };
-      yield* createWorktree(detached, options, readGitCommonDir(cwd)).pipe(
+      const detached = { cwd, refName: commitSha, path: folder };
+      // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
+      const ahead = { ...options, submodules: "none" } as const;
+      yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
         Effect.asVoid,
         Deferred.into(early.ready),
         // Killed midway, Git can leave a folder it refuses to remove.
         Effect.uninterruptible,
         Effect.andThen(Deferred.await(early.used)),
         Effect.timeoutOption("5 minutes"),
-        Effect.ensuring(removeWorktree({ cwd, path: early.path, force: true }).pipe(Effect.ignore)),
+        // Moved aside first, as a thread could still take a folder that is being emptied.
+        Effect.ensuring(
+          runGit("GitVcsDriver.createWorktree.drop", cwd, [
+            "worktree",
+            "move",
+            folder,
+            unused,
+          ]).pipe(
+            Effect.as(unused),
+            Effect.orElseSucceed(() => folder),
+            Effect.flatMap((path) => removeWorktree({ cwd, path, force: true })),
+            Effect.ignore,
+          ),
+        ),
       );
-      return { worktree: { path: early.path, refName: commitSha } };
+      return { worktree: { path: folder, refName: commitSha } };
     },
     // Every edit asks again once this ends, so a failed fetch must not end it at once.
     Effect.tapError(() => Effect.sleep("5 minutes")),
