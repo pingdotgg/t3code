@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
 
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -154,6 +156,60 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         t1,
         /^(?![\s\S]*DISCARDED_PROMPT)[\s\S]*KEPT_PROMPT[\s\S]*KEPT_REPLY[\s\S]*Edited prompt$/,
       ),
+    );
+  });
+
+  it.effect("signs out the rewound provider, not the one used before it", () => {
+    const t1 = Thread.ref("rollback-then-sign-out");
+    const agent = {
+      modelSelection: { instanceId: ProviderInstanceId.make("agent"), model: "test-model" },
+    };
+    const signOutTargets: Array<string> = [];
+    return Story.make({
+      name: "rollback-then-sign-out",
+      providers: {
+        codex: {},
+        agent: {
+          capabilities: {
+            checkpointing: {
+              ...CodexProviderCapabilities.checkpointing,
+              providerCanRollbackConversation: false,
+            },
+          },
+          idleTimeoutMs: 60_000,
+        },
+      },
+      providerInstances: {
+        getInstance: (instanceId) =>
+          Effect.succeed({
+            auth: {
+              isLogoutPrompt: (text: string) => {
+                if (text === "/logout") signOutTargets.push(instanceId);
+                return false;
+              },
+            },
+          } as unknown as ProviderInstance),
+      },
+    })(
+      Story.runningTurn(t1, "First provider"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "Second provider", agent)),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.turnStarts(t1, /Second provider$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "Discarded", agent)),
+      Story.turnStarts(t1, /Discarded$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("2 minutes"),
+
+      Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
+      Story.runs(t1, ["completed", "completed", "rolled_back"]),
+      Story.when(Thread.send(t1, "/logout", agent)),
+      Story.projection(t1, () => {
+        assert.deepEqual(signOutTargets, ["agent"]);
+      }),
+      Story.turnStarts(t1, /\/logout$/),
     );
   });
 

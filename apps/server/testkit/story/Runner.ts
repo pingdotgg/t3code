@@ -51,6 +51,7 @@ export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
   | "threadGroupsEnabled"
   | "continueThreadsAfterServerUpdate"
+  | "providerInstances"
   | "responseStreamingMode"
   | "wrapProjectionStore"
 > {

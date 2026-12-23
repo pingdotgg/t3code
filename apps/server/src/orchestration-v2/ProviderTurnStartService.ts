@@ -357,6 +357,12 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
+const isFirstUsedBy = (
+  providerThread: Pick<OrchestrationV2ProviderThread, "firstRunOrdinal">,
+  run: Pick<OrchestrationV2Run, "ordinal">,
+): boolean =>
+  providerThread.firstRunOrdinal === null || providerThread.firstRunOrdinal === run.ordinal;
+
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
  * Rollback drops it. Older servers replaced it at once: then the newest accepted turn was rolled
@@ -372,6 +378,7 @@ const nativeSessionMissesKeptTurns = (
   run: OrchestrationV2Run,
 ): boolean => {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
+  if (nativeId === undefined && isFirstUsedBy(providerThread, run)) return false;
   const acceptedAttemptIds = new Set(
     projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
   );
@@ -1293,11 +1300,19 @@ export const layer: Layer.Layer<
       ) {
         const isEmptyCompaction =
           providerMessage.text.trim().toLowerCase() === "/compact" && !projection.hasConversation;
-        // Preparation may select a new provider; account commands still target the last native session.
+        // Preparation may select a new provider; account commands still target the last provider
+        // that took a turn. A rewind can leave its thread without a native session.
         const nativeThreads = new Map(
           projection.providerThreads
             .filter(
-              (candidate) => candidate.ownerNodeId === null && candidate.nativeThreadRef !== null,
+              (candidate) =>
+                candidate.ownerNodeId === null &&
+                (candidate.nativeThreadRef !== null ||
+                  (!isFirstUsedBy(candidate, run) &&
+                    projection.providerTurns.some(
+                      (turn) =>
+                        turn.providerThreadId === candidate.id && isDeliveredProviderTurn(turn),
+                    ))),
             )
             .map((candidate) => [candidate.id, candidate]),
         );
@@ -2824,6 +2839,16 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
           );
+        // Older servers opened that fresh session during the rollback; until something reaches it, it can take the recovery handoff.
+        const nativeSessionUnprompted =
+          nativeSessionLacksKeptTurns &&
+          !projection.attempts.some(
+            (source) => source.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
+          ) &&
+          !projection.contextHandoffs.some(
+            (handoff) =>
+              handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
+          );
         // The failed start that this run retries can leave the thread loaded, and then no load
         // tells the provider which run its restart load is for.
         if (
@@ -2837,7 +2862,9 @@ export const layer: Layer.Layer<
           });
         }
         const resumed = yield* Effect.result(
-          uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory
+          uncertainDelivery ||
+            (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
+            rejectedHistory
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -2862,6 +2889,9 @@ export const layer: Layer.Layer<
                   : { restartContinuationRunId: run.id }),
               }),
         );
+        if (resumed._tag === "Success" && nativeSessionLacksKeptTurns) {
+          return yield* recoverInto(resumed.success);
+        }
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
