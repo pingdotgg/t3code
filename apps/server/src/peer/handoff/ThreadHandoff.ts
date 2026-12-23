@@ -207,19 +207,30 @@ interface MovedMessage {
   >;
 }
 
+const hasText = ({ message }: MovedMessage) => message.text.trim() !== "";
+
 /** What the import says and carries, given the files uploaded so far by their id here. */
 const importedConversation = (
   history: ReadonlyArray<MovedMessage>,
   uploads: ReadonlyMap<string, OrchestratorMcpImportedAttachment["attachment"]>,
   now: DateTime.Utc,
 ) => {
-  const left = history.flatMap(({ files }) =>
-    files.flatMap(({ attachment }) => (uploads.has(attachment.id) ? [] : [attachment.name])),
-  );
-  // A message that was only files has nothing to show without them.
-  const kept = history.filter(
-    ({ message, files }) =>
-      message.text.trim() !== "" || files.some(({ attachment }) => uploads.has(attachment.id)),
+  // Messages that are only files take the slots text leaves free, newest first, and only when
+  // a file of theirs arrived.
+  let free = MAX_IMPORTED_MESSAGES - history.filter(hasText).length;
+  const kept = history
+    .toReversed()
+    .filter(
+      (moved) =>
+        hasText(moved) ||
+        (moved.files.some(({ attachment }) => uploads.has(attachment.id)) && free-- > 0),
+    )
+    .reverse();
+  const arrived = new Set(kept);
+  const left = history.flatMap((moved) =>
+    moved.files.flatMap(({ attachment }) =>
+      arrived.has(moved) && uploads.has(attachment.id) ? [] : [attachment.name],
+    ),
   );
   const carried = kept.flatMap(({ files }, message) =>
     files.flatMap(({ attachment, reference }): ReadonlyArray<OrchestratorMcpImportedAttachment> => {
@@ -599,12 +610,13 @@ const make = Effect.gen(function* () {
                 files: [],
               }));
               const messages: Array<MovedMessage> = [];
+              let texts = 0;
               let bytes = chunks.reduce(
                 (sum, { message }) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === MAX_IMPORTED_MESSAGES) break;
+                if (texts + chunks.length === MAX_IMPORTED_MESSAGES) break;
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
@@ -628,19 +640,27 @@ const make = Effect.gen(function* () {
                             : { reference: { contextId: record.contextId, label: record.label } }),
                         };
                       });
-                if (message.text.trim() === "" && files.length === 0) continue;
                 const imported = {
                   role: message.role === "user" ? ("user" as const) : ("assistant" as const),
                   text: message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
+                const moved = { message: imported, files };
+                // The budgets are for text, so a message of only files never costs an older one.
+                if (!hasText(moved)) {
+                  if (files.length > 0) messages.push(moved);
+                  continue;
+                }
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
-                messages.push({ message: imported, files });
+                texts++;
+                messages.push(moved);
               }
               if (chunks.length > 0) {
                 // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex(({ message }) => message.role === "user");
+                const user = messages.findIndex(
+                  (moved) => moved.message.role === "user" && hasText(moved),
+                );
                 const assistant = messages.findIndex(({ message }) => message.role === "assistant");
                 messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }

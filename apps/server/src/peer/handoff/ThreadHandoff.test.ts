@@ -16,6 +16,7 @@ import {
   type Project,
   type TaskFolder,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -796,64 +797,99 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a full conversation keeps its oldest message and image when a later file is missing", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig.pipe(
-        Effect.provide(
-          ServerConfig.layerTest(
-            process.cwd(),
-            path.join(path.dirname(laptopRepo), "laptop-state"),
+it.live(
+  "a full conversation keeps its oldest message and image when a later image-only message has lost its file",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(
+            ServerConfig.layerTest(
+              process.cwd(),
+              path.join(path.dirname(laptopRepo), "laptop-state"),
+            ),
           ),
-        ),
-      );
-      const image = (name: string) => ({
-        type: "image" as const,
-        id: ChatAttachmentId.make(createAttachmentId(threadId, ".png")!),
-        name,
-        mimeType: "image/png",
-        sizeBytes: 5,
-      });
-      const kept = image("kept.png");
-      yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
-      yield* fileSystem.writeFile(
-        resolveAttachmentPath({ attachmentsDir, attachment: kept })!,
-        new Uint8Array([137, 80, 78, 71, 1]),
-      );
-      yield* createThread(a, laptopRepo);
-      const start = DateTime.makeUnsafe("2026-10-06T10:00:00.000Z");
-      yield* a.sink.write({
-        events: Array.from({ length: 2_000 }, (_, index) =>
-          importedMessageEvents({
-            prefix: "full-conversation",
-            threadId,
-            index,
-            message: {
-              role: index % 2 === 0 ? "user" : "assistant",
-              text: `message ${index}`,
-              createdAt: DateTime.formatIso(DateTime.add(start, { seconds: index })),
-              attachments: index === 0 ? [kept] : index === 1_000 ? [image("gone.png")] : [],
+        );
+        const image = (name: string) => ({
+          type: "image" as const,
+          id: ChatAttachmentId.make(createAttachmentId(threadId, ".png")!),
+          name,
+          mimeType: "image/png",
+          sizeBytes: 5,
+        });
+        const kept = image("kept.png");
+        yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fileSystem.writeFile(
+          resolveAttachmentPath({ attachmentsDir, attachment: kept })!,
+          new Uint8Array([137, 80, 78, 71, 1]),
+        );
+        yield* createThread(a, laptopRepo);
+        const start = DateTime.makeUnsafe("2026-10-06T10:00:00.000Z");
+        // Its report takes the slot that the image-only message leaves free.
+        yield* a.sink.write({
+          events: [
+            {
+              type: "subagent.updated",
+              threadId,
+              id: EventId.make("event:full-conversation:subagent"),
+              occurredAt: start,
+              payload: {
+                id: NodeId.make("node:full-conversation:subagent"),
+                threadId,
+                runId: null,
+                parentNodeId: NodeId.make("node:full-conversation:root"),
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Check the log",
+                title: null,
+                model: null,
+                status: "completed",
+                result: "No retries.",
+                startedAt: start,
+                completedAt: start,
+                updatedAt: start,
+              },
             },
-          }),
-        ).flat(),
-      });
+          ],
+        });
+        yield* a.sink.write({
+          events: Array.from({ length: 2_000 }, (_, index) =>
+            importedMessageEvents({
+              prefix: "full-conversation",
+              threadId,
+              index,
+              message: {
+                role: index % 2 === 0 ? "user" : "assistant",
+                text: index === 1_000 ? "" : `message ${index}`,
+                createdAt: DateTime.formatIso(DateTime.add(start, { seconds: index })),
+                attachments: index === 0 ? [kept] : index === 1_000 ? [image("gone.png")] : [],
+              },
+            }),
+          ).flat(),
+        });
 
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      expect(moved).toMatchObject({ state: "departed", attachmentsLeft: 1 });
-      if (moved?.state !== "departed") return;
-      const { messages } = yield* b.orchestrator.getThreadProjection(moved.threadId);
-      const first = messages.find((message) => message.text === "message 0");
-      expect(first?.attachments.map((attachment) => attachment.name)).toEqual(["kept.png"]);
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(moved).toMatchObject({ state: "departed", attachmentsLeft: 1 });
+        if (moved?.state !== "departed") return;
+        const { messages } = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        const first = messages.find((message) => message.text === "message 0");
+        expect(first?.attachments.map((attachment) => attachment.name)).toEqual(["kept.png"]);
+        expect(messages.some((message) => message.text.includes("No retries."))).toBe(true);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
