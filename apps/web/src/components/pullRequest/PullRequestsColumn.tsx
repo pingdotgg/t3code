@@ -254,7 +254,9 @@ export function PullRequestsColumn({
         <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
           <div className="flex flex-col gap-3">
             <div ref={inFlowSearchRef} className="flex flex-wrap items-center gap-2">
-              <div className="min-w-48 flex-1">{searchInput}</div>
+              <div className="min-w-0 basis-full @lg/pr-list:min-w-48 @lg/pr-list:basis-0 @lg/pr-list:flex-1">
+                {searchInput}
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {sortMenu}
                 {filtersMenu}
