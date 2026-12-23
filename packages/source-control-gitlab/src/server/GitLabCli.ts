@@ -31,6 +31,8 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// glab itself gives a host that does not answer or rate-limits it 30 seconds before it prints.
+const AUTH_STATUS_TIMEOUT_MS = 60_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -593,15 +595,15 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const configuredLogins = (cwd: string, args: ReadonlyArray<string>) =>
+  const configuredLogins = (cwd: string) =>
     process
       .run({
         operation: "GitLabCli.configuredLogins",
         command: "glab",
-        args: ["auth", "status", ...args],
+        args: ["auth", "status"],
         cwd,
         allowNonZeroExit: true,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
+        timeoutMs: AUTH_STATUS_TIMEOUT_MS,
       })
       .pipe(
         Effect.map((status) =>
@@ -621,13 +623,16 @@ export const make = Effect.gen(function* () {
       (yield* checkoutHasRemote(cwd, (hostname) => /(?:^|\.)gitlab\.com$/.test(hostname)))
     )
       return undefined;
-    // A default host in glab's config is the user's choice too, and reading it needs no network.
-    const config = yield* execute({ cwd, args: ["config", "get", "host"] });
-    if (hostOf(config.stdout.trim() || "gitlab.com") !== "gitlab.com") return undefined;
-    // `glab auth status` waits on every host, so a gitlab.com login is ruled out on its own first.
-    const publicLogins = yield* configuredLogins(cwd, ["--hostname", "gitlab.com"]);
-    if (publicLogins.some((entry) => entry.host === "gitlab.com")) return undefined;
-    const logins = yield* configuredLogins(cwd, []);
+    const config = (...args: ReadonlyArray<string>) =>
+      execute({ cwd, args: ["config", "get", ...args] }).pipe(
+        Effect.map((result) => result.stdout.trim()),
+      );
+    if (hostOf((yield* config("host")) || "gitlab.com") !== "gitlab.com") return undefined;
+    // `glab auth status` waits on every host, so a gitlab.com login is ruled out locally first.
+    // glab answers a host it has no login for with a top-level `token`.
+    const token = yield* config("token", "--host", "gitlab.com");
+    if (token !== "" && token !== (yield* config("token"))) return undefined;
+    const logins = yield* configuredLogins(cwd);
     return logins.length === 1 ? logins[0]?.configuredHost : undefined;
   });
 
