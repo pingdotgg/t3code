@@ -627,6 +627,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
+  /** Sessions a schedule keeps beside the conversation that ran a turn their provider started. */
+  wokenSideProviderThreadIds: Schema.optional(Schema.Array(ProviderThreadId)),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),

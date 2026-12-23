@@ -539,34 +539,72 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  // Sessions by run, in order, as indexes of the session each first appeared on.
+  const sessionsByRun = (t: ReturnType<typeof Thread.ref>, expected: ReadonlyArray<number>) =>
+    Story.projection(t, (p) => {
+      const ids = p.runs
+        .toSorted((a, b) => a.ordinal - b.ordinal)
+        .map((run) => run.providerThreadId);
+      assert.deepEqual(
+        ids.map((id) => ids.indexOf(id)),
+        expected,
+      );
+    });
+  const daily = { scheduledTaskId: ScheduledTaskId.make("task:daily") };
+  const turn = (t: ReturnType<typeof Thread.ref>, text: string) => [
+    Story.turnStarts(t, new RegExp(text)),
+    Story.emit(Provider.turnCompleted(t)),
+  ];
+
   it.effect(
-    "[#63693] a wake of the session that launched a scheduled thread leaves the conversation where it is",
+    "[#63693] a wake of the session that launched a scheduled thread runs there and leaves the conversation where it is",
     () => {
       const t = Thread.ref("wake-of-launch-session");
-      const daily = { scheduledTaskId: ScheduledTaskId.make("task:daily") };
       return story(
         Story.when(Thread.create(t)),
         Story.when(Thread.send(t, "daily check", daily)),
-        Story.turnStarts(t, /daily check/),
-        Story.emit(Provider.turnCompleted(t)),
+        ...turn(t, "daily check"),
         Story.when(Thread.send(t, "daily check", { ...daily, freshContext: true })),
-        Story.turnStarts(t, /daily check/),
-        Story.emit(Provider.turnCompleted(t)),
+        ...turn(t, "daily check"),
         Story.when(Thread.send(t, "what did you find")),
-        Story.turnStarts(t, "what did you find"),
-        Story.emit(Provider.turnCompleted(t)),
-        Story.when(Thread.wake(t, 0, "Monitor event")),
-        Story.turnStarts(t, "Monitor event"),
-        Story.emit(Provider.turnCompleted(t)),
+        ...turn(t, "what did you find"),
+        Story.when(Thread.wake(t, 0, "Monitor event one")),
+        ...turn(t, "Monitor event one"),
         Story.when(Thread.send(t, "and what about that")),
-        Story.turnStarts(t, "and what about that"),
-        Story.projection(t, (p) => {
-          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
-          assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
-          for (const index of [2, 3, 4]) {
-            assert.equal(runs[index]?.providerThreadId, runs[1]?.providerThreadId);
-          }
-        }),
+        ...turn(t, "and what about that"),
+        // The second wake finds the launch session still beside the conversation.
+        Story.when(Thread.wake(t, 0, "Monitor event two")),
+        ...turn(t, "Monitor event two"),
+        Story.when(Thread.send(t, "anything else")),
+        ...turn(t, "anything else"),
+        sessionsByRun(t, [0, 1, 1, 0, 1, 0, 1]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#63693] a wake of a fresh scheduled run's session runs there, whichever session is active",
+    () => {
+      const t = Thread.ref("wake-of-schedule-session");
+      const fresh = { ...daily, freshContext: true };
+      return story(
+        Story.runningTurn(t, "talk"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "daily check", fresh)),
+        ...turn(t, "daily check"),
+        // The conversation's session is active.
+        Story.when(Thread.send(t, "back to it")),
+        ...turn(t, "back to it"),
+        Story.when(Thread.wake(t, 1, "Monitor event one")),
+        ...turn(t, "Monitor event one"),
+        // The schedule's next session is active.
+        Story.when(Thread.send(t, "daily check", fresh)),
+        ...turn(t, "daily check"),
+        Story.when(Thread.wake(t, 1, "Monitor event two")),
+        ...turn(t, "Monitor event two"),
+        Story.when(Thread.send(t, "and now")),
+        ...turn(t, "and now"),
+        sessionsByRun(t, [0, 1, 0, 1, 4, 1, 0]),
       );
     },
   );

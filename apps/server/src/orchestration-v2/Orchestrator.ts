@@ -1757,10 +1757,12 @@ function appendContextHandoffId(
 
 /** The private session of a fresh-session schedule run, which never saw the thread's conversation. */
 function startedByScheduledFreshRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
   providerThread: OrchestrationV2ProviderThread,
 ): boolean {
   const { runs, turnItems } = projection;
+  // A wake that ran here advanced lastRunOrdinal without making this the conversation.
+  if (projection.thread.wokenSideProviderThreadIds?.includes(providerThread.id)) return true;
   return runs.some(
     (run) =>
       run.ordinal === providerThread.firstRunOrdinal &&
@@ -1798,19 +1800,55 @@ function conversationProviderThread(
   ) {
     return active;
   }
+  const roots = projection.providerThreads
+    .filter(
+      (candidate) =>
+        candidate.appThreadId === projection.thread.id &&
+        candidate.ownerNodeId === null &&
+        candidate.lastRunOrdinal !== null &&
+        !providerThreadPredatesBoundary(candidate, boundary),
+    )
+    .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0));
+  const woken = projection.thread.wokenSideProviderThreadIds;
   return (
-    projection.providerThreads
-      .filter(
-        (candidate) =>
-          candidate.appThreadId === projection.thread.id &&
-          candidate.ownerNodeId === null &&
-          candidate.lastRunOrdinal !== null &&
-          !providerThreadPredatesBoundary(candidate, boundary) &&
-          !startedByScheduledFreshRun(projection, candidate),
-      )
-      .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0] ??
+    roots.find((candidate) => !startedByScheduledFreshRun(projection, candidate)) ??
+    // Every session is a schedule's and a wake made this one active: messages stay where they were.
+    (woken?.includes(active.id)
+      ? roots.find((candidate) => !woken.includes(candidate.id))
+      : undefined) ??
     active
   );
+}
+
+/**
+ * The session a buffered wake runs on when it is not the active one. Only the session that raised
+ * a wake can drain it. `apart` when a schedule keeps that session beside the conversation.
+ */
+function wakingDispatchProviderThread(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+  wakingProviderThreadId: ProviderThreadId,
+): { readonly providerThread: OrchestrationV2ProviderThread; readonly apart: boolean } | undefined {
+  const waking = projection.providerThreads.find(
+    (candidate) => candidate.id === wakingProviderThreadId,
+  );
+  const active = projection.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  if (waking === undefined || waking.providerInstanceId !== active?.providerInstanceId) {
+    return undefined;
+  }
+  if (conversationProviderThread(projection)?.id === waking.id) {
+    return { providerThread: waking, apart: false };
+  }
+  // Any other session is one the conversation left; a run there would bring it back without the
+  // newer context.
+  return startedByScheduledFreshRun(projection, waking) &&
+    !providerThreadPredatesBoundary(waking, contextBoundaryOrdinal(projection))
+    ? { providerThread: waking, apart: true }
+    : undefined;
 }
 
 /**
@@ -1824,23 +1862,11 @@ function dispatchProviderThread(
   >,
   message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
   freshContext: boolean,
-  /** The session whose buffered wake this is, when it is not the active one. */
-  wakingProviderThreadId?: ProviderThreadId,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    const active = projection.providerThreads.find(
+    return projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
-    if (freshContext || wakingProviderThreadId === undefined || active === undefined) return active;
-    // A buffered wake drains only the session that woke. A fresh-session schedule leaves its own
-    // session active beside the conversation's; a wake of the conversation's runs there. Any other
-    // session is one the conversation left, and a run there would make it the conversation again
-    // without the newer context.
-    const conversation = conversationProviderThread(projection);
-    return conversation?.id === wakingProviderThreadId &&
-      conversation.providerInstanceId === active.providerInstanceId
-      ? conversation
-      : active;
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
   const parentProviderThreadId =
@@ -9566,12 +9592,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const activeProviderThread = dispatchProviderThread(
-      projection,
-      { ...command, delegatedCompletion },
-      freshContext,
-      wakingProviderThread?.id,
-    );
+    const wake =
+      wakingProviderThread === undefined || freshContext
+        ? undefined
+        : wakingDispatchProviderThread(projection, wakingProviderThread.id);
+    if (
+      wake?.apart === true &&
+      !projection.thread.wokenSideProviderThreadIds?.includes(wake.providerThread.id)
+    ) {
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: {
+          ...projection.thread,
+          wokenSideProviderThreadIds: [
+            ...(projection.thread.wokenSideProviderThreadIds ?? []),
+            wake.providerThread.id,
+          ],
+        },
+      });
+      projection = applyToProjection(projection, event);
+    }
+    const activeProviderThread =
+      wake?.providerThread ??
+      dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
