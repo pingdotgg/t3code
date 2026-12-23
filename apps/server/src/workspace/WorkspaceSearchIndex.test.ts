@@ -647,7 +647,10 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "other.txt"),
+      "!élan\nhello\nfunción {a,b}\na/école\na /école\n",
+    );
     const loneWords = ["!lone", "src/*", "*.md", "type:rust", "{lone,x}.md", "!x\\\\new"];
     const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
     for (const file of loneFiles) {
@@ -751,6 +754,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ],
       ["élan !ÉLAN.TXT", [["other.txt", 1]]],
       ["FUNCIÓN {A,B}", [["other.txt", 3]]],
+      [" /ÉCOLE", [["other.txt", 5]]],
     ] as const) {
       const result = yield* searchIndex.searchContents({
         query,

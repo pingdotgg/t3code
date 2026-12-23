@@ -483,6 +483,9 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  }
   const lone = input.query.trim();
   // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
   if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
@@ -492,10 +495,10 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       : foldCaseForLiteralSearch(lone);
     return { searchQuery: `\\x00{0}${text}`, regexMode: true };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
