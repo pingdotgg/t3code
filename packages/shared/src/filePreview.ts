@@ -97,14 +97,8 @@ export function filePreviewKind(
   if (mime.startsWith("video/") && !generic) return "video";
   // Linux also labels go.mod as a tracker-module song.
   if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
-  // Playlist files are text that Chromium cannot play, though Linux labels them as audio.
-  if (
-    mime === "audio/x-scpls" ||
-    mime === "audio/x-mpegurl" ||
-    mime === "audio/mpegurl" ||
-    mime === "audio/x-ms-asx"
-  )
-    return "text";
+  // PLS and ASX playlists are text, though Linux labels them with audio MIME types.
+  if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx") return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
