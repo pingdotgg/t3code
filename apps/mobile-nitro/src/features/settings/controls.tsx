@@ -345,6 +345,8 @@ export function FieldRow(props: {
   readonly autoFocus?: boolean;
   /** Adds a remove button at the end of a row without a label, for one of a list of values. */
   readonly onRemove?: () => void;
+  /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
+  readonly takesEdit?: (previous: string, next: string) => boolean;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
@@ -382,7 +384,9 @@ export function FieldRow(props: {
         {...(disabled || props.verbatim === true
           ? {
               onBeforeTextChange: (edit) =>
-                disabled ? edit.text : plainTypedText(edit.text, edit.proposedText),
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+                  ? edit.text
+                  : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
