@@ -4,10 +4,12 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSetupError,
   type ProviderAuthState,
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -170,6 +172,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ToastProvider } from "../ui/toast";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -452,6 +455,33 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
 
     expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
+  });
+
+  it("shows a live reload failure and only records a refresh after retrying successfully", async () => {
+    await setup();
+    await setProviders([provider()]);
+    const stamp = providerManualRefreshStampAtom(environmentId);
+    const before = appAtomRegistry.get(stamp);
+    const detail = "Could not reload the running Codex configuration";
+    state.refresh.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new ProviderSetupError({
+            instanceId: codexId,
+            operation: "reload-user-config",
+            detail,
+          }),
+        ),
+      ),
+    );
+    await using _screen = await render(<ToastProvider timeout={0}>{panel()}</ToastProvider>);
+    const refresh = page.getByRole("button", { name: /Refresh provider status/ });
+    await userEvent.click(refresh);
+    await expect.element(refresh).toBeEnabled();
+    await expect.element(page.getByText(detail)).toBeVisible();
+    expect(appAtomRegistry.get(stamp)).toEqual(before);
+    await userEvent.click(refresh);
+    await vi.waitFor(() => expect(appAtomRegistry.get(stamp)).not.toEqual(before));
   });
 
   it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {

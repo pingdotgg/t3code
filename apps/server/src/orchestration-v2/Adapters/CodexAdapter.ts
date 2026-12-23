@@ -11117,6 +11117,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           ),
           mcpApps,
+          // Codex caches hooks per loaded thread. Only the owning app-server can
+          // reload them. An empty edit list leaves the user's config file intact.
+          reloadUserConfig: Effect.gen(function* () {
+            if (retired || !(yield* Ref.get(initialized))) return;
+            yield* client.request("config/batchWrite", { edits: [], reloadUserConfig: true }).pipe(
+              Effect.timeout("10 seconds"),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Could not reload the running Codex configuration",
+                    cause,
+                  }),
+              ),
+            );
+          }),
           mcpSignIn: {
             // Codex reconnects every loaded thread's servers from their config, the thread-level
             // gateway entries included.

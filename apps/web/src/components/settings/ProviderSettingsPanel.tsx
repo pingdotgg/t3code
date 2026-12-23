@@ -664,10 +664,16 @@ export function EnvironmentProviderSettings({
           serverCheckedAt,
         });
       } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
         console.warn("Failed to refresh providers", {
           operation: "refresh-providers",
           environmentId: refreshedEnvironmentId,
-          ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
+          ...safeErrorLogAttributes(error),
+        });
+        toastManager.add({
+          type: "error",
+          title: gt`Refresh failed.`,
+          description: thrownErrorMessage(error, resolveNow),
         });
       }
     })();

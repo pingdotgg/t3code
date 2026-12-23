@@ -761,6 +761,52 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reloads user hooks on the owning app-server without retiring a running turn", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let stalled = true;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "reload-hooks",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method !== "config/batchWrite"
+              ? fallback()
+              : stalled
+                ? Effect.never
+                : Effect.succeed({ status: "ok", version: "1", filePath: "/codex/config.toml" }),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const reload = harness.session.reloadUserConfig!;
+      const pending = yield* Effect.forkScoped(reload);
+      yield* TestClock.adjust("11 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(pending)));
+      stalled = false;
+      yield* reload;
+      assert.deepEqual(
+        controller
+          .requests()
+          .filter((request) => request.method === "config/batchWrite")
+          .map((request) => request.params),
+        [
+          { edits: [], reloadUserConfig: true },
+          { edits: [], reloadUserConfig: true },
+        ],
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "turn/start"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({

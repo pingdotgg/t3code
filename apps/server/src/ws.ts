@@ -2307,6 +2307,7 @@ export const layerServerConfigWsRpc = (options: {
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+      const liveSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const config = yield* ServerConfig.ServerConfig;
@@ -2630,6 +2631,22 @@ export const layerServerConfigWsRpc = (options: {
               }
             }
             const { instanceId, cwd } = input;
+            // Only Settings requests a full refresh. Catalog and workspace probes
+            // must not change the configuration of an active session.
+            if (
+              canManageProviders &&
+              input.refreshModels &&
+              input.reloadSecrets &&
+              cwd === undefined
+            ) {
+              yield* liveSessions.reloadUserConfig(instanceId).pipe(
+                // The RPC codec serializes nested causes, including native configuration errors.
+                Effect.mapError(
+                  ({ instanceId, operation, detail }) =>
+                    new ProviderSetupError({ instanceId, operation, detail }),
+                ),
+              );
+            }
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
