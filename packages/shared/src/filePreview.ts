@@ -184,6 +184,7 @@ export function officePreviewKind(file: {
         mime === "text/plain" ||
         ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
           (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
+        (kind === "rtf" && mime === "application/msword") ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)
     )

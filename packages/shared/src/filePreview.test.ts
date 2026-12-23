@@ -170,6 +170,7 @@ describe("attachment preview classification", () => {
     ["no-extension", "application/x-custom", "text"],
     ["example.json", "application/octet-stream", "text"],
     ["app.example.com.har", "application/octet-stream", "text"],
+    ["notes.rtf", "application/msword", "rtf"],
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
