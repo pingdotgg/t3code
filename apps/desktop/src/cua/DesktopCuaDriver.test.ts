@@ -1,11 +1,8 @@
 import * as NodePath from "@effect/platform-node/NodePath";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  DesktopHostTelemetryMessage,
-  type DesktopCuaDriverReport,
-  type DesktopCuaDriverRequest,
-  type DesktopMacPermissionStates,
-} from "@t3tools/contracts";
+import type { DesktopCuaDriverReport, DesktopCuaDriverRequest } from "@t3tools/contracts/cua";
+import type { DesktopMacPermissionStates } from "@t3tools/contracts/ipc";
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";

@@ -1,19 +1,22 @@
+import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
 import {
-  externalBrowserExtensionArchivePath,
   ExternalBrowserInstallError,
-  externalBrowserInstallScriptPath,
-  ExternalBrowserTarget,
   type ExternalBrowserInstallResult,
-} from "@t3tools/contracts";
+  ExternalBrowserTarget,
+  externalBrowserExtensionArchivePath,
+  externalBrowserInstallScriptPath,
+} from "@t3tools/contracts/externalBrowser";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import { HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerConfig from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";

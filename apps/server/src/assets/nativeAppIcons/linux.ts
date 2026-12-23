@@ -1,4 +1,5 @@
-import type { NativeAppIconReference, ToolActivityNativeAppReference } from "@t3tools/contracts";
+import type { NativeAppIconReference } from "@t3tools/contracts/assets";
+import type { ToolActivityNativeAppReference } from "@t3tools/contracts/providerRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

@@ -1,8 +1,5 @@
-import {
-  CuaDriverMcpConfiguration,
-  type DesktopCuaDriverRequest,
-  type DesktopMacPermissionStates,
-} from "@t3tools/contracts";
+import { CuaDriverMcpConfiguration, type DesktopCuaDriverRequest } from "@t3tools/contracts/cua";
+import type { DesktopMacPermissionStates } from "@t3tools/contracts/ipc";
 import { cuaDriverHostOptions, releaseEmbeddedCuaHost } from "@t3tools/shared/cuaDriverHostOptions";
 import type {
   EmbeddedCuaDriverHost,

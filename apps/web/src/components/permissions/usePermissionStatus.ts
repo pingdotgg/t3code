@@ -1,4 +1,4 @@
-import type { MacPermissionState } from "@t3tools/contracts";
+import type { MacPermissionState } from "@t3tools/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 

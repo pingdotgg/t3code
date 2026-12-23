@@ -1,4 +1,4 @@
-import { PreviewAutomationRecordingCheckpoint } from "@t3tools/contracts";
+import { PreviewAutomationRecordingCheckpoint } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 
 export const RecordingProofOutputSchema = Schema.Struct({

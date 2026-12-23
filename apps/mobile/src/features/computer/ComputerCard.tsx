@@ -4,12 +4,8 @@ import {
   type ThreadComputerApproval,
 } from "@t3tools/client-runtime/state/computer";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  ComputerApprovalDecision,
-  ComputerControlAction,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComputerApprovalDecision, ComputerControlAction } from "@t3tools/contracts/computer";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

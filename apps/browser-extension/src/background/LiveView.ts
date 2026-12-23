@@ -1,4 +1,5 @@
-import type { EnvironmentId, ExternalBrowserWsClientMessage } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExternalBrowserWsClientMessage } from "@t3tools/contracts/externalBrowser";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

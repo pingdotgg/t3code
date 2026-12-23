@@ -1,18 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserImportSource, BrowserImportSourceId } from "@t3tools/contracts/browserImport";
 import {
-  AuthAccessWriteScope,
-  AuthPreviewOperateScope,
-  AuthSessionId,
-  type BrowserImportSource,
-  type BrowserImportSourceId,
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
   type ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
   externalBrowserInstallScriptPath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { msg, part, plural, T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useState } from "react";

@@ -1,13 +1,10 @@
-import {
-  WS_METHODS,
-  type ComputerApprovalRequest,
-  type ComputerStateSnapshot,
-  type EnvironmentId,
-  type ServerConfig,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComputerApprovalRequest, ComputerStateSnapshot } from "@t3tools/contracts/computer";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

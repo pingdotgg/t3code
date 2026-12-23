@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Probes TCC from a child process that macOS attributes to T3 Code.
 import * as NodeChildProcess from "node:child_process";
 
-import type { DesktopMacPermissionStates, MacPermissionState } from "@t3tools/contracts";
+import type { DesktopMacPermissionStates, MacPermissionState } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 
 import type { MacPermission } from "./MacPermission.ts";

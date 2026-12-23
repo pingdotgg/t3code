@@ -1,4 +1,4 @@
-import type { ComputerWindow } from "@t3tools/contracts";
+import type { ComputerWindow } from "@t3tools/contracts/computer";
 
 const SYSTEM_SETTINGS_APP =
   /^(?:com\.apple\.systempreferences|com\.apple\.systemsettings|system settings|system preferences)$/i;

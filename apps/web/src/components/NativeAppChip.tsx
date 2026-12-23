@@ -1,4 +1,6 @@
-import { type AppContextRecord, EnvironmentId, type CuaApplication } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AppContextRecord } from "@t3tools/contracts/composerContext";
+import type { CuaApplication } from "@t3tools/contracts/cua";
 import { useGT } from "gt-react";
 import { AppWindowIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";

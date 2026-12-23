@@ -1,4 +1,5 @@
-import type { AppContextRecord, ComposerContextRecord, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AppContextRecord, ComposerContextRecord } from "@t3tools/contracts/composerContext";
 
 /** The thread's own environment and the names of the machines it links to, by environment id. */
 export interface NativeAppMentionMachines {

@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Button as KitButton, Input as KitInput, Switch as KitSwitch } from "effect/ui/kit";
 
 // The popup's controls on `effect/ui/kit`, styled by popup.css.

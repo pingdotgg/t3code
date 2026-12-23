@@ -4,12 +4,8 @@ import {
   type ThreadComputerApproval,
 } from "@t3tools/client-runtime/state/computer";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  ComputerApprovalDecision,
-  ComputerControlAction,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComputerApprovalDecision, ComputerControlAction } from "@t3tools/contracts/computer";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

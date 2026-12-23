@@ -1,10 +1,10 @@
+import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import type {
   PreviewAutomationConsoleEntry,
   PreviewAutomationNetworkEntry,
   PreviewAutomationOperation,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

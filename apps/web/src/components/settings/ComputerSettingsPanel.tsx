@@ -2,12 +2,11 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  type ComputerApprovalDecision,
-  type ComputerDefaultPreset,
-  type CuaInstallStatus,
-  type DesktopMacPermissionStates,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ComputerApprovalDecision } from "@t3tools/contracts/computer";
+import type { CuaInstallStatus } from "@t3tools/contracts/cua";
+import type { DesktopMacPermissionStates } from "@t3tools/contracts/ipc";
+import { type ComputerDefaultPreset, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { CheckIcon, DownloadIcon, RefreshCwIcon, RotateCwIcon, XIcon } from "lucide-react";

@@ -1,18 +1,18 @@
-import {
-  EnvironmentId,
-  ExternalBrowserOriginDecision,
-  PreviewTabId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ExternalBrowserOriginDecision } from "@t3tools/contracts/externalBrowser";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import type { RpcClientError } from "effect/rpc/RpcClientError";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 
 import {
   LOCAL_NETWORK_SETTING,
@@ -56,7 +56,7 @@ const PopupModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 
-type RequestError = PopupRequestError | RpcClientError;
+type RequestError = PopupRequestError | RpcClientError.RpcClientError;
 
 /** The worker's own refusal reads as written; a lost port means the browser restarted it. */
 const failed = (error: RequestError) =>

@@ -1,5 +1,6 @@
 import { externalBrowserThreadState } from "@t3tools/client-runtime/state/preview";
-import { type ExternalBrowserHostSummary, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExternalBrowserHostSummary } from "@t3tools/contracts/externalBrowser";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -1,9 +1,11 @@
 import type {
   OrchestrationV2Notification,
   OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
   ToolActivityNativeAppReference,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 import { resolveT3ComputerToolId } from "./t3McpToolPresentation.ts";
 
@@ -572,8 +574,9 @@ export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-  if (query && target) {
-    return `Searched ${query} in ${target}`;
+  const scope = target ?? glob;
+  if (query && scope) {
+    return `Searched ${query} in ${scope}`;
   }
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;

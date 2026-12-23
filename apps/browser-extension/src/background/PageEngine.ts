@@ -1,10 +1,10 @@
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import type {
   PreviewAutomationColorScheme,
   PreviewAutomationConsoleEntry,
   PreviewAutomationNetworkEntry,
   PreviewAutomationOperation,
-  PreviewViewportSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

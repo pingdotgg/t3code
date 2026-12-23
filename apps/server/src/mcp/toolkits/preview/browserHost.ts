@@ -1,11 +1,11 @@
 import {
   BUILTIN_BROWSER_HOST_ID,
-  OrchestratorMcpFailure,
   isExternalBrowserTabId,
-  isRuntimeModeAbove,
-  type BrowserNavigationTarget,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { BrowserNavigationTarget } from "@t3tools/contracts/previewAutomation";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

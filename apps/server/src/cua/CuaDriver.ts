@@ -5,7 +5,7 @@ import type {
   CuaHostStatus,
   CuaInstallStatus,
   DesktopCuaDriverReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cua";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cuaDriverHostOptions, releaseEmbeddedCuaHost } from "@t3tools/shared/cuaDriverHostOptions";
 import type {

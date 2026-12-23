@@ -1,5 +1,5 @@
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import type { NativeAppIconReference } from "@t3tools/contracts";
+import type { NativeAppIconReference } from "@t3tools/contracts/assets";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -7,7 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../../config.ts";

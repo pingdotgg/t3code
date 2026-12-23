@@ -1,12 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  type CuaApplication,
-  type EnvironmentId,
-  formatCleanAppName,
-  type SurfaceAccessTier,
-  type SurfaceGrant,
-  type SurfaceKind,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { formatCleanAppName } from "@t3tools/contracts/computer";
+import type { CuaApplication } from "@t3tools/contracts/cua";
+import type { SurfaceAccessTier, SurfaceGrant, SurfaceKind } from "@t3tools/contracts/surface";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages, type Msg } from "gt-react";

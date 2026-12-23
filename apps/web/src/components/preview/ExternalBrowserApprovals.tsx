@@ -2,11 +2,9 @@ import {
   externalBrowserThreadState,
   type ExternalBrowserThreadState,
 } from "@t3tools/client-runtime/state/preview";
-import {
-  AuthPreviewOperateScope,
-  type ExternalBrowserOriginDecision,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ExternalBrowserOriginDecision } from "@t3tools/contracts/externalBrowser";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 

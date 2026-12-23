@@ -1,15 +1,13 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
   type SurfaceAccessTier,
   SurfaceGrant,
   type SurfaceGrantScope,
   type SurfaceJournalEntry,
   type SurfaceKind,
   type SurfacePolicyDecision,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/surface";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

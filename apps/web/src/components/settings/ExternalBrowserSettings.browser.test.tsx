@@ -1,9 +1,9 @@
-import {
-  type BrowserImportSource,
-  EnvironmentId,
-  type ExternalBrowserHostSummary,
-  type ExternalBrowserOfflineHost,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
+import type {
+  ExternalBrowserHostSummary,
+  ExternalBrowserOfflineHost,
+} from "@t3tools/contracts/externalBrowser";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

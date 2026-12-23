@@ -1,9 +1,6 @@
-import {
-  OrchestratorMcpFailure,
-  type PreviewAutomationRecordingCheckpointStatus,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PreviewAutomationRecordingCheckpointStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

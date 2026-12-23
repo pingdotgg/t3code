@@ -1,4 +1,7 @@
-import { PreviewAutomationConsoleEntry, PreviewAutomationNetworkEntry } from "@t3tools/contracts";
+import {
+  PreviewAutomationConsoleEntry,
+  PreviewAutomationNetworkEntry,
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

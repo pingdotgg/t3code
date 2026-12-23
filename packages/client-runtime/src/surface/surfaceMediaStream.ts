@@ -1,12 +1,12 @@
+import type { ComputerInputEvent } from "@t3tools/contracts/computer";
 import {
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,
   SURFACE_MEDIA_ENVELOPE_META_BYTES,
   SURFACE_MEDIA_RECORD_TYPE,
-  type ComputerInputEvent,
   type SurfaceMediaConfig,
   type SurfaceMediaRecordType,
   type SurfaceMediaStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/surface";
 
 export interface DecodedSurfaceMediaRecord {
   readonly type: SurfaceMediaRecordType;

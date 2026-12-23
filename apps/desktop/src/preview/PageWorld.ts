@@ -28,6 +28,8 @@ export function installPageWorld(host: PageWorldHost) {
       );
     },
   });
+  // Browsers ignore close() in a tab no script opened; Electron would destroy the guest and its tab.
+  window.close = () => {};
   return {
     elementContext: async (element: Element) => {
       const context = await getElementContext(element);

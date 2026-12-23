@@ -1,3 +1,4 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   ComputerActionItem,
   ComputerCaptureDiagnostic,
@@ -5,15 +6,17 @@ import {
   ComputerControlState,
   ComputerElement,
   ComputerWindow,
-  CuaApplication,
-  CuaHostStatus,
+} from "@t3tools/contracts/computer";
+import { CuaApplication, CuaHostStatus } from "@t3tools/contracts/cua";
+import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  PreviewAutomationRecordingCheckpointStatus,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationRecordingCheckpointStatus } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ComputerControlService from "../../../computer/ComputerControlService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

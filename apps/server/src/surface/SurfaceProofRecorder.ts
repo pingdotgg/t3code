@@ -1,13 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses Node fs/child_process for ffmpeg MP4 encoding in scoped temp dirs.
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import type {
+  PreviewAutomationRecordingCheckpoint,
+  PreviewAutomationRecordingCheckpointStatus,
+} from "@t3tools/contracts/previewAutomation";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,
   SURFACE_MEDIA_RECORD_TYPE,
   SurfaceMediaConfig,
-  type PreviewAutomationRecordingCheckpoint,
-  type PreviewAutomationRecordingCheckpointStatus,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/surface";
 import {
   RECORDING_PROOF_MAX_CHECKPOINTS,
   type RecordingProofCheckpoint,

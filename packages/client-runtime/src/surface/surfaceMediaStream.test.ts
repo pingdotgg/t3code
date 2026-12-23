@@ -2,7 +2,7 @@ import {
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,
   SURFACE_MEDIA_ENVELOPE_META_BYTES,
   SURFACE_MEDIA_RECORD_TYPE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/surface";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { connectSurfaceMediaStream, SurfaceMediaRecordParser } from "./surfaceMediaStream.ts";

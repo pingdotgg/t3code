@@ -1,40 +1,44 @@
 import {
-  BUILTIN_BROWSER_HOST_ID,
   EnvironmentId,
+  type ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  BUILTIN_BROWSER_HOST_ID,
+  type ExternalBrowserHostSummary,
+  type ExternalBrowserTabSummary,
   ExternalBrowserThreadBinding,
+} from "@t3tools/contracts/externalBrowser";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import {
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
   PreviewAutomationControlReason,
+  type PreviewAutomationError,
   PreviewAutomationExecutionError,
-  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+  type PreviewAutomationHost,
+  type PreviewAutomationHostFocus,
   PreviewAutomationInvalidSelectorError,
   PreviewAutomationMalformedResponseError,
   PreviewAutomationNoAvailableHostError,
-  PreviewAutomationRemoteUnavailableError,
-  PreviewAutomationRecordingTransferError,
+  type PreviewAutomationOperation,
+  PreviewAutomationRecordingDeadlineExpiredError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingTooLargeError,
-  PreviewAutomationRecordingDeadlineExpiredError,
+  PreviewAutomationRecordingTransferError,
+  PreviewAutomationRemoteUnavailableError,
   PreviewAutomationRequestQueueClosedError,
+  type PreviewAutomationResponse,
   PreviewAutomationResultTooLargeError,
+  type PreviewAutomationStreamEvent,
   PreviewAutomationTabNotFoundError,
   PreviewAutomationTargetNotEditableError,
-  PreviewAutomationTimeoutError,
   PreviewAutomationTimeoutDetail,
+  PreviewAutomationTimeoutError,
   PreviewAutomationUnsupportedClientError,
-  PreviewTabId,
-  type ExternalBrowserHostSummary,
-  type ExternalBrowserTabSummary,
-  type PreviewAutomationError,
-  type PreviewAutomationOperation,
-  type PreviewAutomationHost,
-  type PreviewAutomationHostFocus,
-  type PreviewAutomationResponse,
-  type PreviewAutomationStreamEvent,
-  type ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+} from "@t3tools/contracts/previewAutomation";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
@@ -83,6 +87,9 @@ export type ExternalBrowserHost = Pick<
   ExternalBrowserHostSummary,
   "sessionId" | "label" | "browserName" | "os" | "loopbackShared"
 >;
+
+// Carry an explicit preview_open reveal through navigation only on the in-process host.
+export const explicitReveal = Symbol("explicitReveal");
 
 /**
  * A browser of the user's that connected at least once while its paired session lasts, kept

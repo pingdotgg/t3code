@@ -5,25 +5,27 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   MessageId,
-  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
-  PREVIEW_AUTOMATION_V1_OPERATIONS,
-  PreviewTabId,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/baseSchemas";
+import { externalBrowserStreamId } from "@t3tools/contracts/externalBrowser";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import {
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  PREVIEW_AUTOMATION_V1_OPERATIONS,
   type PreviewAutomationRequest,
   type PreviewAutomationStreamEvent,
-  type RuntimeMode,
-  externalBrowserStreamId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { flow } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
@@ -49,7 +51,7 @@ const layerPlatform = ServerConfig.layerTest(process.cwd(), { prefix: "t3-previe
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-const withPreviewScope = flow(
+const withPreviewScope = Function.flow(
   Effect.provideService(McpInvocationContext.McpInvocationContext, {
     environmentId: EnvironmentId.make("environment-1"),
     requestNamespace: "provider-session-1",
@@ -138,7 +140,7 @@ const withThreadRun = (origin: {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly shell?: Partial<OrchestrationV2ThreadShell>;
 }) =>
-  flow(
+  Function.flow(
     Effect.provideService(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment-1"),
       requestNamespace: "provider-session-1",

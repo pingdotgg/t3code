@@ -2,22 +2,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { AuthBrowserHostServeScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthBrowserHostServeScope,
-  AuthPreviewOperateScope,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_WS_ROUTE,
-  EnvironmentId,
-  PreviewTabId,
-  ProviderInstanceId,
-  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
-  ThreadId,
+  type ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
-  SURFACE_MEDIA_RECORD_TYPE,
   encodeExternalBrowserFrame,
   externalBrowserStreamId,
-  type ExternalBrowserWsClientMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { SERVER_BROWSER_AUTOMATION_CLIENT_ID } from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SURFACE_MEDIA_RECORD_TYPE } from "@t3tools/contracts/surface";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,7 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

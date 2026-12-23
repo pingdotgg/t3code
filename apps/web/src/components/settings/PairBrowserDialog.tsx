@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import type {
-  BrowserImportSource,
-  EnvironmentId,
   ExternalBrowserHostSummary,
   ExternalBrowserOfflineHost,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalBrowser";
 import { part, plural, T, useGT } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
