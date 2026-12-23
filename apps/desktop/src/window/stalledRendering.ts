@@ -26,13 +26,14 @@ const IS_RENDERING_STALLED = `new Promise((resolve) => {
   let visibleTicks = 0;
   const finish = (stalled) => {
     clearInterval(timer);
+    cancelAnimationFrame(frame);
     resolve(stalled);
   };
   const timer = setInterval(() => {
     visibleTicks = document.visibilityState === "visible" ? visibleTicks + 1 : 0;
     if (visibleTicks === 5) finish(true);
   }, 1000);
-  requestAnimationFrame(() => finish(false));
+  const frame = requestAnimationFrame(() => finish(false));
 })`;
 
 // Chromium counts each restart as a crash and forgives one every five minutes. At three it drops to
@@ -48,6 +49,7 @@ export const recoverStalledRendering = Effect.fn("desktop.window.recoverStalledR
   function* (window: Electron.BrowserWindow) {
     const electronApp = yield* ElectronApp.ElectronApp;
     yield* Effect.sleep(Math.max(0, nextRestartAt - (yield* Clock.currentTimeMillis)));
+    if (window.isDestroyed()) return;
     const checkStalled = Effect.tryPromise({
       try: (): Promise<unknown> => window.webContents.executeJavaScript(IS_RENDERING_STALLED),
       catch: (cause) => new StalledRenderingRecoveryError({ operation: "check-rendering", cause }),
