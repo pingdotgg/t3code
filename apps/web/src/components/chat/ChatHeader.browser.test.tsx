@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -21,6 +21,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
@@ -85,3 +86,12 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it("reserves room for the split-view button beside the panel toggles on wide windows", async () => {
+  await page.viewport(1400, 900);
+  await using screen = await render(header("Thread"));
+  const breadcrumb = screen.getByRole("navigation", { name: "Thread breadcrumb" }).element();
+  const reserved = parseFloat(getComputedStyle(breadcrumb.parentElement!).paddingRight);
+  // Split view, thread details, terminal and right panel: four 28px toggles with 4px gaps.
+  expect(reserved).toBeGreaterThanOrEqual(4 * 28 + 3 * 4);
+});

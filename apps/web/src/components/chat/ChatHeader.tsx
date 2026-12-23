@@ -302,7 +302,12 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        rightPanelOpen
+          ? "pr-10"
+          : // The split-view button (lg+, server threads) adds a fourth control to the fixed cluster.
+            isServerThread
+            ? "pr-24 lg:pr-32"
+            : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
