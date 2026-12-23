@@ -132,6 +132,7 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
   ScheduledTaskModelPickerRouteScreen,
@@ -212,6 +213,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
+  SettingsToolsServer: msg("MCP server"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -403,6 +405,10 @@ const SETTINGS_SCREENS = {
   SettingsTools: createNativeStackScreen({
     screen: SettingsToolsRouteScreen,
     linking: "settings/tools",
+    options: settingsPage(),
+  }),
+  SettingsToolsServer: createNativeStackScreen({
+    screen: SettingsToolsServerRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
