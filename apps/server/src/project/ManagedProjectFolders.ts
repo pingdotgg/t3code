@@ -244,6 +244,7 @@ const make = Effect.gen(function* () {
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
+    isOwned: (folder: string) => Effect.Effect<boolean> = () => Effect.succeed(false),
   ) {
     for (let attempt = 1; ; attempt++) {
       const folder = yield* folderFor(attempt);
@@ -256,7 +257,10 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
-      if (claimed) return folder;
+      if (!claimed) continue;
+      const release = fileSystem.remove(folder.value).pipe(Effect.ignore);
+      if (!(yield* isOwned(folder.value).pipe(Effect.onInterrupt(() => release)))) return folder;
+      yield* release;
     }
   });
 
@@ -431,6 +435,12 @@ const make = Effect.gen(function* () {
               ),
         ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
+      // A project whose folder was removed from disk still owns its path.
+      (folder) =>
+        projects.getByWorkspaceRoot(folder).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
+        ),
     );
     if (Option.isSome(claimed)) return claimed.value;
     return yield* new NamedProjectFolderError({
