@@ -22,6 +22,12 @@ export interface ComposerChip {
   readonly color: string;
 }
 
+/** A content size as `onContentSizeChange` reports it: `width` is 0 once the text wraps. */
+export interface ComposerContentSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 /** The draft's source text and its selection, as UTF-16 offsets into that text. */
 export interface ComposerEditorState {
   readonly text: string;
@@ -65,6 +71,11 @@ export declare class ComposerEditorView extends View {
   textPasteThresholdBytes: number;
   maxInputChars: number;
 
+  /**
+   * What an empty draft with this placeholder and hint would report through `onContentSizeChange`
+   * at `width`, so a composer can size for a new offer before it draws.
+   */
+  measurePlaceholder(placeholder: string, hint: string, width: number): ComposerContentSize;
   readDocument(): ComposerEditorState;
   /** Replaces the draft and its chips, selecting `selectionStart`..`selectionEnd`; reports nothing. */
   setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;

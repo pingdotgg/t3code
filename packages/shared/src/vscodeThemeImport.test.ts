@@ -102,6 +102,24 @@ describe("VS Code theme import", () => {
     expect(
       contrastRatio(colors.messageActionForeground, colors.messageAction),
     ).toBeGreaterThanOrEqual(4.5);
+    expect(asHex(colors.messageActionHover)).not.toBe(asHex(colors.messageAction));
+    expect(
+      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("replaces a button hover color the button label is unreadable on", () => {
+    const { colors } = parseVsCodeThemeFile({
+      name: "Light",
+      type: "light",
+      colors: {
+        "editor.background": "#ffffff",
+        "button.background": "#007acc",
+        "button.foreground": "#ffffff",
+        "button.hoverBackground": "#b8b5df",
+      },
+    });
+    expect(asHex(colors.messageActionHover)).toBe("#006bb4");
   });
 
   it("falls back to the editor background when the type is missing or odd", () => {
