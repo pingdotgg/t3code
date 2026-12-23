@@ -5,7 +5,8 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   findSearchTokenRanges,
   splitSearchText,

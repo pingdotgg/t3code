@@ -1,9 +1,9 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isDeliveredProviderTurn,
-  type ModelSelection,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /** Resuming on another model prompts it, so the first model's native resume and failure do not matter. */
 export function resumesOnAnotherModel(

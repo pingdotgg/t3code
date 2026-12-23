@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -16,16 +17,21 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
-  type ChatAttachment,
-  type ComposerContextRecord,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -33,9 +39,11 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { useMemo } from "react";
 
+import { isModelSelectionUnavailable } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
@@ -70,6 +78,7 @@ import {
   reviewCommentThreadKeysAtom,
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
+import { serverEnvironment } from "./server.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
@@ -99,32 +108,54 @@ const IDLE: ThreadRunControls = {
   queuedCount: 0,
 };
 
+/** An unavailable pick cannot run, so it does not offer Resume. */
+function resumableRunIdForPick(
+  projection: ThreadStructure,
+  runtime: Parameters<typeof deriveResumableRunId>[1],
+  pick: ModelSelection | null,
+  config: ServerConfig | null,
+) {
+  return deriveResumableRunId(
+    projection,
+    runtime,
+    isModelSelectionUnavailable(config, pick, projection.thread.projectId) ? null : pick,
+  );
+}
+
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const pickedModel = useAtomValue(
     composerSettingsAtom(ref),
     (settings) => settings.modelSelection ?? null,
   );
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
+  const config = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  if (thread === null) return { ...IDLE, queuedCount };
-  const { projection } = thread;
-  const runtime = deriveThreadStructureRuntime(projection);
-  const busy = threadRuntimeIsActive(runtime);
-  const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
-  return {
-    busy,
-    interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
-      ? (runtime?.activeRunId ?? null)
-      : null,
-    canSteer: canSteerRun(projection, workflow, activeRunId),
-    canResume: canResumeThread(
-      projection,
-      deriveResumableRunId(projection, runtime, pickedModel),
-      workflow?.isHeld === true,
-    ),
-    queuedCount,
-  };
+  const canPromoteToSteer = workflow?.canPromoteToSteer === true;
+  const queueHeld = workflow?.isHeld === true;
+  // Read as one held value, so a tool call's start and finish does not render the screen.
+  const select = useMemo(
+    () => (projection: ThreadStructure | null) => {
+      if (projection === null) return null;
+      const runtime = deriveThreadStructureRuntime(projection);
+      const busy = threadRuntimeIsActive(runtime);
+      const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      return {
+        busy,
+        interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
+          ? (runtime?.activeRunId ?? null)
+          : null,
+        canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
+        canResume: canResumeThread(
+          projection,
+          resumableRunIdForPick(projection, runtime, pickedModel, config),
+          queueHeld,
+        ),
+      };
+    },
+    [canPromoteToSteer, queueHeld, pickedModel, config],
+  );
+  const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
+  return { ...(controls ?? IDLE), queuedCount };
 }
 
 function canSteerRun(
@@ -188,7 +219,12 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime, modelSelection),
+    resumableRunId: resumableRunIdForPick(
+      projection,
+      runtime,
+      modelSelection,
+      appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId)),
+    ),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
