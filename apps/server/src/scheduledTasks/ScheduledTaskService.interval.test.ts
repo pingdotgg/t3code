@@ -220,6 +220,79 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  {
+    move: "far west before the slot",
+    timeOfDay: "18:00",
+    from: "2026-12-14T09:40:00.000Z",
+    zones: ["Asia/Shanghai", "America/Chicago"],
+    movedAt: "2026-12-14T09:45:00.000Z",
+    until: "2026-12-15T00:01:00.000Z",
+    launched: ["2026-12-15T00:00"],
+  },
+  {
+    move: "far east before the slot",
+    timeOfDay: "18:00",
+    from: "2026-12-14T09:40:00.000Z",
+    zones: ["America/Chicago", "Asia/Shanghai"],
+    movedAt: "2026-12-14T09:45:00.000Z",
+    until: "2026-12-15T00:01:00.000Z",
+    launched: ["2026-12-14T10:00"],
+  },
+  {
+    move: "far east past the slot",
+    timeOfDay: "18:00",
+    from: "2026-12-14T11:55:00.000Z",
+    zones: ["America/Chicago", "Asia/Shanghai"],
+    movedAt: "2026-12-14T12:00:00.000Z",
+    until: "2026-12-15T10:01:00.000Z",
+    launched: ["2026-12-15T10:00"],
+  },
+  {
+    move: "west after the day's run",
+    timeOfDay: "07:30",
+    from: "2026-12-13T23:25:00.000Z",
+    zones: ["Asia/Shanghai", "Asia/Bangkok"],
+    movedAt: "2026-12-13T23:45:00.000Z",
+    until: "2026-12-15T00:31:00.000Z",
+    launched: ["2026-12-13T23:30", "2026-12-15T00:30"],
+  },
+] as const)(
+  "runs a daily task once per calendar day when the zone moves $move",
+  ({ timeOfDay, from, zones, movedAt, until, launched }) =>
+    Effect.gen(function* () {
+      vi.stubEnv("TZ", zones[0]);
+      yield* TestClock.setTime(Date.parse(from));
+      const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(
+          yield* decodeInput({ ...input, schedule: { type: "fixed_time", timeOfDay } }),
+        );
+        yield* TestClock.setTime(Date.parse(movedAt));
+        vi.stubEnv("TZ", zones[1]);
+        yield* TestClock.setTime(Date.parse(until));
+        expect(yield* Ref.get(launches)).toEqual(launched);
+      }).pipe(
+        Effect.provide(
+          makeScheduledTaskServiceLayer({
+            decorateLaunch: (real) => ({
+              ...real,
+              isNonGitProject: () => Effect.succeed(false),
+              launch: (launch) =>
+                DateTime.now.pipe(
+                  Effect.flatMap((now) =>
+                    Ref.update(launches, (all) => [...all, DateTime.formatIso(now).slice(0, 16)]),
+                  ),
+                  Effect.as(makeStubLaunchResult(ThreadId.make("thread-zone-move"), launch)),
+                ),
+            }),
+          }),
+        ),
+      );
+    }),
+);
+
 // Each launch takes two minutes, so a manual run can start before the run time and end after it.
 const slowLaunchLayer = makeScheduledTaskServiceLayer({
   decorateLaunch: (real) => ({

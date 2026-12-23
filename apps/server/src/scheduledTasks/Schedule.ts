@@ -58,42 +58,41 @@ export function nextScheduledRunAt(
   return null;
 }
 
-// Zones span UTC-12 to UTC+14; a search from here is exclusive, hence the extra minute.
-const MAX_ZONE_SHIFT_MS = (26 * 60 + 1) * MINUTE_MS;
-
-/** The slot in `storedAt`'s zone closest to `storedAt`: itself, when it is one. */
-function nearestFixedTimeSlot(
-  schedule: ScheduledTaskSchedule,
-  storedAt: DateTime.DateTime,
-): DateTime.DateTime | null {
-  if (schedule.type !== "fixed_time") return null;
-  const storedMs = DateTime.toEpochMillis(storedAt);
-  const distance = (slot: DateTime.DateTime) => Math.abs(DateTime.toEpochMillis(slot) - storedMs);
-  let nearest = nextScheduledRunAt(
-    schedule,
-    DateTime.subtract(storedAt, { milliseconds: MAX_ZONE_SHIFT_MS }),
-  );
-  while (nearest !== null) {
-    const later = nextScheduledRunAt(schedule, nearest);
-    if (later === null || !(distance(later) < distance(nearest))) break;
-    nearest = later;
-  }
-  return nearest;
-}
+const DAY_MINUTES = 24 * 60;
 
 /**
- * Where a stored fixed-time run belongs in the zone of `now`, when it was computed in another
- * one; null when it can stay.
+ * The same calendar day's slot in the zone of `now` for a stored fixed-time run that was
+ * computed in another zone; null when the stored time is a slot here too. Keeping the day
+ * means a day that already ran does not run again, and one still pending is not skipped.
+ * The result can be past, and is then a missed run like any other.
  */
 export function movedFixedTimeSlot(
   schedule: ScheduledTaskSchedule,
   storedAt: DateTime.DateTime,
   now: DateTime.Zoned,
 ): DateTime.DateTime | null {
-  const slot = nearestFixedTimeSlot(schedule, DateTime.setZone(storedAt, now.zone));
-  if (slot === null || DateTime.Equivalence(slot, storedAt)) return null;
-  // A move east can jump the clock past the slot; the stored time then still runs it, late.
-  return isMissedFixedTimeRun(schedule, slot, now) ? null : slot;
+  if (schedule.type !== "fixed_time") return null;
+  const time = parseTimeOfDay(schedule.timeOfDay);
+  if (time === null) return null;
+  const stored = DateTime.setZone(storedAt, now.zone);
+  const slotHere = nextScheduledRunAt(schedule, DateTime.subtract(stored, { milliseconds: 1 }));
+  if (slotHere !== null && DateTime.Equivalence(slotHere, stored)) return null;
+
+  // The old zone's clock read `timeOfDay` at the stored instant, which gives its offset, and so
+  // its date. Offsets a day apart look the same; this reads UTC-10 to UTC+13 right.
+  const utc = DateTime.toPartsUtc(storedAt);
+  const minutes = time.hour * 60 + time.minute - (utc.hour * 60 + utc.minute);
+  const offset =
+    minutes > 13 * 60
+      ? minutes - DAY_MINUTES
+      : minutes <= -11 * 60
+        ? minutes + DAY_MINUTES
+        : minutes;
+  const day = DateTime.toPartsUtc(DateTime.add(storedAt, { minutes: offset }));
+  return DateTime.mutate(stored, (date) => {
+    date.setUTCFullYear(day.year, day.month - 1, day.day);
+    date.setUTCHours(time.hour, time.minute, 0, 0);
+  });
 }
 
 function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
