@@ -434,22 +434,32 @@ describe("ACP Registry probe", () => {
       expect(cleared.probe).toEqual(first.probe);
       expect(yield* sessionRequests).toEqual(["session/resume"]);
 
-      // What an invalidation does: only a new session shows a default the agent has changed.
-      kept = undefined;
-      const refreshed = yield* probe({ T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high" });
+      // Only a new session shows a default the agent has changed, so a kept one expires.
+      const changedDefault = { T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high" };
+      if (kept != null) kept = { ...kept, openedAt: kept.openedAt - 24 * 60 * 60 * 1_000 };
+      const refreshed = yield* probe(changedDefault);
       expect(refreshed.probe.currentModelId).toBe("gemini-test-high");
       expect(yield* sessionRequests).toEqual(["session/new"]);
 
-      // The user continued the session elsewhere on another model: what it reports is no longer
-      // what a new session selects, so the probe asks for a new one and stops reopening.
-      const continued = yield* probe({
-        T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high",
-        T3_ACP_LOADED_MODEL_ID: "gemini-test-low",
-      });
+      // The kept session reports another model than it started on (the user continued it
+      // elsewhere): the probe asks for a new session and keeps that one instead.
+      const continued = yield* probe(changedDefault);
       expect(continued.probe.currentModelId).toBe("gemini-test-high");
       expect(yield* sessionRequests).toEqual(["session/resume", "session/new"]);
+      expect(kept).toMatchObject({ modelId: "gemini-test-high", replacement: true });
+
+      yield* probe({ ...changedDefault, T3_ACP_LOADED_MODEL_ID: "gemini-test-high" });
+      expect(yield* sessionRequests).toEqual(["session/resume"]);
+      expect(kept).toMatchObject({ modelId: "gemini-test-high", replacement: false });
+
+      // A replacement that cannot be reopened either ends reuse: no second process per probe.
+      yield* probe(changedDefault);
+      expect(yield* sessionRequests).toEqual(["session/resume", "session/new"]);
+      expect(kept).toMatchObject({ replacement: true });
+      yield* probe(changedDefault);
+      expect(yield* sessionRequests).toEqual(["session/resume", "session/new"]);
       expect(kept).toBeNull();
-      yield* probe();
+      yield* probe(changedDefault);
       expect(yield* sessionRequests).toEqual(["session/new"]);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );

@@ -14,6 +14,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -56,6 +57,9 @@ const PROBE_TIMEOUT_MS = 60_000;
 const COMMAND_ADVERTISEMENT_GRACE = "5 seconds";
 const MODEL_ADVERTISEMENT_GRACE = "5 seconds";
 const PROBE_SESSION_DELETE_TIMEOUT = "5 seconds";
+// A reopened session cannot show that the agent's default for new sessions changed, so a kept
+// one is replaced this often. Each replacement leaves a session the agent cannot delete.
+const PROBE_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 const MODEL_DISCOVERY_BATCH_TIMEOUT = "30 seconds";
 // Large catalogs list well over a hundred models; batches let the picker fill in as they finish.
 const MODEL_DISCOVERY_BATCH_SIZE = 24;
@@ -408,9 +412,12 @@ export interface AcpRegistryProbeSession {
   readonly agentVersion: string | null;
   readonly modelId: string | null;
   readonly commands: AcpRegistryAvailableCommands;
+  readonly openedAt: number;
+  /** Opened because a reopen failed, and not reopened itself yet. */
+  readonly replacement: boolean;
 }
 
-/** Null once a reopen did not reproduce the session, so later probes stop trying. */
+/** Null once a replacement could not be reopened either, so later probes stop trying. */
 export interface AcpRegistryProbeSessionStore {
   readonly get: Effect.Effect<AcpRegistryProbeSession | null | undefined>;
   readonly set: (session: AcpRegistryProbeSession | null | undefined) => Effect.Effect<void>;
@@ -729,7 +736,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       started,
       commands,
       liveConfiguration,
-    }: OpenedSession): AcpRegistryProbeSession | undefined => {
+    }: OpenedSession): Omit<AcpRegistryProbeSession, "openedAt" | "replacement"> | undefined => {
       const capabilities = started.initializeResult.agentCapabilities;
       return capabilities?.sessionCapabilities?.delete == null &&
         (capabilities?.loadSession === true || capabilities?.sessionCapabilities?.resume != null)
@@ -769,12 +776,30 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     });
     return yield* Effect.gen(function* () {
       const previous = probeSessionStore === undefined ? undefined : yield* probeSessionStore.get;
-      const reopened = previous == null ? undefined : yield* reopenSession(previous);
+      const now = yield* Clock.currentTimeMillis;
+      const reusable =
+        previous != null && now - previous.openedAt < PROBE_SESSION_MAX_AGE_MS
+          ? previous
+          : undefined;
+      const reopened = reusable === undefined ? undefined : yield* reopenSession(reusable);
       const session = reopened ?? (yield* openSession());
       if (probeSessionStore !== undefined && previous !== null) {
-        // A reopen that did not reproduce the session is not tried again: it costs a process.
+        const failedReopen = reusable !== undefined && reopened === undefined;
+        const kept = keptSession(session);
+        // A failed reopen can be a one-off (an upgrade, a timeout, a session the user removed), so
+        // its replacement is kept. An agent that cannot reopen the replacement either would cost
+        // a second process on every probe, so reuse stops there.
         yield* probeSessionStore.set(
-          previous !== undefined && reopened === undefined ? null : keptSession(session),
+          failedReopen && reusable.replacement
+            ? null
+            : kept === undefined
+              ? undefined
+              : {
+                  ...kept,
+                  openedAt:
+                    reopened !== undefined && reusable !== undefined ? reusable.openedAt : now,
+                  replacement: failedReopen,
+                },
         );
       }
       const result: AcpRegistryConfigurationProbeResult = {
