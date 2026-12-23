@@ -71,6 +71,7 @@ import {
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
 import {
+  composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -99,6 +100,10 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
+  const pickedModel = useAtomValue(
+    composerSettingsAtom(ref),
+    (settings) => settings.modelSelection ?? null,
+  );
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
@@ -115,7 +120,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
     canSteer: canSteerRun(projection, workflow, activeRunId),
     canResume: canResumeThread(
       projection,
-      deriveResumableRunId(projection, runtime),
+      deriveResumableRunId(projection, runtime, pickedModel),
       workflow?.isHeld === true,
     ),
     queuedCount,
@@ -183,7 +188,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId: deriveResumableRunId(projection, runtime, modelSelection),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,

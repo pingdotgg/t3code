@@ -279,6 +279,77 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  describe("resuming on another model", () => {
+    const resumeStory = Story.make({
+      name: "resume-on-another-model",
+      defaultModel: claudeModel,
+      providers: {
+        claude: { driver: "claudeAgent" },
+        codex: { driver: "codex", supportsResumeTurn: true, injectsHistory: true },
+      },
+    });
+    const first = resumeStory.providers.claude;
+
+    it.effect.each([
+      { ended: "failed", target: codexModel, prompt: "Continue where you left off." },
+      { ended: "stopped", target: codexModel, prompt: "Continue where you left off." },
+      {
+        ended: "failed",
+        target: { ...claudeModel, model: "claude-opus-4-6" },
+        prompt: "Continue where you left off.",
+      },
+      { ended: "refused", target: codexModel, prompt: "Original request" },
+    ] as const)(
+      "prompts $target.model after the first model $ended",
+      ({ ended, target, prompt }) => {
+        const t = Thread.ref(`resume-${ended}-${target.model}`);
+        const changesProvider = target.instanceId !== claudeModel.instanceId;
+        return resumeStory(
+          Story.when(Thread.create(t)),
+          Story.when(Thread.send(t, "Original request")),
+          Story.call(first.startTurn, { threadId: t, text: "Original request" }),
+          ended === "refused"
+            ? Story.fail(
+                first.startTurn,
+                Provider.startError("not signed in", { refusedBeforePrompt: true }),
+              )
+            : [
+                Story.succeed(first.startTurn),
+                Story.emit(Provider.turnRunning(t)),
+                Story.emit(
+                  ended === "failed"
+                    ? Provider.turnFailed(t, { message: "401 Unauthorized" })
+                    : Provider.turnInterrupted(t),
+                ),
+              ],
+          Story.when(
+            changesProvider ? Thread.switchProvider(t, target) : Thread.setModel(t, target),
+          ),
+          Story.when(Thread.continue(t)),
+          changesProvider
+            ? [Story.call(first.unloadThread, { threadId: t }), Story.succeed(first.unloadThread)]
+            : [],
+          Story.turnStarts(t, prompt, {
+            provider: changesProvider ? resumeStory.providers.codex : first,
+            model: target.model,
+          }),
+          Story.emit(Provider.turnCompleted(t)),
+          Story.runs(t, [ended === "stopped" ? "interrupted" : "failed", "completed"]),
+        );
+      },
+    );
+
+    it.effect("keeps refusing to resume a failed run on the same model", () => {
+      const t = Thread.ref("resume-same-model");
+      return resumeStory(
+        Story.runningTurn(t, "Original request"),
+        Story.emit(Provider.turnFailed(t, { message: "401 Unauthorized" })),
+        Story.when(Thread.continue(t)),
+        Story.rejected("OrchestratorDispatchError", /can no longer be resumed/),
+      );
+    });
+  });
+
   const recording = ChatFileAttachment.make({
     type: "file",
     id: ChatAttachmentId.make("voice-note-12345678-1234-1234-1234-123456789abc"),

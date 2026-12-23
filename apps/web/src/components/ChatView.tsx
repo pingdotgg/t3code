@@ -1109,10 +1109,18 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
+  const composerModelSelectionApplies = draftModelSelectionApplies(
+    { modelSelectionExplicit: composerModelSelectionExplicit },
+    threadHasStarted(activeThread),
+  );
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
-      : deriveResumableRunId(serverProjection, serverRuntime);
+      : deriveResumableRunId(
+          serverProjection,
+          serverRuntime,
+          composerModelSelectionApplies ? composerSelectedModelSelection : null,
+        );
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
@@ -1527,10 +1535,6 @@ export default function ChatView(props: ChatViewProps) {
       ? undefined
       : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
     gitCwd,
-  );
-  const composerModelSelectionApplies = draftModelSelectionApplies(
-    { modelSelectionExplicit: composerModelSelectionExplicit },
-    threadHasStarted(activeThread),
   );
   const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
   // A handoff can start in the detail projection before the shell catches up.

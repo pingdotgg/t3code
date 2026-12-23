@@ -26,6 +26,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
   orchestrationV2RunWorkStartedAt,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   type RunId,
   type ThreadId,
@@ -43,7 +44,10 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  resumesOnAnotherModel,
+  unsentManualContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -456,16 +460,33 @@ export function formatProviderSubagentStatus(
     : resolve(msg`${{ label }} in ${{ elapsed }}`);
 }
 
-/** The run a manual continuation resumes; the server holds the queue until it does. */
+/**
+ * The run a manual continuation resumes; the server holds the queue until it does.
+ * `pickedModel` is the composer's unsent pick, null when it follows the thread.
+ */
 export function deriveResumableRunId(
   projection: Pick<
     ThreadStructure,
-    "runs" | "turnItems" | "attempts" | "providerTurns" | "providerThreads" | "providerSessions"
+    | "thread"
+    | "runs"
+    | "turnItems"
+    | "attempts"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
   >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
+  pickedModel: ModelSelection | null,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
   const failure = latestRootProviderFailure(run, projection.turnItems);
+  if (
+    (run?.status === "interrupted" || run?.status === "failed") &&
+    failure?.code !== ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    resumesOnAnotherModel(run, pickedModel ?? projection.thread.modelSelection)
+  ) {
+    return run.id;
+  }
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&

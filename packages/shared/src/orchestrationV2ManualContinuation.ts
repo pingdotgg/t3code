@@ -1,8 +1,20 @@
 import {
   isDeliveredProviderTurn,
+  type ModelSelection,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+
+/** Resuming on another model prompts it, so the first model's native resume and failure do not matter. */
+export function resumesOnAnotherModel(
+  source: Pick<OrchestrationV2Run, "modelSelection">,
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+): boolean {
+  return (
+    source.modelSelection.instanceId !== selection.instanceId ||
+    source.modelSelection.model !== selection.model
+  );
+}
 
 export function unsentManualContinuationSource(
   run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,
