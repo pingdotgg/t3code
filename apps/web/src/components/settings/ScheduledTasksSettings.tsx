@@ -143,10 +143,8 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
-  runAtDate,
+  runAtParts,
   toDateTimeLocalValue,
-  withRunAtDate,
-  withRunAtTime,
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -188,7 +186,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { DateField } from "../ui/date-field";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -2496,27 +2493,27 @@ function ScheduledTaskEditorForm({
                 <Label htmlFor="scheduled-task-run-at">
                   <T context="a date and time">Run on</T>
                 </Label>
-                <div className="w-40">
-                  <DateField
-                    id="scheduled-task-run-at"
-                    value={runAtDate(draft.runAt)}
-                    popupLabel={gt`Choose run date`}
-                    onValueChange={(date) =>
-                      setDraft((current) => ({
-                        ...current,
-                        runAt: withRunAtDate(current.runAt, date),
-                      }))
-                    }
-                  />
-                </div>
+                <Input
+                  type="date"
+                  id="scheduled-task-run-at"
+                  nativeInput
+                  className="w-40"
+                  value={runAtParts(draft.runAt).date}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      runAt: `${event.target.value}T${runAtParts(current.runAt).time}`,
+                    }))
+                  }
+                />
                 <TimeField
                   className="w-32"
                   aria-label={gt({ context: "time of day" })`Time`}
-                  value={draft.runAt.slice(11)}
+                  value={runAtParts(draft.runAt).time}
                   onValueChange={(time) =>
                     setDraft((current) => ({
                       ...current,
-                      runAt: withRunAtTime(current.runAt, time),
+                      runAt: `${runAtParts(current.runAt).date}T${time}`,
                     }))
                   }
                 />

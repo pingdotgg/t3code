@@ -219,6 +219,24 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
   );
 }
 
+/** How the app's clock writes each part of a wall-clock `HH:MM`; `dayPeriod` only on a 12-hour clock. */
+export function timeOfDayParts(
+  timeOfDay: string,
+  timestampFormat: TimestampFormat,
+): { hour: string; minute: string; dayPeriod?: string } {
+  const parts = getTimestampFormatter(timestampFormat, false).formatToParts(
+    Date.UTC(2000, 0, 1, Number(timeOfDay.slice(0, 2)), Number(timeOfDay.slice(3, 5))),
+  );
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((entry) => entry.type === type)?.value;
+  const dayPeriod = part("dayPeriod");
+  return {
+    hour: part("hour") ?? "",
+    minute: part("minute") ?? "",
+    ...(dayPeriod === undefined ? {} : { dayPeriod }),
+  };
+}
+
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };
 const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
