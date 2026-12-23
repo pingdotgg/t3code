@@ -109,6 +109,19 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
+  it("leaves no stop on Settings for history back after Start from the Settings importer", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/about" }));
+    await settled(router, router.navigate({ href: "/welcome#agents:environment-one" }));
+    // The importer's Start, as the /welcome route's onDone wires it.
+    await settled(router, router.navigate({ to: "/", replace: true }));
+    router.history.back();
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(THREAD_PATH));
+  });
+
   it("closes Settings after Back from a project importer that has no page before it", async () => {
     await using screen = await render(<ReturnControls />, {
       router: "/welcome#projects:environment-one",

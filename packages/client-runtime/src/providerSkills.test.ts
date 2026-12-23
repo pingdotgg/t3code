@@ -1,11 +1,9 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -15,6 +13,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
   isProviderWorkspaceSnapshotScanning,
+  resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
@@ -124,6 +123,29 @@ describe("workspace provider snapshots", () => {
     ]);
   });
 
+  it("links sent messages by retained name until the folder's own scan answers", () => {
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
+    const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
+
+    // The name alone: another folder's file and description may not be this folder's.
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-b", retained)).toEqual(
+      [{ name: "land" }],
+    );
+    expect(resolveProviderSkillsForCwd(perFolder, "/workspace/project-b")).toEqual([]);
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-a", retained)).toBe(
+      provider.workspaceSnapshots[0]?.skills,
+    );
+    expect(resolveProviderMentionSkillsForCwd(provider, "/workspace/project-b", retained)).toBe(
+      provider.skills,
+    );
+  });
+
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {
     expect(resolveProviderSkillsForCwd(provider, "/workspace/project-b")).toEqual(provider.skills);
     expect(resolveProviderSlashCommandsForCwd(provider, null)).toEqual(provider.slashCommands);
@@ -164,12 +186,14 @@ describe("provider workspace snapshot refresh atom", () => {
   const withSnapshot = (
     checkedAt: string,
     slashCommandsPending?: boolean,
+    fallbackCwd?: string,
   ): ReadonlyArray<ServerProvider> => [
     {
       ...provider,
       workspaceSnapshots: [
         {
           ...provider.workspaceSnapshots[0]!,
+          ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
           checkedAt,
           ...(slashCommandsPending ? { slashCommandsPending } : {}),
         },
@@ -236,6 +260,33 @@ describe("provider workspace snapshot refresh atom", () => {
     vi.setSystemTime(Date.parse("2026-01-01T00:05:00.000Z"));
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("asks again for a fallback snapshot on a later check, inside the TTL", async () => {
+    const start = "2026-01-01T00:00:00.000Z";
+    vi.useFakeTimers({ now: Date.parse(start) });
+    const fallback = withSnapshot(start, false, "/workspace");
+    const { registry, atom, run, unmount } = setup(fallback, [
+      () => fallback,
+      () => withSnapshot("2026-01-01T00:00:10.000Z"),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    // Time alone asks nothing: only a check does.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    // The folder's own snapshot is held for the TTL again.
+    await vi.advanceTimersByTimeAsync(10_000);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(2);
     unmount();
   });
 

@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type PullRequestReviewThread } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -132,4 +133,40 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   // Four leading spaces open an indented code block on the host.
   expect(onReply).toHaveBeenCalledExactlyOnceWith("    const name = user.name;\n    return name;");
+});
+
+it("keeps a reply typed while the previous one was sending", async () => {
+  const sends: Array<(sent: boolean) => void> = [];
+  const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
+  await using screen = await render(
+    <ReviewThreadCard
+      thread={{ ...thread, id: "typing-while-sending" }}
+      workspaceRoot="/workspace"
+      canReply
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={onReply}
+      onLoadMore={async () => null}
+      canEditComment={() => false}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+  );
+  const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await reply().fill("First");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await reply().fill("Second");
+  await act(() => sends[0]?.(true));
+  await expect.element(reply()).toHaveValue("Second");
+
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await act(() => sends[1]?.(true));
+  expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
+  await expect.element(reply()).not.toBeInTheDocument();
 });

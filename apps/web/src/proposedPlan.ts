@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldLatinLowercase } from "@t3tools/shared/path";
 import {
   displayedPlanMarkdown,
   planCodeFenceOpenAfterLine,
@@ -44,9 +44,9 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (hasMoreContent) {
-    const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
-    if (closingFence !== null) {
-      previewLines.push(closingFence);
+    if (previewLines.some((line) => line.includes("```") || line.includes("~~~"))) {
+      const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
+      if (closingFence !== null) previewLines.push(closingFence);
     }
     previewLines.push("", "...");
   }
@@ -70,7 +70,7 @@ function truncateUtf8(input: string, maxBytes: number): string {
 }
 
 function sanitizePlanFileSegment(input: string): string {
-  const slug = foldSearchText(input)
+  const slug = foldLatinLowercase(input)
     .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
     .replace(/^-+/, "");
