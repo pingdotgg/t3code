@@ -1,8 +1,15 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  voiceGrantAtom,
+  voiceRecordingGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
+import { environmentSession } from "../../state/session";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -226,6 +233,51 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
+    unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it("sends a recording on the current connection after a reconnect", async () => {
+  const host = EnvironmentId.make("reconnecting");
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(host) as Atom.Writable<
+    Option.Option<unknown>
+  >;
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  const cancel = vi.fn();
+  let unsubscribe = () => {};
+  mocks.fetch.mockReset();
+  try {
+    chooseVoiceDestination(host, "openai");
+    unsubscribe = appAtomRegistry.subscribe(voiceRecordingGrantAtom, cancel);
+    const options = { signal: new AbortController().signal };
+    mocks.fetch.mockResolvedValueOnce(Response.json({ openai: true, xai: true }));
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await recording.start?.("file:///voice.m4a", options);
+
+    const connected = Option.getOrThrow(appAtomRegistry.get(connectionAtom));
+    appAtomRegistry.set(connectionAtom, Option.none());
+    await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toThrow(
+      "not connected",
+    );
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+
+    appAtomRegistry.set(
+      connectionAtom,
+      Option.some(Object.assign({}, connected, { httpBaseUrl: "https://new-route.test" })),
+    );
+    mocks.fetch.mockResolvedValueOnce(Response.json({ text: "recovered" }));
+    await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("recovered");
+    expect(new URL(String(mocks.fetch.mock.lastCall![0])).host).toBe("new-route.test");
+    expect(cancel).not.toHaveBeenCalled();
+
+    chooseVoiceDestination(null);
+    expect(cancel).toHaveBeenCalled();
+    await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+      code: "cancelled",
+    });
+  } finally {
+    unsubscribe();
     unmount();
     appAtomRegistry.reset();
   }

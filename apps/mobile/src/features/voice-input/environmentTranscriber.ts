@@ -46,7 +46,8 @@ export function createEnvironmentTranscriber(input: {
           await ready;
           check(signal);
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
-          const decoded = await (m4a ?? input.decode)(uri);
+          // Native readers reject an empty or damaged file, which reads as no audio here.
+          const decoded = await (m4a ?? input.decode)(uri).catch(() => new Uint8Array());
           check(signal);
           if (!decoded.length || (!m4a && decoded.length % 2)) {
             throw new VoiceTranscriptionError({

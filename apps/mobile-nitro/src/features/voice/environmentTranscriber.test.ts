@@ -51,18 +51,22 @@ describe("createEnvironmentTranscriber", () => {
     expect(uploadCalls).toBe(0);
   });
 
-  it("rejects empty or odd-length PCM buffers", async () => {
+  it.each([
+    ["odd-length", async () => new Uint8Array([1, 2, 3])],
+    ["rejected", () => Promise.reject(new Error("Recording is empty"))],
+  ])("does not keep an unreadable recording for retry: %s", async (_case, decode) => {
     const transcriber = createEnvironmentTranscriber({
       canSend: () => true,
       prepare: async () => "auto",
-      decode: async () => new Uint8Array([1, 2, 3]),
+      decode,
       upload: async () => "unused",
     });
 
     const signal = new AbortController().signal;
     const prepared = await transcriber.prepare({ signal });
-    await expect(prepared.transcribe("/tmp/test.m4a", { signal })).rejects.toThrow(
-      "This recording couldn’t be read",
-    );
+    await expect(prepared.transcribe("/tmp/test.m4a", { signal })).rejects.toMatchObject({
+      code: "preparation-failed",
+      message: expect.stringContaining("This recording couldn’t be read"),
+    });
   });
 });

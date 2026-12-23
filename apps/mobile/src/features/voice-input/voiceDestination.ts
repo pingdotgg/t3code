@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -44,6 +45,14 @@ export const voiceGrantAtom = Atom.make((get) => {
   const chosen = get(choice);
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
+});
+
+/** The grant while its environment still permits dictation. A dropped connection leaves it unchanged. */
+export const voiceRecordingGrantAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
 });
 
 let choiceRevision = 0;
@@ -168,17 +177,22 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: 
 }
 
 function environmentTranscriber(
-  prepared: PreparedConnection,
+  currentConnection: () => PreparedConnection | null,
   canSend: () => boolean,
   cloud?: CloudDestination,
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const mode = voiceM4aMode(prepared.descriptor?.capabilities);
-  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+  // Read per request: a reconnect replaces the connection, and the recording outlives it.
+  const connection = () => {
+    const prepared = currentConnection();
+    if (!prepared) throw new Error("The environment is not connected.");
+    return prepared;
+  };
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
+      const prepared = connection();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
@@ -205,10 +219,15 @@ function environmentTranscriber(
           )
         : "auto";
     },
-    readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
+    get readM4a() {
+      const mode = voiceM4aMode(connection().descriptor?.capabilities);
+      const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+      return useM4a ? (uri: string) => new File(uri).bytes() : undefined;
+    },
     decode: decodeRecording,
-    upload: async (pcm, signal) =>
-      (
+    upload: async (pcm, signal) => {
+      const prepared = connection();
+      return (
         await runSpeech(
           provider
             ? transcribeCloudPcm(
@@ -228,7 +247,8 @@ function environmentTranscriber(
           signal,
           canSend,
         )
-      ).text,
+      ).text;
+    },
   });
 }
 
@@ -284,8 +304,8 @@ export const voiceRouteAtom = Atom.make((get) => {
     transcriber:
       connection &&
       environmentTranscriber(
-        connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        () => registry.get(connectionAtom),
+        () => registry.get(voiceRecordingGrantAtom) === grant,
         cloud,
       ),
   };
