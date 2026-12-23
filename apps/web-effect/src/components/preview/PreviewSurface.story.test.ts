@@ -235,6 +235,19 @@ it("a locked viewport keeps the ratio it was locked at through rounded sizes, as
   assert.strictEqual(s.current.model.aspectRatio, 800 / 600);
 });
 
+it("locking the aspect ratio applies a typed size and locks its ratio, as apps/web (#62960)", () => {
+  const s = openToolbar(800, 600)
+    .send(PreviewSurfaceMessage.UpdatedViewportSize({ axis: "width", value: "1000" }))
+    .send(PreviewSurfaceMessage.PressedAspectLock());
+  assert.deepStrictEqual(commitKeys(s), [
+    { threadId, tabId: "tab-1", width: 1000, height: 600, key: "freeform:1000:600:", version: 1 },
+  ]);
+  s.props(() => sizedProps(1000, 600)).send(
+    PreviewSurfaceMessage.UpdatedViewportSize({ axis: "width", value: "500" }),
+  );
+  assert.strictEqual(s.current.model.sizeDraft?.height, "300");
+});
+
 it("the capture notice says Copied! only once the path is copied, as apps/web (#59774)", () => {
   const artifact = {
     id: "shot-1",

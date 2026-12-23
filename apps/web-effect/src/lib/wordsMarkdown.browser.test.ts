@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectElement, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
@@ -450,5 +450,52 @@ it.live.each([
         `https://gitlab.example.com/group/app${upload.replace("shot.png", "run.log")}`,
       );
       expect(container.innerHTML).toContain(`https://gitlab.example.com/group/app${upload}`);
+    }),
+);
+
+it("renders a Codex question block that ends a reply without its delimiters, as apps/web (#63464)", () => {
+  const reply =
+    ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n:::";
+  const html = renderWordsHtml(reply, false, false, true, true);
+  expect(html).toContain("How often?</h3>");
+  expect(html).toContain("<strong>Weekly</strong>");
+  expect(html).not.toContain(":::");
+  // Outside an agent's reply, as a sent message, it stays as written.
+  expect(renderWordsHtml(reply, false, true)).toContain(":::question_for_user");
+});
+
+it.live("double-clicking inline code selects the whole snippet, as apps/web (#63559)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("Run `vp run check-types --filter web` first.");
+    const code = page.elementLocator(container).getByText("vp run check-types --filter web");
+    yield* Effect.promise(() => userEvent.dblClick(code));
+    expect(document.getSelection()?.toString()).toBe("vp run check-types --filter web");
+  }),
+);
+
+it.live.each(["changeRequest", "mediaPage"] as const)(
+  "keeps issue and PR paths out of the viewer's workspace, as apps/web (#63665): %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        [
+          "Check `~/.agents/skills` and `~/.cursor/skills`, then /tmp/example.ts.",
+          "[local](src/main.ts) and [online](https://example.com/docs)",
+          "![screenshot](./shot.png)",
+        ].join("\n\n"),
+        undefined,
+        undefined,
+        { kind, provider: "github", url: "https://github.com/o/r/pull/1" },
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelector("a")?.textContent).toBe("online"),
+      );
+      expect(container.textContent).toContain(
+        "Check ~/.agents/skills and ~/.cursor/skills, then /tmp/example.ts.",
+      );
+      expect([...container.querySelectorAll("a, button")].map((link) => link.textContent)).toEqual([
+        "online",
+      ]);
+      expect(container.querySelector("img[alt='screenshot']")).toBeNull();
     }),
 );

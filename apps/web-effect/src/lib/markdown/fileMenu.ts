@@ -19,12 +19,14 @@ export interface FileMenuContext {
   readonly cwd: string | undefined;
   /** apps/web opens a `.app` bundle on macOS as an app; it is no file to save. */
   readonly macHost: boolean;
+  /** The desktop app can put the file itself on the clipboard; a browser tab cannot. */
+  readonly canCopyFiles: boolean;
   readonly resolve: M;
 }
 
 /**
  * apps/web MarkdownFileLink's menu: `fileChipMenuItems`, with "Open in integrated browser" before
- * the reveal item and "Download" before the copy items.
+ * the reveal item, "Download" before the copy items and desktop's "Copy file" last.
  */
 export function fileMenuItems(
   target: FileChipTarget,
@@ -55,5 +57,8 @@ export function fileMenuItems(
       ? [{ value: "download", label: m(msg({ context: "verb, saves a file" })`Download`) }]
       : []),
     ...items.slice(copyAt),
+    ...(canDownload && context.canCopyFiles
+      ? [{ value: "copy-file", label: m(msg("Copy file")) }]
+      : []),
   ];
 }

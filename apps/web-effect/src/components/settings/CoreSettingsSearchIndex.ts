@@ -712,6 +712,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     ],
   },
   {
+    id: "file-link-open-target",
+    title: msg("Open file links in"),
+    to: "chat",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
+  },
+  {
     id: "side-thread-open-target",
     title: msg("Open subagents and side chats in"),
     to: "chat",

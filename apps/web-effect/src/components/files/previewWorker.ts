@@ -1,6 +1,7 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -144,37 +145,66 @@ export const makePreviewWorkerHost = Effect.fn("PreviewWorkerHost.make")(functio
   return { start, ask, post, stop };
 });
 
+/** A failed download, and whether asking again may succeed. */
+class DownloadFailure extends Schema.TaggedError<DownloadFailure>()("DownloadFailure", {
+  error: PreviewError,
+  retry: Schema.Boolean,
+}) {}
+
 /**
  * apps/web's readBoundedDocument: downloads a preview's file, failing as `document-too-large`
- * past `maxBytes`, from the known `sizeBytes`, the response's size or while downloading.
- * Interrupted, the download is aborted.
+ * past `maxBytes`, from the known `sizeBytes`, the response's size or while downloading. A
+ * download cut by a dropped connection is tried once more after a wait, as apps/web's
+ * downloadWithRetry. Interrupted, the download is aborted.
  */
-export const readPreviewBytes = Effect.fn("readPreviewBytes")(function* (
+export const readPreviewBytes = (
   url: string,
   maxBytes: number,
   sizeBytes?: number,
-): Effect.fn.Return<ArrayBuffer, PreviewError, HttpClient.HttpClient | Scope.Scope> {
+): Effect.Effect<ArrayBuffer, PreviewError, HttpClient.HttpClient> =>
+  readPreviewBytesOnce(url, maxBytes, sizeBytes).pipe(
+    Effect.retry({
+      times: 1,
+      schedule: Schedule.spaced(DOWNLOAD_RETRY_DELAY),
+      while: (failure) => failure.retry && !url.startsWith("blob:"),
+    }),
+    Effect.mapError((failure) => failure.error),
+  );
+
+/** apps/web's downloadWithRetry wait: at once, the connection is still down. */
+export const DOWNLOAD_RETRY_DELAY = Duration.seconds(2);
+
+const readPreviewBytesOnce = Effect.fn("readPreviewBytes")(function* (
+  url: string,
+  maxBytes: number,
+  sizeBytes?: number,
+): Effect.fn.Return<ArrayBuffer, DownloadFailure, HttpClient.HttpClient | Scope.Scope> {
+  const fail = (error: PreviewError, retry = false) => new DownloadFailure({ error, retry });
   if (sizeBytes !== undefined && sizeBytes > maxBytes) {
-    return yield* failureCode("document-too-large", sizeBytes);
+    return yield* fail(failureCode("document-too-large", sizeBytes));
   }
   // Scoped, so a download rejected before its body is read is cancelled at once.
   const client = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response = yield* client
     .get(url)
-    .pipe(Effect.mapError(() => failureCode("document-unavailable")));
+    .pipe(Effect.mapError(() => fail(failureCode("document-unavailable"), true)));
   const total = responseSize(response) ?? sizeBytes;
   if (response.status === 413 || (total ?? 0) > maxBytes) {
-    return yield* failureCode("document-too-large", total);
+    return yield* fail(failureCode("document-too-large", total));
   }
   if (response.status < 200 || response.status >= 300) {
-    return yield* failureCode("document-unavailable");
+    // A 4xx is the host refusing the file; a tunnel answers with a 5xx while its host is away.
+    return yield* fail(
+      failureCode("document-unavailable"),
+      response.status < 400 || response.status >= 500,
+    );
   }
   const { chunks, size } = yield* Stream.runFoldEffect(
-    response.stream.pipe(Stream.mapError(() => failureCode("document-unavailable"))),
+    response.stream.pipe(Stream.mapError(() => fail(failureCode("document-unavailable"), true))),
     () => ({ chunks: new Array<Uint8Array>(), size: 0 }),
     (read, chunk) => {
       const size = read.size + chunk.length;
-      if (size > maxBytes) return Effect.fail(failureCode("document-too-large"));
+      if (size > maxBytes) return Effect.fail(fail(failureCode("document-too-large")));
       read.chunks.push(chunk);
       return Effect.succeed({ chunks: read.chunks, size });
     },

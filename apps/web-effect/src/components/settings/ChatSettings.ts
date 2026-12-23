@@ -205,6 +205,42 @@ function ChatSettingsView(h: CoreFormH, { m, client, device, model }: CoreFormCo
       ],
     }),
     Settings.Section(h, {
+      id: "file-links",
+      title: m(msg("File links")),
+      children: [
+        Settings.Row(h, {
+          id: "file-link-open-target",
+          title: settingTitle("file-link-open-target", m),
+          description: m(
+            msg(
+              "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.",
+            ),
+          ),
+          reset:
+            client.fileLinkOpenTarget !== DEFAULTS.fileLinkOpenTarget
+              ? Settings.ResetButton(h, {
+                  label: m(msg("Reset where file links open to default")),
+                  onPress: setClient({ fileLinkOpenTarget: DEFAULTS.fileLinkOpenTarget }),
+                })
+              : null,
+          control: SettingsSelect(h, {
+            key: "file-link-open-target",
+            value: client.fileLinkOpenTarget,
+            label: m(msg("Open file links in")),
+            options: [
+              { value: "dialog", label: m(msg("Dialog")) },
+              { value: "panel", label: m(msg("Side panel")) },
+            ],
+            onChange: (value) =>
+              value === "dialog" || value === "panel"
+                ? setClient({ fileLinkOpenTarget: value })
+                : undefined,
+            width: "w-auto",
+          }),
+        }),
+      ],
+    }),
+    Settings.Section(h, {
       id: "side-threads",
       title: m(msg("Subagents and side chats")),
       children: [

@@ -106,6 +106,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Resize image attachments"), [], resizeImagesDiffer],
   [msg("Follow-up behavior"), ["followUpBehavior"]],
   [msg("Open subagents and side chats in"), ["sideThreadOpenTarget"]],
+  [msg("Open file links in"), ["fileLinkOpenTarget"]],
   [msg("Open threads at your last message"), ["openThreadsAtLastUserMessage"]],
   [msg("Tool calls in chat"), ["toolCallVisibility"]],
   [msg("Screen reader announcements"), ["screenReaderAnnouncements"]],

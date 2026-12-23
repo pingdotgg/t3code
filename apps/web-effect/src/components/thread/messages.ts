@@ -274,7 +274,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     directory: Schema.optional(Schema.Boolean),
     /** A relative chat link as written, looked up as apps/web's before the panel opens it. */
     lookup: Schema.optional(Schema.Struct({ path: Schema.String, rowId: Schema.String })),
+    /** A chat file link: it opens where "Open file links in" says, as apps/web's. */
+    link: Schema.optional(Schema.Boolean),
   },
+  ClosedFileDialog: {},
+  PressedFileDialogOpenInPanel: {},
+  RequestedFileDialogFolder: { path: Schema.String },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },
   /** "Preview media" on a relative chat link: found as apps/web's resolveHostPath, then shown. */
   RequestedPreviewMedia: {

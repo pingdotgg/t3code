@@ -1,4 +1,5 @@
 import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -55,6 +56,7 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   FileManagerRevealKind,
+  isLocalEditorFileUrl,
   PullRequestContextMetadata,
   ThreadId,
   OrchestrationV2MessageMediaSizes,
@@ -65,7 +67,7 @@ import {
   literalFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { isWindowsDrivePath } from "@t3tools/shared/path";
+import { fileBasename, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -76,7 +78,7 @@ import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
-import { isElectron } from "./desktop.ts";
+import { desktopBridge, isElectron } from "./desktop.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -216,7 +218,7 @@ function ensureWordsInitialized(): boolean {
 }
 
 /** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
-const MATH_CANDIDATE = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/;
+const MATH_CANDIDATE = /[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
 
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
@@ -488,7 +490,8 @@ function renderUncachedWordsHtml(
         : {}),
     };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
-    const source = markdown;
+    // An agent's reply: a Codex question block that ends it renders without its `:::` lines.
+    const source = insights && !userMessage ? blankCodexQuestionFences(markdown) : markdown;
     const insight = openInsights ? insightSource(source, render) : null;
     const probeSource = preview || userMessage ? null : rawBreakProbeSource(source);
     const probe =
@@ -934,15 +937,16 @@ const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
 const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
 // Brackets must pair up, and a signed or priced number is not a name, so prose like
-// `(Next.js 15)` or `$1.5M` cannot hide the file name after it.
+// `(Next.js 15)` or `$1.5M` cannot hide the file name after it. A leading dot only
+// opens a folder, as in `.github/workflows/ci.yml`.
 const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
-  String.raw`^(?:\/|(?:\.{1,2}\/)*)(?![.\/\-]|[+$]\$?\d+\.\d)` +
+  String.raw`^(?:~?\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
     String.raw`(?:${FENCE_FILENAME_CHAR}|\[${FENCE_FILENAME_CHAR}+\]|\[\[${FENCE_FILENAME_CHAR}+\]\]|\(${FENCE_FILENAME_CHAR}+\))+` +
     String.raw`\.[A-Za-z0-9]+$`,
   "u",
 );
 // Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
-const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
 /** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
 export function extractFenceTitle(meta: string | null | undefined): string | null {
@@ -1698,6 +1702,24 @@ type ChipMode = "link" | "menu" | "inert";
 const chipTargets = new WeakMap<Element, FileChipTarget>();
 
 /** File links and file-path code spans become file chips, as apps/web's ChatMarkdown draws them. */
+/** A link to a local file or editor URL keeps only its text. */
+function unwrapLocalFileLinks(node: HTMLElement) {
+  for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const href = anchor.getAttribute("href") ?? "";
+    if (parseMarkdownFileLink(href) !== null || isLocalEditorFileHref(href)) {
+      anchor.replaceWith(...anchor.childNodes);
+    }
+  }
+}
+
+const isLocalEditorFileHref = (href: string) => {
+  try {
+    return isLocalEditorFileUrl(new URL(href));
+  } catch {
+    return false;
+  }
+};
+
 function fileChips(
   node: HTMLElement,
   cwd: string | undefined,
@@ -1963,7 +1985,10 @@ function drawSource(
       input.mediaSizes,
     );
     node.replaceChildren(template.content);
-    autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
+    // apps/web's sourceControlContent: an issue's or change request's paths are its author's,
+    // not this machine's, so they stay as written.
+    const forgeContent = Boolean(input.changeRequest ?? input.mediaPage);
+    if (!forgeContent) autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
     if (input.userMessage !== true) tagSpeechMath(node, markdown, offset);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
@@ -1973,11 +1998,13 @@ function drawSource(
       const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
       if (citation !== null) replaceWithCitationCard(anchor, citation, resolve);
     }
-    fileChips(node, input.cwd, handlers.chips, resolve, {
-      windowsDrivePaths: input.windowsDrivePaths,
-      homeDirectory: input.homeDirectory,
-      baseDir: input.baseDir,
-    });
+    if (forgeContent) unwrapLocalFileLinks(node);
+    else
+      fileChips(node, input.cwd, handlers.chips, resolve, {
+        windowsDrivePaths: input.windowsDrivePaths,
+        homeDirectory: input.homeDirectory,
+        baseDir: input.baseDir,
+      });
     decorateLinks(node, input, resolve);
     const pendingTasks = taskLists(
       node,
@@ -2128,6 +2155,15 @@ function listenForImagePreview(
   node.addEventListener("keydown", press);
 }
 
+/** Native word selection stops at spaces, dots and hyphens, so a double-click takes a whole snippet. */
+function listenForInlineCodeSelect(node: HTMLElement) {
+  node.addEventListener("dblclick", (event) => {
+    const code = event.target instanceof Element ? event.target.closest("code") : null;
+    if (code === null || code.closest("pre") !== null || !node.contains(code)) return;
+    node.ownerDocument.getSelection()?.selectAllChildren(code);
+  });
+}
+
 /** apps/web ChatMarkdown's copy: a selection copies as the Markdown it renders, beside its HTML. */
 function listenForMarkdownCopy(node: HTMLElement) {
   node.addEventListener("copy", (event) => {
@@ -2181,6 +2217,7 @@ export const MountWordsMarkdown = Mount.make(
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, ({ items, index }) => runFork(lightbox.show({ items, index })));
         listenForMarkdownCopy(node);
+        listenForInlineCodeSelect(node);
         listenForFragmentLinks(node);
       }
       yield* Effect.addFinalizer(() => Effect.sync(() => cancelDetachedImages(node)));
@@ -2465,6 +2502,7 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "gallery", gallery: { items, index }, hosts }),
         );
         listenForMarkdownCopy(node);
+        listenForInlineCodeSelect(node);
         listenForFragmentLinks(node);
         // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
         node.addEventListener("requestedretry", (event) => {
@@ -2714,6 +2752,8 @@ export const ChatMarkdownMessage = UiSchema.TaggedEnum({
   },
   PickedFileAction: { value: Schema.String },
   FailedDownloadFile: { message: Schema.String },
+  CopiedFile: { name: Schema.String },
+  FailedCopyFile: { message: Schema.NullOr(Schema.String) },
   PressedRunCommand: { command: Schema.String },
   PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
@@ -3060,6 +3100,69 @@ class DownloadFile extends Command.Service<DownloadFile>()("t3/markdown/Download
   );
 }
 
+/** apps/web's copyFileToClipboard: desktop puts the file itself on the OS clipboard. */
+export class CopyFile extends Command.Service<CopyFile>()("t3/markdown/CopyFile", {
+  args: { environmentId: Schema.NullOr(Schema.String), cwd: Schema.String, path: Schema.String },
+  success: Schema.Union([ChatMarkdownMessage, Component.Noop]),
+  // A newer copy takes the clipboard; desktop answers the older one "superseded".
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ environmentId, cwd, path }) => {
+        const absolutePath = resolveWorkspaceFilePath(path, cwd);
+        const name = fileBasename(absolutePath);
+        return api
+          .absoluteAssetUrl({ _tag: "draft-workspace-file", cwd, path, disposition: "attachment" })
+          .pipe(
+            Effect.mapError((error) => ThreadApi.threadApiErrorText(error)),
+            Effect.flatMap((url) =>
+              Effect.tryPromise({
+                try: async () =>
+                  (await desktopBridge?.copyFile?.({
+                    environmentId,
+                    path: absolutePath,
+                    url,
+                    name,
+                  })) ?? "clipboard-failed",
+                catch: () => null,
+              }),
+            ),
+            Effect.match({
+              onSuccess: (result) =>
+                result === "copied"
+                  ? ChatMarkdownMessage.CopiedFile({ name })
+                  : result === "superseded"
+                    ? Component.noop
+                    : ChatMarkdownMessage.FailedCopyFile({ message: result }),
+              onFailure: (message) => ChatMarkdownMessage.FailedCopyFile({ message }),
+            }),
+          );
+      };
+    }),
+  );
+}
+
+const COPY_FILE_TOAST = "markdown-file-copy";
+
+/** apps/web's copy failure texts, by desktop's result; any other text is the request's own. */
+const copyFileFailure = (m: M, failure: string | null) => {
+  switch (failure) {
+    case "web-page":
+      return m(msg("This link returned a web page instead of media. Open the original URL."));
+    case "write-failed":
+      return m(msg("The file could not be saved on this computer. Check its free disk space."));
+    case "fetch-failed":
+      return m(msg("The file could not be fetched. Check the connection and try again."));
+    case null:
+    case "clipboard-failed":
+      return m(msg("Please try again."));
+    default:
+      return failure;
+  }
+};
+
 const openFileEvent = (target: FileChipTarget) =>
   ChatMarkdownEvents.RequestedOpenFile({
     path: withoutTrailingSeparator(target.path),
@@ -3099,6 +3202,7 @@ const fileMenuContext = (
   canOpenInBrowser: props.canOpenInBrowser === true,
   cwd: props.cwd,
   macHost: typeof navigator !== "undefined" && isMacPlatform(navigator.platform),
+  canCopyFiles: typeof desktopBridge?.copyFile === "function",
   resolve,
 });
 
@@ -3365,6 +3469,27 @@ export const ChatMarkdown = Html.component({
             }),
           );
         }
+        if (value === "copy-file") {
+          const cwd = $.props.cwd;
+          if (cwd === undefined) return closed;
+          const m = messagesFor($.reads.i18n.locale);
+          return closed
+            .send(
+              Toast.Owner,
+              Toast.add({
+                id: COPY_FILE_TOAST,
+                variant: "loading",
+                title: m(msg("Copying file…")),
+              }),
+            )
+            .run(
+              CopyFile.make({
+                environmentId: $.props.environmentId ?? null,
+                cwd,
+                path: withoutTrailingSeparator(target.path),
+              }),
+            );
+        }
         if (value === "download") {
           const cwd = $.props.cwd;
           return cwd === undefined
@@ -3420,6 +3545,30 @@ export const ChatMarkdown = Html.component({
               }),
             );
         }
+      },
+      CopiedFile: ($, { name }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: COPY_FILE_TOAST,
+            variant: "success",
+            title: m(msg("File copied")),
+            description: name,
+          }),
+        );
+      },
+      FailedCopyFile: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: COPY_FILE_TOAST,
+            variant: "error",
+            title: m(msg("Could not copy file")),
+            description: copyFileFailure(m, message),
+          }),
+        );
       },
       FailedDownloadFile: ($, { message }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -3756,6 +3905,7 @@ export const ChatMarkdown = Html.component({
       ResolveMarkdownImages.layer,
       PreviewMedia.layer,
       DownloadFile.layer,
+      CopyFile.layer,
       ResolveOpenInDiff.layer,
       ShowNativeMenu.layer,
       ShowLightbox.layer,

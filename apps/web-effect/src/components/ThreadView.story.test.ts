@@ -356,6 +356,65 @@ describe("ThreadView", () => {
       }),
   );
 
+  it.effect(
+    "a chat file link opens in a dialog, or the side panel as set, as apps/web (#63563)",
+    () =>
+      Effect.gen(function* () {
+        const link = ThreadViewMessage.RequestedOpenFileInPanel({
+          path: "src/app.ts",
+          line: 3,
+          link: true,
+        });
+        const open = (fileLinkOpenTarget: "dialog" | "panel") =>
+          Story.make(ThreadView, props).pipe(
+            Effect.map((s) =>
+              s
+                .loaded("worktreeSetup", null)
+                .keepPending("config")
+                .keepPending("serverOrigin")
+                .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, fileLinkOpenTarget })
+                .loaded("thread", snapshot([["m-1", "hello"]]))
+                .loaded("childInputs", [])
+                .send(link),
+            ),
+          );
+        const dialog = yield* open("dialog");
+        assert.deepStrictEqual(dialog.model.fileDialog, { path: "src/app.ts", line: 3, reveal: 1 });
+        assert.isNull(dialog.model.panelRequest);
+        // "Open in panel" hands the file over to the side panel and closes the dialog.
+        dialog.send(ThreadViewMessage.PressedFileDialogOpenInPanel()).emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenFile({ path: "src/app.ts", line: 3 }),
+          }),
+        );
+        assert.isNull(dialog.model.fileDialog);
+        // A folder still opens in the panel.
+        dialog
+          .send(
+            ThreadViewMessage.RequestedOpenFileInPanel({
+              path: "src",
+              line: 1,
+              link: true,
+              directory: true,
+            }),
+          )
+          .emitted(
+            ThreadViewEvents.RequestedToggleDiffPanel({
+              ask: PanelAsk.OpenFile({ path: "src", line: 1, directory: true }),
+            }),
+          );
+        assert.isNull(dialog.model.fileDialog);
+
+        const panel = yield* open("panel");
+        panel.emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenFile({ path: "src/app.ts", line: 3 }),
+          }),
+        );
+        assert.isNull(panel.model.fileDialog);
+      }),
+  );
+
   it.effect("settles through App so the next thread opens, as apps/web's title menu", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

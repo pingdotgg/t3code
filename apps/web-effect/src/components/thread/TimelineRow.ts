@@ -5024,6 +5024,9 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
               title: row.title,
               height: row.height,
               theme: props.theme,
+              ...(props.guestShareId === null && props.environmentId !== undefined
+                ? { environmentId: props.environmentId }
+                : {}),
             },
             onEmit: (event) =>
               TimelineRowMessage.ChangedAppFullscreen({ fullscreen: event.fullscreen }),
