@@ -651,6 +651,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
           ),
+          message(
+            escaped,
+            "heron-html",
+            "assistant",
+            'See <A HREF="https://example.test/html-hidden">\\_\\_html\\_\\_.py</A>, Array<A>, and `<a href="https://x.dev/html-code">code</a>`',
+          ),
+          message(escaped, "heron-user-html", "user", 'Raw <a href="https://example.test/user-html-kept">label</a>'),
         ],
         projections.apply,
         { discard: true },
@@ -693,6 +700,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ],
         [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
         [String.raw`fenced\_kept`, String.raw`fenced\_kept`],
+        ["__html__.py", "See __html__.py, Array<A>"],
+        ["html-code", 'href="https://x.dev/html-code">code</a>'],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -718,9 +727,11 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "bar_(baz)",
         "double-hidden",
         "fenced_kept",
+        "html-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
+      assert.lengthOf((yield* search.search({ query: "user-html-kept" })).matches, 1);
     }),
   );
 });
