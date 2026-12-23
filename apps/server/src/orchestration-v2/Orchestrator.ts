@@ -21284,6 +21284,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return "superseded" as const;
           }
           if (input.action === "settle") {
+            const { runs } = yield* projectionStore
+              .getThreadRecords(input.threadId, ["runs"], { runStatuses: ["queued"] })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+                ),
+              );
+            if (runs.some((run) => run.queueHeld !== true)) {
+              return yield* new OrchestratorDispatchError({
+                commandId: input.commandId,
+                commandType: "thread.settle",
+                cause: "The thread still has a queued follow-up to run before settlement.",
+              });
+            }
             yield* dispatchWithReceiptEffect({
               type: "thread.settle",
               commandId: input.commandId,

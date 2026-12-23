@@ -1846,7 +1846,9 @@ const make = Effect.gen(function* () {
         }
         if (
           following.some(
-            (candidate) => candidate.status !== "queued" && !isTerminalRunStatus(candidate.status),
+            (candidate) =>
+              !isTerminalRunStatus(candidate.status) &&
+              (candidate.status !== "queued" || candidate.queueHeld !== true),
           )
         )
           return false;
