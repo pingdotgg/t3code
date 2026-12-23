@@ -1566,6 +1566,65 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const steered = yield* turn.steer("then run $zebra-probe").pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      // Either the skill is bound to the steer, or the steer is declined and runs as its own turn.
+      const steers = controller.requests().filter((request) => request.method === "turn/steer");
+      if (steered._tag === "Failure") {
+        assert.equal(steered.failure._tag, "ProviderAdapterSteerDeclinedError");
+        assert.lengthOf(steers, 0);
+      } else {
+        const params = steers[0]?.params as
+          | { readonly input: ReadonlyArray<{ readonly type: string }> }
+          | undefined;
+        assert.isTrue(
+          params?.input.some((item) => item.type === "skill"),
+          "the steer carried the skill mention as plain text",
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -6531,6 +6590,68 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           .eventsOf("provider_turn.updated")
           .some((e) => e.threadId === childAppThreadId && e.providerTurn.ordinal === 2),
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not leave a finished child running when a fresh session only messages it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-message-finished-child-after-restart",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const phase of ["started", "completed"] as const) {
+                yield* controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "subAgentActivity",
+                    id: "message-after-restart",
+                    kind: "interacted",
+                    agentThreadId: childThreadId,
+                    agentPath: "/root/worker",
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      assert.notEqual(harness.subagents().at(-1)?.status, "running");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("interrupts a messaged child that wakes after Stop without recording it", () =>
+    Effect.gen(function* () {
+      const interruptedTurn = yield* Deferred.make<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-messaged-child-wakes-after-stop",
+        client: {
+          onTurnInterrupt: ({ turnId }) => Deferred.succeed(interruptedTurn, turnId),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "message-before-stop",
+                  kind: "interacted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      yield* controller.emitTurnStarted({ threadId: childThreadId, turnId: "late-child-turn" });
+      assert.equal(yield* Deferred.await(interruptedTurn), "late-child-turn");
+      assert.lengthOf(harness.subagents(), 0);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

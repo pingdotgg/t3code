@@ -158,6 +158,7 @@ vi.mock("./videoAudioSession", () => ({
   useFullscreenVideoOpen: () => false,
 }));
 vi.mock("../state/assets", () => ({
+  useNewSession() {},
   useRefreshAssetUrl: () => audio.refresh,
   useRefreshAssetUrlSuccess: () => async () => {
     const url = await audio.refresh();
@@ -456,7 +457,11 @@ describe("ThreadInlineFilePreview playback", () => {
     root = createRoot(container);
     const openViewer = () =>
       root!.render(
-        createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
+        createElement(AudioFilePreview, {
+          uri: "https://example.com/sound.mp3",
+          environmentId: null,
+          onRetry() {},
+        }),
       );
     await act(async () =>
       root!.render(

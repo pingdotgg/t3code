@@ -101,6 +101,7 @@
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",
     "./clock": "./src/clock.ts",
+    "./thread-jump-hints": "./src/threadJumpHints.ts",
     "./time-order": "./src/timeOrder.ts",
     "./delayed-status": "./src/delayedStatus.ts",
     "./state/connections": "./src/state/connections.ts",
@@ -162,6 +163,7 @@
     "./state/thread-selection": "./src/state/threadSelection.ts",
     "./state/thread-status": "./src/state/threadStatus.ts",
     "./state/thread-list-environments": "./src/state/threadListEnvironments.ts",
+    "./state/saved-drafts": "./src/state/savedDrafts.ts",
     "./state/thread-outbox": "./src/state/threadOutbox.ts",
     "./state/home-project-scopes": "./src/state/homeProjectScopes.ts",
     "./state/thread-order-hold": "./src/state/threadOrderHold.ts",
@@ -188,6 +190,7 @@
     "./work-log/user-input": "./src/work-log/userInput.ts",
     "./work-log/item-detail": "./src/work-log/itemDetail.ts",
     "./work-log/thread-feed": "./src/work-log/threadFeed.ts",
+    "./work-log/run-folds": "./src/work-log/runFolds.ts",
     "./work-log/entry-icon": "./src/work-log/entryIcon.ts",
     "./work-log/presentation": "./src/work-log/presentation.ts",
     "./work-log/tool-presentation": "./src/work-log/toolPresentation.ts",
@@ -219,6 +222,7 @@
     "./pull-request-stack": "./src/pullRequestStack.ts",
     "./pull-request-agent-tasks": "./src/pullRequestAgentTasks.ts",
     "./pull-request-review-drafts": "./src/pullRequestReviewDrafts.ts",
+    "./review-diff-reuse": "./src/reviewDiffReuse.ts",
     "./review-guide-tour": "./src/reviewGuideTour.ts",
     "./state/query-persistence": "./src/state/queryPersistence.ts",
     "./pull-request-markdown": "./src/pullRequestMarkdown.ts",
@@ -256,9 +260,6 @@
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
-  },
-  "scripts": {
-    "test": "vp test run"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

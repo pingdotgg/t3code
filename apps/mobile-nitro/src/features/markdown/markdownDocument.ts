@@ -1026,16 +1026,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
-function wholePreparedMarkdown(
-  text: string,
-  nativeAutolinks: boolean,
-  windowsDrivePaths?: boolean,
-) {
+export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(markdownWithWideListItems(text));
-  return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1073,7 +1066,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       (blocks.finished.wideCount > 0 &&
         blocks.finished.wideCount + countWideListItems(blocks.tail) > MAX_WIDE_LIST_MATCHES)
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return markdownWithMultilineFileLinks(
+        markdownWithoutFileLinks(text, nativeAutolinks),
+        windowsDrivePaths,
+      );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });

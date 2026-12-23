@@ -6,6 +6,7 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  dropUnreadableComposerDrafts,
   flushComposerDrafts,
   scheduleUnusedComposerAttachmentCleanup,
   waitForComposerDraftsLoaded,
@@ -14,7 +15,8 @@ import {
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
-  const attachments = removedMessages.flatMap((message) => message.attachments);
+  const attachments: Array<Parameters<typeof scheduleUnusedComposerAttachmentCleanup>[0][number]> =
+    removedMessages.flatMap((message) => message.attachments);
   const removedCreations = removedMessages.filter((message) => message.creation !== undefined);
   if (removedCreations.length === 0) {
     scheduleUnusedComposerAttachmentCleanup(attachments);
@@ -35,6 +37,7 @@ async function cleanUpRemovedMessages(
         continue;
       }
       const draftKey = `pending-task:${message.messageId}`;
+      attachments.push(...dropUnreadableComposerDrafts((key) => key === draftKey));
       const draft = drafts[draftKey];
       if (draft === undefined) {
         continue;
