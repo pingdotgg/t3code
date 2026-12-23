@@ -82,6 +82,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
+   * A `Redacted` label names the account, so a renewed token is not taken for another login.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
@@ -96,6 +97,9 @@ export function runtimePolicyEnvironment(
   );
 }
 
+const secretDigest = (value: Redacted.Redacted<string>) =>
+  NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex");
+
 /** Tells processes started with different workspace variables apart, without holding a secret. */
 export function runtimePolicyEnvironmentKey(
   policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
@@ -103,10 +107,21 @@ export function runtimePolicyEnvironmentKey(
   return JSON.stringify(
     Object.entries(policy?.environment ?? {})
       .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([name, value]) => [
-        name,
-        NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
-      ]),
+      .map(([name, value]) => [name, secretDigest(value)]),
+  );
+}
+
+/**
+ * Whose variables these are, by `Redacted` label: unchanged when an account's token is renewed.
+ * Without a label the account is unknown, so any other value counts as another account.
+ */
+export function runtimePolicyEnvironmentAccountKey(
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(policy?.environment ?? {})
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [name, value.label ?? secretDigest(value)]),
   );
 }
 
@@ -899,6 +914,8 @@ export interface ProviderAdapterSessionRuntime {
    * resume the conversation, and T3 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
+  readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

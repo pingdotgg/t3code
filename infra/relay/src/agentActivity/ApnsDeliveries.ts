@@ -29,6 +29,7 @@ import {
 } from "./agentActivityPayloads.ts";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
+  ALL_AGENT_ACTIVITY_COPIES,
   type AgentActivityCopy,
   agentActivityCopy,
   liveActivityCopy,
@@ -53,6 +54,8 @@ import { withSpanAttributes } from "../observability.ts";
 
 import {
   alertForAttentionTransition,
+  alertForActivityRows,
+  alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
   rowPhasesChanged,
@@ -216,6 +219,7 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenLiveActivityDelivery | "suppressed" | null {
@@ -253,6 +257,7 @@ function chooseLiveActivityDelivery(input: {
   }
   const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -279,7 +284,17 @@ function chooseLiveActivityDelivery(input: {
               nowMs: input.nowMs,
               includeUnobserved: true,
               copy: agentActivityCopy(input.target.locale),
-            })),
+            }) ??
+            (previousAggregate === null && state
+              ? alertForFirstResult({
+                  nextAggregate,
+                  preferences,
+                  nowMs: input.nowMs,
+                  isPublished: (row) =>
+                    row.environmentId === state.environmentId && row.threadId === state.threadId,
+                  copy: agentActivityCopy(input.target.locale),
+                })
+              : null)),
       }
     : "suppressed";
 }
@@ -686,6 +701,7 @@ const make = Effect.gen(function* () {
     }
     deliveryTarget = currentTarget;
     if (alert) {
+      const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
@@ -704,7 +720,24 @@ const make = Effect.gen(function* () {
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
               copy: agentActivityCopy(currentTarget.locale),
-            }));
+            }) ??
+            (previousAggregate === null
+              ? alertForFirstResult({
+                  nextAggregate: aggregate,
+                  preferences,
+                  nowMs: now.epochMilliseconds,
+                  // The job names no thread, so its alert text identifies the published row. The
+                  // text is in whatever language the device had when the job was queued.
+                  isPublished: (row) =>
+                    ALL_AGENT_ACTIVITY_COPIES.some((copy) => {
+                      const rowAlert = alertForActivityRows([row], copy);
+                      return (
+                        rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                      );
+                    }),
+                  copy: agentActivityCopy(currentTarget.locale),
+                })
+              : null));
     }
     if (
       aggregate !== null &&

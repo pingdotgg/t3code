@@ -1074,7 +1074,9 @@
   "81e88eb7eb09297d": [["repository"], " · Offline"],
   "5cd79b8d0ea64179": ["Ações ", ["term", "select", { "cr": "da solicitação de alteração", "mr": "do merge request", "other": "do pull request" }]],
   "f5241e2cbb0a4c18": "Editar",
+  "208d81634c27618c": "aprovou anteriormente",
   "6e3e39ec5d8319cb": "aprovou",
+  "bfaa7f90c32d95c8": "retirou a aprovação",
   "19457e00ddb1a4bb": "solicitou alterações",
   "c6ddd60e25c3224f": "comentou",
   "4d4125862abfa642": "iniciou uma discussão",
@@ -2509,6 +2511,7 @@
   "f58539dda26ef3a3": "Thread movida",
   "bec2ae5558e973aa": "de outra máquina",
   "50f167ba2a9765f4": "Transferência de contexto",
+  "1ab7245a1a413ac2": "Contexto mesclado de volta. Sua próxima mensagem vai incluí-lo.",
   "5ba1a795e4ccbb92": "Não foi possível mover a thread.",
   "f3ea92a83471df49": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "1c0a01f61338cfd9": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
@@ -2564,6 +2567,8 @@
   "98766e54ad2d4470": "Sem saída.",
   "e49f3905197ce71b": "Não foi possível carregar a saída.",
   "cebc83d08a9ca1ac": "A saída não está mais disponível.",
+  "40adb5cd08074f76": "Saída truncada",
+  "08f051faff6541de": "Copiar caminho do log",
   "2a114c4f5385d50d": "Carregando a saída…",
   "6c7a46304d5a10a9": ["Limite de uso atingido. Tente novamente após ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite de uso atingido.",
@@ -3544,6 +3549,7 @@
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "a74cb03733de05dd": "O T3 Connect retornou um erro",
+  "1c4e7e2f24933ff0": ["O T3 Code em ", ["host"], " retornou um erro"],
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
   "57dea97fc7fb406f": ["O T3 Connect não está ativado em ", ["host"]],
   "ec84381209552a7a": ["O túnel de ", ["host"], " está offline"],
@@ -3574,6 +3580,8 @@
   "5aa542d96a0586e4": "Aguarde um minuto. O T3 Code tenta novamente sozinho.",
   "da20a85d67fc4a71": "Aguarde alguns minutos. O T3 Code tenta novamente sozinho.",
   "e3f82d69d5f4af68": "Se continuar falhando, copie o diagnóstico e relate o problema.",
+  "4f2ace4d4e73132b": ["Tente novamente. Se continuar falhando, reinicie o T3 Code em ", ["host"], "."],
+  "559fd34749ff5eb2": ["Se isso não ajudar, copie o diagnóstico e procure o ID de rastreamento no log do T3 Code em ", ["host"], "."],
   "22c061bbf746d551": ["Verifique se ", ["host"], " está ativo e com o T3 Code em execução."],
   "39eb7a38b5f05efa": ["Uma VPN ou um exit node do Tailscale em ", ["host"], " pode bloquear o túnel (porta 7844). Desative-o ou libere o túnel."],
   "3819e28f9f4791d8": ["Abra ou reinicie o T3 Code em ", ["host"], "."],
@@ -4182,6 +4190,7 @@
   "1d14864a4e15c953": "Não foi possível concluir a gravação de voz.",
   "30ddc1e7b6b674a5": "O rascunho mudou durante a entrada de voz. A transcrição não foi adicionada.",
   "b41988d3bac56d0c": "Nenhuma fala detectada.",
+  "4250f1bc9600c13a": "Nenhum arquivo nesse caminho corresponde a uma variante de modelo compatível que ainda não esteja instalada.",
   "7f312331e19e4fea": "A transcrição ao vivo parou de responder.",
   "2dbbedc82a1e6f3b": "A transcrição de voz foi cancelada.",
   "3fe7f357b504912f": "O consentimento de voz foi revogado.",
@@ -6176,9 +6185,17 @@
   "9a6397f82ad26163": ["Abrir discussão resolvida em ", ["path"]],
   "2ea75752b27ee653": ["Abrir discussão não resolvida em ", ["path"]],
   "61f42539358d6835": ["Ver commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " aprovou anteriormente" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " aprovou" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " retirou a aprovação" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
@@ -7529,5 +7546,9 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "76d971e4bb0bb02c": "O login do T3 Connect não carregou.",
+  "55253b2649fa3c7a": "O login do T3 Connect deste dispositivo não carregou",
+  "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
+  "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações.",
   "69b9a667f6add019": ["Referência em ", ["source"]]
 }

@@ -466,6 +466,8 @@ const copies = new Map(LOCALES.map((locale) => [locale, makeCopy(locale)]));
 
 export const ENGLISH_AGENT_ACTIVITY_COPY = copies.get("en")!;
 
+export const ALL_AGENT_ACTIVITY_COPIES: ReadonlyArray<AgentActivityCopy> = [...copies.values()];
+
 /** Copy for a device's stored locale; unknown or missing locales get English. */
 export function agentActivityCopy(locale: string | null | undefined): AgentActivityCopy {
   const resolved = resolveAgentActivityLocale(locale);
