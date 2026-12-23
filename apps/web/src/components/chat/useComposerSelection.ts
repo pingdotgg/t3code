@@ -1,7 +1,12 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -17,7 +22,9 @@ import {
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
 import {
   draftModelSelectionApplies,
@@ -53,6 +60,7 @@ interface ComposerSelectionInput {
   readonly runtimeMode: RuntimeMode;
   readonly isLocalDraftThread: boolean;
   readonly canOverrideServerThreadEnvMode: boolean;
+  readonly isLocalAutoThread: boolean;
   readonly setPendingServerThreadEnvModeEntry: Dispatch<
     SetStateAction<{ readonly threadId: ThreadId; readonly mode: DraftThreadEnvMode } | null>
   >;
@@ -82,6 +90,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     runtimeMode,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
+    isLocalAutoThread,
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
@@ -95,6 +104,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
@@ -251,8 +263,28 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
+  const keepThreadLocal = async (threadId: ThreadId) => {
+    const result = await updateThreadMetadata({
+      environmentId,
+      input: { threadId, autoWorktree: false },
+    });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: messages(msg("Could not switch to the current checkout")),
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+          messages(msg("An error occurred.")),
+      }),
+    );
+  };
   const onEnvModeChange = (mode: DraftThreadEnvMode) => {
     if (multipleModelSelections !== null) return;
+    if (isLocalAutoThread) {
+      if (mode === "local" && activeThread) void keepThreadLocal(activeThread.id);
+      return;
+    }
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     if (canOverrideServerThreadEnvMode) {
       if (activeThread) setPendingServerThreadEnvModeEntry({ threadId: activeThread.id, mode });

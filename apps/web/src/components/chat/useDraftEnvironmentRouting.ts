@@ -24,6 +24,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
+import { offersAutoWorktree, withoutAutoEnvMode } from "@t3tools/shared/projectSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
@@ -90,11 +91,6 @@ function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedPr
   return retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000));
 }
 
-// The base a new worktree starts from follows the draft to another machine when it exists there.
-function worktreeBase(draft: DraftSessionState) {
-  return draft.envMode === "worktree" && draft.worktreePath === null ? draft.branch : null;
-}
-
 function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) {
   return (
     draft.environmentId !== projectRef.environmentId || draft.projectId !== projectRef.projectId
@@ -128,6 +124,22 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     projectGroupingSettings,
     sendInFlightRef,
   } = input;
+  // Auto becomes a new worktree on a machine that cannot start it with this provider.
+  const startsInWorktree = useStableCallback(
+    (envMode: DraftSessionState["envMode"], environmentId: EnvironmentId) =>
+      (offersAutoWorktree(
+        environmentById.get(environmentId)?.serverConfig?.environment.capabilities,
+        selectedProvider,
+      )
+        ? envMode
+        : withoutAutoEnvMode(envMode)) === "worktree",
+  );
+  // The base a new worktree starts from follows the draft to another machine when it exists there.
+  const worktreeBase = useStableCallback((draft: DraftSessionState) =>
+    startsInWorktree(draft.envMode, draft.environmentId) && draft.worktreePath === null
+      ? draft.branch
+      : null,
+  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
@@ -245,7 +257,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       !shouldBalance &&
       (!isGitRepo ||
         activeProjectIsScratch ||
-        originalDraft.envMode !== "worktree" ||
+        !startsInWorktree(originalDraft.envMode, originalDraft.environmentId) ||
         originalDraft.worktreePath !== null ||
         originalDraft.branch !== null)
     )
@@ -258,7 +270,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         latestDraft === originalDraft ||
         // The picker may fill an empty base while any of the routing reads are pending.
         // A local pick also switches to manual. Accept that only when staying on this machine.
-        (originalDraft.envMode === "worktree" &&
+        (startsInWorktree(originalDraft.envMode, originalDraft.environmentId) &&
           originalDraft.branch === null &&
           latestDraft?.branch != null &&
           shallow(latestDraft, {
@@ -335,7 +347,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
-      const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
+      const isWorktree = startsInWorktree(
+        workspace.envMode ?? originalDraft.envMode,
+        projectRef.environmentId,
+      );
       const branch =
         isWorktree && (moved || originalDraft.branch === null)
           ? await readWorktreeBase(projectRef, originalDraft.branch)
@@ -420,10 +435,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               latest.branch !== base
             )
               return;
-            const branch =
-              (resolvedWorkspace.envMode ?? draft.envMode) !== "worktree"
-                ? null
-                : (resolvedBase ?? base);
+            const branch = startsInWorktree(
+              resolvedWorkspace.envMode ?? draft.envMode,
+              projectRef.environmentId,
+            )
+              ? (resolvedBase ?? base)
+              : null;
             if (branch !== base)
               setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
           },
@@ -441,6 +458,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     getDraftSession,
     setDraftThreadContext,
     readWorktreeBaseStable,
+    startsInWorktree,
+    worktreeBase,
   ]);
   // A change in flight belongs to the draft and project it started on.
   const environmentChangeRef = useRef<{
@@ -607,7 +626,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const keptBase =
         moved &&
         resolvedBase !== null &&
-        (workspace.envMode ?? currentDraft.envMode) === "worktree" &&
+        startsInWorktree(workspace.envMode ?? currentDraft.envMode, projectRef.environmentId) &&
         worktreeBase(currentDraft) === base
           ? { branch: resolvedBase }
           : {};

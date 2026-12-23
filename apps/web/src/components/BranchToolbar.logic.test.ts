@@ -21,6 +21,8 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
         nextWorktreePath: null,
         currentWorktreePath: "/repo/.t3/worktrees/feature-a",
         effectiveEnvMode: "worktree",
+        automatic: false,
+        draftEnvMode: "worktree",
       }),
     ).toBe("local");
   });
@@ -31,8 +33,21 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
         nextWorktreePath: "/repo/.t3/worktrees/feature-a",
         currentWorktreePath: null,
         effectiveEnvMode: "local",
+        automatic: false,
+        draftEnvMode: "local",
       }),
     ).toBe("worktree");
+  });
+
+  it("keeps a draft's Auto when the base branch fills in for a provider without it", () => {
+    const fill = {
+      nextWorktreePath: null,
+      currentWorktreePath: null,
+      effectiveEnvMode: "worktree",
+      draftEnvMode: "auto",
+    } as const;
+    expect(resolveDraftEnvModeAfterBranchChange({ ...fill, automatic: true })).toBe("auto");
+    expect(resolveDraftEnvModeAfterBranchChange({ ...fill, automatic: false })).toBe("worktree");
   });
 });
 

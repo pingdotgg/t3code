@@ -72,7 +72,7 @@ import {
   resolveQuickAction,
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
-import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
+import { type EnvMode, toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -186,6 +186,8 @@ interface ThreadGitActionsControlProps extends GitActionsViewProps {
   name: string;
   activeThreadRef: ScopedThreadRef | null;
   draftId?: DraftId;
+  /** Where the thread will run: a draft's own mode can be one its provider does not offer. */
+  envMode: EnvMode;
 }
 
 interface PendingDefaultBranchAction {
@@ -2211,6 +2213,7 @@ export default function ThreadGitActionsControl({
   name,
   activeThreadRef,
   draftId,
+  envMode,
   ...view
 }: ThreadGitActionsControlProps) {
   const updateThreadMetadata = useAtomCommand(
@@ -2300,9 +2303,7 @@ export default function ThreadGitActionsControl({
   });
 
   const isSelectingWorktreeBase =
-    !activeServerThread &&
-    activeDraftThread?.envMode === "worktree" &&
-    activeDraftThread.worktreePath === null;
+    !activeServerThread && envMode === "worktree" && activeDraftThread?.worktreePath === null;
 
   // Until a clone finishes, the status names an unborn HEAD that the repository may never have.
   const activeProjectClone = useProjectClone(

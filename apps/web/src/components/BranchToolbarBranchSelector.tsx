@@ -262,6 +262,8 @@ export function BranchToolbarBranchSelector({
       nextWorktreePath: worktreePath,
       currentWorktreePath: activeWorktreePath,
       effectiveEnvMode,
+      automatic,
+      draftEnvMode: draftThread?.envMode,
     });
     setDraftThreadContext(draftId ?? threadRef, {
       branch,

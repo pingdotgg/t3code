@@ -3842,6 +3842,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
+    /** Keeps an Auto thread in the project checkout: its edits stop waiting for a worktree. */
+    autoWorktree: Schema.optional(Schema.Literal(false)),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),

@@ -176,7 +176,8 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import {
-  providerSupportsAutoWorktree,
+  offersAutoWorktree,
+  waitsForAutoWorktree,
   resolveProjectSettings,
   withoutAutoEnvMode,
 } from "@t3tools/shared/projectSettings";
@@ -2735,19 +2736,19 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   // Auto is a choice for a new thread on a provider that can hold back its edits.
-  const offersAutoWorktree =
+  const offersAuto =
     isLocalDraftThread &&
-    serverConfig?.environment.capabilities.autoWorktree === true &&
-    providerSupportsAutoWorktree(selectedProvider);
+    offersAutoWorktree(serverConfig?.environment.capabilities, selectedProvider);
+  const isLocalAutoThread =
+    isServerThread && activeThread !== undefined && waitsForAutoWorktree(activeThread);
   const requestedEnvMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
-  const envMode: DraftThreadEnvMode =
-    isServerThread && activeThread?.autoWorktree === true && activeWorktreePath === null
-      ? "auto"
-      : offersAutoWorktree
-        ? requestedEnvMode
-        : withoutAutoEnvMode(requestedEnvMode);
+  const envMode: DraftThreadEnvMode = isLocalAutoThread
+    ? "auto"
+    : offersAuto
+      ? requestedEnvMode
+      : withoutAutoEnvMode(requestedEnvMode);
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
@@ -3633,6 +3634,7 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
+    isLocalAutoThread,
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
@@ -4720,7 +4722,8 @@ export default function ChatView(props: ChatViewProps) {
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
                                   envMode={envMode}
-                                  offersAutoWorktree={offersAutoWorktree}
+                                  offersAutoWorktree={offersAuto}
+                                  canKeepLocal={isLocalAutoThread && canOperateThread}
                                   {...(canOverrideServerThreadEnvMode
                                     ? {
                                         activeThreadBranchOverride: activeThreadBranch,
@@ -4858,7 +4861,8 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}
-                  offersAutoWorktree={offersAutoWorktree}
+                  offersAutoWorktree={offersAuto}
+                  canKeepLocal={isLocalAutoThread && canOperateThread}
                   {...(canOverrideServerThreadEnvMode
                     ? {
                         activeThreadBranchOverride: activeThreadBranch,

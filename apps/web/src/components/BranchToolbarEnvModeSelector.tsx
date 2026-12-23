@@ -31,6 +31,7 @@ interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
+  offersNewWorktree: boolean;
   offersAutoWorktree: boolean;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
@@ -43,6 +44,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   forceNewWorktree = false,
   envLocked,
   effectiveEnvMode,
+  offersNewWorktree,
   offersAutoWorktree,
   activeWorktreePath,
   onEnvModeChange,
@@ -63,7 +65,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       value: "local",
       label: resolveCurrentWorkspaceLabel(activeWorktreePath, m),
     },
-    { value: "worktree", label: resolveEnvModeLabel("worktree", m) },
+    ...(offersNewWorktree
+      ? [{ value: "worktree", label: resolveEnvModeLabel("worktree", m) }]
+      : []),
     ...(offersAutoWorktree ? [{ value: "auto", label: resolveEnvModeLabel("auto", m) }] : []),
     ...(showPreviousWorktree && previousWorktreeLabel
       ? [{ value: PREVIOUS_WORKTREE_SELECT_VALUE, label: previousWorktreeLabel }]
@@ -182,12 +186,14 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
               {resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
             </span>
           </SelectItem>
-          <SelectItem value="worktree">
-            <span className="inline-flex items-center gap-1.5">
-              <FolderGit2Icon className="size-3" />
-              {resolveEnvModeLabel("worktree", m)}
-            </span>
-          </SelectItem>
+          {offersNewWorktree ? (
+            <SelectItem value="worktree">
+              <span className="inline-flex items-center gap-1.5">
+                <FolderGit2Icon className="size-3" />
+                {resolveEnvModeLabel("worktree", m)}
+              </span>
+            </SelectItem>
+          ) : null}
           {offersAutoWorktree ? (
             <SelectItem value="auto">
               <span className="inline-flex items-center gap-1.5">

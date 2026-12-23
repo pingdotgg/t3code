@@ -105,6 +105,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
+import { waitsForAutoWorktree } from "@t3tools/shared/projectSettings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -5910,7 +5911,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
-    const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
+    // A live session keeps the edit gate it started with, so leaving Auto replaces it.
+    const leavesAutoWorktree =
+      command.type === "thread.metadata.update" &&
+      command.autoWorktree === false &&
+      waitsForAutoWorktree(thread);
+    const workspaceSessionsDetach =
+      workspaceChanged || leavesAutoWorktree || command.type === "thread.workspace.move";
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
@@ -6001,7 +6008,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : command.type === "thread.metadata.update" &&
               command.expectedWorktreePath === undefined &&
               command.continuation === undefined
-            ? "switch worktrees"
+            ? leavesAutoWorktree
+              ? "edit in the current checkout"
+              : "switch worktrees"
             : undefined;
       // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
@@ -6414,6 +6423,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(command.autoWorktree === undefined ? {} : { autoWorktree: command.autoWorktree }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {

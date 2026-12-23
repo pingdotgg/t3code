@@ -225,11 +225,16 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   nextWorktreePath: string | null;
   currentWorktreePath: string | null;
   effectiveEnvMode: EnvMode;
+  /** The base branch was filled in, not picked. */
+  automatic: boolean;
+  draftEnvMode: EnvMode | undefined;
 }): EnvMode {
   const { nextWorktreePath, currentWorktreePath, effectiveEnvMode } = input;
   if (nextWorktreePath) {
     return "worktree";
   }
+  // The provider picked so far may not offer Auto; the next one still can.
+  if (input.automatic && input.draftEnvMode === "auto") return "auto";
   if (effectiveEnvMode === "worktree" && !currentWorktreePath) {
     return "worktree";
   }

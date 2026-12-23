@@ -5604,6 +5604,7 @@
   "a43cf2a1a5360b1d": ["Ninguna pull request coincide con ", ["query"], "."],
   "44de1e00d6788061": "No se encontraron pull requests en este repositorio.",
   "3dfea5720723bed0": "No se pudo reanudar el hilo.",
+  "c48004c2364c57b3": "No se pudo cambiar al checkout actual",
   "6d933a30db34b594": "Anotación adjuntada al borrador",
   "e6df81b10404ce9e": "El envío no está disponible ahora mismo. Termina la acción actual y luego envía.",
   "02da35530eecabd3": "Aún se está enviando tu mensaje anterior.",

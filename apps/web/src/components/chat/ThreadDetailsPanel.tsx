@@ -92,6 +92,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
   offersAutoWorktree?: boolean;
+  canKeepLocal?: boolean;
   activeThreadBranchOverride?: string | null;
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
   startFromOrigin: boolean;
@@ -159,6 +160,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     onStartFromOriginChange: props.onStartFromOriginChange,
     envMode: props.envMode,
     offersAutoWorktree: props.offersAutoWorktree ?? false,
+    canKeepLocal: props.canKeepLocal ?? false,
     ...(props.activeThreadBranchOverride !== undefined
       ? { activeThreadBranchOverride: props.activeThreadBranchOverride }
       : {}),
@@ -295,6 +297,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           git:
             show.git && props.gitCwd ? (
               <GitActionsControl
+                envMode={props.forceNewWorktree ? "worktree" : props.envMode}
                 compact={density !== "full"}
                 showActions={visible.gitActions}
                 showChanges={visible.changes}

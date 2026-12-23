@@ -3377,6 +3377,40 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("an Auto thread can keep the current checkout", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:keep-local");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-keep-local"),
+      threadId,
+      projectId: ProjectId.make("project:keep-local"),
+      title: "Keep local",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      autoWorktree: true,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.isTrue((yield* projections.getThreadProjection(threadId)).thread.autoWorktree);
+
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("keep-local"),
+      threadId,
+      autoWorktree: false,
+    });
+    const { thread } = yield* projections.getThreadProjection(threadId);
+    assert.isFalse(thread.autoWorktree ?? false);
+    assert.isNull(thread.worktreePath);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a message waits for the worktree a launch is still preparing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
