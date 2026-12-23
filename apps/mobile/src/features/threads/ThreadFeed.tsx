@@ -4582,6 +4582,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     windowsDrivePaths,
     resolveImageSource,
     workspaceRoot: props.workspaceRoot,
+    projectRoot: props.projectRoot,
     threadTitle: props.threadTitle,
     iconSubtleColor,
     markdownStyles,

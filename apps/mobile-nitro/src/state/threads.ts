@@ -266,6 +266,18 @@ export function projectAtomOrNone(
     : environmentProjects.projectAtom({ environmentId, projectId });
 }
 
+const threadProjectRootFamily = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get) => {
+    const projectId = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread
+      .projectId;
+    return get(projectAtomOrNone(ref.environmentId, projectId))?.workspaceRoot ?? null;
+  });
+});
+
+export const threadProjectRootAtom = (ref: ThreadRef) =>
+  threadProjectRootFamily(scopedThreadKey(ref));
+
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
