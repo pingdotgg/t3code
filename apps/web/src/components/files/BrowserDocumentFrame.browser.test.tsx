@@ -95,11 +95,16 @@ describe("HtmlRenderDocument", () => {
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
     const onContentHeight = vi.fn();
-    await using _screen = await render(
+    await using screen = await render(
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
 
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(601));
+    await vi.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(
+        601,
+        screen.getByTitle("Report").element().clientWidth,
+      ),
+    );
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>

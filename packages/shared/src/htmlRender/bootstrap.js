@@ -91,7 +91,7 @@ function reportHeight() {
     if (height === lastHeight) return;
     lastHeight = height;
     window.parent.postMessage(
-      { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height } },
+      { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height, width: window.innerWidth } },
       "*",
     );
   }
