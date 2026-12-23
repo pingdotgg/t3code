@@ -683,6 +683,12 @@ export const make = Effect.gen(function* () {
     ifRevisions: ReadonlyArray<string>,
   ) {
     const realTargetPath = target.realTargetPath;
+    if (yield* isServerInternalPath(realTargetPath)) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
     const fileContext = {
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -772,9 +778,9 @@ export const make = Effect.gen(function* () {
         }),
       );
       const before = yield* statTarget;
+      // `dev` is left out: before libuv 1.51, Windows reports it differently by path and by handle.
       if (
         before === null ||
-        before.dev !== stat.dev ||
         before.ino !== stat.ino ||
         before.size !== stat.size ||
         before.mtimeNs !== stat.mtimeNs
@@ -794,7 +800,7 @@ export const make = Effect.gen(function* () {
       const [after] = yield* Effect.all([statTarget, attempt("close", () => opened.close())], {
         concurrency: "unbounded",
       });
-      if (after === null || after.dev !== stat.dev || after.ino !== stat.ino) {
+      if (after === null || after.ino !== stat.ino) {
         return yield* new WorkspaceFileChangedError(fileContext);
       }
     }).pipe(Effect.ensuring(release));
@@ -805,17 +811,11 @@ export const make = Effect.gen(function* () {
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
   ) {
-    const realTargetPath = target.realTargetPath;
-    if (yield* isServerInternalPath(realTargetPath)) {
-      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-      });
-    }
     if (input.ifRevisions !== undefined) {
       return yield* writeIfUnchanged(input, target, input.ifRevisions);
     }
 
+    const realTargetPath = target.realTargetPath;
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));

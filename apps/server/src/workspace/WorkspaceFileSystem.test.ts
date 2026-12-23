@@ -275,7 +275,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("does not read or write server state files", () =>
+    it.effect("does not read or autosave over server state files", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const config = yield* ServerConfig.ServerConfig;
@@ -292,7 +292,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
         const refused = yield* workspaceFileSystem
-          .writeFile({ cwd: config.stateDir, relativePath: "statev2.sqlite", contents: "" })
+          .writeFile({
+            cwd: config.stateDir,
+            relativePath: "statev2.sqlite",
+            contents: "",
+            ifRevisions: [fileContentRevision("example\n")],
+          })
           .pipe(Effect.flip);
         expect(refused).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         const metadata = yield* workspaceFileSystem.getMetadata({
