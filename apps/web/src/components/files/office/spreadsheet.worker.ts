@@ -255,6 +255,15 @@ function layout(workbook: WorkbookHandle, sheet: number) {
   return {
     used: exported?.usedRange ? parseRange(exported.usedRange) : undefined,
     merges: (exported?.merges ?? []).flatMap((merge) => anchorRange(merge.anchor)),
+    hyperlinks: (exported?.hyperlinks ?? []).flatMap((link) =>
+      link.clipped
+        ? []
+        : anchorRange(link.anchor).map((range) => ({
+            ...range,
+            ...(link.externalTarget && { externalTarget: link.externalTarget }),
+            ...(link.location && { location: link.location }),
+          })),
+    ),
     hidden: {
       rows: parseSpans(exported?.hiddenRows ?? [], "rows"),
       columns: parseSpans(exported?.hiddenColumns ?? [], "columns"),

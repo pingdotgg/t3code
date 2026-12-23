@@ -3,7 +3,9 @@ import {
   EnvironmentRegistry,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import type { ClientActivityReportInput } from "@t3tools/contracts/background";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -327,8 +329,6 @@ describe("layer", () => {
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(1);
 
-        // Drop and reconnect 5s later (well inside the 15s unchanged-skip window).
-        yield* TestClock.adjust("5 seconds");
         const backoffState: SupervisorConnectionState = {
           ...AVAILABLE_CONNECTION_STATE,
           desired: true,
@@ -342,6 +342,10 @@ describe("layer", () => {
           generation: 2,
         };
         yield* SubscriptionRef.set(connectionState, backoffState);
+        windowTarget.dispatchEvent(new Event("focus"));
+        yield* TestClock.adjust("5 seconds");
+        expect(reports).toHaveLength(1);
+
         yield* SubscriptionRef.set(connectionState, reconnectedState);
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(2);

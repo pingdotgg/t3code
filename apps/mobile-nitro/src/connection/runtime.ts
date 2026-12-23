@@ -1,3 +1,4 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
@@ -7,7 +8,7 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
@@ -151,6 +152,7 @@ export const serverConfigOptions = {
   omitKeybindings: true,
   sparseSettings: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
@@ -158,14 +160,19 @@ export const serverConfigOptions = {
   modelCapabilityProfiles: true,
 } as const;
 
+const layerClientState = ClientState.layer();
+
 // Background-work leases ride on the environment connections, like apps/mobile's.
-const layerConnection = Layer.mergeAll(
-  BackgroundActivity.layerReporter,
-  ShellSnapshotLoader.layer,
-  BoundedThreadSnapshotLoader.layer,
-  PullRequestDiffLoader.layer,
-  ThreadHistoryController.layer,
-).pipe(
+const layerConnection = layerClientState.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      BackgroundActivity.layerReporter,
+      ShellSnapshotLoader.layer,
+      BoundedThreadSnapshotLoader.layer,
+      PullRequestDiffLoader.layer,
+      ThreadHistoryController.layer,
+    ),
+  ),
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",

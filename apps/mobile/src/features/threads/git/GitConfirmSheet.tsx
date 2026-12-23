@@ -14,7 +14,6 @@ import * as Dialog from "../../../components/ui/Dialog";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
-import { m } from "../../../i18n/messages";
 import {
   useSelectedThreadGitActions,
   withChosenPushRemote,
@@ -125,7 +124,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     // Another client may have switched branches while the remote chooser was open.
     const startBranch = branches.find((branch) => branch.current)?.name;
     if (startBranch === undefined || startBranch !== branchName) {
-      Dialog.alert(m(msg("Git action failed")), m(msg("The branch changed")));
+      Dialog.alert(messages(msg("Git action failed")), messages(msg("The branch changed")));
       return;
     }
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
@@ -144,6 +143,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     gitActions,
     gitStatus.data,
     includesCommit,
+    messages,
     returnToThread,
     environmentId,
     threadId,

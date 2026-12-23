@@ -3,15 +3,15 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom, AsyncResult } from "effect/reactivity";
-import { msg, useGT } from "gt-react-native";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
-import { m } from "../i18n/messages";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
@@ -34,10 +34,7 @@ const preparedPdfAtom = Atom.family((uri: string) =>
           });
           return prepared;
         },
-        catch: (cause) =>
-          cause instanceof Error
-            ? (errorDisplayMessage(cause, m) ?? cause.message)
-            : m(msg("The PDF could not be loaded.")),
+        catch: (cause) => ({ _tag: "PdfPreparationFailed" as const, cause }),
       }).pipe(
         Effect.filterOrElse(
           (file) => file !== null,
@@ -72,6 +69,7 @@ function PdfPreviewSession(props: {
   readonly onRefreshedUri: (uri: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
@@ -103,7 +101,8 @@ function PdfPreviewSession(props: {
     file !== null && unrenderable === file
       ? gt`The PDF could not be rendered. It may be damaged.`
       : prepared._tag === "Failure" && !prepared.waiting
-        ? Option.getOrElse(AsyncResult.error(prepared), () => gt`The PDF could not be loaded.`)
+        ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(prepared))?.cause, m) ??
+          m(msg("The PDF could not be loaded.")))
         : null;
   const localUri = file?.uri ?? null;
 

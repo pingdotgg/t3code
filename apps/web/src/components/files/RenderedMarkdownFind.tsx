@@ -24,6 +24,7 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
 import {
@@ -130,22 +131,20 @@ function firstMatchBelow(matches: RowMatches, top: number): number {
   return firstShown(low, count)[0];
 }
 
-let fileHighlights: { readonly all: Highlight; readonly active: Highlight } | null = null;
-
-// Every file Find adds and removes only its own ranges here. The registrations stay, and the
-// names differ from thread find's, so closing one search never clears another.
-function fileFindHighlights() {
-  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
-    return null;
-  }
-  if (!fileHighlights) {
-    fileHighlights = { all: new Highlight(), active: new Highlight() };
-    // The active match is in both, and must show as active.
-    fileHighlights.active.priority = 1;
-    CSS.highlights.set("t3-file-find", fileHighlights.all);
-    CSS.highlights.set("t3-file-find-active", fileHighlights.active);
-  }
-  return fileHighlights;
+// File searches in the same window share registrations but remove only their own ranges.
+function fileFindHighlights(doc: Document) {
+  const view = doc.defaultView;
+  const highlights = view?.CSS.highlights;
+  if (!highlights || !view?.Highlight) return null;
+  const register = (name: string, priority: number) => {
+    const existing = highlights.get(name);
+    if (existing) return existing;
+    const highlight = new view.Highlight();
+    highlight.priority = priority;
+    highlights.set(name, highlight);
+    return highlight;
+  };
+  return { all: register("t3-file-find", 0), active: register("t3-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */
@@ -192,6 +191,7 @@ export function RenderedMarkdownFind(props: {
   readonly children: ReactNode;
 }) {
   const { fileKey, content, rowCount } = props;
+  const view = useOwnerWindow();
   const gt = useGT();
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [find, setFind] = useState({ fileKey, content, open: false, query: "", focusId: 0 });
@@ -222,7 +222,7 @@ export function RenderedMarkdownFind(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
   useEffect(() => {
     if (!surface || !searching) return;
-    const highlights = fileFindHighlights();
+    const highlights = fileFindHighlights(surface.ownerDocument);
     const rows = new Map<HTMLElement, RowMatches>();
     const reported = new Map<number, number>();
     let active: {
@@ -415,8 +415,9 @@ export function RenderedMarkdownFind(props: {
     // A jump of a list that is gone, such as the last file's, never ends.
     jump.current = null;
     // The bar unmounts on close, so focus in it (a step button) is never the place to return to.
-    if (!findBarRef.current?.contains(document.activeElement)) {
-      previousFocus.current = document.activeElement;
+    const focused = view.document.activeElement;
+    if (!findBarRef.current?.contains(focused)) {
+      previousFocus.current = focused;
     }
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   };
@@ -456,13 +457,14 @@ export function RenderedMarkdownFind(props: {
         },
       },
       {
+        view,
         // Ahead of the chat, which takes the find shortcut while focus is in a dialog.
         capture: true,
         context: () => ({ previewFocus: true }),
         // Focus anywhere in the panel or dialog that shows this preview, such as the header
         // after a mode change. The file tree beside the preview has its own search.
         when: () => {
-          const focused = document.activeElement;
+          const focused = view.document.activeElement;
           const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
           return (
             host?.contains(focused) === true &&
@@ -471,7 +473,7 @@ export function RenderedMarkdownFind(props: {
         },
       },
     );
-  }, [surface]);
+  }, [surface, view]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;

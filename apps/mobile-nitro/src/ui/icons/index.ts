@@ -10,6 +10,7 @@ import glyph_tabler_circle_dot from "./tabler-circle-dot.svg";
 import glyph_tabler_git_pull_request_closed from "./tabler-git-pull-request-closed.svg";
 import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft.svg";
 import glyph_tabler_robot from "./tabler-robot.svg";
+import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
@@ -88,6 +89,7 @@ export const glyphIcons: Record<string, ImageLoader> = {
   "git.pull-request.closed": glyph_tabler_git_pull_request_closed,
   "git.pull-request.draft": glyph_tabler_git_pull_request_draft,
   robot: glyph_tabler_robot,
+  "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
 };
 

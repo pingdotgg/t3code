@@ -110,6 +110,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private var buttons: [SwipeActionButton] = []
   private var buttonsNeedUpdating = false
   private var actionsStale = false
+  private var resolvedMinute: Int?
   private var accessibilityActionsDirty = false
   private var cachedAccessibilityActions: [UIAccessibilityCustomAction]?
   private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -130,6 +131,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   }
   private var animator: UIViewPropertyAnimator?
   private weak var scrollPan: UIPanGestureRecognizer?
+  /// The rows below closing up after a full swipe; it outlives this view's reuse for another row.
+  private weak var gapClose: SwipeGapClose?
 
   private var actionsWidth: CGFloat { Metrics.slotWidth * CGFloat(actions.count) }
   private var fullSwipeThreshold: CGFloat {
@@ -191,9 +194,16 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     pan.isEnabled = actionProvider != nil ? hasActions : !actions.isEmpty
   }
 
-  private func resolveLazyActions() {
+  /// Time-based entries (snooze times) stay current: a closed row asks again on a new swipe
+  /// (`force`) or once the minute changes; an open or settling tray keeps the actions it shows.
+  private func resolveLazyActions(force: Bool = false) {
+    let minute = Int(Date().timeIntervalSince1970 / 60)
+    if reveal == 0, animator == nil, !dismissed, force || minute != resolvedMinute {
+      actionsStale = true
+    }
     guard let actionProvider, actionsStale else { return }
     actionsStale = false
+    resolvedMinute = minute
     let next = (try? actionProvider.callSync(())) ?? []
     if next != actions {
       actions = next
@@ -202,6 +212,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
 
   /// Snaps closed with no animation: a recycled cell now shows another item.
   func reset() {
+    // The rows below keep closing up: this cell now shows another item.
+    gapClose = nil
     actionsStale = true
     accessibilityActionsDirty = true
     guard reveal != 0 || dismissed || animator != nil else { return }
@@ -216,6 +228,9 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   }
 
   func close() {
+    // A row whose action failed comes back: the rows below make room for it again.
+    gapClose?.reopen()
+    gapClose = nil
     guard reveal != 0 || dismissed else { return }
     if Self.openRow === self { Self.openRow = nil }
     dismissed = false
@@ -376,7 +391,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     let velocity = pan.velocity(in: self)
     guard abs(velocity.x) > abs(velocity.y) else { return false }
     guard reveal > 0 || velocity.x < 0 else { return false }
-    resolveLazyActions()
+    resolveLazyActions(force: true)
     return !actions.isEmpty
   }
 
@@ -405,7 +420,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       Self.openRow = self
       haptics.prepare()
     case .changed:
-      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), bounds.width)
+      let limit = actions.first?.fullSwipe == "none" ? actionsWidth : bounds.width
+      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), limit)
       let nowArmed = reveal >= fullSwipeThreshold
       if nowArmed, !armed { haptics.impactOccurred() }
       armed = nowArmed
@@ -470,9 +486,13 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     animator.startAnimation()
   }
 
-  /// Slides the content off the leading edge while the actions fade, then fires the first action.
   private func commitFullSwipe() {
-    guard let action = actions.first else { return }
+    guard let action = actions.first, action.fullSwipe != "none" else { return }
+    if action.fullSwipe == "close" {
+      close()
+      onAction?.callAndForget(action.id)
+      return
+    }
     animator?.stopAnimation(true)
     dismissed = true
     if Self.openRow === self { Self.openRow = nil }
@@ -488,7 +508,9 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       guard let self else { return }
       self.animator = nil
       self.apply()
-      if self.dismissed { self.onAction?.callAndForget(action.id) }
+      guard self.dismissed else { return }
+      self.gapClose = SwipeGapClose.start(after: self) { [weak self] in self?.close() }
+      self.onAction?.callAndForget(action.id)
     }
     self.animator = animator
     animator.startAnimation()
@@ -558,3 +580,129 @@ func cssColor(_ value: String) -> UIColor? {
   guard let alpha else { return nil }
   return UIColor(red: red / 255, green: green / 255, blue: blue / 255, alpha: alpha)
 }
+
+/**
+ * The rows below a swiped-away row slide up at once, like Gmail, rather than jumping when the
+ * list's update round-trips. Each row is drawn where it is on its way to, whatever the list lays
+ * it out at: when the update moves it up, its offset takes the move back in the same frame, so the
+ * slide carries on however soon or late the update lands. The collection view owns each cell's
+ * transform and lays out its content view, so the rows move by the cell layer's sublayer transform.
+ */
+private final class SwipeGapClose: NSObject {
+  private static let duration: CFTimeInterval = 0.3
+  private static let giveUpAfter: TimeInterval = 4
+
+  private struct Row {
+    weak var cell: UICollectionViewCell?
+    let top: CGFloat
+  }
+
+  private weak var list: UICollectionView?
+  private var rows: [Row]
+  private let height: CGFloat
+  private var progress: CGFloat = 0
+  private var from: CGFloat = 0
+  private var to: CGFloat = 1
+  private var startedAt: CFTimeInterval = 0
+  private var link: CADisplayLink?
+  /// The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call.
+  private var landed = false
+  private let giveUp: () -> Void
+  private var giveUpTimer: Timer?
+
+  static func start(after host: SwipeActionsHostView, giveUp: @escaping () -> Void) -> SwipeGapClose? {
+    var cell: UIView? = host
+    while let view = cell, !(view is UICollectionViewCell) { cell = view.superview }
+    guard let cell = cell as? UICollectionViewCell else { return nil }
+    var ancestor = cell.superview
+    while let view = ancestor, !(view is UICollectionView) { ancestor = view.superview }
+    guard let list = ancestor as? UICollectionView else { return nil }
+    let rows = list.visibleCells
+      .filter { $0 !== cell && $0.frame.minY >= cell.frame.maxY - 0.5 }
+      .map { Row(cell: $0, top: $0.frame.minY) }
+    guard !rows.isEmpty else { return nil }
+    let gap = SwipeGapClose(list: list, rows: rows, height: cell.frame.height, giveUp: giveUp)
+    gap.animate(to: 1)
+    return gap
+  }
+
+  private init(list: UICollectionView, rows: [Row], height: CGFloat, giveUp: @escaping () -> Void) {
+    self.list = list
+    self.rows = rows
+    self.height = height
+    self.giveUp = giveUp
+    super.init()
+    // An action that never removes the row (the list kept it) shows it again.
+    giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      // Only while the row still waits here; a cell the list reused has nothing to give back.
+      if self.landed { self.finish() } else { self.giveUp() }
+    }
+  }
+
+  /// Back down to where the rows were, for a row that comes back.
+  func reopen() {
+    giveUpTimer?.invalidate()
+    animate(to: 0)
+  }
+
+  private func animate(to target: CGFloat) {
+    from = progress
+    to = target
+    startedAt = CACurrentMediaTime()
+    if link == nil {
+      let link = CADisplayLink(target: self, selector: #selector(step))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+  }
+
+  @objc private func step() {
+    let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
+    progress = from + (to - from) * Self.standard(CGFloat(t))
+    rows.removeAll { row in
+      guard let cell = row.cell, cell.superview === list else { return true }
+      return false
+    }
+    if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
+      landed = true
+      giveUpTimer?.invalidate()
+      rows.removeAll { row in
+        guard let cell = row.cell, cell.frame.minY == row.top else { return false }
+        cell.layer.sublayerTransform = CATransform3DIdentity
+        return true
+      }
+    }
+    for row in rows {
+      guard let cell = row.cell else { continue }
+      cell.layer.sublayerTransform = CATransform3DMakeTranslation(0, row.top - height * progress - cell.frame.minY, 0)
+    }
+    guard t >= 1 else { return }
+    // Done once the rows are back where they were, or the list has moved them all into place.
+    if to == 0 || landed { finish() }
+  }
+
+  private func finish() {
+    giveUpTimer?.invalidate()
+    link?.invalidate()
+    link = nil
+    for row in rows { row.cell?.layer.sublayerTransform = CATransform3DIdentity }
+    rows.removeAll()
+  }
+
+  /// Material's standard curve, cubic-bezier(0.2, 0, 0, 1): it eases in, so the rows don't leap on the first frame.
+  private static func standard(_ x: CGFloat) -> CGFloat {
+    let (x1, y1, x2, y2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0.2, 0, 0, 1)
+    func bezier(_ t: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+      3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t
+    }
+    var lo: CGFloat = 0
+    var hi: CGFloat = 1
+    for _ in 0..<20 {
+      let mid = (lo + hi) / 2
+      if bezier(mid, x1, x2) < x { lo = mid } else { hi = mid }
+    }
+    return bezier((lo + hi) / 2, y1, y2)
+  }
+}
+
