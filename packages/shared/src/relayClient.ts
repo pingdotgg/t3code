@@ -24,6 +24,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isWindowsRenameLock } from "./atomicWrite.ts";
@@ -307,14 +308,23 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     executablePath: string,
     timeout: Duration.Input,
   ) {
-    return yield* spawner
-      .string(ChildProcess.make(executablePath, ["version"], { stdin: "ignore", stderr: "ignore" }))
-      .pipe(
-        Effect.map(parseCloudflaredVersionOutput),
-        Effect.timeoutOption(timeout),
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
+    return yield* Effect.gen(function* () {
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(executablePath, ["version"], { stdin: "ignore", stderr: "ignore" }),
       );
+      // Windows can close stdout before it reports the exit. Releasing the child in that gap runs
+      // `taskkill /T`, which can take longer than the timeout when WMI is slow.
+      const [output] = yield* Effect.all(
+        [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+        { concurrency: 2 },
+      );
+      return parseCloudflaredVersionOutput(output);
+    }).pipe(
+      Effect.scoped,
+      Effect.timeoutOption(timeout),
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
   });
 
   // Cache successful version probes per file revision; do not let transient failures hide valid binaries.
