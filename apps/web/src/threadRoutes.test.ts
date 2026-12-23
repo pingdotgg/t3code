@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
   ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
@@ -206,6 +207,37 @@ describe("threadRoutes", () => {
       ).toBe("missing");
     },
   );
+
+  it("opens a thread the saved list left out from its saved conversation, until the live list says it is gone", () => {
+    const projection = makeThreadProjectionFixture();
+    const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+    const show = (
+      shellStatus: "cached" | "live",
+      detail: Partial<EnvironmentThreadState>,
+      environmentUnreachable = false,
+    ) =>
+      resolveThreadRouteRenderState({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
+        draftThreadExists: false,
+        environmentUnreachable,
+      });
+    const saved = { status: "cached", data: Option.some(projection) } as const;
+    const savedArchived = {
+      status: "cached",
+      data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt: removedAt } }),
+    } as const;
+
+    expect(show("cached", saved)).toBe("ready");
+    // A listed thread of a switched-off environment opens too.
+    expect(show("cached", saved, true)).toBe("ready");
+    expect(show("cached", savedArchived)).toBe("loading");
+    expect(show("cached", savedArchived, true)).toBe("unreachable");
+    // Deleted on another device while this one was offline.
+    expect(show("live", { status: "deleted" })).toBe("missing");
+  });
 
   it("waits for the live shell before redirecting a deleted thread", () => {
     expect(
