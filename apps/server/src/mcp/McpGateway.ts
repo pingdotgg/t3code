@@ -1,13 +1,10 @@
-// Labs: agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
+// Agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
 // the upstream's token on the last hop (McpGatewayHttp).
-import {
-  type McpHttpTransport,
-  type ProviderInstanceId,
-  type ResolvedMcpServer,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { McpHttpTransport, ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -279,9 +276,9 @@ const make = Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
       if (!stdio.size) continue;
-      const thread = settings.mcpGatewayEnabled
-        ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => undefined))
-        : null;
+      const thread = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.
         for (const route of stdio.values()) yield* route.reset;

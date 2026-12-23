@@ -1,12 +1,8 @@
-import {
-  WS_METHODS,
-  type EnvironmentId,
-  type McpAppToolInfo,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { McpAppToolInfo } from "@t3tools/contracts/mcpApps";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { McpAppHostRefusal } from "../mcpApps/host.ts";

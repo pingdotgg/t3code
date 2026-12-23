@@ -1,4 +1,5 @@
-import { EnvironmentId, type McpAppToolInfo, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { McpAppToolInfo } from "@t3tools/contracts/mcpApps";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createToolReviews, type McpAppToolReview } from "./mcpApps.ts";
