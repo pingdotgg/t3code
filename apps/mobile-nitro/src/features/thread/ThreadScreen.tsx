@@ -1234,6 +1234,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       userInput,
     ],
   );
+  const hasOwnRequest = approval !== null || userInput !== null;
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1248,7 +1249,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
+        <ChildThreadApprovals threadRef={threadRef} besideOwnRequest={hasOwnRequest} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1292,6 +1293,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       canUseInspectorColumn,
       environmentId,
       guestShare,
+      hasOwnRequest,
       hasSubagents,
       hideAccessory,
       missingWorkspace,
@@ -1408,7 +1410,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
-            <ChildThreadApprovals threadRef={threadRef} />
+            <ChildThreadApprovals threadRef={threadRef} besideOwnRequest={false} />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={

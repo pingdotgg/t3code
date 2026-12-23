@@ -572,16 +572,21 @@ export function PendingUserInputCard(props: {
 const COMPOSER_RESERVE = 96;
 const MIN_CARD_HEIGHT = 200;
 
+/** The room between the navigation bar and the composer. */
+export function useRequestCardMaxHeight(): number {
+  const { height } = useScreenSize();
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
+  return Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
+}
+
 /**
  * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
  * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
  */
 function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
-  const { height } = useScreenSize();
-  const insets = useSafeArea("top");
-  const bottomInset = useBottomInset();
-  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
+  const maxHeight = useRequestCardMaxHeight();
   return (
     <View
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}

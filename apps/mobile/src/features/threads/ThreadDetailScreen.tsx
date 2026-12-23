@@ -1342,15 +1342,23 @@ function ThreadDetailBody(
     flexGrow: 0,
   }));
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
-  const approvalHeightStyle = useAnimatedStyle(() => ({
-    maxHeight: derivePendingUserInputMaxHeight({
+  const approvalMaxHeight = useDerivedValue(() =>
+    derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
       composerOverlapHeight,
     }),
+  );
+  const approvalHeightStyle = useAnimatedStyle(() => ({
+    maxHeight: approvalMaxHeight.value,
     flexGrow: 0,
   }));
+  // Child approvals leave room for the thread's own request card while one is open.
+  const hasOwnRequest = props.activePendingApproval !== null || activeUserInputRequestId !== null;
+  const childApprovalsMaxHeight = useDerivedValue(() =>
+    hasOwnRequest ? Math.min(320, pendingUserInputMaxHeight.value / 2) : approvalMaxHeight.value,
+  );
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
@@ -2076,7 +2084,7 @@ function ThreadDetailBody(
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
-                      maxHeight={pendingUserInputMaxHeight}
+                      maxHeight={childApprovalsMaxHeight}
                     />
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
