@@ -47,9 +47,12 @@ import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullReques
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
+  linksTo,
   namesPullRequest,
+  publicTarget,
   resolveBranchTarget,
   resolveTarget,
+  type PullRequestTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -564,6 +567,24 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
+  const targetOf = (
+    thread: OrchestrationV2ThreadShell,
+    input: PullRequestTarget,
+    project: OrchestrationProjectShell | undefined,
+  ) =>
+    resolveTarget(input, project).pipe(
+      Effect.flatMap((named) =>
+        pullRequests
+          .publicHost(thread.projectId, named)
+          .pipe(Effect.map((host) => publicTarget(named, host))),
+      ),
+    );
+
+  const threadLinksTo = (thread: OrchestrationV2ThreadShell, target: ResolvedTarget) =>
+    linksTo(threadPullRequestsOf(thread), target, (link) =>
+      pullRequests.publicHost(thread.projectId, link),
+    );
+
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
   // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
@@ -670,12 +691,32 @@ const make = Effect.gen(function* () {
             callerProject,
           ) ?? callerProject)
         : callerProject;
+    // A checkout behind a GitHub proxy names the proxy, while its pull requests are on github.com.
+    const proxiedProject = (target: ResolvedTarget) =>
+      Effect.findFirst(
+        callerProject === undefined ? known : [callerProject, ...known],
+        (project) => {
+          const own = ownPullRequestRepositories(project.repositoryIdentity).find(
+            ({ key }) => key.repository === target.repository,
+          );
+          return own === undefined
+            ? Effect.succeed(false)
+            : pullRequests
+                .publicHost(project.id, own.key)
+                .pipe(Effect.map((host) => host === target.host));
+        },
+      ).pipe(Effect.map(Option.getOrUndefined));
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input, urlProject(input));
+        const project =
+          projectForPullRequest(known, target, callerProject) ?? (yield* proxiedProject(target));
+        return { target, project };
+      }).pipe(
+        Effect.map(({ target, project }) => ({
           input,
           target,
-          project: projectForPullRequest(known, target, callerProject),
+          project,
           callerProject,
           failure: null,
         })),
@@ -860,10 +901,11 @@ const make = Effect.gen(function* () {
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
         : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+    const target = yield* targetOf(
+      thread,
+      input.number === undefined ? yield* branchTarget(thread, project) : named,
+      project,
+    );
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -1114,13 +1156,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2ThreadShell,
     target: ResolvedTarget,
   ) {
-    if (
-      threadPullRequestsOf(thread).some(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
-      )
-    ) {
-      return;
-    }
+    if ((yield* threadLinksTo(thread, target)).length > 0) return;
     yield* engine
       .dispatch({
         type: "thread.pull-request.link",
@@ -1144,13 +1180,11 @@ const make = Effect.gen(function* () {
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
-        const target = yield* resolveTarget(input, project);
-        const existing = threadPullRequestsOf(thread).find((link) =>
-          threadPullRequestKeysEqual(link, target),
-        );
-        if (existing && existing.source !== "stack-dismissed") {
+        const target = yield* targetOf(thread, input, project);
+        const existing = yield* threadLinksTo(thread, target);
+        if (existing.length > 0) {
           // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
-          yield* pullRequestSync.requestSync(target);
+          yield* Effect.forEach(existing, pullRequestSync.requestSync, { discard: true });
           return { ...target, alreadyLinked: true, ...next };
         }
         const alreadyLinked = yield* engine
@@ -1178,18 +1212,22 @@ const make = Effect.gen(function* () {
         const targets: Array<ResolvedTarget> = [];
         const invalidUrls: Array<string> = [];
         for (const url of input.urls) {
-          const target = yield* resolveTarget({ url }, undefined).pipe(Effect.option);
+          const target = yield* targetOf(thread, { url }, undefined).pipe(Effect.option);
           if (Option.isNone(target)) invalidUrls.push(url);
           else if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
             targets.push(target.value);
         }
-        const links = threadPullRequestsOf(thread);
-        const isLinked = (target: ResolvedTarget) =>
-          links.some(
-            (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
-          );
-        const fresh = targets.filter((target) => !isLinked(target));
-        const alreadyLinked = targets.filter(isLinked);
+        const fresh: Array<ResolvedTarget> = [];
+        const alreadyLinked: Array<ResolvedTarget> = [];
+        const existing: Array<ThreadPullRequestLink> = [];
+        for (const target of targets) {
+          const links = yield* threadLinksTo(thread, target);
+          if (links.length === 0) fresh.push(target);
+          else {
+            alreadyLinked.push(target);
+            existing.push(...links);
+          }
+        }
         yield* Effect.forEach(fresh, (target) =>
           Effect.gen(function* () {
             yield* engine.dispatch({
@@ -1204,7 +1242,7 @@ const make = Effect.gen(function* () {
             });
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
         );
-        yield* Effect.forEach(alreadyLinked, pullRequestSync.requestSync, { discard: true });
+        yield* Effect.forEach(existing, pullRequestSync.requestSync, { discard: true });
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
           [...Map.groupBy(prs, (pr) => `${pr.host}/${pr.repository}`).values()].map((group) => ({
             host: group[0]!.host,
@@ -1226,12 +1264,9 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
-        const target = yield* resolveTarget(input, project);
-        if (
-          !threadPullRequestsOf(thread).some(
-            (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
-          )
-        )
+        const target = yield* targetOf(thread, input, project);
+        const linked = yield* threadLinksTo(thread, target);
+        if (linked.length === 0)
           return {
             host: target.host,
             repository: target.repository,
@@ -1239,25 +1274,24 @@ const make = Effect.gen(function* () {
             wasLinked: false,
             next: UNLINKED_PULL_REQUEST_NEXT,
           };
-        const wasLinked = yield* engine
-          .dispatch({
-            type: "thread.pull-request.unlink",
-            commandId: yield* commandId("mcp-pr-unlink", thread.id),
-            threadId: thread.id,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-          })
-          .pipe(
-            Effect.as(true),
-
-            Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError)),
-          );
+        const unlinked = yield* Effect.forEach(linked, ({ host, repository, number }) =>
+          Effect.gen(function* () {
+            yield* engine.dispatch({
+              type: "thread.pull-request.unlink",
+              commandId: yield* commandId("mcp-pr-unlink", thread.id),
+              threadId: thread.id,
+              host,
+              repository,
+              number,
+            });
+            return true;
+          }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
+        );
         return {
           host: target.host,
           repository: target.repository,
           number: target.number,
-          wasLinked,
+          wasLinked: unlinked.includes(true),
           next: UNLINKED_PULL_REQUEST_NEXT,
         };
       }),

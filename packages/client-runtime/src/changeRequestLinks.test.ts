@@ -73,6 +73,48 @@ describe("resolveChangeRequestLinkTarget", () => {
     ).toEqual({ project: sibling, host: "github.com", repository: "acme/app", number: 7 });
   });
 
+  it("opens a github.com link under the project that reaches its repository through a proxy", () => {
+    const proxied = project("proxied", local, "github.proxy.example/acme/app");
+    const { locator } = proxied.repositoryIdentity;
+    const overSsh = {
+      ...proxied,
+      repositoryIdentity: {
+        ...proxied.repositoryIdentity,
+        locator: { ...locator, remoteUrl: "git@github.proxy.example:acme/app.git" },
+      },
+    };
+    const target = (projects: ReadonlyArray<typeof proxied>, link = url, lendHostProject = true) =>
+      resolveChangeRequestLinkTarget({
+        url: link,
+        projects,
+        configLoaded: loaded,
+        environmentId: local,
+        projectId: proxied.id,
+        lendHostProject,
+      });
+    for (const lendHostProject of [true, false]) {
+      expect(target([sibling, proxied], url, lendHostProject)).toEqual({
+        project: proxied,
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+      });
+    }
+    // The server never takes an SSH remote for a proxy, so the browser is the better place.
+    expect(target([overSsh])).toBeNull();
+    const onForgejo = {
+      ...proxied,
+      repositoryIdentity: {
+        ...proxied.repositoryIdentity,
+        provider: SourceControlProviderKind.make("forgejo"),
+      },
+    };
+    expect(target([onForgejo], "https://codeberg.org/acme/app/pulls/7")).toMatchObject({
+      project: onForgejo,
+      host: "codeberg.org",
+    });
+  });
+
   it("finds the checked-out repository in any environment that reads change requests", () => {
     expect(
       resolveChangeRequestLinkTarget({
@@ -108,17 +150,32 @@ describe("resolvePullRequestPreviewTarget", () => {
   };
 
   it("previews a pull request only under the project that holds its repository", () => {
-    const target = (url: string) =>
+    const target = (url: string, projects = [project]) =>
       resolvePullRequestPreviewTarget({
         environmentId,
-        projects: [project],
+        projects,
         pullRequestsEnabled: true,
         url,
       });
-    expect(target("https://github.com/acme/web/pull/7")).toEqual({
+    const preview = {
       environmentId,
       input: { projectId: project.id, host: "github.com", repository: "acme/web", number: 7 },
-    });
+    };
+    expect(target("https://github.com/acme/web/pull/7")).toEqual(preview);
+    const { repositoryIdentity } = project;
+    const locator = {
+      ...repositoryIdentity.locator,
+      remoteUrl: "https://proxy.example/acme/web.git",
+    };
+    const proxied = {
+      ...project,
+      repositoryIdentity: {
+        ...repositoryIdentity,
+        canonicalKey: "proxy.example/acme/web",
+        locator,
+      },
+    };
+    expect(target("https://github.com/acme/web/pull/7", [proxied])).toEqual(preview);
     expect(target("https://github.com/acme/other/pull/7")).toBeNull();
   });
 
@@ -196,8 +253,19 @@ describe("pullRequestReferenceHostTarget", () => {
       provider: "github",
       url: "https://github.com/pingdotgg/t3code/pull/49038",
     });
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "github.com" }, github).provider).toBe(
-      "github",
+    const enterprise = {
+      ...github,
+      canonicalKey: "ghe.example/pingdotgg/t3code",
+      locator: { ...github.locator, remoteUrl: "https://ghe.example/pingdotgg/t3code.git" },
+    };
+    for (const identity of [github, enterprise]) {
+      expect(pullRequestReferenceHostTarget({ ...pr, host: "github.com" }, identity)).toEqual({
+        provider: "github",
+        url: "https://github.com/pingdotgg/t3code/pull/49038",
+      });
+    }
+    expect(pullRequestReferenceHostTarget({ ...pr, host: "ghe.example" }, enterprise).url).toBe(
+      "https://ghe.example/pingdotgg/t3code/pull/49038",
     );
     // A self-hosted host has no public definition and stays the project's.
     const gitlab = {

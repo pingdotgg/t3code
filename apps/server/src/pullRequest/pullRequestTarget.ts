@@ -2,6 +2,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
@@ -86,6 +88,40 @@ export interface ResolvedTarget {
   readonly repository: string;
   readonly number: number;
   readonly url: string;
+}
+
+/**
+ * The links to `target`, best match first. A link made before a repository rename, or under a
+ * GitHub proxy's host, keeps that name, while its URL has the current one once it has synced.
+ * `publicHost` recognizes a proxy's link that hasn't.
+ */
+export const linksTo = Effect.fnUntraced(function* (
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  target: ResolvedTarget,
+  publicHost: (link: ThreadPullRequestLink) => Effect.Effect<string | null>,
+) {
+  const visible = links.filter((link) => link.source !== "stack-dismissed");
+  const exact = visible.filter((link) => threadPullRequestKeysEqual(link, target));
+  const byUrl = visible.filter((link) => {
+    const current = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+    return current !== undefined && threadPullRequestKeysEqual(current, target);
+  });
+  const matched = new Set([...exact, ...byUrl]);
+  const proxied = yield* Effect.filter(visible, (link) =>
+    !matched.has(link) && threadPullRequestKeysEqual({ ...link, host: target.host }, target)
+      ? publicHost(link).pipe(Effect.map((host) => host === target.host))
+      : Effect.succeed(false),
+  );
+  return [...matched, ...proxied];
+});
+
+/** `target` by its public address, given the public host its own host is a proxy to. */
+export function publicTarget(target: ResolvedTarget, publicHost: string | null): ResolvedTarget {
+  if (publicHost === null) return target;
+  const url = sourceControlDefinitions
+    .findByPublicHost(publicHost)
+    ?.changeRequestUrl({ ...target, host: publicHost });
+  return url == null ? target : { ...target, host: publicHost, url };
 }
 
 function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {

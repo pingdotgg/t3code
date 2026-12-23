@@ -24,8 +24,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 const decodeLinkedThreads = Schema.decodeUnknownEffect(PullRequestLinkedThreadsResult);
 
 export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThreads")(
-  function* (input: ThreadPullRequestKey) {
+  /** `aliases` are the pull request's names on other hosts. */
+  function* (input: ThreadPullRequestKey, ...aliases: ReadonlyArray<ThreadPullRequestKey>) {
     const key = normalizeThreadPullRequestKey(input);
+    const names = [key, ...aliases];
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
       id: string;
@@ -63,7 +65,9 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
     `.pipe(NodeSqliteClient.readOnly);
     // Links stored before a forge's key canonicalization widened can name one pull request twice.
     const matching = new Map(
-      rows.filter((row) => threadPullRequestKeysEqual(row, key)).map((row) => [row.id, row]),
+      rows
+        .filter((row) => names.some((name) => threadPullRequestKeysEqual(row, name)))
+        .map((row) => [row.id, row]),
     );
     const threads = [...matching.values()].map(({ id, projectId, title, archivedAt, settled }) => ({
       id,
