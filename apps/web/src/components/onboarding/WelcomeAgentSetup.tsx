@@ -1,3 +1,4 @@
+import { isInstallRunning } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
@@ -25,7 +26,6 @@ import {
   enqueueSetup,
   installOutcome,
   isAuthRunning,
-  isInstallRunning,
   NO_SETUP_MARKS,
   ownInstallState,
   welcomeSetupStep,
@@ -589,6 +589,8 @@ export function SetupAgentRow({
         gt`Checking…`
       ) : waiting ? (
         installedLine
+      ) : provider.driver === "opencode" ? (
+        gt`Free models, no account needed`
       ) : (
         gt`Not set up`
       );
@@ -678,6 +680,7 @@ function OpenAgentSetup({
     auth,
     marks,
     canAuthenticate: provider.setup?.canAuthenticate === true,
+    installOnly: provider.driver === "opencode",
   });
   const shown = Math.min(current, steps.length - 1);
   return (

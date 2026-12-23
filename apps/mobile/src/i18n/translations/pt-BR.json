@@ -7814,5 +7814,9 @@
   "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexão não consegue ver quando o link é usado ou revogado, então ele pode já ter parado de funcionar.",
   "248998a27f8071ad": "Qualquer pessoa com este código pode se conectar. Ele funciona uma única vez e não é mostrado de novo depois que você sai desta página.",
-  "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente."
+  "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente.",
+  "bb13948928f4ce11": "Instalando…",
+  "cc6ed6f03686e2c4": ["Cancelar a instalação do ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
+  "00170ec99e166656": "Instalar"
 }

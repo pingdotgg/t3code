@@ -1,4 +1,5 @@
 import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
@@ -86,3 +87,6 @@ export function resolveModelShortName(
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
 }
+
+export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
+  state?.phase === "downloading" || state?.phase === "extracting" || state?.phase === "verifying";

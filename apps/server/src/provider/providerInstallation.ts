@@ -6,6 +6,8 @@ import {
   ProviderSetupError,
 } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server/database";
+import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -32,10 +34,12 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
+const OPENCODE = ProviderDriverKind.make("opencode");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
+const decodeOpenCodeSettings = Schema.decodeUnknownEffect(OpenCodeSettings);
 const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
 
@@ -121,7 +125,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   });
 
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
-    start: vendorInstallation.start({ driver, env }),
+    start: vendorInstallation.start({
+      driver,
+      env,
+      onInstalled: refreshDriverInstances(ProviderDriverKind.make(driver)),
+    }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
     changes: vendorInstallation.changes(driver),
     checkForUpdate: Effect.void,
@@ -159,6 +167,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         ),
       ),
       fallback: antigravityInstallation,
+      onInstalled: refreshDriverInstances(ANTIGRAVITY),
     });
     return {
       ...managed,
@@ -198,7 +207,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
+    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE && driver !== OPENCODE) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -247,6 +256,39 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       }
       return { driver, route: vendorRoute("claudeAgent", env) };
     }
+    if (driver === OPENCODE) {
+      const config = yield* decodeOpenCodeSettings(entry?.config ?? {}).pipe(
+        Effect.mapError(invalidConfig),
+      );
+      const binaryPath = config.binaryPath.trim();
+      if (
+        refuseCustomExecutable &&
+        ((binaryPath && binaryPath !== "opencode") || config.serverUrl.trim())
+      ) {
+        return yield* customExecutable();
+      }
+      // Installation replaces the shared CLI. Refreshing any instance can migrate its database.
+      if (operation === "install") {
+        for (const candidate of Object.values(entries)) {
+          if (candidate.driver !== OPENCODE) continue;
+          const generation = yield* detectOpenCodeDatabaseGeneration(candidate.environment).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          if (generation === "v1" || generation === "unknown") {
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation,
+              detail:
+                generation === "v1"
+                  ? "This computer has OpenCode 1 data, which OpenCode 2 converts for good. Upgrade OpenCode yourself when you are ready."
+                  : "Could not check for OpenCode 1 data. Check database access before installing OpenCode 2.",
+            });
+          }
+        }
+      }
+      return { driver, route: vendorRoute("opencode", env) };
+    }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),
     );
@@ -287,37 +329,15 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     },
   );
 
-  const succeededOnce = (changes: Stream.Stream<ProviderInstallState>) =>
-    changes.pipe(
-      Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
-      Stream.changesWith((previous, next) => previous.operationId === next.operationId),
-    );
-
   // Watched for the server's lifetime: the provider update flow starts installs too, and one
-  // can finish while every client is disconnected. An operation is checked once.
-  yield* antigravityInstallation.changes.pipe(
-    succeededOnce,
+  // can finish while every client is disconnected. An operation is checked once. Model lists
+  // can take 90 seconds, so this runs after the install reads as finished.
+  yield* antigravityRoute({}).changes.pipe(
+    Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
+    Stream.changesWith((previous, next) => previous.operationId === next.operationId),
     Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
-  // A vendor script finished: re-probe so instances report the new CLI without a restart. A
-  // managed fallback for Antigravity is already covered by the watch above.
-  yield* vendorInstallation.changes("antigravity").pipe(
-    succeededOnce,
-    Stream.filter((state) => state.source === "local"),
-    Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
-    Effect.forkIn(scope),
-  );
-  for (const [vendorDriver, driver] of [
-    ["claudeAgent", CLAUDE],
-    ["codex", CODEX],
-  ] as const) {
-    yield* vendorInstallation.changes(vendorDriver).pipe(
-      succeededOnce,
-      Stream.runForEach(() => refreshDriverInstances(driver).pipe(Effect.ignore({ log: true }))),
-      Effect.forkIn(scope),
-    );
-  }
 
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { route } = yield* requireRoute(input.instanceId, "install", true);

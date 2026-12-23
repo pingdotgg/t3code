@@ -8467,5 +8467,9 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "414ba0bf9da5e49a": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać.",
   "248998a27f8071ad": "Każdy, kto ma ten kod, może się połączyć. Działa raz i nie zostanie ponownie pokazany po opuszczeniu tej strony.",
-  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie."
+  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+  "bb13948928f4ce11": "Instalowanie…",
+  "cc6ed6f03686e2c4": ["Anuluj instalację ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Zainstaluj ", ["provider"]],
+  "00170ec99e166656": "Zainstaluj"
 }

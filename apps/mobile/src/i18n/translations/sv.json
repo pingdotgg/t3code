@@ -7610,5 +7610,9 @@
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "414ba0bf9da5e49a": "Den här anslutningen kan inte se när länken används eller återkallas, så den kan redan ha slutat fungera.",
   "248998a27f8071ad": "Alla som har koden kan ansluta. Den fungerar en gång och visas inte igen när du har lämnat sidan.",
-  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen."
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "bb13948928f4ce11": "Installerar…",
+  "cc6ed6f03686e2c4": ["Avbryt installationen av ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Installera ", ["provider"]],
+  "00170ec99e166656": "Installera"
 }

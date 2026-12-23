@@ -1,3 +1,4 @@
+import { isInstallRunning } from "@t3tools/client-runtime/provider-clients";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type {
   ProviderAuthInteraction,
@@ -15,16 +16,9 @@ import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
-const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
-  "downloading",
-  "extracting",
-  "verifying",
-]);
 const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex"]);
 const AUTH_RUNNING = new Set<ProviderAuthState["phase"]>(["starting", "waiting", "verifying"]);
 
-export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
-  state != null && INSTALL_RUNNING.has(state.phase);
 export const isAuthRunning = (state: ProviderAuthState | null | undefined) =>
   state != null && AUTH_RUNNING.has(state.phase);
 
@@ -67,6 +61,8 @@ export function welcomeSetupStep(
     if (provider.setup === undefined) return "terminalInstall";
     return provider.setup.canInstall ? "install" : "done";
   }
+  // A delayed model list does not mean OpenCode needs a sign-in.
+  if (provider.driver === "opencode") return "done";
   // Claude Code and Codex report a missing sign-in, so a failed check there may be an API key or
   // endpoint that works; it shows its message instead. Other agents, such as Antigravity, verify
   // credentials only on first use, so an unverified install still gets a sign-in.
@@ -178,6 +174,8 @@ export function agentSetupSteps(input: {
   readonly auth: ProviderAuthState | null;
   readonly marks: AgentSetupMarks;
   readonly canAuthenticate: boolean;
+  // OpenCode's free models need no account, so its setup ends once it is installed.
+  readonly installOnly?: boolean;
 }): { readonly steps: ReadonlyArray<AgentSetupStep>; readonly current: number } {
   const { phase, auth, marks } = input;
   const installing =
@@ -185,6 +183,9 @@ export function agentSetupSteps(input: {
   const install: AgentSetupStep = {
     kind: phase === "terminalInstall" ? "terminalInstall" : "install",
   };
+  if (input.installOnly && installing) {
+    return { steps: [install], current: 0 };
+  }
   const signIn =
     phase === "terminalSignIn" || (installing && !input.canAuthenticate)
       ? [{ kind: "terminalSignIn" } as const]

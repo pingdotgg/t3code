@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isInstallRunning } from "@t3tools/client-runtime/provider-clients";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -18,6 +19,7 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -33,7 +35,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -121,6 +123,8 @@ function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   );
 }
 
+const NO_INSTALL = Atom.make(AsyncResult.initial<never, never>(false));
+
 export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -132,6 +136,23 @@ export function ProviderAccount(props: {
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
+  const install = AsyncResult.getOrElse(
+    useAtomValue(
+      provider.setup?.canInstall && !provider.installed
+        ? serverEnvironment.providerInstallState(target)
+        : NO_INSTALL,
+    ),
+    () => null,
+  );
+  const operationId = install?.operationId;
+  // The agent's status trails its finished install, so the row waits for the next check.
+  const [checkedBefore, setCheckedBefore] = useState<string | null>(null);
+  if (isInstallRunning(install) && provider.checkedAt !== checkedBefore) {
+    setCheckedBefore(provider.checkedAt);
+  }
+  const installing =
+    isInstallRunning(install) ||
+    (install?.phase === "succeeded" && provider.checkedAt === checkedBefore);
   const authError =
     authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
   const [pending, setPending] = useState(false);
@@ -166,6 +187,7 @@ export function ProviderAccount(props: {
     authError === null &&
     state?.methods === undefined;
   const needsExternalSetup =
+    provider.installed &&
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
@@ -231,6 +253,11 @@ export function ProviderAccount(props: {
       ),
     );
 
+  const installStatus = installing
+    ? m(msg("Installing…"))
+    : install?.phase === "failed"
+      ? install.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -245,8 +272,10 @@ export function ProviderAccount(props: {
               : isProviderCheckPending(provider)
                 ? m(msg("Checking…"))
                 : !provider.installed
-                  ? m(msg("Not installed"))
-                  : m(msg("Not signed in"));
+                  ? (installStatus ?? m(msg("Not installed")))
+                  : provider.auth.status === "unknown" && provider.auth.label
+                    ? provider.auth.label
+                    : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
@@ -411,7 +440,38 @@ export function ProviderAccount(props: {
           }}
         />
       ) : null}
-      {canSignIn && methods.length > 1 ? (
+      {installing && operationId ? (
+        <ActionRow
+          key="cancel-install"
+          icon="xmark.circle"
+          title={m(msg`Cancel ${{ provider: name }} install`)}
+          disabled={pending}
+          onPress={() => {
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
+                environmentId,
+                input: { instanceId, operationId },
+              }),
+            );
+          }}
+        />
+      ) : provider.enabled &&
+        !provider.installed &&
+        !isProviderCheckPending(provider) &&
+        provider.setup?.canInstall ? (
+        <ActionRow
+          key="install"
+          icon="arrow.down.circle"
+          title={m(msg`Install ${{ provider: name }}`)}
+          busy={pending}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
+            )
+          }
+        />
+      ) : null}
+      {canSignIn && methods.length > 1 && provider.driver !== "opencode" ? (
         methods.map((method) => (
           <ActionRow
             key={method.id}
@@ -431,7 +491,17 @@ export function ProviderAccount(props: {
           title={signedIn ? m(msg("Change account")) : m(msg("Sign in"))}
           busy={pending}
           disabled={disabled}
-          onPress={() => start()}
+          onPress={() => {
+            if (methods.length <= 1) return start();
+            // OpenCode lists up to 32 sign-in methods, too many for a row each.
+            void chooseOption(
+              m(msg("Sign in with")),
+              methods.map((method) => ({ title: method.name, selected: false })),
+            ).then((index) => {
+              const method = methods[index];
+              if (method) start(method.id);
+            });
+          }}
         />
       ) : null}
       {canSignOut ? (

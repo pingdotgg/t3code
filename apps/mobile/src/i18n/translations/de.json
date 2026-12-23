@@ -8010,5 +8010,9 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "414ba0bf9da5e49a": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
   "248998a27f8071ad": "Jeder mit diesem Code kann sich verbinden. Er funktioniert einmal und wird nach dem Verlassen dieser Seite nicht mehr angezeigt.",
-  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann."
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "bb13948928f4ce11": "Wird installiert…",
+  "cc6ed6f03686e2c4": ["Installation von ", ["provider"], " abbrechen"],
+  "d8f78e87d83ce2d9": [["provider"], " installieren"],
+  "00170ec99e166656": "Installieren"
 }

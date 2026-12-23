@@ -296,11 +296,12 @@ export function canWriteProviderOverride(
   );
 }
 
-/** Whether the app can sign this provider in or out. */
+/** Whether the app can install this provider, or sign it in or out. */
 export const canManageProviderAccount = (
   provider: Pick<ServerProvider, "driver" | "installed" | "setup">,
 ): boolean =>
   provider.setup?.canAuthenticate === true ||
+  (provider.setup?.canInstall === true && !provider.installed) ||
   (provider.driver === ACP_REGISTRY_DRIVER && provider.installed);
 
 export const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");

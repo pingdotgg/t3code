@@ -7870,5 +7870,9 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "414ba0bf9da5e49a": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
   "248998a27f8071ad": "Toute personne disposant de ce code peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
-  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter."
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "bb13948928f4ce11": "Installation…",
+  "cc6ed6f03686e2c4": ["Annuler l'installation de ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Installer ", ["provider"]],
+  "00170ec99e166656": "Installer"
 }

@@ -1,3 +1,4 @@
+import { isInstallRunning } from "@t3tools/client-runtime/provider-clients";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
@@ -154,6 +155,13 @@ export function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+  const install = useEnvironmentQuery(
+    provider.setup?.canInstall && !provider.installed
+      ? serverEnvironment.providerInstallState(target)
+      : null,
+  );
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
@@ -178,7 +186,17 @@ export function ProviderAccount({
     !signedIn &&
     !auth.error &&
     state?.methods === undefined;
+  const operationId = install.data?.operationId;
+  // The agent's status trails its finished install, so the row waits for the next check.
+  const [checkedBefore, setCheckedBefore] = useState<string | null>(null);
+  if (isInstallRunning(install.data) && provider.checkedAt !== checkedBefore) {
+    setCheckedBefore(provider.checkedAt);
+  }
+  const installing =
+    isInstallRunning(install.data) ||
+    (install.data?.phase === "succeeded" && provider.checkedAt === checkedBefore);
   const needsExternalSetup =
+    provider.installed &&
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
@@ -247,6 +265,11 @@ export function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const installStatus = installing
+    ? gt`Installing…`
+    : install.data?.phase === "failed"
+      ? install.data.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -261,10 +284,12 @@ export function ProviderAccount({
               : isProviderCheckPending(provider)
                 ? gt`Checking…`
                 : !provider.installed
-                  ? gt`Not installed`
+                  ? (installStatus ?? gt`Not installed`)
                   : usesCredentials
                     ? gt`Connect to load models`
-                    : gt`Not signed in`;
+                    : provider.auth.status === "unknown" && provider.auth.label
+                      ? provider.auth.label
+                      : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -351,6 +376,27 @@ export function ProviderAccount({
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
+  ) : installing && operationId ? (
+    <ControlPill
+      variant="pill"
+      label={gt`Cancel`}
+      accessibilityLabel={gt`Cancel ${{ provider: name }} install`}
+      onPress={() => {
+        void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
+      }}
+    />
+  ) : provider.enabled &&
+    !provider.installed &&
+    !isProviderCheckPending(provider) &&
+    provider.setup?.canInstall ? (
+    <ControlPill
+      variant="primary"
+      label={gt`Install`}
+      accessibilityLabel={gt`Install ${{ provider: name }}`}
+      onPress={() => {
+        void run(() => startInstall(target));
+      }}
+    />
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"

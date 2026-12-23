@@ -7850,5 +7850,9 @@
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexión no puede ver cuándo se usa o se revoca el enlace, así que puede que ya haya dejado de funcionar.",
   "248998a27f8071ad": "Cualquiera que tenga este código puede conectarse. Funciona una sola vez y no se vuelve a mostrar cuando sales de esta página.",
-  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse."
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "bb13948928f4ce11": "Instalando…",
+  "cc6ed6f03686e2c4": ["Cancelar la instalación de ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
+  "00170ec99e166656": "Instalar"
 }

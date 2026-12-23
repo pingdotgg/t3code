@@ -1,6 +1,8 @@
 # OpenCode
 
-Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install and authenticate OpenCode on the server machine, then enable it in **Settings → Providers** (see [provider setup](./install.md#providers)).
+Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. **Set up** on the [Welcome page](./welcome-page.md) installs OpenCode 2 on the server machine. Its free models need no account. To use your own subscription or API key, sign in under **Settings → Providers → OpenCode**. On OpenCode 1.x, run `opencode auth login` instead.
+
+T3 Code doesn't install OpenCode 2 on a machine with OpenCode 1 data, because OpenCode 2 converts that data for good. Upgrade OpenCode yourself when you are ready.
 
 ## OpenCode 1.x vs. 2.x
 

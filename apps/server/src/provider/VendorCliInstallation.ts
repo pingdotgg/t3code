@@ -2,6 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import {
   CommandResolutionCache,
   resolveCommandPath,
@@ -63,6 +64,8 @@ export interface VendorCliInstallInput {
   /** Finds a usable CLI, or fails. It runs before the script too, so a usable CLI is never reinstalled. */
   readonly verify?: Effect.Effect<VendorCliExecutable, VendorCliInstallationError>;
   readonly fallback?: VendorCliFallback;
+  /** Reports the new CLI. The install reads as finished only once this ends, fails, or times out. */
+  readonly onInstalled?: Effect.Effect<void>;
 }
 
 export class VendorCliInstallation extends Context.Service<
@@ -84,9 +87,11 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   antigravity: "Antigravity",
+  opencode: "OpenCode",
 };
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
+const REPORT_TIMEOUT = "1 minute";
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
 
 const isTerminal = (state: ProviderInstallState) =>
@@ -160,6 +165,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     claudeAgent: yield* SubscriptionRef.make(idle("claudeAgent")),
     codex: yield* SubscriptionRef.make(idle("codex")),
     antigravity: yield* SubscriptionRef.make(idle("antigravity")),
+    opencode: yield* SubscriptionRef.make(idle("opencode")),
   } satisfies Record<VendorCliInstallDriver, SubscriptionRef.SubscriptionRef<ProviderInstallState>>;
   // The one install running per driver. While it runs, its operation is the driver's state.
   const running = new Map<
@@ -300,7 +306,9 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         const operationId = yield* random.uuidV4();
         const update = (patch: Partial<ProviderInstallState>) =>
           SubscriptionRef.update(state, (value) =>
-            value.operationId === operationId ? { ...value, ...patch } : value,
+            value.operationId === operationId && !isTerminal(value)
+              ? { ...value, ...patch }
+              : value,
           );
         // The fallback state this operation's result covers; any later change to it makes the
         // result stale. Read before each terminal state is published, so no change is missed.
@@ -309,8 +317,13 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (input.fallback) fallbackSeen = yield* input.fallback.state;
           yield* update(patch);
         });
-        const succeed = (executable: VendorCliExecutable) =>
-          settle({
+        const onInstalled = (input.onInstalled ?? Effect.void).pipe(
+          Effect.timeout(REPORT_TIMEOUT),
+          Effect.ignoreCause({ log: true }),
+        );
+        const succeed = Effect.fnUntraced(function* (executable: VendorCliExecutable) {
+          yield* onInstalled;
+          yield* settle({
             phase: "succeeded",
             source: "local",
             executablePath: executable.executablePath,
@@ -318,6 +331,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             version: executable.version,
             message: null,
           });
+        }, Effect.uninterruptible);
         const next: ProviderInstallState = {
           ...idle(driver),
           operationId,
@@ -355,13 +369,21 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
               const fallbackId = started.operationId;
               yield* mirror(started);
               if (fallbackId === null || isTerminal(started)) return;
-              yield* restore(
+              const watched = yield* restore(
                 fallback.changes.pipe(
                   Stream.filter((value) => value.operationId === fallbackId),
-                  Stream.takeUntil(isTerminal),
+                  Stream.takeWhile((value) => !isTerminal(value)),
                   Stream.runForEach(mirror),
                 ),
-              ).pipe(Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)));
+              ).pipe(
+                Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)),
+                Effect.exit,
+              );
+              // A cancel can arrive just after the fallback finished; its runtime is installed then.
+              const ended = yield* fallback.state;
+              if (ended.phase === "succeeded") yield* onInstalled;
+              yield* mirror(ended);
+              yield* watched;
             }),
           );
         });
@@ -386,6 +408,16 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
           const script = yield* runScript(driver, input.env).pipe(Effect.result);
+          // OpenCode's Windows install is the only one that runs npm.
+          const npmMissing =
+            script._tag === "Success" &&
+            script.success !== 0 &&
+            driver === "opencode" &&
+            platform === "win32" &&
+            (yield* resolveCommandPath("npm", { env: input.env }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            )) === null;
           const scriptFailure =
             script._tag === "Failure"
               ? script.failure
@@ -393,15 +425,22 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
                 ? failure(
                     driver,
                     "install",
-                    `The ${name} installer failed (exit code ${script.success}).`,
+                    npmMissing
+                      ? nodeRuntimeUnavailableMessage("Installing OpenCode with npm")
+                      : `The ${name} installer failed (exit code ${script.success}).`,
                   )
                 : undefined;
           if (scriptFailure === undefined) {
             // Lookups remember a missing command for a while; the CLI exists now.
             (yield* CommandResolutionCache).clear();
             yield* update({ phase: "verifying", message: `Checking the new ${name} CLI.` });
-            const installed = yield* verify.pipe(Effect.result);
-            if (installed._tag === "Success") return yield* succeed(installed.success);
+            // The script is done, so a cancel from here on only counts when its CLI does not work.
+            const installed = yield* verify.pipe(
+              Effect.tap(succeed),
+              Effect.uninterruptible,
+              Effect.result,
+            );
+            if (installed._tag === "Success") return;
             if (!input.fallback) return yield* installed.failure;
           } else if (!input.fallback) {
             return yield* scriptFailure;
