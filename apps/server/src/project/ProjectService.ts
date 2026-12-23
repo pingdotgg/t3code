@@ -384,7 +384,11 @@ export const make = Effect.gen(function* () {
         return yield* invalid(`Tracked folder '${folderPath}' is listed twice.`);
       }
       seen.add(real);
-      normalized.push({ path: folderPath, name: folder.name });
+      normalized.push({
+        path: folderPath,
+        name: folder.name,
+        ...(folder.discovered === false ? { discovered: false } : {}),
+      });
     }
     if (normalized.length > PROJECT_TRACKED_FOLDERS_MAX) {
       return yield* invalid(
@@ -768,6 +772,13 @@ export const make = Effect.gen(function* () {
             return command;
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
+          // Someone picked these one by one, so they stay added when a scan finds them too.
+          const chosen = new Set(
+            [
+              ...current.trackedFolders.filter((folder) => folder.discovered === false),
+              ...tracking,
+            ].map((folder) => path.resolve(folder.path)),
+          );
           const kept = listed.filter(
             (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
           );
@@ -780,7 +791,9 @@ export const make = Effect.gen(function* () {
                 (folder) =>
                   !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
               ),
-            ],
+            ].map((folder) =>
+              chosen.has(path.resolve(folder.path)) ? { ...folder, discovered: false } : folder,
+            ),
             current.trackedFolders,
           );
           return { ...command, trackedFolders };

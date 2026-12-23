@@ -543,15 +543,20 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
 });
 
 /**
- * The found repositories, then the folders someone added. Someone chose the added ones, so a
- * folder that is both counts as added, and the found ones give way when both do not fit.
+ * The found repositories, then the folders someone added. Someone chose the added ones, so the
+ * found ones give way when both do not fit. A folder that is both counts as added only when it is
+ * marked `discovered: false`: `t3 project add` used to send the repositories it found unmarked.
  */
 export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
+  const foundPaths = new Set(discovered.map((folder) => folder.path));
   const added = trackedFolders
-    .filter((folder) => folder.discovered !== true)
+    .filter(
+      (folder) =>
+        folder.discovered === false || (!folder.discovered && !foundPaths.has(folder.path)),
+    )
     .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
   const chosen = new Set(added.map((folder) => folder.path));
   const found = discovered.filter((folder) => !chosen.has(folder.path));
@@ -736,7 +741,7 @@ const make = Effect.gen(function* () {
     const folders = markDiscovered(
       [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))],
       yield* readProject(taskFolder.projectId).pipe(
-        Effect.map((project) => project.trackedFolders),
+        Effect.flatMap(foldersOf),
         Effect.orElseSucceed(() => []),
       ),
     );
@@ -775,7 +780,7 @@ const make = Effect.gen(function* () {
           ? []
           : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
       ),
-      project.trackedFolders,
+      tracked,
     );
     const projectRoot = yield* realPath(project.workspaceRoot);
     // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
@@ -797,7 +802,9 @@ const make = Effect.gen(function* () {
       const taskFolder = yield* taskFolders.findContaining(cwd);
       if (taskFolder !== null) return skillRootsOf(yield* forTaskFolder(cwd, taskFolder));
       const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd));
-      return Option.isNone(project) ? [] : skillRootsOf({ folders: project.value.trackedFolders });
+      return Option.isNone(project)
+        ? []
+        : skillRootsOf({ folders: yield* foldersOf(project.value) });
     },
     Effect.orElseSucceed(() => []),
   );

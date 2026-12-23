@@ -512,17 +512,15 @@ it.layer(layerTest)("ProjectService", (it) => {
         (yield* update("untrack", { untrackFolders: [`${work}/api/`] })).trackedFolders,
         tracked.slice(1),
       );
+      const chosen = tracked.map((entry) => ({ ...entry, discovered: false }));
       assert.deepEqual(
         (yield* update("track", { trackFolders: tracked })).trackedFolders,
-        tracked.toReversed(),
+        chosen.toReversed(),
       );
       yield* update("reorder", { trackedFolders: tracked });
       // A folder already tracked may go missing; only one being added has to be there.
       yield* fileSystem.remove(`${work}/api`, { recursive: true });
-      assert.deepEqual(
-        (yield* update("gone", { trackedFolders: tracked })).trackedFolders,
-        tracked,
-      );
+      assert.deepEqual((yield* update("gone", { trackedFolders: tracked })).trackedFolders, chosen);
       assert.deepEqual((yield* update("clear", { trackedFolders: [] })).trackedFolders, []);
 
       // A moved project lists the repositories of the folder it moved to, without being told.

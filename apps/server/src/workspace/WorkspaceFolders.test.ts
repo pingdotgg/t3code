@@ -812,8 +812,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const added = path.join(tmp, "added");
       const found = path.join(workspaceRoot, "vendor", "found");
       const both = path.join(workspaceRoot, "vendor", "both");
+      const unmarked = path.join(workspaceRoot, "vendor", "unmarked");
       const task = path.join(tmp, "worktrees", "task");
-      for (const repository of [added, found, both]) {
+      for (const repository of [added, found, both, unmarked]) {
         yield* fileSystem.makeDirectory(path.join(repository, ".git"), { recursive: true });
       }
 
@@ -823,7 +824,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         const thread = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.sameMembers(
           thread.folders.map((folder) => folder.path),
-          [added, found, both],
+          [added, found, both, unmarked],
         );
         assert.deepEqual(WorkspaceFolders.skillRootsOf(thread), [added, both]);
         assert.deepEqual(yield* workspaceFolders.skillRoots(workspaceRoot), [added, both]);
@@ -840,7 +841,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           anchor: tmp,
           projectPath: path.join(task, "app"),
           projectIsWorktree: true,
-          repositories: [worktree(added), worktree(found)],
+          repositories: [worktree(added), worktree(found), worktree(unmarked)],
         });
         assert.deepEqual(yield* workspaceFolders.skillRoots(path.join(task, "app")), [
           path.join(task, "added"),
@@ -851,7 +852,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             workspaceRoot,
             trackedFolders: [
               { name: "added", path: added },
-              { name: "both", path: both },
+              { name: "both", path: both, discovered: false },
+              // As an older `t3 project add` sent a repository it found.
+              { name: "unmarked", path: unmarked },
             ],
           }),
         ),
