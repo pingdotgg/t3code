@@ -95,7 +95,8 @@ export function filePreviewKind(
     return richDocuments ? "font" : "unsupported";
   if (mime.startsWith("image/")) return "image";
   // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/* or video/*.
-  if (mime === "audio/x-scpls" || isAsxPlaylistName(name)) return "text";
+  if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx" || isAsxPlaylistName(name))
+    return "text";
   if (mime.startsWith("video/") && !generic) return "video";
   // Linux also labels go.mod as a tracker-module song.
   if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
