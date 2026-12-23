@@ -830,12 +830,15 @@ export const make = Effect.gen(function* () {
           // token instead of the primary's same-origin cookie. Stash it where
           // the resolver's bearer broker looks it up.
           let bearerChanged = false;
+          let bearerNeedsWrite = false;
           if (registration._tag === "BearerConnectionRegistration") {
             const stored = yield* credentials
               .get(registration.target.connectionId)
               .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
             bearerChanged =
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
+            // Removing a saved route below can also delete a matching credential.
+            bearerNeedsWrite = persisted || Option.isNone(stored) || bearerChanged;
           }
 
           if (persisted) {
@@ -864,7 +867,7 @@ export const make = Effect.gen(function* () {
           }
 
           let bearerReplaced = false;
-          if (registration._tag === "BearerConnectionRegistration") {
+          if (registration._tag === "BearerConnectionRegistration" && bearerNeedsWrite) {
             const written = yield* credentials
               .put(registration.target.connectionId, registration.credential)
               .pipe(
