@@ -283,6 +283,8 @@ const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
+const CANCEL_REQUEST_METHOD = "$/cancel_request";
+const decodeCancelRequest = Schema.decodeUnknownEffect(AcpSchema.CancelRequestNotification);
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
@@ -344,10 +346,14 @@ function normalizeOutgoingFrame(frame: unknown): unknown {
   if (!isCauseResponse(frame)) return frame;
   const reasons = frame.error.data.filter((reason) => !isInterruptReason(reason));
   const [failure] = reasons;
+  const interrupted = reasons.length === 0 && frame.error.data.length > 0;
   const error =
     reasons.length === 1 && isProtocolFailure(failure)
       ? failure.error
-      : AcpError.AcpRequestError.internalError().toProtocolError();
+      : (interrupted
+          ? AcpError.AcpRequestError.requestCancelled()
+          : AcpError.AcpRequestError.internalError()
+        ).toProtocolError();
   return {
     ...frame,
     error: {
@@ -822,6 +828,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             onFailure: dropUndecodableNotification(method, message.payload),
             onSuccess: (params) =>
               dispatchNotification({ _tag: "ElicitationComplete", method, params }, lineLength),
+          }),
+        );
+      }
+      if (message.tag === CANCEL_REQUEST_METHOD) {
+        return decodeCancelRequest(message.payload).pipe(
+          Effect.matchEffect({
+            onFailure: dropUndecodableNotification(CANCEL_REQUEST_METHOD, message.payload),
+            // The RPC server ignores ids it is not running, such as an already answered request.
+            onSuccess: ({ requestId }) =>
+              requestId === null
+                ? Effect.void
+                : Queue.offer(serverQueue, { _tag: "Interrupt", requestId }).pipe(Effect.asVoid),
           }),
         );
       }

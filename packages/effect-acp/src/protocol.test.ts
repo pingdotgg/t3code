@@ -482,6 +482,11 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       cause: [{ _tag: "Die", defect: "private defect" }],
       error: { code: -32603, message: "Internal error" },
     },
+    {
+      name: "interruption",
+      cause: [{ _tag: "Interrupt", fiberId: undefined }],
+      error: { code: -32800, message: "Request cancelled" },
+    },
   ] as const)("emits a standard ACP error for a core $name", ({ cause, error }) =>
     Effect.gen(function* () {
       const { stdio, output } = yield* makeInMemoryStdio();
