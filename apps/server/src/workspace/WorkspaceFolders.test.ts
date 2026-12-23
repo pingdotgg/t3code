@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -181,6 +182,48 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         [path.join(home, "code", "api")],
       );
       assert.isBelow(peak, 4);
+    }),
+  );
+
+  // A dead cloud or network mount never answers opendir(). Turn start discovers the folders of its
+  // own project, so another project's stuck listings must not hold it up.
+  it.effect("discovers a project while another project's folder listings never return", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stuck = yield* makeTempDir;
+      const healthy = yield* makeTempDir;
+      const hung = ["cloud-a", "cloud-b"].map((name) => path.join(stuck, name));
+      for (const folder of hung) yield* fs.makeDirectory(folder);
+      yield* fs.makeDirectory(path.join(healthy, "api", ".git"), { recursive: true });
+      const bothHung = yield* Deferred.make<void>();
+      let listings = 0;
+      yield* WorkspaceFolders.discoverFolders(stuck).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectoryEntries: (directory) =>
+            hung.includes(directory)
+              ? Effect.suspend(() => {
+                  listings += 1;
+                  return listings === hung.length
+                    ? Effect.andThen(Deferred.succeed(bothHung, undefined), Effect.never)
+                    : Effect.never;
+                })
+              : fs.readDirectoryEntries(directory),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(bothHung);
+      const discovery = yield* WorkspaceFolders.discoverFolders(healthy).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      const found = yield* Fiber.join(discovery).pipe(
+        Effect.timeoutOption("3 seconds"),
+        TestClock.withLive,
+      );
+      assert.deepEqual(
+        Option.map(found, (folders) => folders.map((folder) => folder.path)),
+        Option.some([path.join(healthy, "api")]),
+      );
     }),
   );
 
