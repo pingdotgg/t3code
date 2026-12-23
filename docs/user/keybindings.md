@@ -28,7 +28,7 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 
 ## Restore the last settled thread
 
-Press `mod+shift+u` outside the terminal to restore the most recently settled thread you can change in the current sidebar view. Each press restores one thread without opening it. If your system uses this shortcut for Unicode input, rebind **Thread: Unsettle Last** (`thread.unsettleLast`) in **Settings → Keybindings**.
+Press `mod+shift+y` outside the terminal to restore the most recently settled thread you can change in the current sidebar view. Each press restores one thread without opening it. To change it, rebind **Thread: Unsettle Last** (`thread.unsettleLast`) in **Settings → Keybindings**.
 
 ## Copy pull request and thread references
 

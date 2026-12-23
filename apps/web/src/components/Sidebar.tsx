@@ -2047,6 +2047,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !unsettlingThreadKeysRef.current.has(threadKey) &&
         (matches === null || matches.has(threadKey)) &&
         serverConfigs.has(candidate.environmentId) &&
+        // Offline, only a settle still queued on this device can be taken back.
+        (connectedEnvironmentIds.includes(candidate.environmentId) ||
+          appAtomRegistry
+            .get(threadEnvironment.pendingSyncAtom(candidate.environmentId))
+            .has(candidate.id)) &&
         threadTriagePermitted(candidate.environmentId)
       );
     });
