@@ -26,19 +26,29 @@ const environmentId = EnvironmentId.make("environment");
 
 describe("load balancing shared project machines", () => {
   const now = 100_000;
+  const gib = 1024 ** 3;
   const resources = {
     sampledAt: now,
     cpuUtilization: 0.2,
     cpuCount: 8,
-    availableMemoryBytes: 8_000,
-    totalMemoryBytes: 16_000,
+    availableMemoryBytes: 8 * gib,
+    totalMemoryBytes: 16 * gib,
   };
 
   it("compares three machines using free capacity and preference", () => {
+    const large = { ...resources, totalMemoryBytes: 128 * gib };
     const candidates = [
-      { environmentId: "busy", resources: { ...resources, cpuUtilization: 0.9 }, weight: 1 },
+      {
+        environmentId: "busy",
+        resources: { ...large, cpuUtilization: 0.9, availableMemoryBytes: 120 * gib },
+        weight: 1,
+      },
       { environmentId: "idle", resources, weight: 1 },
-      { environmentId: "preferred", resources: { ...resources, cpuCount: 4 }, weight: 3 },
+      {
+        environmentId: "preferred",
+        resources: { ...large, cpuCount: 4, availableMemoryBytes: 10 * gib },
+        weight: 3,
+      },
     ];
     expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
