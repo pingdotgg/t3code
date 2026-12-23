@@ -8,7 +8,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
 2. Open **Settings → Providers**, select the environment, enable **Muse Code** (set **Binary path** if not on `PATH`), and refresh provider status.
 3. Click **Sign in** and approve the code on Meta's page. **Sign out** runs `muse logout`.
 
-> Note: On macOS, Muse keeps its login in the Keychain, so provider status cannot tell whether you are signed in.
+> Note: On macOS, Muse keeps its login in the Keychain, which T3 Code never opens. Provider status relies on Muse's `auth.json` to say that a login is saved there.
 
 - **API key**: T3 Code ignores inherited server `META_API_KEY`. To bill an instance via API key instead of `muse login`, add `META_API_KEY` in that instance's **Environment** settings (overrides the saved login).
 - **Multiple instances**: Instances on the same host share `muse login` unless given their own `META_API_KEY` or credential file (`MUSE_AUTH_PATH`, `XDG_CONFIG_HOME`, or `HOME`).

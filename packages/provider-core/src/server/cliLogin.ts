@@ -21,8 +21,11 @@ import { spawnAndCollect } from "./snapshotProbe.ts";
 const MAX_DETAIL_LENGTH = 500;
 const MAX_LOGIN_OUTPUT_LINES = 5;
 
+// The Windows terminal skips a blank line with an absolute cursor move instead of line breaks.
+const CURSOR_POSITION = /\u001b\[[\d;]*[Hf]/gu;
+
 const visibleLines = (output: string) =>
-  NodeUtil.stripVTControlCharacters(output)
+  NodeUtil.stripVTControlCharacters(output.replace(CURSOR_POSITION, "\n"))
     .split("\n")
     // A carriage return inside a line redraws it, so only the text after the last one is visible.
     .map((line) => line.trimEnd())

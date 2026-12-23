@@ -49,6 +49,7 @@ const MuseAuthFile = Schema.fromJsonString(
           Schema.Struct({
             access_token: Schema.optional(Schema.String),
             api_key: Schema.optional(Schema.String),
+            storage: Schema.optional(Schema.String),
             user_email: Schema.optional(Schema.String),
           }),
         ),
@@ -74,7 +75,8 @@ export const museAuthFile = (environment: NodeJS.ProcessEnv, path: Path.Path) =>
 
 /**
  * Muse's saved Meta login: an instance `META_API_KEY`, else the credential file `muse login`
- * writes. macOS keeps the login in the Keychain, so a missing file there proves nothing.
+ * writes. On macOS the login itself is in the Keychain, which T3 never opens: the file then only
+ * says `storage: "keychain"`, and a missing file proves nothing.
  */
 export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
   environment: NodeJS.ProcessEnv,
@@ -89,7 +91,8 @@ export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
     : "";
   const meta = Option.getOrUndefined(decodeMuseAuthFile(text))?.providers?.meta;
   const email = meta?.user_email?.trim();
-  if (meta?.access_token?.trim() || meta?.api_key?.trim())
+  const inKeychain = platform === "darwin" && meta?.storage === "keychain";
+  if (meta?.access_token?.trim() || meta?.api_key?.trim() || inKeychain)
     return { status: "authenticated", ...(email ? { email } : {}) };
   return { status: platform === "darwin" ? "unknown" : "unauthenticated" };
 });

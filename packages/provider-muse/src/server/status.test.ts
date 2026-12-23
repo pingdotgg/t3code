@@ -118,6 +118,12 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.connection.request).toHaveBeenCalledWith("model/list", {});
       expect(host.connection.command).not.toHaveBeenCalled();
       expect(host.close).toHaveBeenCalledTimes(2);
+      // What Muse writes on macOS, where the login itself is in the Keychain.
+      yield* fs.writeFileString(
+        authPath,
+        JSON.stringify({ schema_version: 2, providers: { meta: { storage: "keychain" } } }),
+      );
+      expect(yield* readMuseLogin(environment, "darwin")).toEqual({ status: "authenticated" });
     }),
   );
 
