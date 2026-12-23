@@ -57,14 +57,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       // A full dictionary plus a hint still stays within xAI's 100-term limit.
       const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+      // OpenAI and ElevenLabs reject this hint, so it must not take one of their 100 slots.
+      const rejected = "<one two three four five six>";
       const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
         service
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
             speechCustomWords: ["T3 Code", ...words].map((term) => ({ term, aliases: [] })),
-            speechHints:
-              provider === "elevenlabs" ? ["one two three four five six", "Server"] : ["Server"],
+            speechHints: ["Server", "T3 Code", rejected],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
@@ -102,7 +103,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           provider
         ],
       );
-      expect(form.getAll(fields.keyterms)).toEqual(["Server", "T3 Code", ...words.slice(0, 98)]);
+      expect(form.getAll(fields.keyterms)).toEqual(
+        provider === "xai"
+          ? ["Server", "T3 Code", rejected, ...words.slice(0, 97)]
+          : ["Server", "T3 Code", ...words.slice(0, 98)],
+      );
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(
@@ -131,6 +136,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         reason: "unreadable-key",
       });
       expect(upstream).toHaveBeenCalledTimes(3);
+      yield* service.setKey(provider, Redacted.make("chosen"));
+      const original = new TextEncoder().encode("....ftypM4A ...");
+      yield* service
+        .transcribe(provider, original, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, "m4a")
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      const file = (upstream.mock.calls.at(-1)![1]!.body as FormData).get("file") as File;
+      expect(file.name).toBe("dictation.m4a");
+      expect(file.type).toBe("audio/mp4");
+      expect(new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))).toEqual(original);
     }),
 );
 
@@ -242,7 +256,7 @@ const testCloudSpeech = CloudSpeech.CloudSpeech.pipe(
   ),
 );
 
-it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
+it.effect("sends WAV and M4A with hints only to listed OpenRouter models with zero retention", () =>
   Effect.gen(function* () {
     const keyterms = (maxItems: number) => [
       { output_modalities: [{ supported_parameters: { keyterms: { max_items: maxItems } } }] },
@@ -312,18 +326,31 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(body.models).toBeUndefined();
     expect(body).not.toHaveProperty("keyterms");
     const sixWords = "one two three four five six";
-    yield* transcribe("microsoft/mai-transcribe-2.5", [sixWords]);
+    const m4a = new TextEncoder().encode("prefix....ftypM4A ...suffix").subarray(6, -6);
+    yield* service
+      .transcribe(
+        "openrouter",
+        m4a,
+        { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechHints: [sixWords, "extra"] },
+        "microsoft/mai-transcribe-2.5",
+        "m4a",
+      )
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
     const uploadBody = (index: number) =>
       Effect.promise(() => new Response(uploads()[index]![1]!.body).json());
     const mai = yield* uploadBody(1);
-    expect(mai).toMatchObject({ keyterms: [sixWords], provider: { zdr: true } });
+    expect(mai).toMatchObject({
+      input_audio: { format: "m4a", data: Buffer.from(m4a).toString("base64") },
+      keyterms: [sixWords],
+      provider: { zdr: true },
+    });
     expect(mai).not.toHaveProperty("provider.options");
     const fiveWords = "one two three four five";
     const fiftyChars = "a".repeat(50);
     yield* transcribe(
       "elevenlabs/scribe-v2",
       [fiftyChars + "b", fiveWords],
-      [sixWords, fiftyChars, "extra"],
+      [sixWords, fiveWords, fiftyChars, "extra"],
     );
     expect(yield* uploadBody(2)).toMatchObject({
       keyterms: [fiveWords, fiftyChars],

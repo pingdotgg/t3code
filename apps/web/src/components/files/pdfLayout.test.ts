@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   currentPdfPage,
+  foldPdfPageText,
   pdfFindIncludes,
   pdfFindMatchRuns,
   pdfPageOffsets,
@@ -44,6 +45,13 @@ describe("mixed-height page layout", () => {
 });
 
 describe("pdfFindMatchRuns", () => {
+  it("marks non-overlapping matches across empty spans without crossing whitespace", () => {
+    expect(pdfFindMatchRuns(["a", "", "A", "a"], "aa")).toEqual([true, false, true, false]);
+    expect(pdfFindMatchRuns(["\tA", "a   a", "\na", "a"], "AA")).toEqual([true, true, true, true]);
+    expect(pdfFindMatchRuns(["A", " ", "a"], "aa")).toEqual([false, false, false]);
+    expect(pdfFindMatchRuns(["ab-", "\n", "cd"], "abcd")).toEqual([true, false, true]);
+  });
+
   it("highlights every run a match spans when a word is split across spans", () => {
     expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
       true,
@@ -53,41 +61,67 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("finds the same pages the highlights do", () => {
-    const page = "Q3 quarterly\noutlook ahead, the quar-\nterly report";
+    const page = foldPdfPageText("Q3 quarterly\noutlook ahead, the quar-\nterly report");
     expect(pdfFindIncludes(page, "Quarterly  OUTLOOK")).toBe(true);
     expect(pdfFindIncludes(page, "quarterly report")).toBe(true);
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
-    expect(pdfFindIncludes("Q3 Quarterly\noutlook", "QUARTERLY")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("Q3 Quarterly\noutlook"), "QUARTERLY")).toBe(true);
 
-    expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
-    expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("Milk: ½ cup"), "1/2 cup")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("1/4 cup"), "¼ cup")).toBe(true);
     expect(pdfFindMatchRuns(["¾", " cup", " flour"], "3/4 cup")).toEqual([true, true, false]);
 
-    expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("ΟΣ"), "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
 
+  it("finds fullwidth codes and pasted ligatures without folding superscripts", () => {
+    expect(pdfFindIncludes(foldPdfPageText("Part ＸＲ１０７"), "xr107")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("XR107"), "ｘｒ１０７")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("office"), "oﬃce")).toBe(true);
+    expect(pdfFindMatchRuns(["an ", "oﬃ", "ce", " job"], "office")).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(pdfFindMatchRuns(["Ｃａｆｅ", "\u0301", " noir"], "café")).toEqual([true, true, false]);
+    expect(pdfFindIncludes(foldPdfPageText("10²"), "102")).toBe(false);
+  });
+
   it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
-    expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("COVID\u201019 cases rose"), "covid-19 cases")).toBe(
+      true,
+    );
     expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
+    expect(pdfFindIncludes(foldPdfPageText("Wi\u2011Fi only"), "wi-fi")).toBe(true);
   });
 
   it("finds a Turkish dotted capital I typed as a plain i", () => {
-    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("İSTANBUL Şubesi"), "istanbul")).toBe(true);
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
-    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("İzmir"), "İZMİR")).toBe(true);
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "STANBUL"], "İSTANBUL")).toEqual([true, true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0307"], "i")).toEqual([true, true, false]);
+    expect(pdfFindMatchRuns(["İ", "\u0307"], "i")).toEqual([true, false]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0301", "x"], "íx")).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("finds and highlights an accent stored apart from its letter", () => {
-    expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("Cafe\u0301 au lait"), "caf\u00e9")).toBe(true);
     expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
     expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
     // NFC swaps the shadda and the fatha; neither joins the letter the match ends on.
     expect(pdfFindMatchRuns(["مد\u0651", "\u064e النص"], "مد")).toEqual([true, false]);
     // Capital iota takes only the diaeresis; lowercase iota takes the acute too.
-    expect(pdfFindIncludes("ΜΑΙ\u0308\u0301ΟΥ", "μα\u0390ου")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("ΜΑΙ\u0308\u0301ΟΥ"), "μα\u0390ου")).toBe(true);
     expect(pdfFindMatchRuns(["ΜΑΙ", "\u0308", "\u0301ΟΥ"], "μαι\u0308\u0301ου")).toEqual([
       true,
       true,
@@ -96,10 +130,10 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
-    expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
-    expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
-    expect(pdfFindIncludes("季度 报告", "季度报告")).toBe(false);
-    expect(pdfFindIncludes("人々\nの暮らし", "人々の暮らし")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("季度\n报告"), "季度报告")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("四半期\nレポート"), "四半期レポート")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("季度 报告"), "季度报告")).toBe(false);
+    expect(pdfFindIncludes(foldPdfPageText("人々\nの暮らし"), "人々の暮らし")).toBe(true);
     expect(pdfFindMatchRuns(["前文", "季度", "\n", "报告"], "季度报告")).toEqual([
       false,
       true,
@@ -109,18 +143,20 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("keeps a line-end hyphen beside a digit with the next line, as pdf.js does", () => {
-    const page = "cases of COVID-\n19 rose in 2020-\n2021";
+    const page = foldPdfPageText("cases of COVID-\n19 rose in 2020-\n2021");
     expect(pdfFindIncludes(page, "COVID-19")).toBe(true);
     expect(pdfFindIncludes(page, "2020-2021")).toBe(true);
     expect(pdfFindIncludes(page, "COVID- 19")).toBe(false);
     expect(pdfFindMatchRuns(["see GPT-", "\n", "4 here"], "gpt-4")).toEqual([true, false, true]);
-    expect(pdfFindIncludes("a list -\nitem", "list - item")).toBe(true);
-    expect(pdfFindIncludes("COVID-\n\n19", "COVID-19")).toBe(false);
+    expect(pdfFindIncludes(foldPdfPageText("a list -\nitem"), "list - item")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("COVID-\n\n19"), "COVID-19")).toBe(false);
     expect(pdfFindMatchRuns(["COVID-", "\n", "\n", "19"], "covid-19")).toEqual([
       false,
       false,
       false,
       false,
     ]);
+    expect(pdfFindIncludes(foldPdfPageText("foo-\n-\nbar"), "foo--bar")).toBe(true);
+    expect(pdfFindIncludes(foldPdfPageText("foo-\n-\nbar"), "- bar")).toBe(false);
   });
 });

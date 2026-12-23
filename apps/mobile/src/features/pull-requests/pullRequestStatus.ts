@@ -1,3 +1,4 @@
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -233,37 +234,10 @@ export function normalizedReviewState(reviewState: string | null) {
 
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
   resolve: MessageResolver = mSource,
 ) {
-  const latest = new Map<string, PullRequestActivity["comments"][number]>();
-  const comments = new Map<string, PullRequestActivity["comments"][number]>();
-  for (const review of activity?.comments ?? []) {
-    const state = normalizedReviewState(review.reviewState);
-    if (review.kind !== "review" || !state) continue;
-    const key = review.author?.login ?? review.id;
-    if (state === "COMMENTED") {
-      const previous = comments.get(key);
-      if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-        comments.set(key, { ...review, reviewState: state });
-      continue;
-    }
-    if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
-    const previous = latest.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-      latest.set(key, { ...review, reviewState: state });
-  }
-  const newestCommit = Math.max(
-    0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
-  );
-  const reviews = [
-    ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
-  ].map((review) => ({
-    ...review,
-    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
-  }));
+  const reviews = pullRequestReviewerEntries(activity);
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,

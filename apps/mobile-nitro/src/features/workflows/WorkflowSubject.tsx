@@ -57,6 +57,7 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
           scope: issue.scope,
           issueKey: issue.key,
           title,
+          ...(subject.url ? { url: subject.url } : {}),
         });
     }
     const pullRequest = workflowReferencePullRequest(subject);

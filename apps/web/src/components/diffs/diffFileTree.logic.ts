@@ -78,11 +78,30 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>) {
 export function collectDirectoryPaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const directories = new Set<string>();
   for (const path of paths) {
-    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+    const lastSlash = path.lastIndexOf("/");
+    if (lastSlash === -1) continue;
+    const parent = path.slice(0, lastSlash + 1);
+    if (directories.has(parent)) continue;
+    for (let slash = path.indexOf("/"); slash !== lastSlash; slash = path.indexOf("/", slash + 1)) {
       directories.add(path.slice(0, slash + 1));
     }
+    directories.add(parent);
   }
   return [...directories];
+}
+
+/** Where each file, and each directory (with a trailing slash), first appears in `paths`. */
+export function diffFileTreePositions(paths: ReadonlyArray<string>): ReadonlyMap<string, number> {
+  const positions = new Map<string, number>();
+  paths.forEach((path, index) => {
+    positions.set(path, index);
+    let directory = "";
+    for (const segment of path.split("/").slice(0, -1)) {
+      directory += `${segment}/`;
+      if (!positions.has(directory)) positions.set(directory, index);
+    }
+  });
+  return positions;
 }
 
 export function compareDiffFileTreeEntries(
