@@ -318,13 +318,23 @@ function lastSubItemNumber(
   marker: Extract<ListMarker, { kind: "ordered" }>,
 ): number {
   let childWidth: number | undefined;
+  let childIndent: string | undefined;
   let last = 0;
   for (let end = lineEnd; end < value.length;) {
     const line = currentLine(value, end + 1);
     const width = indentWidth(line.text);
     if (line.text.trim() === "" || width <= indentWidth(marker.indent)) break;
     const child = parseListMarker(line.text)?.marker;
-    if (child) childWidth ??= width;
+    if (child) {
+      // A shallower marker pops the renderer's deeper list and starts a new direct-child
+      // boundary. Deeper descendants keep the current boundary through the indent prefix.
+      if (childIndent !== undefined && !child.indent.startsWith(childIndent)) {
+        childWidth = undefined;
+        last = 0;
+      }
+      childIndent = child.indent;
+      childWidth ??= width;
+    }
     if (child && width === childWidth) {
       last =
         child.kind === "ordered" && child.delimiter === marker.delimiter

@@ -188,6 +188,12 @@ describe("composer list indentation", () => {
       "1. a\n2. b\n      1. x\n      - bullet\n      2. y\n   3. c\n   4. e",
     ],
     [
+      "1. a\n   1. b\n       9. x\n      - tail\n   2. c",
+      "b",
+      "1. a\n2. b\n       9. x\n      - tail\n   1. c",
+    ],
+    ["1. a\n 1. b\n 9. x\n - tail\n 2. c", "b", "1. a\n2. b\n   1. x\n - tail\n 2. c"],
+    [
       "1. a\n   1. b\n      1. x\n      - trailing bullet\n   2. c\n   3. e",
       "b",
       "1. a\n2. b\n      1. x\n      - trailing bullet\n   1. c\n   2. e",
