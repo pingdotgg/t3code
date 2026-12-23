@@ -303,7 +303,7 @@ function McpServerForm({
               </span>
               <Switch
                 checked={draft.eager}
-                disabled={startup === "locked"}
+                disabled={saving || startup === "locked"}
                 onCheckedChange={(eager) => update({ eager })}
               />
             </label>

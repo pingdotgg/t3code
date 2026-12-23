@@ -187,14 +187,15 @@ export function DeviceSourcesSettings(props: {
       environmentId: environment.environmentId,
       label: label(environment),
       settings: environment.serverConfig?.settings,
+      simlockLocked: isManagedSettingPath(
+        environment.serverConfig?.managedPolicy,
+        "simlockDeviceHosts",
+      ),
       state: result ? Option.getOrUndefined(AsyncResult.value(result)) : undefined,
     };
   });
   // Environments with devices off are left out: the switch above already says so.
   const active = members.filter((member) => member.settings?.enableDeviceSupport);
-  const canAddSimlock = connectedEnvironments.some(
-    ({ serverConfig }) => !isManagedSettingPath(serverConfig?.managedPolicy, "simlockDeviceHosts"),
-  );
   // Like every scoped setting, a change reaches the connected environments and skips the rest.
   const disabled = projectScope || busy || members.length === 0;
 
@@ -292,11 +293,14 @@ export function DeviceSourcesSettings(props: {
     if (saved) setEditing(null);
   };
 
-  const simlockEnvironments = members.map((member) => ({
-    environmentId: member.environmentId,
-    label: member.label,
-    hosts: member.settings?.simlockDeviceHosts ?? [],
-  }));
+  // A policy that locks the pools refuses any save, so those environments are left out of one.
+  const simlockEnvironments = members
+    .filter((member) => !member.simlockLocked)
+    .map((member) => ({
+      environmentId: member.environmentId,
+      label: member.label,
+      hosts: member.settings?.simlockDeviceHosts ?? [],
+    }));
   const saveSimlock = async (
     host: SimlockDeviceHostConfig,
     tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
@@ -535,11 +539,14 @@ export function DeviceSourcesSettings(props: {
 
   if (props.supportsSimlock) {
     const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
-    for (const environment of simlockEnvironments)
-      for (const host of environment.hosts)
+    for (const member of members)
+      for (const host of member.settings?.simlockDeviceHosts ?? [])
         if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
     for (const host of simlockHosts.values()) {
       const edit = () => setEditing({ kind: "simlock", host, isNew: false });
+      const editable = simlockEnvironments.some(({ hosts }) =>
+        hosts.some((candidate) => candidate.id === host.id),
+      );
       rows.push({
         key: `simlock:${host.id}`,
         shared: true,
@@ -561,7 +568,7 @@ export function DeviceSourcesSettings(props: {
             status: hostStatus(member.state, host.id, m),
           };
         }),
-        actions: rowActions(edit, () => removeSimlock(host)),
+        actions: editable ? rowActions(edit, () => removeSimlock(host)) : null,
       });
     }
   }
@@ -601,7 +608,7 @@ export function DeviceSourcesSettings(props: {
             <T>Expo Simulators</T>
           </MenuItem>
         ) : null}
-        {props.supportsSimlock && canAddSimlock ? (
+        {props.supportsSimlock && simlockEnvironments.length > 0 ? (
           <MenuItem
             onClick={() =>
               setEditing({ kind: "simlock", host: newSimlockDeviceHost(randomUUID()), isNew: true })
