@@ -3,12 +3,13 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
   ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   backgroundNotifications,
   projectionFor,
 } from "../shared.ts";
@@ -20,12 +21,6 @@ const SUBAGENT_PROGRESS = [
   "Running Sleep 3 seconds then echo SUB_DONE_1",
   "Running Sleep 3 seconds then echo SUB_DONE_2",
 ];
-
-function assistantTexts(projection: OrchestrationV2ThreadProjection): ReadonlyArray<string> {
-  return projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text.trim()] : [],
-  );
-}
 
 function commandTexts(projection: OrchestrationV2ThreadProjection): ReadonlyArray<string> {
   return projection.turnItems.flatMap((item) =>
@@ -41,8 +36,8 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT]);
 
-  const parentTexts = assistantTexts(projection);
-  assert.includeMembers([...parentTexts], ["ROOT_STARTED", "ROOT_WAKE_DONE"]);
+  const parentTexts = assistantTexts(projection.turnItems).map((text) => text.trim());
+  assert.includeMembers(parentTexts, ["ROOT_STARTED", "ROOT_WAKE_DONE"]);
   for (const text of SUBAGENT_TEXTS) {
     assert.notInclude(parentTexts, text, `subagent text ${text} leaked into the parent thread`);
   }
@@ -66,13 +61,6 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
     (message) => message.id === projection.runs[1]?.userMessageId,
   );
   assert.equal(wakeMessage?.text, "SUB_FINAL_REPORT");
-  assert.isFalse(
-    result.domainEvents.some(
-      (event) =>
-        event.type === "provider-thread.updated" &&
-        (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
-    ),
-  );
   if (subagent?.childThreadId == null) {
     throw new Error("The background subagent is missing its child thread.");
   }
@@ -86,7 +74,9 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   const childProjection = result.projections.get(subagent.childThreadId);
   assert.isDefined(childProjection);
   assert.deepEqual(
-    assistantTexts(childProjection).filter((text) => SUBAGENT_TEXTS.includes(text)),
+    assistantTexts(childProjection.turnItems)
+      .map((text) => text.trim())
+      .filter((text) => SUBAGENT_TEXTS.includes(text)),
     SUBAGENT_TEXTS,
     "the child thread shows the subagent's narration in order and its final report once",
   );
@@ -103,6 +93,28 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
       event.payload.status === "starting",
   );
   assert.isAtLeast(continuationStartIndex, 0);
+  // Only the ended subagent's owed wake is pending, and only until its continuation runs.
+  const continuationEndIndex = result.domainEvents.findIndex(
+    (event) =>
+      event.type === "run.updated" &&
+      event.payload.id === projection.runs[1]?.id &&
+      event.payload.status === "completed",
+  );
+  const rosters = result.domainEvents.flatMap((event, index) =>
+    event.type === "provider-thread.updated"
+      ? [{ index, tasks: event.payload.pendingBackgroundTasks ?? [] }]
+      : [],
+  );
+  for (const { index, tasks } of rosters) {
+    if (tasks.length === 0) continue;
+    assert.isBelow(index, continuationEndIndex, "pending work outlives the wake's run");
+    assert.deepEqual(
+      tasks.map((task) => task.kind),
+      ["background_task"],
+      "only the subagent's owed wake is pending",
+    );
+  }
+  assert.deepEqual(rosters.at(-1)?.tasks, []);
   const assertStoredWhileIdle = (
     label: string,
     matches: (event: OrchestrationV2DomainEvent) => boolean,

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef } from "react";
 import { Platform } from "nitro-ui-core";
 
@@ -40,12 +40,17 @@ import { createWidgetTheme } from "./widgetTheme.ts";
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;
 const WIDGET_PUBLISH_DEBOUNCE_MS = 300;
 
+// Provider presentations change on every limits reply; rebuild the widget once they settle.
+const settledPresentationsAtom = environmentPresentations.presentationsWithProvidersAtom.pipe(
+  Atom.debounce(`${WIDGET_PUBLISH_DEBOUNCE_MS} millis`),
+);
+
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
-      get(environmentPresentations.presentationsWithProvidersAtom),
+      get(settledPresentationsAtom),
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,

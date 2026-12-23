@@ -1,5 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestActor,
   PullRequestDiffSide,
   PullRequestRef,
@@ -7,7 +7,7 @@ import type {
   PullRequestReviewThread,
   PullRequestThreadCommentsResult,
   PullRequestThreadComment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   HammerIcon,
   MessageSquareIcon,
@@ -347,6 +347,8 @@ export function ReviewThreadCard({
           }
         : previous,
     );
+    // Text typed while the reply was in flight was not sent; keep it open.
+    if (unsentReplies.get(replyKey)?.text !== text) return;
     setReply("");
     setReplying(false);
   };

@@ -3,16 +3,19 @@ import {
   AgentAttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
-  MessageId,
-  RunId,
-  ThreadId,
-  OrchestrationV2RunStatus,
+} from "@t3tools/contracts/assets";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -49,11 +52,12 @@ const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
 }).annotate(Tool.Destructive, true);
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
-  dependencies: [...shared.dependencies, DocumentText.DocumentText],
+  dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send uploaded attachments as a new message to a thread. No retry key. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
+    "Send attachments to a thread within your mode limits. Retry with the same `clientRequestId`. Success confirms T3 accepted it.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
     attachments: Schema.Array(McpAttachmentInput).check(
       Schema.isMinLength(1),

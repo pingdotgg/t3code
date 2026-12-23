@@ -1,11 +1,15 @@
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertSemanticProjectionIntegrity,
   backgroundNotifications,
   projectionFor,
+  runTexts,
 } from "../shared.ts";
 import {
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT,
@@ -51,9 +55,7 @@ function repliesByMessage(projection: OrchestrationV2ThreadProjection) {
     return {
       fromUser: message?.createdBy === "user",
       text: message?.text,
-      replies: projection.turnItems.flatMap((item) =>
-        item.runId === run.id && item.type === "assistant_message" ? [item.text.trim()] : [],
-      ),
+      replies: runTexts(projection, run.id),
     };
   });
 }

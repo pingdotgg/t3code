@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -55,6 +55,7 @@ import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
@@ -206,7 +207,8 @@ export function ThreadArrangementSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
@@ -236,8 +238,6 @@ export function ThreadArrangementSheet() {
       threads,
       now,
       pendingOrder,
-      settlementEnvironmentIds: new Set(configs.keys()),
-      snoozeEnvironmentIds: new Set(configs.keys()),
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
@@ -255,7 +255,7 @@ export function ThreadArrangementSheet() {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
   const listedSettled = useMemo(
@@ -419,8 +419,7 @@ export function ThreadArrangementSheet() {
 
   const visiblePreview = preview?.orderVersion === orderVersion ? preview : null;
   const lastRow = rows.at(-1);
-  const contentHeight =
-    (lastRow ? lastRow.offset + lastRow.height : 0) + Math.max(insets.bottom, 24);
+  const contentHeight = (lastRow ? lastRow.offset + lastRow.height : 0) + Math.max(bottomInset, 24);
   const sourceRow = visiblePreview
     ? rows.find((row) => row.key === keyOf(visiblePreview.thread))
     : undefined;
@@ -466,7 +465,7 @@ export function ThreadArrangementSheet() {
               height: contentHeight,
               paddingLeft: insets.left,
               paddingRight: insets.right,
-              paddingBottom: Math.max(insets.bottom, 24),
+              paddingBottom: Math.max(bottomInset, 24),
             }}
           >
             {rows.map((item) => {

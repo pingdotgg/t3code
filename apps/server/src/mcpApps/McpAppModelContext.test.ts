@@ -1,4 +1,4 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -122,6 +122,11 @@ layer("McpAppModelContext", (it) => {
         )
       `;
       assert.deepEqual(yield* texts(clearThreadId), []);
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = 'run-clear'
+      `;
+      assert.deepEqual(yield* texts(clearThreadId), ["kept-before-clear"]);
     }),
   );
 

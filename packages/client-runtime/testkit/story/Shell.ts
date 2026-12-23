@@ -1,17 +1,15 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellStreamItem,
-  ServerConfig,
-  ThreadId,
-  WS_METHODS,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem as OrchestrationV2ShellStreamItemType,
   type OrchestrationV2ThreadShell,
-  type ServerConfig as ServerConfigType,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ServerConfig, type ServerConfig as ServerConfigType } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -34,7 +32,10 @@ import {
 import { BearerConnectionTarget } from "../../src/connection/model.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import type * as Persistence from "../../src/platform/persistence.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "../../src/state/shell.ts";
+import {
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+} from "../../src/state/environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "../../src/state/orchestrationV2TestFixtures.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
@@ -359,7 +360,9 @@ const assertShellState = Effect.fn("ShellStory.assertShellState")(function* (
   }
   if (options.hasError !== undefined) expect(Option.isSome(current.error)).toBe(options.hasError);
   if (options.errorMessage !== undefined) {
-    expect(current.error).toEqual(Option.some(options.errorMessage));
+    expect(Option.map(current.error, (error) => error.message)).toEqual(
+      Option.some(options.errorMessage),
+    );
   }
   if (options.noError === true) expect(current.error).toEqual(Option.none());
 
