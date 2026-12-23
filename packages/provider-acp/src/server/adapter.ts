@@ -852,10 +852,9 @@ export interface AcpAdapterFlavor {
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
   /**
-   * The agent reports its background tasks by id outside tool calls (jcode's
-   * `_jcode/background_task`). `t3_background_wait` marks running ones, and with
-   * `deferFinalizeForBackgroundWork` a marked task holds the turn until it ends, or until
-   * `holdLimit` passes after the last wait, since a lost end report would hold it forever.
+   * Set for an agent that reports background tasks by id outside tool calls (jcode). A task
+   * `t3_background_wait` marks stays on the settled thread's roster until it ends or `holdLimit`
+   * passes (an end report can be lost). It never holds the turn: other tasks' wakes would queue.
    */
   readonly awaitsReportedBackgroundTasks?: { readonly holdLimit: Duration.Input };
   /**
@@ -1149,6 +1148,8 @@ function canSwitchModelInSession(
 }
 
 const STEER_DELIVERY_BOUND = "2 seconds";
+// How long an agent takes to start its turn for a finished background task.
+const ENDED_AWAITED_TASK_GRACE = "30 seconds";
 
 /**
  * `session/fork` `_meta` for a fork from `providerTurnId`: none for the session head,
@@ -3617,9 +3618,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Grok re-prompts on stale monitor notices; suppress output until a genuine terminal or app turn.
         const suppressPostSettleMonitorPrompt = yield* Ref.make(false);
         const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
-        // Reported tasks the agent waits on through `t3_background_wait`; they hold the turn.
+        // Reported tasks the agent waits on through `t3_background_wait`, and every running
+        // reported task's label.
         const awaitedBackgroundTaskIds = new Set<string>();
-        // Bumped by each wait, so only the latest wait's limit releases the turn.
+        const reportedBackgroundTaskLabels = new Map<string, string>();
+        // Bumped by each wait, so only the latest wait's limit releases its tasks.
         let awaitedHoldGeneration = 0;
         // Background command task id → the completed turn that owns its row. Ended commands stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
@@ -3663,9 +3666,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           nativeThreadId: string,
           activeContext?: ActiveAcpTurn,
         ): Effect.fn.Return<ReadonlyArray<OrchestrationV2PendingBackgroundTask>> {
-          const awaitedIds = yield* Ref.get(detachedAwaitedToolIds);
-          if (awaitedIds.size === 0) return [];
           const tasks: Array<OrchestrationV2PendingBackgroundTask> = [];
+          if (nativeThreadId === (yield* Ref.get(activeSessionId))) {
+            for (const taskId of awaitedBackgroundTaskIds) {
+              const description = reportedBackgroundTaskLabels.get(taskId);
+              tasks.push({
+                taskId,
+                kind: "command",
+                ...(description === undefined ? {} : { description }),
+                awaited: true,
+              });
+            }
+          }
+          const awaitedIds = yield* Ref.get(detachedAwaitedToolIds);
+          if (awaitedIds.size === 0) return tasks;
           const seen = new Set<string>();
           const appendIfRunning = (toolCallId: string, tool: AcpToolCallState | undefined) => {
             if (seen.has(toolCallId) || tool === undefined) return;
@@ -3857,9 +3871,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               return next;
             });
-            if (!running && awaitedBackgroundTaskIds.delete(taskId)) {
-              const context = yield* Ref.get(activeTurn);
-              if (context !== null) yield* rearmDeferredFinalize(context);
+            if (running) return;
+            reportedBackgroundTaskLabels.delete(taskId);
+            const sessionId = yield* Ref.get(activeSessionId);
+            if (awaitedBackgroundTaskIds.delete(taskId) && sessionId !== null) {
+              // The wake's own turn drops the task when it starts; this covers a task that
+              // wakes nobody, without showing the thread as done in between.
+              yield* Effect.sleep(ENDED_AWAITED_TASK_GRACE).pipe(
+                Effect.andThen(reconcileSettledDetachedAwaitedTasks(sessionId, new Set([taskId]))),
+                Effect.forkIn(sessionScope),
+              );
             }
           });
 
@@ -4087,6 +4108,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
               yield* Ref.set(runningBackgroundTaskIds, new Set());
+              awaitedBackgroundTaskIds.clear();
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
@@ -4132,15 +4154,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt settled
-                // (running tool, awaited task, pending request, or open reply) has no prompt to fail it.
+                // (running tool, pending request, or open reply) has no prompt to fail it.
                 const held = yield* Ref.get(activeTurn);
                 const failHeldTurn =
                   held !== null &&
                   held.promptSettled &&
                   !held.finalized &&
                   ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
-                    ((flavor.toolOutlivesPrompt !== undefined ||
-                      awaitedBackgroundTaskIds.size > 0) &&
+                    (flavor.toolOutlivesPrompt !== undefined &&
                       (hasDeferredBackgroundWork(held) || held.replyOpen)));
                 if (failHeldTurn) {
                   // Releasing the request hold below would let a sleeping deferred finalize
@@ -6557,7 +6578,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
           if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
-          if (awaitedBackgroundTaskIds.size > 0) return true;
           if (flavor.toolOutlivesPrompt !== undefined) {
             // A tool that never started has nothing to report later.
             for (const tool of context.tools.values()) {
@@ -10671,6 +10691,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.gen(function* () {
                     if (yield* Ref.get(stoppedRunQuarantine)) return;
                     if ((yield* Ref.get(activeSessionId)) !== incoming.sessionId) return;
+                    if (incoming.status === "running" && incoming.report?.label !== undefined) {
+                      reportedBackgroundTaskLabels.set(incoming.taskId, incoming.report.label);
+                    }
                     const context = yield* backgroundCommandTurn(incoming.taskId);
                     let mutation = incoming;
                     if (
@@ -11748,8 +11771,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
-          // A wait belongs to the turn it holds; a stopped or failed turn must not hold the next.
-          awaitedBackgroundTaskIds.clear();
+          // A stopped or failed turn's waits must not list on the next.
+          if (settledStatus !== "completed") awaitedBackgroundTaskIds.clear();
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -14316,21 +14339,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.catchIf(
                     (error) => steering.declined?.(error) === true,
                     () =>
-                      Effect.gen(function* () {
-                        // The agent is idle and the turn is held only for a wait: release it so
-                        // the declined message starts now instead of queueing behind the task.
-                        // No promptSettled check: the decline can beat the settle bookkeeping,
-                        // and rearmDeferredFinalize waits for the settle itself.
-                        if (awaitedBackgroundTaskIds.size > 0) {
-                          awaitedBackgroundTaskIds.clear();
-                          yield* rearmDeferredFinalize(context);
-                        }
-                        return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      Effect.fail(
+                        new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                           driver,
                           providerThreadId: turnInput.providerThread.id,
                           providerTurnId: turnInput.providerTurnId,
-                        });
-                      }),
+                        }),
+                      ),
                   ),
                 );
               let steerConfirmed = true;
@@ -14418,13 +14433,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? awaitedTaskHold !== undefined
               ? {
                   // Like Claude's: ids the agent reported as running are marked, others come
-                  // back unmatched. A marked task holds the turn until it ends, the turn stops,
-                  // or the hold limit passes.
+                  // back unmatched. A marked task keeps the settled thread Working until it ends,
+                  // the thread stops, or the hold limit passes.
                   awaitBackgroundTasks: Effect.fn("AcpAdapter.awaitReportedBackgroundTasks")(
                     function* ({ providerThread, taskIds, awaited }) {
                       const sessionId = yield* Ref.get(activeSessionId);
                       const context = yield* Ref.get(activeTurn);
-                      // With no live turn there is nothing to hold, and a mark would hold the next.
+                      // Only a live turn's end lists the marked tasks.
                       if (
                         !defersFinalizeForBackgroundWork ||
                         sessionId === null ||
@@ -14439,7 +14454,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       if (matched.length === 0) return { matched };
                       if (!awaited) {
                         for (const taskId of matched) awaitedBackgroundTaskIds.delete(taskId);
-                        yield* rearmDeferredFinalize(context);
                         return { matched };
                       }
                       for (const taskId of matched) awaitedBackgroundTaskIds.add(taskId);
@@ -14447,13 +14461,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       yield* Effect.sleep(awaitedTaskHold.holdLimit).pipe(
                         Effect.andThen(
                           Effect.suspend(() => {
-                            if (generation !== awaitedHoldGeneration || context.finalized) {
-                              return Effect.void;
-                            }
+                            if (generation !== awaitedHoldGeneration) return Effect.void;
                             // An end report lost on the way (a jcode daemon reload) would
                             // otherwise hold the thread in Working until Stop.
+                            const released = new Set(awaitedBackgroundTaskIds);
                             awaitedBackgroundTaskIds.clear();
-                            return rearmDeferredFinalize(context);
+                            return reconcileSettledDetachedAwaitedTasks(sessionId, released);
                           }),
                         ),
                         Effect.forkIn(sessionScope),

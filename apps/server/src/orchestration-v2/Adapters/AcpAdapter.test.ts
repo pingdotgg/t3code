@@ -4696,41 +4696,6 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("releases a turn held by t3_background_wait once the hold limit passes", () =>
-    Effect.gen(function* () {
-      const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-      let applyMutation: AcpAdapterExtensionContext["applyBackgroundTaskMutation"] | undefined;
-      const acp = yield* openAcpHarness({
-        continuation: true,
-        flavor: {
-          enablePostSettleContinuation: true,
-          deferFinalizeForBackgroundWork: true,
-          awaitsReportedBackgroundTasks: { holdLimit: "1 hour" },
-          registerExtensions: (ctx) =>
-            Effect.sync(() => void (applyMutation = ctx.applyBackgroundTaskMutation)),
-        },
-        runtime: { onPrompt: () => Deferred.await(promptGate) },
-      });
-      const turn = yield* acp.thread.startTurn("wait for a task");
-      yield* turn.awaitStarted();
-      yield* applyMutation!({ sessionId: SESSION_ID, taskId: "task-lost", status: "running" });
-      assert.deepEqual(
-        yield* acp.harness.session.awaitBackgroundTasks!({
-          providerThread: acp.thread.currentProviderThread(),
-          taskIds: ["task-lost"],
-          awaited: true,
-        }),
-        { matched: ["task-lost"] },
-      );
-      yield* Deferred.succeed(promptGate, END_TURN);
-      // The task's end report never comes, as when the jcode daemon reloads under it.
-      yield* TestClock.adjust("59 minutes");
-      assert.isEmpty(acp.eventsOf("turn.terminal"));
-      yield* TestClock.adjust("2 minutes");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childSessionId = "019f44a6-4820-7402-925d-bc862ee711dd";

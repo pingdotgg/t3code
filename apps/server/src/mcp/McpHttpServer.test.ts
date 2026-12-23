@@ -1919,6 +1919,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("t3_background_wait", "Waits for background work."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -1967,6 +1968,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              t3_background_wait: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2059,7 +2061,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const proxying = yield* session(proxyToken, "deferred-proxy");
       const other = yield* session(otherToken);
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      const proxyListed = ["delegate_task", "t3_background_wait", "tool_call", "tool_search"];
+      expect(yield* proxying.listed).toEqual(proxyListed);
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",
@@ -2070,6 +2073,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_background_wait",
       ]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
@@ -2095,7 +2099,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           },
         ],
       });
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(yield* proxying.listed).toEqual(proxyListed);
 
       expect(
         (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
@@ -2179,6 +2183,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_background_wait",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

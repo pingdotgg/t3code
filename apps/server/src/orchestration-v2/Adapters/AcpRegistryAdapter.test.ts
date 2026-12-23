@@ -2207,103 +2207,92 @@ describe("AcpRegistryAdapter", () => {
           awaited,
         });
 
-      it.effect.each([
-        "completed",
-        "failed",
-        "clear",
-        "interrupt",
-        "exit",
-        "early decline",
-        "late decline",
-      ] as const)("releases a held turn on %s", (trigger) =>
-        Effect.gen(function* () {
-          const settle = yield* Deferred.make<void>();
-          const working = yield* Deferred.make<void>();
-          let calls = 0;
-          const reg = yield* openJcode(
-            {
-              onPrompt: Effect.fn("jcode.heldPrompt")(function* (_p, _o, ctrl) {
-                if (++calls > 1) return END_TURN;
-                yield* task(ctrl, "running");
-                yield* Deferred.succeed(working, undefined);
-                yield* Deferred.await(settle);
-                // JCode reports uncached input and both cache counters separately.
-                return {
-                  ...END_TURN,
-                  usage: {
-                    totalTokens: 57,
-                    inputTokens: 30,
-                    outputTokens: 5,
-                    cachedReadTokens: 10,
-                    cachedWriteTokens: 12,
-                  },
-                };
-              }),
-              onRequest: declined,
-            },
-            [...extensions, "uncached_prompt_usage"],
-          );
-          const turn = yield* reg.thread.startTurn("test prompt");
-          yield* Deferred.await(working);
-          assert.deepEqual((yield* wait(reg)).matched, ["bg_1"]);
-          if (trigger === "early decline") {
-            assert.equal(
-              (yield* Effect.flip(turn.steer("follow up")))._tag,
-              "ProviderAdapterSteerDeclinedError",
+      it.effect.each(["completed", "failed", "clear", "interrupt", "exit", "limit"] as const)(
+        "keeps the settled thread on the awaited task until %s",
+        (trigger) =>
+          Effect.gen(function* () {
+            const settle = yield* Deferred.make<void>();
+            const working = yield* Deferred.make<void>();
+            let calls = 0;
+            const reg = yield* openJcode(
+              {
+                onPrompt: Effect.fn("jcode.awaitingPrompt")(function* (_p, _o, ctrl) {
+                  if (++calls > 1) return END_TURN;
+                  yield* task(ctrl, "running");
+                  yield* Deferred.succeed(working, undefined);
+                  yield* Deferred.await(settle);
+                  // JCode reports uncached input and both cache counters separately.
+                  return {
+                    ...END_TURN,
+                    usage: {
+                      totalTokens: 57,
+                      inputTokens: 30,
+                      outputTokens: 5,
+                      cachedReadTokens: 10,
+                      cachedWriteTokens: 12,
+                    },
+                  };
+                }),
+              },
+              [...extensions, "uncached_prompt_usage"],
             );
-          }
-          yield* Deferred.succeed(settle, undefined);
-          yield* TestClock.adjust("3 seconds");
-          if (trigger !== "early decline") assert.isEmpty(reg.harness.terminals());
-          switch (trigger) {
-            case "completed":
-            case "failed":
-              yield* task(reg.controller(), trigger);
-              break;
-            case "clear":
+            const roster = () => reg.thread.currentProviderThread().pendingBackgroundTasks ?? [];
+            const listed = [
+              { taskId: "bg_1", kind: "command", description: "cargo test", awaited: true },
+            ] as const;
+            const turn = yield* reg.thread.startTurn("test prompt");
+            yield* Deferred.await(working);
+            assert.deepEqual((yield* wait(reg)).matched, ["bg_1"]);
+            if (trigger === "clear") {
               assert.deepEqual((yield* wait(reg, false)).matched, ["bg_1"]);
-              break;
-            case "interrupt":
-              yield* turn.interrupt();
-              break;
-            case "exit":
-              yield* reg.controller().terminate(acpTransportError("jcode exited"));
-              break;
-            case "late decline":
-              assert.equal(
-                (yield* Effect.flip(turn.steer("follow up")))._tag,
-                "ProviderAdapterSteerDeclinedError",
-              );
-              break;
-          }
-          yield* TestClock.adjust("3 seconds");
-          const terminal = yield* turn.awaitTerminal();
-          if (trigger === "exit") {
-            assert.equal(terminal.status, "failed");
-            assert.equal(terminal.failure?.class, "transport_error");
-          } else if (trigger === "interrupt") {
-            assert.equal(terminal.status, "interrupted");
+            }
+            if (trigger === "interrupt") yield* turn.interrupt();
+            yield* Deferred.succeed(settle, undefined);
+            yield* TestClock.adjust("3 seconds");
+            assert.equal(
+              (yield* turn.awaitTerminal()).status,
+              trigger === "interrupt" ? "interrupted" : "completed",
+            );
+            if (trigger === "clear" || trigger === "interrupt") {
+              assert.isEmpty(roster());
+              return;
+            }
+            assert.deepEqual(roster(), listed);
+            assert.deepEqual(
+              reg.harness.providerTurns().find((t) => t.status === "completed")?.turnTokenUsage,
+              {
+                usageScope: "main_agent",
+                usageStatus: "complete",
+                hasSubagents: false,
+                inputTokens: 52,
+                outputTokens: 5,
+                cachedInputTokens: 10,
+                cacheCreationTokens: 12,
+              },
+            );
+
+            // Another wake runs at once instead of queueing behind the task, and keeps it listed.
             const next = yield* reg.thread.startTurn("test prompt 2");
             yield* TestClock.adjust("3 seconds");
             assert.equal((yield* next.awaitTerminal()).status, "completed");
-          } else {
-            assert.equal(terminal.status, "completed");
-            if (trigger === "completed") {
-              assert.deepEqual(
-                reg.harness.providerTurns().find((t) => t.status === "completed")?.turnTokenUsage,
-                {
-                  usageScope: "main_agent",
-                  usageStatus: "complete",
-                  hasSubagents: false,
-                  inputTokens: 52,
-                  outputTokens: 5,
-                  cachedInputTokens: 10,
-                  cacheCreationTokens: 12,
-                },
-              );
+            assert.deepEqual(roster(), listed);
+
+            if (trigger === "exit") {
+              yield* reg.controller().terminate(acpTransportError("jcode exited"));
+              yield* TestClock.adjust("1 second");
+            } else if (trigger === "limit") {
+              yield* TestClock.adjust("119 minutes");
+              assert.deepEqual(roster(), listed);
+              yield* TestClock.adjust("1 minute");
+            } else {
+              yield* task(reg.controller(), trigger);
+              yield* TestClock.adjust("29 seconds");
+              assert.deepEqual(roster(), listed);
+              yield* TestClock.adjust("1 second");
             }
-          }
-        }).pipe(Effect.provide(layerTest)),
+            yield* Effect.yieldNow;
+            assert.isEmpty(roster());
+          }).pipe(Effect.provide(layerTest)),
       );
 
       it.effect("matches nothing for a jcode without background_tasks", () =>
