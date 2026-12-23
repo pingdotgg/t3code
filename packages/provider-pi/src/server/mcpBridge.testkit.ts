@@ -17,7 +17,7 @@ interface RegisteredTool {
   readonly parameters: unknown;
   readonly outputSchema?: unknown;
   readonly exposure?: string;
-  readonly namespace?: { name: string; aliases?: string[]; description?: string };
+  readonly namespace?: { readonly name: string };
   readonly promptSnippet?: string;
   readonly promptGuidelines?: ReadonlyArray<string>;
   readonly prepareLoadout?: (loadout: {
@@ -66,7 +66,8 @@ export async function loadMcpBridge(
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
-    readonly codemodeAvailable?: boolean | "name-only";
+    // An extension's own "replaced" codemode cannot call other tools.
+    readonly codemode?: "builtin" | "replaced";
     // Pi activates direct and model-only tools when they are registered.
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
@@ -172,15 +173,17 @@ export async function loadMcpBridge(
         (options.allowsTool?.("tool_search") ?? true)
           ? [{ name: "tool_search", sourceInfo: { path: "builtin:tool-search" } }]
           : []),
-        ...(options.codemodeAvailable && (options.allowsTool?.("codemode") ?? true)
+        ...(options.codemode === "builtin"
           ? [
               {
                 name: "codemode",
-                ...(options.codemodeAvailable === "name-only" ? {} : { reachesTools: () => [] }),
-                sourceInfo: { path: "builtin:codemode" },
+                reachesTools: () => [],
+                sourceInfo: { source: "builtin", path: "builtin:codemode" },
               },
             ]
-          : []),
+          : options.codemode === "replaced"
+            ? [{ name: "codemode", sourceInfo: { source: "local", path: "/user/codemode.ts" } }]
+            : []),
       ],
       ...(options.modern
         ? {

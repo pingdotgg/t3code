@@ -581,15 +581,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // it keeps the name, and cannot discover deferred tools either.
   // OmO reports Pi's builtin search with angle brackets around the same path.
   const BUILTIN_TOOL_SEARCH_PATHS = new Set(["builtin:tool-search", "<builtin:tool-search>"]);
-  const BUILTIN_CODEMODE_PATHS = new Set(["builtin:codemode", "<builtin:codemode>"]);
-  const isBuiltinCodemode = () =>
-    typeof pi.getAllTools === "function" &&
-    pi
-      .getAllTools()
-      .some(
-        (tool) =>
-          tool.name === "codemode" && BUILTIN_CODEMODE_PATHS.has(tool.sourceInfo?.path ?? ""),
-      );
   const hasBuiltinToolSearch = () =>
     typeof pi.getAllTools === "function" &&
     pi
@@ -633,7 +624,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (mode === "full-access") return;
     const { toolName, input } = event;
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
-    if (toolName === "codemode" && isBuiltinCodemode()) return;
+    // Every tool a script calls comes back through this hook. Its model calls bill the user's
+    // providers without one, so a script that can name them asks.
+    if (
+      toolName === "codemode" &&
+      isBuiltinTool(toolName) &&
+      typeof input.code === "string" &&
+      !/\bmodels\b|\bglobalThis\b|\\u/.test(input.code)
+    )
+      return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
     if (
@@ -703,7 +702,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         const toolName = `${prefix}${name}`;
         if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "codemode" : "direct";
+        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -785,7 +784,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
-    // A disabled or replaced search builtin cannot discover deferred tools.
+    // A disabled or replaced search builtin cannot discover deferred tools. Pi marks a codemode
+    // that can call them with reachesTools.
     const hasToolSearch = hasBuiltinToolSearch();
     const hasCodemode = pi
       .getAllTools()
@@ -794,6 +794,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const exposureChanged = deferOptionalTools !== canDefer;
     deferOptionalTools = canDefer;
     if (exposureChanged) registerTools();
+    // Completion gateways can silently drop calls to undeclared tools named
+    // in history or guidance. Codemode is declared and calls the rest itself;
+    // without it, load every T3 schema, including after tree restores.
+    // Pi still applies --tools/--exclude-tools to this active loadout.
     const eagerSchemas = ctx?.model?.api === "openai-completions" && !hasCodemode;
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
