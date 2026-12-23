@@ -6,7 +6,12 @@ import { Atom } from "effect/reactivity";
 import { useEffect, useRef } from "react";
 import { Platform } from "nitro-ui-core";
 
-import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
+import {
+  useFormattingLocale,
+  useLocale,
+  useMessages,
+  type MessageResolver,
+} from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import {
@@ -47,22 +52,24 @@ const settledPresentationsAtom = environmentPresentations.presentationsWithProvi
 
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(resolve: MessageResolver, formattingLocale: string) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(settledPresentationsAtom),
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      formattingLocale,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
-function snapshotAtom(locale: string, resolve: MessageResolver) {
-  let atom = snapshotAtoms.get(locale);
+function snapshotAtom(locale: string, formattingLocale: string, resolve: MessageResolver) {
+  const key = `${locale}:${formattingLocale}`;
+  let atom = snapshotAtoms.get(key);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
-    snapshotAtoms.set(locale, atom);
+    atom = makeSnapshotAtom(resolve, formattingLocale);
+    snapshotAtoms.set(key, atom);
   }
   return atom;
 }
@@ -136,7 +143,8 @@ export function WidgetSyncCoordinator() {
   const preferences = useAtomValue(preferencesAtom);
   const resolve = useMessages();
   const locale = useLocale();
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  const formattingLocale = useFormattingLocale();
+  const snapshot = useAtomValue(snapshotAtom(locale, formattingLocale, resolve));
   const homeWidgetSources = useAtomValue(homeWidgetSourcesAtom);
   const hasPublishedOnceRef = useRef(false);
 

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { msg, part, plural } from "gt-i18n";
 
-import { m, type MessageResolver } from "../i18n/messages.ts";
+import { currentFormattingLocale, m, type MessageResolver } from "../i18n/messages.ts";
 import type { WidgetTheme } from "./widgetTheme.ts";
 
 export interface SubscriptionUsageText {
@@ -106,12 +106,26 @@ function accountName(account: LimitAccount, resolve: MessageResolver): string {
 }
 
 // toLocaleString builds a new ICU NSDateFormatter per call, which costs milliseconds on Hermes.
-let timeFormatter: Intl.DateTimeFormat | undefined;
-let weekdayTimeFormatter: Intl.DateTimeFormat | undefined;
-let monthDayFormatter: Intl.DateTimeFormat | undefined;
-let resetTimeFormatter: Intl.DateTimeFormat | undefined;
+const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function clockLabel(at: number, from: number): string {
+const FORMATS = {
+  time: { hour: "numeric", minute: "2-digit" },
+  weekdayTime: { weekday: "short", hour: "numeric", minute: "2-digit" },
+  monthDay: { month: "short", day: "numeric" },
+  monthDayTime: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+function formatDate(at: number, format: keyof typeof FORMATS, locale: string): string {
+  const key = `${locale}:${format}`;
+  let formatter = formatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(locale, FORMATS[format]);
+    formatters.set(key, formatter);
+  }
+  return formatter.format(at);
+}
+
+function clockLabel(at: number, from: number, locale: string): string {
   const atDate = new Date(at);
   const fromDate = new Date(from);
   if (
@@ -119,22 +133,16 @@ function clockLabel(at: number, from: number): string {
     atDate.getMonth() === fromDate.getMonth() &&
     atDate.getDate() === fromDate.getDate()
   ) {
-    timeFormatter ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-    return timeFormatter.format(atDate);
+    return formatDate(at, "time", locale);
   }
-  if (at - from < 6 * 86_400_000) {
-    weekdayTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
-      weekday: "short",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    return weekdayTimeFormatter.format(atDate);
-  }
-  monthDayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-  return monthDayFormatter.format(atDate);
+  return formatDate(at, at - from < 6 * 86_400_000 ? "weekdayTime" : "monthDay", locale);
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+function widgetAccounts(
+  window: LimitPoolWindow,
+  resolve: MessageResolver,
+  locale: string,
+): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   const taken = new Set(bases);
   const used = new Set<string>();
@@ -161,7 +169,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       ...(reset
         ? {
             resetsAt,
-            reset: clockLabel(resetsAt, checkedAt),
+            reset: clockLabel(resetsAt, checkedAt, locale),
           }
         : {}),
       ...(column.window.windowDurationMins
@@ -174,15 +182,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) => {
-  resetTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return resetTimeFormatter.format(new Date(at));
-};
+const resetTime = (at: number, locale: string) => formatDate(at, "monthDayTime", locale);
 
 function subscriptionUsageText(
   resolve: MessageResolver,
@@ -234,6 +234,7 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  locale: string,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -307,10 +308,10 @@ function subscriptionUsageProps(
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])
-                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
-                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at, locale) }}`)
+                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at, locale) }}`)
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
+                accounts: widgetAccounts(window, resolve, locale),
               }))
             : [],
         };
@@ -323,6 +324,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
+  locale: string = currentFormattingLocale(),
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -342,6 +344,7 @@ export function buildSubscriptionUsageSnapshot(
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    locale,
   );
   return {
     ...props,

@@ -75,7 +75,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -190,15 +190,20 @@ export interface TimelineRow {
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
-let shortDateTime: Intl.DateTimeFormat | undefined;
-function shortDateTimeFormat(): Intl.DateTimeFormat {
-  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return shortDateTime;
+let shortDateTime: { readonly locale: string; readonly format: Intl.DateTimeFormat } | undefined;
+function shortDateTimeFormat(locale: string): Intl.DateTimeFormat {
+  if (shortDateTime?.locale !== locale) {
+    shortDateTime = {
+      locale,
+      format: new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    };
+  }
+  return shortDateTime.format;
 }
 
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
@@ -1451,13 +1456,14 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
+  const dateTime = shortDateTimeFormat(useFormattingLocale());
   const { copyWorkRow } = useActions();
   const item = props.row.projectedItem.item;
   if (item.type !== "error") return null;
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
+    ? `${dateTime.format(new Date(resetAt))} (${dateTime.resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1480,7 +1486,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
+          {dateTime.format(new Date(props.row.createdAt))}
         </Text>
       </View>
       {warning ? null : (

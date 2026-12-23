@@ -21,6 +21,7 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
@@ -35,6 +36,7 @@ export function UsageLimitRecoveryCard({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export function UsageLimitRecoveryCard({
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
+    ? new Date(shownAt).toLocaleString(locale, {
         month: "short",
         day: "numeric",
         hour: "numeric",

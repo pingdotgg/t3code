@@ -16,7 +16,7 @@ import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
@@ -25,8 +25,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
-const formatResetDate = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
+const formatResetDate = (iso: string, locale: string) =>
+  new Date(iso).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -51,6 +51,7 @@ function UsageLimitRecoveryCardContent(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { thread, environmentId } = props;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +96,7 @@ function UsageLimitRecoveryCardContent(props: {
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const resetDate = shownAt ? formatResetDate(shownAt, locale) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null
