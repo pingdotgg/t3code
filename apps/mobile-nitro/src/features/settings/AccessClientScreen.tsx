@@ -3,13 +3,14 @@ import {
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
-  accessPlaceDetails,
   accessPlaceLabel,
   accessPlacesKey,
+  accessPlaceSummary,
   clientPageNote,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
+  grantedPermissionsLabel,
   grantedScopes,
   sessionRevocationCopy,
   withUnansweredPlaces,
@@ -21,11 +22,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -35,15 +37,13 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { runDeviceRevoke, useAccessClients } from "./accessClients.ts";
-import { AccessPage, MachineIcon } from "./AccessScreen.tsx";
+import { AccessPage, DisclosureIcon, MachineIcon } from "./AccessScreen.tsx";
 import { ActionRow, Note, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 
-const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
@@ -149,6 +149,7 @@ function Client({
       >
         {row.places.map((place) => {
           const { environment, sessions } = place;
+          const summary = accessPlaceSummary(place, row.kind, formatDate, m);
           const revoke =
             row.kind === "sessions" || (row.kind === "device" && revocation === null)
               ? environment.canWrite && environment.read === "ready" && sessions.length > 0
@@ -162,7 +163,7 @@ function Client({
               key={sessions[0]?.sessionId ?? environment.environmentId}
               leading={<MachineIcon environment={environment} />}
               title={environment.label}
-              note={{ tone: "muted", text: accessPlaceDetails(place, row.kind, formatDate, m) }}
+              note={summary === null ? null : { tone: "muted", text: summary }}
               value={accessPlaceLabel(place, nowMs, m)}
               {...(revoke === undefined
                 ? {}
@@ -245,10 +246,6 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
         <MatrixListRow
           leading={<MachineIcon environment={environment} />}
           title={label}
-          note={{
-            tone: "muted",
-            text: m(msg`Link created at ${{ time: formatDateTime(link.createdAt) }}`),
-          }}
           {...(clockMs === 0
             ? {}
             : {
@@ -276,24 +273,48 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
   );
 }
 
+/** What the client may do, in a word that opens to the list. */
 function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
-  const m = useMessages();
   const groups = grantedScopes(row);
   if (groups.length === 0) return null;
   return (
-    <GroupedSection title={m(msg("Granted scopes"))}>
+    <GroupedSection>
       {groups.map(({ environments, scopes }) => (
-        <TextBlock
+        <PermissionsRow
           key={environments[0]!.environmentId}
-          {...(groups.length === 1
-            ? {}
-            : { title: environments.map(({ label }) => label).join(", ") })}
-          lines={scopes.map((scope) => {
+          environment={
+            groups.length === 1 ? null : environments.map(({ label }) => label).join(", ")
+          }
+          scopes={scopes}
+        />
+      ))}
+    </GroupedSection>
+  );
+}
+
+function PermissionsRow(props: {
+  readonly environment: string | null;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <GroupedRow
+        title={m(msg("Permissions"))}
+        {...(props.environment === null ? {} : { subtitle: props.environment })}
+        detail={m(grantedPermissionsLabel(props.scopes))}
+        accessory={<DisclosureIcon open={open} />}
+        onPress={() => setOpen((value) => !value)}
+      />
+      {open ? (
+        <TextBlock
+          lines={props.scopes.map((scope) => {
             const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
             return title === undefined ? scope : m(title);
           })}
         />
-      ))}
-    </GroupedSection>
+      ) : null}
+    </View>
   );
 }

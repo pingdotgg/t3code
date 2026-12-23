@@ -1,21 +1,9 @@
 import {
-  type AccessEnvironment,
-  deviceName,
-  deviceRevocationCopy,
-  otherClientsRevocationCopy,
-  sessionRevocationCopy,
-} from "@t3tools/client-runtime/access-matrix";
-import {
-  type AccessClientSession,
-  canRevokeOtherClients,
   delegatableScopes,
   endpointDefaultPreferenceKey,
   environmentAccessLists,
-  isConnectClientSession,
   isTailscaleHttpsEndpoint,
-  revokesConnectDevices,
   selectPairingEndpoint,
-  summarizeAuthorizedClients,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -24,7 +12,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -32,7 +20,6 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-  type AuthConnectDevice,
   type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -52,14 +39,12 @@ import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
-  formatAccessTimestamp,
   isServerNetworkAccessible,
   isWslSettingsRowVisible,
   isTailscaleDetectionSkipped,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
@@ -68,7 +53,6 @@ import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
@@ -88,7 +72,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { ScrollArea } from "../ui/scroll-area";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -142,7 +125,7 @@ import {
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
-import { useClientSettings, useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
@@ -154,13 +137,15 @@ import {
 } from "../ServerUpdateAction";
 import {
   AdvertisedEndpointListRow,
-  AuthorizedClientsHeaderAction,
+  CreatePairingLink,
   NetworkAccessDescription,
-  PairingClientsList,
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
-import { ITEM_ROW_CLASSNAME } from "./itemRows";
+import {
+  AccessClientsSettings,
+  ALL_CLIENTS_SECTION_ID,
+  type PairingLinkSharing,
+} from "./AccessClientsSettings";
 import {
   CloudLinkRow,
   CloudRemoteEnvironmentRows,
@@ -168,13 +153,6 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
-import {
-  AccessRevokeDialog,
-  deviceRevokeRun,
-  otherClientsRevokeRun,
-  type RevokeStep,
-  sessionRevokeRun,
-} from "./AccessRevokeDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -203,8 +181,14 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" | 
   );
 }
 
-/** Opens an environment's own page with the dialog for a new pairing link. */
+/** Opens an environment's page with the dialog for a new pairing link. */
 const CREATE_LINK_TARGET = "create-pairing-link";
+/** Where the clients table was before it moved to the top. */
+const AUTHORIZED_CLIENTS_TARGET = "authorized-clients";
+const CLIENTS_FALLBACKS = {
+  [AUTHORIZED_CLIENTS_TARGET]: ALL_CLIENTS_SECTION_ID,
+  [CREATE_LINK_TARGET]: ALL_CLIENTS_SECTION_ID,
+};
 
 function AccessSettings() {
   const { search } = useSettingsScope();
@@ -223,9 +207,10 @@ function AccessSettings() {
       </SettingsPageContainer>
     );
   }
-  // Search and links name a section, which only one of the two views has.
+  // Search and links name a section. All but the clients belong to one environment.
   const everyClient = target === ALL_CLIENTS_SECTION_ID;
-  if (several && target !== "" && everyClient === (machine !== null) && environment !== null) {
+  const needsEnvironment = target !== "" && !everyClient && target !== AUTHORIZED_CLIENTS_TARGET;
+  if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
     return (
       <Navigate
         to="/settings/access"
@@ -245,32 +230,34 @@ function AccessSettings() {
       hash,
       resetScroll: false,
     });
-  if (several && machine === null) {
-    return (
-      <SettingsPageContainer>
-        <AccessClientsSettings
-          onOpenRequest={(id) => openEnvironment(id, "connect-devices")}
-          onOpenLink={(id) => openEnvironment(id, "authorized-clients")}
-          onCreateLink={(id) => openEnvironment(id, CREATE_LINK_TARGET)}
-        />
-      </SettingsPageContainer>
-    );
-  }
   const accessEnvironmentId = environment?.environmentId ?? null;
+  const links = {
+    onOpenRequest: (id: EnvironmentId) => openEnvironment(id, "connect-devices"),
+    onCreateLink: (id: EnvironmentId) => openEnvironment(id, CREATE_LINK_TARGET),
+  };
   return (
-    <SettingsPageContainer
-      searchTargetFallbacks={{
-        [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
-        [CREATE_LINK_TARGET]: "authorized-clients",
-      }}
-    >
-      {/* Keyed so pairing credentials and pending work never carry over to another environment. */}
-      <ConnectionsSettingsContent
-        key={accessEnvironmentId ?? "none"}
-        view="access"
-        accessEnvironmentId={accessEnvironmentId}
-        createsLink={target === CREATE_LINK_TARGET}
-      />
+    <SettingsPageContainer searchTargetFallbacks={CLIENTS_FALLBACKS}>
+      {several && machine === null ? (
+        <AccessClientsSettings environmentId={null} {...links} />
+      ) : (
+        // Keyed so pairing credentials and pending work never carry over to another environment.
+        <ConnectionsSettingsContent
+          key={accessEnvironmentId ?? "none"}
+          view="access"
+          accessEnvironmentId={accessEnvironmentId}
+          renderClients={({ createLink, sharing }) =>
+            accessEnvironmentId === null ? null : (
+              <AccessClientsSettings
+                environmentId={accessEnvironmentId}
+                createLink={createLink}
+                sharing={sharing}
+                {...links}
+              />
+            )
+          }
+          createsLink={target === CREATE_LINK_TARGET}
+        />
+      )}
     </SettingsPageContainer>
   );
 }
@@ -279,10 +266,15 @@ function ConnectionsSettingsContent({
   view,
   accessEnvironmentId,
   createsLink = false,
+  renderClients,
 }: {
   readonly view: "environments" | "access";
   readonly accessEnvironmentId: EnvironmentId | null;
   readonly createsLink?: boolean;
+  readonly renderClients?: (props: {
+    readonly createLink: ReactNode;
+    readonly sharing: PairingLinkSharing;
+  }) => ReactNode;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -360,20 +352,14 @@ function ConnectionsSettingsContent({
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
     string | null
   >(null);
-  const [desktopAccessManagementMutationError, setDesktopAccessManagementMutationError] = useState<
-    string | null
-  >(null);
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult) => {
+  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
     setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
-    setNewestPairingLinkId(created.id);
+    if (watched) setNewestPairingLinkId(created.id);
   };
-  const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
-    null,
-  );
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
@@ -461,11 +447,6 @@ function ConnectionsSettingsContent({
       : null,
     m,
   );
-  const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
-    reportFailure: false,
-  });
   const desktopNetworkAccess = useEnvironmentQuery(
     showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
     m,
@@ -482,18 +463,11 @@ function ConnectionsSettingsContent({
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
-  const desktopAccessManagementError =
-    desktopAccessManagementMutationError ?? authAccessChanges.error;
-  const isLoadingDesktopAccessManagement =
-    authAccessChanges.isPending && authAccessChanges.data === null;
   const accessLists =
     authAccessChanges.data?.type === "snapshot"
       ? environmentAccessLists(authAccessChanges.data.payload)
       : null;
-  const visibleDesktopPairingLinks = accessLists?.pairingLinks ?? [];
   const connectDeviceRequests = accessLists?.connectDeviceRequests ?? [];
-  const desktopClientSessions = accessLists?.clientSessions ?? [];
-  const connectDevices = accessLists?.connectDevices ?? null;
   const isLocalBackendNetworkAccessible = desktopBridge
     ? desktopServerExposureState?.mode === "network-accessible"
     : isServerNetworkAccessible({
@@ -634,33 +608,6 @@ function ConnectionsSettingsContent({
     setDisableTailscaleServeDialogOpen(true);
   };
 
-  const handleRevokeDesktopPairingLink = async (id: string) => {
-    if (
-      accessEnvironmentId === null ||
-      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
-    )
-      return;
-    setRevokingDesktopPairingLinkId(id);
-    setDesktopAccessManagementMutationError(null);
-    const result = await revokePairingLink({ environmentId: accessEnvironmentId, input: { id } });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
-          : gt`Failed to revoke pairing link.`;
-      setDesktopAccessManagementMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not revoke pairing link`,
-          description: message,
-        }),
-      );
-    }
-    setRevokingDesktopPairingLinkId(null);
-  };
-
   const handleSetSavedBackendEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
     setSavedBackendError(null);
     const result = await setEnvironmentEnabled({ environmentId, enabled });
@@ -724,77 +671,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
-  const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
-  const requireConnectApproval = () =>
-    new Promise<boolean>((resolve) =>
-      updateAccessSettings(
-        { requireConnectDeviceApproval: true },
-        { onSaved: () => resolve(true), onFailed: () => resolve(false) },
-      ),
-    );
-  const approvalRequired = accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval;
-  /** Undefined on older servers, which have no such setting. */
-  const offerApproval = (signsBackIn: boolean) =>
-    signsBackIn && approvalRequired === false && canWriteAccess
-      ? { requireApproval: requireConnectApproval }
-      : {};
-  const revokeEnvironment: AccessEnvironment | null =
-    accessEnvironment === null
-      ? null
-      : {
-          environmentId: accessEnvironment.environmentId,
-          label: settingsScopeEnvironmentLabel(accessEnvironment, environments),
-          machine: resolveEnvironmentMachineKind(accessEnvironment.serverConfig),
-          online: accessEnvironment.connection.phase === "connected",
-          read: "ready",
-          failure: null,
-          retrying: false,
-          canWrite: canWriteAccess,
-          canCreateLink: false,
-          permissions: null,
-          lists: accessLists,
-          approvalRequired,
-        };
-  const requestRevokeClientSession = (session: AccessClientSession) => {
-    if (revokeEnvironment === null) return;
-    const place = { environment: revokeEnvironment, sessions: [session], approved: null };
-    const formatDate = (iso: string) => formatAccessTimestamp(iso, timestampFormat);
-    setRevokeStep({
-      ...sessionRevocationCopy(place, 0, deviceKey, formatDate, m),
-      ...offerApproval(isConnectClientSession(session)),
-      confirm: gt`Revoke`,
-      failed: false,
-      run: sessionRevokeRun(place, m),
-    });
-  };
-  const requestRevokeOtherClients = () => {
-    if (revokeEnvironment === null) return;
-    setRevokeStep({
-      ...otherClientsRevocationCopy(revokeEnvironment, deviceKey, m),
-      ...offerApproval(revokesConnectDevices(accessLists)),
-      confirm: gt`Revoke others`,
-      failed: false,
-      run: otherClientsRevokeRun([revokeEnvironment], m),
-    });
-  };
-  const requestRevokeConnectDevice = (device: AuthConnectDevice) => {
-    if (revokeEnvironment === null) return;
-    const targets = [revokeEnvironment];
-    const revocation = {
-      proofKey: device.proofKeyThumbprint,
-      name: deviceName(device, m),
-      targets,
-      locked: [],
-      unknown: [],
-    };
-    const place = { environment: revokeEnvironment, sessions: [], approved: device };
-    setRevokeStep({
-      ...deviceRevocationCopy(revocation, { places: [place] }, m),
-      ...offerApproval(true),
-      failed: false,
-      run: deviceRevokeRun(revocation, targets, m),
-    });
-  };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
@@ -1121,40 +997,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       managed={tailscaleEnabled ? undefined : remoteClientsDenial}
     />
   );
-  const newestPairingLink = visibleDesktopPairingLinks.find(
-    (pairingLink) => pairingLink.id === newestPairingLinkId,
-  );
-  const renderPairingClientsList = (
-    pairingLinks: typeof visibleDesktopPairingLinks,
-    clientSessions: typeof desktopClientSessions,
-  ) => (
-    <PairingClientsList
-      environmentId={accessEnvironmentId}
-      servedByEnvironment={isPrimaryAccess}
-      endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
-      isLoading={isLoadingDesktopAccessManagement}
-      pairingLinks={pairingLinks}
-      createdPairingCredentials={createdPairingCredentials}
-      sharedPairingLinkId={newestPairingLinkId}
-      clientSessions={clientSessions}
-      revokingPairingLinkId={revokingDesktopPairingLinkId}
-      onRevokePairingLink={handleRevokeDesktopPairingLink}
-      onRevokeClientSession={requestRevokeClientSession}
-      canRevoke={canWriteAccess}
-    />
-  );
-  const renderAuthorizedClients = () => (
-    <>
-      {desktopAccessManagementError ? (
-        <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-destructive">{desktopAccessManagementError}</p>
-        </div>
-      ) : null}
-      {renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
-    </>
-  );
   const renderNetworkAccessRow = () => (
     <SettingsRow
       title={searchableSetting("network-access").title}
@@ -1255,6 +1097,31 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {renameDialog}
       {accessEnvironmentId !== null ? (
         <>
+          {renderClients?.({
+            createLink: canWriteAccess ? (
+              <CreatePairingLink
+                environmentId={accessEnvironmentId}
+                initiallyOpen={createsLink}
+                delegatableScopes={delegatableScopes(accessSessionState.data)}
+                onPairingLinkCreated={handlePairingLinkCreated}
+              />
+            ) : null,
+            sharing: {
+              newestLinkId: newestPairingLinkId,
+              credentials: createdPairingCredentials,
+              servedByEnvironment: isPrimaryAccess,
+              endpointUrl: desktopServerExposureState?.endpointUrl,
+              endpoints: visibleDesktopAdvertisedEndpoints,
+              defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
+            },
+          })}
+          {canReadAccess && connectDeviceRequests.length > 0 ? (
+            <ConnectDeviceApprovalSettings
+              environmentId={accessEnvironmentId}
+              requests={connectDeviceRequests}
+              canWrite={canWriteAccess}
+            />
+          ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
@@ -1426,68 +1293,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
-          {canReadAccess || canWriteAccess ? (
-            <FoldedSettingsSection
-              id="authorized-clients"
-              title={gt`Authorized clients`}
-              collapsedContent={
-                canReadAccess && newestPairingLink
-                  ? renderPairingClientsList([newestPairingLink], [])
-                  : undefined
-              }
-              summary={summarizeAuthorizedClients(
-                authAccessChanges.data?.type === "snapshot"
-                  ? { sessions: desktopClientSessions, links: visibleDesktopPairingLinks }
-                  : null,
-                isLoadingDesktopAccessManagement,
-                m,
-              )}
-              control={
-                canWriteAccess ? (
-                  <AuthorizedClientsHeaderAction
-                    environmentId={accessEnvironmentId}
-                    initiallyOpen={createsLink}
-                    delegatableScopes={delegatableScopes(accessSessionState.data)}
-                    onPairingLinkCreated={handlePairingLinkCreated}
-                    canRevokeOthers={canRevokeOtherClients(
-                      canReadAccess && authAccessChanges.error === null ? accessLists : null,
-                      deviceKey,
-                    )}
-                    onRevokeOtherClients={requestRevokeOtherClients}
-                  />
-                ) : undefined
-              }
-            >
-              <ScrollArea
-                scrollFade
-                chainVerticalScroll
-                className="max-h-[22.5rem]"
-                data-testid="authorized-clients-scroll-area"
-              >
-                {canReadAccess ? (
-                  renderAuthorizedClients()
-                ) : (
-                  <p className="px-4 py-3 text-xs text-muted-foreground">
-                    <T>
-                      This connection can create access links but cannot view authorized clients.
-                    </T>
-                  </p>
-                )}
-              </ScrollArea>
-            </FoldedSettingsSection>
-          ) : null}
-          {canReadAccess &&
-          connectDevices !== null &&
-          (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
-            <ConnectDeviceApprovalSettings
-              environmentId={accessEnvironmentId}
-              requests={connectDeviceRequests}
-              devices={connectDevices}
-              canWrite={canWriteAccess}
-              onRevoke={requestRevokeConnectDevice}
-            />
-          ) : null}
-          <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
           <AlertDialog
             open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
             onOpenChange={(open) => {

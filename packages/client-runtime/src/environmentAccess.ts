@@ -323,19 +323,6 @@ export function revokeClientConsequence(
   return scope === null ? returns : `${scope}\n\n${returns}`;
 }
 
-export function revokeOtherClientsConsequence(
-  lists: Pick<EnvironmentAccessLists, "clientSessions" | "connectDevices"> | null,
-  approvalRequired: boolean | undefined,
-  resolve: M = mSource,
-): string {
-  const consequence = resolve(
-    msg("Other paired clients will need a new pairing link before reconnecting."),
-  );
-  return revokesConnectDevices(lists) && approvalRequired !== true
-    ? `${consequence}\n\n${connectDeviceReturnsWarning(resolve)}`
-    : consequence;
-}
-
 export const connectDeviceReturnsWarning = (resolve: M) =>
   resolve(
     msg(
@@ -471,6 +458,19 @@ export function togglePairingScopeSelection(
 }
 
 /** What handing out `scope` means beyond its description, for the scopes where that matters. */
+/** `pairingScopeWarning` in one line, for a row on a phone. */
+export function pairingScopeHint(scope: AuthGrantScope, resolve: M = mSource): string | undefined {
+  switch (scope) {
+    case AuthTerminalOperateScope:
+      return resolve(msg("Can read and change files"));
+    case AuthRelayConfigureScope:
+    case AuthAccessWriteScope:
+      return resolve(msg("Can let other devices in"));
+    default:
+      return undefined;
+  }
+}
+
 export function pairingScopeWarning(scope: AuthGrantScope, resolve: M = mSource): string | null {
   switch (scope) {
     case AuthTerminalOperateScope:

@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppText as Text } from "../../../components/ui/AppText";
+import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
@@ -241,13 +242,13 @@ function RevokeOthers(props: {
         tone="danger"
         label={busy ? gt`Revoking…` : gt`Revoke others`}
         loading={busy}
-        onPress={() => void confirmRevokeOthers(targets, props.deviceKey, setBusy)}
+        onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />
     </SettingsSection>
   );
 }
 
-/** The environments whose clients couldn't be read, each with a way to try again. */
+/** The environments whose clients couldn't be read; the reason and a retry are behind a tap. */
 function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnvironment> }) {
   const gt = useGT();
   const messages = useMessages();
@@ -261,14 +262,20 @@ function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnviro
           title={label}
           note={{
             tone: "muted",
-            text: [
+            text: retrying ? gt`Checking…` : gt`Couldn't check who has access`,
+          }}
+          chevron
+          disabled={retrying}
+          onPress={() =>
+            Dialog.alert(
               gt`Couldn't check who has access`,
               errorDisplayMessage(failure?.error, messages) ?? gt`The environment request failed.`,
-            ].join("\n"),
-          }}
-          action={retrying ? gt`Checking…` : gt`Try again`}
-          disabled={retrying}
-          onPress={() => refreshAccess(environmentId)}
+              [
+                { text: gt`Close`, style: "cancel" },
+                { text: gt`Try again`, onPress: () => refreshAccess(environmentId) },
+              ],
+            )
+          }
         />
       ))}
     </SettingsSection>

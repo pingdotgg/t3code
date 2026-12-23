@@ -86,7 +86,7 @@ export function EnvironmentScreen() {
         <GroupedRow
           icon="person.2"
           title={m(msg("Sharing & access"))}
-          subtitle={m(msg("Pairing links and the clients that can connect."))}
+          subtitle={m(msg("Clients and pairing links"))}
           chevron
           onPress={() => {
             selectOnlySettingsEnvironment(environmentId);

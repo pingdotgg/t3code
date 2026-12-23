@@ -32,6 +32,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -132,18 +133,13 @@ function SessionPermissions(props: {
         onPress={() => setOpen((value) => !value)}
       />
       {!open ? null : !failed && !result.waiting && session?.authenticated ? (
-        <>
-          <TextBlock
-            lines={[m(msg("These permissions apply to this client’s current connection."))]}
-          />
-          <TextBlock
-            lines={AUTH_SCOPE_OPTIONS.map(({ scope, title }) =>
-              sessionGrantsScope(session, scope)
-                ? m(msg`${{ scope: m(title) }}: Allowed`)
-                : m(msg`${{ scope: m(title) }}: Not granted`),
-            )}
-          />
-        </>
+        <TextBlock
+          lines={AUTH_SCOPE_OPTIONS.map(({ scope, title }) =>
+            sessionGrantsScope(session, scope)
+              ? m(msg`${{ scope: m(title) }}: Allowed`)
+              : m(msg`${{ scope: m(title) }}: Not granted`),
+          )}
+        />
       ) : (
         <TextBlock
           lines={[
@@ -162,7 +158,7 @@ function SessionPermissions(props: {
   );
 }
 
-function DisclosureIcon(props: { readonly open: boolean }) {
+export function DisclosureIcon(props: { readonly open: boolean }) {
   const theme = useTheme();
   return <Icon name={props.open ? "chevron.up" : "chevron.down"} size={14} color={theme.chevron} />;
 }
@@ -280,33 +276,39 @@ function RevokeOthers(props: {
         title={m(msg("Revoke others"))}
         busy={busy}
         busyTitle={m(msg("Revoking…"))}
-        onPress={() => void confirmRevokeOthers(targets, props.deviceKey, setBusy)}
+        onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />
     </GroupedSection>
   );
 }
 
-/** The environments whose clients couldn't be read, each with a way to try again. */
+/** The environments whose clients couldn't be read; the reason and a retry are behind a tap. */
 function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnvironment> }) {
   const m = useMessages();
   const unread = props.environments.filter(({ failure }) => failure !== null);
   if (unread.length === 0) return null;
+  const title = m(msg("Couldn't check who has access"));
+  const explain = async ({ environmentId, failure }: AccessEnvironment) => {
+    const pressed = await showAlert(
+      title,
+      errorDisplayMessage(failure?.error, m) ?? m(msg("The environment request failed.")),
+      [
+        { title: m(msg("Close")), style: "cancel" },
+        { title: m(msg("Try again")), style: "default" },
+      ],
+    );
+    if (pressed === 1) refreshAccess(environmentId);
+  };
   return (
     <GroupedSection separated>
-      {unread.map(({ environmentId, label, failure, retrying }) => (
+      {unread.map((environment) => (
         <MatrixListRow
-          key={environmentId}
-          title={label}
-          note={{
-            tone: "muted",
-            text: [
-              m(msg("Couldn't check who has access")),
-              errorDisplayMessage(failure?.error, m) ?? m(msg("The environment request failed.")),
-            ].join("\n"),
-          }}
-          action={retrying ? m(msg("Checking…")) : m(msg("Try again"))}
-          disabled={retrying}
-          onPress={() => refreshAccess(environmentId)}
+          key={environment.environmentId}
+          title={environment.label}
+          note={{ tone: "muted", text: environment.retrying ? m(msg("Checking…")) : title }}
+          chevron
+          disabled={environment.retrying}
+          onPress={() => void explain(environment)}
         />
       ))}
     </GroupedSection>

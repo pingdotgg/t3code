@@ -3,6 +3,7 @@ import {
   AuthAccessWriteScope,
   type AuthAccessStreamEvent,
   type AuthConnectDevice,
+  type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   type AuthClientMetadata,
   type AuthSessionState,
@@ -30,8 +31,8 @@ import {
   environmentAccessLists,
   isClientSessionLive,
   isConnectClientSession,
+  matchingPairingScopePreset,
   revokeClientConsequence,
-  revokeOtherClientsConsequence,
   revokesConnectDevices,
 } from "./environmentAccess.ts";
 import {
@@ -294,6 +295,22 @@ export function accessPlaceDetails(
     .join(" · ");
 }
 
+/** `accessPlaceDetails` cut to what fits one line on a phone. */
+export function accessPlaceSummary(
+  { sessions }: AccessPlace,
+  kind: AccessClientRow["kind"],
+  formatDate: (iso: string) => string,
+  resolve: M,
+): string | null {
+  const [session] = sessions;
+  if (session === undefined) return null;
+  return kind === "sessions"
+    ? resolve(msg`Paired ${{ date: formatDate(session.issuedAt) }}`)
+    : sessions.length > 1
+      ? sessionCount(sessions.length, resolve)
+      : (session.client.ipAddress ?? null);
+}
+
 /** What a client's page explains about it, or null when its rows say enough. */
 export function clientPageNote(
   row: AccessClientRow,
@@ -304,7 +321,7 @@ export function clientPageNote(
   const unanswered = row.places.filter(isUnanswered).map(({ environment }) => environment);
   if (unanswered.length > 0) {
     lines.push(
-      msg`It may still have access to ${{ environments: labels([...new Set(unanswered)]) }}. T3 Code can't check until the connection is back.`,
+      msg`May still have access to ${{ environments: labels([...new Set(unanswered)]) }}.`,
     );
   }
   const locked =
@@ -316,19 +333,13 @@ export function clientPageNote(
       : []);
   if (row.kind === "device" && revocation === null) {
     // A browser without secure storage or a secure address has no key to compare with.
-    lines.push(
-      msg(
-        "T3 Code can't tell whether this is the device you're using, so its sessions can only be revoked one environment at a time.",
-      ),
-    );
+    lines.push(msg("This may be the device you're using."));
   } else if (row.kind === "self") {
-    lines.push(msg("You're using this device, so you can't revoke it here."));
+    lines.push(msg("You can't revoke the device you're using."));
   } else if (row.kind === "sessions" && row.places.length > 1) {
     lines.push(msg("They look the same, but may be different devices."));
   } else if (locked.length > 0) {
-    lines.push(
-      msg`This device isn't allowed to revoke clients on ${{ environments: labels(locked) }}.`,
-    );
+    lines.push(msg`You can't revoke clients on ${{ environments: labels(locked) }}.`);
   }
   return lines.length === 0 ? null : lines.map((line) => resolve(line)).join("\n");
 }
@@ -601,12 +612,13 @@ const openLinks = (environment: AccessEnvironment, nowMs: number) =>
 const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
   `link:${environmentId}:${linkId}`;
 
-/**
- * How long a link still works. The list's clock can be a minute behind, so that minute is taken
- * off: it never promises more time than is left.
- */
-function openLinkLeft(leftMs: number): string | Msg {
-  const minutes = Math.floor((leftMs - 60_000) / 60_000);
+/** Whether time runs down on the list, which then needs a clock that is right to the second. */
+export const hasOpenAccessLinks = (environments: ReadonlyArray<AccessEnvironment>) =>
+  environments.some(({ lists }) => lists !== null && lists.pairingLinks.length > 0);
+
+/** How long a link still works, in whole minutes, hours or days. */
+export function openLinkLeft(leftMs: number): string | Msg {
+  const minutes = Math.floor(leftMs / 60_000);
   if (minutes < 1) return msg({ context: "a pairing link's remaining time, short" })`<1m left`;
   if (minutes < 60) {
     return msg({
@@ -644,7 +656,7 @@ export function hiddenAccessNote(
   const hidden = environments.filter(({ online, read }) => online && read === "denied");
   return hidden.length === 0
     ? null
-    : msg`Not shown because this device can't see who has access: ${{ environments: labels(hidden) }}`;
+    : msg`Can't see clients on ${{ environments: labels(hidden) }}.`;
 }
 
 /** Where an organization's policy forbids new pairing links, or null when nowhere does. */
@@ -656,7 +668,7 @@ export function pairingLinksDeniedNote(
   );
   return denied.length === 0
     ? null
-    : msg`Your organization doesn't allow new pairing links for ${{ environments: labels(denied) }}.`;
+    : msg`Pairing links are off by policy on ${{ environments: labels(denied) }}.`;
 }
 
 /**
@@ -753,6 +765,8 @@ export const revokeDevice = (
     { ...commands, revoke: (environmentId) => commands.revoke(environmentId, proofKey) },
   );
 
+const notConnected = (environment: string) => msg`${{ environment }} isn't connected.`;
+
 /** One revoke per environment, refused where this client has lost the connection or permission. */
 export const revokeOnEnvironments = (
   environments: ReadonlyArray<AccessEnvironment>,
@@ -762,13 +776,13 @@ export const revokeOnEnvironments = (
     readonly revoke: (environmentId: EnvironmentId) => Promise<AtomCommandResult<unknown, unknown>>;
   },
 ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> =>
-  writeToEnvironments(environments, async ({ environmentId }) => {
+  writeToEnvironments(environments, async ({ environmentId, label }) => {
     if (!commands.isConnected(environmentId)) {
-      return { refused: msg("Connect this environment to manage who can access it.") };
+      return { refused: notConnected(label) };
     }
     return commands.canWrite(environmentId)
       ? commands.revoke(environmentId)
-      : { refused: msg("This connection does not have permission to manage access.") };
+      : { refused: msg`You can't manage access to ${{ environment: label }}.` };
   });
 
 export function deviceRevocationCopy(
@@ -842,51 +856,15 @@ function writeFailure(
   return {
     title,
     message: [
-      ...failed.map(({ environment: { label }, error, reason }) => {
+      ...failed.map(({ environment: { label }, error, reason, refused }) => {
+        if (refused === true) return reason(resolve);
+        // Nothing is known of an interrupted write but that its connection went away.
+        if (error === undefined) return resolve(notConnected(label));
         const failure = environmentRequestFailure(error, label);
         return failure === null ? `${label}: ${reason(resolve)}` : resolve(failure);
       }),
       ...(saved.length === 0 ? [] : [resolve(msg`Revoked on: ${{ environments: labels(saved) }}`)]),
     ].join("\n"),
-  };
-}
-
-/**
- * Shown before every other client of an environment is revoked, which also cancels its unused
- * pairing links. Null lists are ones this client may not read, so nobody can be named.
- */
-export function otherClientsRevocationCopy(
-  environment: Pick<AccessEnvironment, "label" | "lists" | "approvalRequired">,
-  deviceKey: string | null,
-  resolve: M,
-): { readonly title: string; readonly message: string } {
-  const { lists } = environment;
-  const sessions = lists?.clientSessions ?? [];
-  const others = sessions.filter(({ current }) => !current);
-  // The host keeps the device whose key signed the asking session.
-  const signed = sessions.some(({ current, method }) => current && method === "dpop-access-token");
-  const listed = new Set(others.map(({ proofKeyThumbprint }) => proofKeyThumbprint));
-  const names = new Map<string, number>();
-  for (const name of [
-    ...others.map(clientSessionName),
-    ...(lists?.connectDevices ?? []).flatMap(({ proofKeyThumbprint: key, client }) =>
-      listed.has(key) || (signed && key === deviceKey) ? [] : [deviceName({ client }, resolve)],
-    ),
-  ]) {
-    names.set(name, (names.get(name) ?? 0) + 1);
-  }
-  const clients = [...names].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`));
-  return {
-    title: resolve(msg`Revoke all other clients on ${{ environment: environment.label }}?`),
-    message: [
-      ...(clients.length === 0
-        ? []
-        : [resolve(msg`This signs out: ${{ clients: clients.join(", ") }}.`)]),
-      ...(lists !== null && lists.pairingLinks.length === 0
-        ? []
-        : [resolve(msg("Unused pairing links stop working too."))]),
-      revokeOtherClientsConsequence(lists, environment.approvalRequired, resolve),
-    ].join("\n\n"),
   };
 }
 
@@ -949,6 +927,23 @@ export function permissionsSummary(
     : msg({ context: "a client with few permissions" })`Limited`;
 }
 
+/** What a set of scopes amounts to, in a word. */
+export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentScope>): string | Msg {
+  const known = AUTH_SCOPE_OPTIONS.map(({ scope }) => scope);
+  if (known.every((scope) => scopes.includes(scope))) {
+    return msg({ context: "a client with every permission" })`Full`;
+  }
+  const granted = known.filter((scope) => scopes.includes(scope));
+  switch (matchingPairingScopePreset(granted, known)) {
+    case "standard":
+      return msg({ context: "standard permission preset" })`Standard`;
+    case "read-only":
+      return msg("Read only");
+    case null:
+      return msg({ context: "permissions that match no preset" })`Custom`;
+  }
+}
+
 /** The scopes a client was granted, listed once per set of environments that agree. */
 export function grantedScopes(row: Pick<AccessClientRow, "places" | "link">): ReadonlyArray<{
   readonly environments: ReadonlyArray<AccessEnvironment>;
@@ -980,32 +975,31 @@ export const otherClientsTargets = (
       online && canWrite && read !== "pending" && canRevokeOtherClients(lists, deviceKey),
   );
 
-/** Shown before every other client of several environments is revoked. */
-export function allOtherClientsRevocationCopy(
+/** Shown before every other client is revoked, which also cancels unused pairing links. */
+export function otherClientsRevocationCopy(
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
   resolve: M,
 ): { readonly title: string; readonly message: string } {
   const [first] = environments;
-  if (environments.length === 1 && first !== undefined) {
-    return otherClientsRevocationCopy(first, deviceKey, resolve);
-  }
   const returns = environments.filter(
     ({ lists, approvalRequired }) => approvalRequired !== true && revokesConnectDevices(lists),
   );
   return {
-    title: resolve(
-      msg`Revoke all other clients on ${{ count: environments.length }} environments?`,
-    ),
+    title:
+      environments.length === 1 && first !== undefined
+        ? resolve(msg`Revoke all other clients on ${{ environment: first.label }}?`)
+        : resolve(msg`Revoke all other clients on ${{ count: environments.length }} environments?`),
     message: [
-      resolve(msg`This signs every other client out of ${{ environments: labels(environments) }}.`),
-      ...(environments.every(({ lists }) => lists !== null && lists.pairingLinks.length === 0)
-        ? []
-        : [resolve(msg("Unused pairing links stop working too."))]),
-      resolve(msg("Other paired clients will need a new pairing link before reconnecting.")),
+      resolve(
+        msg`This signs every other client out of ${{ environments: labels(environments) }} and ends unused pairing links.`,
+      ),
       ...(returns.length === 0
         ? []
-        : [`${labels(returns)}: ${connectDeviceReturnsWarning(resolve)}`]),
+        : [
+            resolve(
+              msg`On ${{ environments: labels(returns) }} they can sign back in through T3 Connect, because approval is off.`,
+            ),
+          ]),
     ].join("\n\n"),
   };
 }

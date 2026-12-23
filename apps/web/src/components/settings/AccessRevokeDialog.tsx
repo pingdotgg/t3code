@@ -23,6 +23,7 @@ import { useState } from "react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import {
@@ -61,6 +62,48 @@ const revokeChecks = {
   canWrite: (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthAccessWriteScope),
 };
+
+/**
+ * Offers to require approval before a T3 Connect device is revoked, on the one environment it
+ * concerns. Older servers have no such setting.
+ */
+export function offerApproval(
+  environments: ReadonlyArray<AccessEnvironment>,
+  signsBackIn: boolean,
+  m: M,
+): Pick<RevokeStep, "requireApproval"> {
+  const [environment] = environments;
+  if (
+    !signsBackIn ||
+    environments.length !== 1 ||
+    environment?.approvalRequired !== false ||
+    !environment.canWrite
+  ) {
+    return {};
+  }
+  return {
+    requireApproval: async () => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.updateSettings,
+        {
+          environmentId: environment.environmentId,
+          input: { patch: { requireConnectDeviceApproval: true } },
+        },
+        { reportFailure: false },
+      );
+      if (result._tag === "Success") return true;
+      toastManager.add({
+        type: "error",
+        title: m(msg("The settings could not be saved.")),
+        description:
+          accessFailureMessage(squashAtomCommandFailure(result), environment.label, m) ??
+          m(msg("The action could not be completed. Try again.")),
+      });
+      return false;
+    },
+  };
+}
 
 export const deviceRevokeRun =
   (

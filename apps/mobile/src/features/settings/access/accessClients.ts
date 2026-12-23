@@ -5,8 +5,9 @@ import {
   buildAccessClientRows,
   createAccessEnvironmentsAtom,
   type DeviceRevocation,
-  allOtherClientsRevocationCopy,
+  hasOpenAccessLinks,
   deviceRevocationFailure,
+  otherClientsRevocationCopy,
   otherClientsRevocationFailure,
   revokeDevice,
   revokeOnEnvironments,
@@ -26,6 +27,7 @@ import { authEnvironment } from "../../../state/auth";
 import { environmentPresentations } from "../../../state/presentation";
 import { environmentSession, readEnvironmentScope } from "../../../state/session";
 import { reviewWaitingConnectDevice } from "../../connection/ConnectDeviceApprovalCoordinator";
+import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], AppSymbolName> = {
@@ -52,7 +54,10 @@ export function useAccessClients(everywhere = false) {
       ? all
       : all.filter(({ environmentId }) => selectedIds.has(environmentId));
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const nowMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs();
+  const linksOpen = hasOpenAccessLinks(environments);
+  const secondMs = useVisibleSecondClock(linksOpen);
+  const nowMs = linksOpen ? secondMs : minuteMs;
   return {
     environments,
     deviceKey,
@@ -111,7 +116,6 @@ export async function runDeviceRevoke(
 /** Asks, then signs every other client out of `environments`; what fails can be tried again. */
 export async function confirmRevokeOthers(
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
   onBusy: (busy: boolean) => void,
 ): Promise<void> {
   const m = await getMessages();
@@ -139,7 +143,7 @@ export async function confirmRevokeOthers(
     ]);
   };
   await Dialog.confirm({
-    ...allOtherClientsRevocationCopy(environments, deviceKey, m),
+    ...otherClientsRevocationCopy(environments, m),
     confirmText: m(msg("Revoke others")),
     destructive: true,
     onConfirm: () => void run(environments),

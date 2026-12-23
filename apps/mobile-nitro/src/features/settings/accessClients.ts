@@ -5,8 +5,9 @@ import {
   buildAccessClientRows,
   createAccessEnvironmentsAtom,
   type DeviceRevocation,
-  allOtherClientsRevocationCopy,
   deviceRevocationFailure,
+  hasOpenAccessLinks,
+  otherClientsRevocationCopy,
   otherClientsRevocationFailure,
   revokeDevice,
   revokeOnEnvironments,
@@ -19,6 +20,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -52,7 +55,10 @@ export function useAccessClients(everywhere = false) {
       ? all
       : all.filter(({ environmentId }) => selectedIds.has(environmentId));
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const nowMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs();
+  // Reads 0 while the page is covered or no link is counting down.
+  const secondMs = useSecondClock(useIsFocused() && hasOpenAccessLinks(environments));
+  const nowMs = secondMs || minuteMs;
   return {
     environments,
     deviceKey,
@@ -109,11 +115,10 @@ export async function runDeviceRevoke(
 /** Asks, then signs every other client out of `environments`; what fails can be tried again. */
 export async function confirmRevokeOthers(
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
   onBusy: (busy: boolean) => void,
 ): Promise<void> {
   const confirmed = await confirmAlert({
-    ...allOtherClientsRevocationCopy(environments, deviceKey, mNow),
+    ...otherClientsRevocationCopy(environments, mNow),
     confirmTitle: mNow(msg("Revoke others")),
     destructive: true,
   });

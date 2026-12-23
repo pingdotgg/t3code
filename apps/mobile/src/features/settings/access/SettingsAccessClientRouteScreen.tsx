@@ -4,13 +4,14 @@ import {
   type AccessClientRow,
   type AccessEnvironment,
   type AccessPlace,
-  accessPlaceDetails,
   accessPlaceLabel,
   accessPlacesKey,
+  accessPlaceSummary,
   clientPageNote,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
+  grantedPermissionsLabel,
   grantedScopes,
   sessionRevocationCopy,
   withUnansweredPlaces,
@@ -22,7 +23,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -34,6 +35,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { Menu } from "../../../components/ui/Menu";
+import { RowPressable } from "../../../components/ui/RowPressable";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
@@ -43,8 +45,6 @@ import { SettingsSection } from "../components/SettingsSection";
 import { runDeviceRevoke, useAccessClients } from "./accessClients";
 import { AccessPage } from "./SettingsAccessRouteScreen";
 
-const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
@@ -174,7 +174,7 @@ function Client({
             <PlaceRow
               key={sessions[0]?.sessionId ?? environment.environmentId}
               environment={environment}
-              details={accessPlaceDetails(place, row.kind, formatDate, messages)}
+              details={accessPlaceSummary(place, row.kind, formatDate, messages)}
               value={accessPlaceLabel(place, nowMs, messages)}
               busy={busy}
               onRevoke={revoke}
@@ -236,7 +236,7 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
       <SettingsSection separated title={gt`Pairing link`}>
         <PlaceRow
           environment={environment}
-          details={gt`Link created at ${{ time: formatDateTime(link.createdAt) }}`}
+          details={null}
           value={formatExpiresInLabel(
             link.expiresAt,
             toServerClock(environmentId, nowMs),
@@ -269,21 +269,62 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
   );
 }
 
+/** What the client may do, in a word that opens to the list. */
 function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
-  const gt = useGT();
-  const messages = useMessages();
   const groups = grantedScopes(row);
   if (groups.length === 0) return null;
   return (
-    <SettingsSection title={gt`Granted scopes`}>
+    <SettingsSection>
       {groups.map(({ environments, scopes }) => (
-        <View key={environments[0]!.environmentId} className="gap-1 px-4 py-3">
-          {groups.length === 1 ? null : (
-            <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {environments.map(({ label }) => label).join(", ")}
-            </Text>
-          )}
-          {scopes.map((scope) => {
+        <PermissionsRow
+          key={environments[0]!.environmentId}
+          environment={
+            groups.length === 1 ? null : environments.map(({ label }) => label).join(", ")
+          }
+          scopes={scopes}
+        />
+      ))}
+    </SettingsSection>
+  );
+}
+
+function PermissionsRow(props: {
+  readonly environment: string | null;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [open, setOpen] = useState(false);
+  const label = gt`Permissions`;
+  const granted = messages(grantedPermissionsLabel(props.scopes));
+  return (
+    <View>
+      <RowPressable
+        accessibilityRole="button"
+        accessibilityLabel={[label, props.environment, granted].filter(Boolean).join(", ")}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((value) => !value)}
+        className="bg-grouped-card active:opacity-60"
+      >
+        <MatrixListRow
+          title={label}
+          note={props.environment === null ? null : { tone: "muted", text: props.environment }}
+          value={granted}
+          trailing={
+            <View className="min-h-11 justify-center pr-3">
+              <SymbolView
+                name={open ? "chevron.up" : "chevron.down"}
+                size={14}
+                tintColorClassName="accent-chevron"
+                type="monochrome"
+              />
+            </View>
+          }
+        />
+      </RowPressable>
+      {open ? (
+        <View className="gap-1 px-4 pb-3">
+          {props.scopes.map((scope) => {
             const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
             return (
               <Text key={scope} textRole="footnote" className="text-foreground-muted">
@@ -292,14 +333,14 @@ function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
             );
           })}
         </View>
-      ))}
-    </SettingsSection>
+      ) : null}
+    </View>
   );
 }
 
 function PlaceRow(props: {
   readonly environment: AccessEnvironment;
-  readonly details: string;
+  readonly details: string | null;
   readonly value: string;
   readonly busy: boolean;
   readonly onRevoke: (() => void) | undefined;
@@ -316,7 +357,7 @@ function PlaceRow(props: {
         />
       }
       title={environment.label}
-      note={{ tone: "muted", text: details }}
+      note={details === null ? null : { tone: "muted", text: details }}
       value={value}
       {...(onRevoke === undefined
         ? {}
@@ -348,7 +389,7 @@ function PlaceRow(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[environment.label, details, value].join(", ")}
+        accessibilityLabel={[environment.label, details, value].filter(Boolean).join(", ")}
         accessibilityState={{ busy: props.busy }}
         className="active:opacity-60"
       >
