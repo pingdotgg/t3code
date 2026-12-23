@@ -36,6 +36,8 @@ export const THREAD_DETAILS_ITEMS = [
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
     defaultVisible: false,
   },
+  { id: "providerUsage", label: msg("Usage for all providers"), defaultVisible: true },
+  { id: "agentTree", label: msg("Agent tree"), defaultVisible: true },
 ] as const;
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];

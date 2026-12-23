@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  poolSources,
+  providerUsageWindows,
+  resolveThreadDetailsLimits,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -123,5 +127,21 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+});
+
+describe("providerUsageWindows", () => {
+  it("leaves out Antigravity's Claude and GPT quota", () => {
+    const window = (id: string, label: string) => ({
+      id,
+      label,
+      members: [{ window: { id } }],
+    });
+    const pool = {
+      driver: ProviderDriverKind.make("antigravity"),
+      windows: [window("gemini-5h", "Session"), window("3p-5h", "Claude and GPT session")],
+    } as unknown as Parameters<typeof providerUsageWindows>[0];
+
+    expect(providerUsageWindows(pool).map(({ id }) => id)).toEqual(["gemini-5h"]);
   });
 });

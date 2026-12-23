@@ -12825,5 +12825,18 @@
   "c92bbabf1eecd3d7": "T3 Connect への参加リクエスト",
   "af82430ae1f4707a": "マシンから参加リクエストが届いたときに通知します。通知を閉じるかリクエストを拒否すると、24 時間は新しい通知が表示されません。",
   "01a419e11bbdf6df": "マシンを追加",
-  "db97f5806fa2df30": "自己申告の名前"
+  "db97f5806fa2df30": "自己申告の名前",
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
+  "7225a793a0b1ce07": "プロバイダーごとの使用量",
+  "530f74a851a898ec": "プロバイダーごとの残量",
+  "06de1dfee1b18bdf": "すべてのプロバイダーの使用状況"
 }

@@ -11981,5 +11981,18 @@
   "c92bbabf1eecd3d7": "T3 Connect 참여 요청",
   "af82430ae1f4707a": "기기가 참여를 요청하면 알림을 표시합니다. 알림을 닫거나 요청을 거부하면 24시간 동안 새 알림이 표시되지 않습니다.",
   "01a419e11bbdf6df": "기기 추가",
-  "db97f5806fa2df30": "기기에서 알린 이름"
+  "db97f5806fa2df30": "기기에서 알린 이름",
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
+  "7225a793a0b1ce07": "제공업체별 사용량",
+  "530f74a851a898ec": "제공업체별 잔여량",
+  "06de1dfee1b18bdf": "모든 제공업체의 사용량"
 }

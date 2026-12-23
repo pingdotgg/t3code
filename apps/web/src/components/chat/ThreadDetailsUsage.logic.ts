@@ -13,6 +13,7 @@ import {
   hubRoutes,
   instanceHubs,
   sortUsageWindows,
+  type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -116,6 +117,17 @@ function hubPool(
   ]);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
+}
+
+/** A pool's windows for the all-providers panel, which leaves out Antigravity's Claude and GPT quota. */
+export function providerUsageWindows(pool: LimitPool): readonly LimitPoolWindow[] {
+  const windows = displayLimitWindows(pool);
+  if (pool.driver !== "antigravity") return windows;
+  return windows.filter(
+    (window) =>
+      !/claude and gpt/i.test(window.label) &&
+      !window.members.some((member) => member.window.id.startsWith("3p-")),
+  );
 }
 
 export function poolSources(window: Pick<LimitPoolWindow, "members">) {
