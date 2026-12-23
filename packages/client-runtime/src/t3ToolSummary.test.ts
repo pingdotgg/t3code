@@ -38,6 +38,12 @@ describe("summarizeT3ToolCalls", () => {
     expect(
       label("read-pr", [{ number: 42 }, { number: 42, include: ["diff"] }, { number: 7 }]),
     ).toBe("Read 2 pull requests");
+    expect(
+      label("read-pr-guide", [
+        { url: "https://github.com/pingdotgg/t3code/pull/42" },
+        { host: "github.com", repository: "pingdotgg/t3code", number: 42 },
+      ]),
+    ).toBe("Read 1 review guide");
     // Each thread's project says which repository a bare number is in.
     expect(
       label("watch-pr", [
