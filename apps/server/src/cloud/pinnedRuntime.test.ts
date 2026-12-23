@@ -48,6 +48,28 @@ const releaseHttpClient = (checksums: string, requests: string[] = []) =>
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
+// Disk writes settle outside the test clock, so downloads it drives keep their archive in memory.
+const withArchiveInMemory = (fs: FileSystem.FileSystem): FileSystem.FileSystem => {
+  let chunks: Array<Uint8Array> = [];
+  return {
+    ...fs,
+    open: (path, options) =>
+      fs.open(path, options).pipe(
+        Effect.map((file) =>
+          Object.create(file, {
+            writeAll: { value: (chunk: Uint8Array) => Effect.sync(() => void chunks.push(chunk)) },
+            truncate: {
+              value: () =>
+                Effect.sync(() => {
+                  chunks = [];
+                }),
+            },
+          }),
+        ),
+      ),
+    stream: () => Stream.suspend(() => Stream.fromIterable(chunks)),
+  };
+};
 const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
@@ -104,7 +126,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       ]);
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
-      assert.isFalse(yield* fs.exists(path.join(paths.versionDir, "t3-runtime-archive")));
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(paths.versionDir)), [version]);
     }),
   );
 
@@ -143,7 +165,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withArchiveInMemory(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -267,7 +289,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withArchiveInMemory(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -357,7 +379,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withArchiveInMemory(fs),
         path,
         platform: "linux",
         arch: "x64",

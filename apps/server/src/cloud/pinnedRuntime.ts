@@ -1,9 +1,10 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no incremental digest.
+import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -50,7 +51,6 @@ const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
 const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
 const TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
-const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
@@ -144,9 +144,14 @@ interface PinnedRuntimeInstallInput {
 // GitHub release downloads intermittently answer 5xx during incidents; a retry usually lands.
 const DOWNLOAD_RETRY = { times: 3, schedule: Schedule.exponential("2 seconds") } as const;
 
-const isTransientDownloadFailure = (
-  error: HttpClientError.HttpClientError | Cause.TimeoutError,
-): boolean => {
+type DownloadError =
+  | HttpClientError.HttpClientError
+  | Cause.TimeoutError
+  | PinnedRuntimeInstallError;
+
+const isTransientDownloadFailure = (error: DownloadError): boolean => {
+  // The download target failed, such as on a full disk.
+  if (error._tag === "PinnedRuntimeInstallError") return false;
   // A slow link stalls past the bound and then recovers; the retry resumes from the bytes held.
   if (error._tag === "TimeoutError") return true;
   // Body bytes are read raw, so a DecodeError is a body that failed after the host answered.
@@ -157,22 +162,18 @@ const isTransientDownloadFailure = (
 
 // Each trickle reconnect keeps the bytes it held, so a genuinely slow link still finishes
 // instead of spending the retry budget meant for failures.
-const isTrickle = (error: HttpClientError.HttpClientError | Cause.TimeoutError): boolean =>
-  error._tag !== "TimeoutError" &&
+const isTrickle = (error: DownloadError): boolean =>
+  error._tag === "HttpClientError" &&
   error.reason._tag === "DecodeError" &&
   error.reason.description === TRICKLE_DESCRIPTION;
 
 const CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/;
 
-const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8Array => {
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-};
+/** `restart` drops the bytes written so far when a retry cannot continue from them. */
+interface DownloadTarget {
+  readonly write: (chunk: Uint8Array) => Effect.Effect<void, PinnedRuntimeInstallError>;
+  readonly restart: Effect.Effect<void, PinnedRuntimeInstallError>;
+}
 
 const GITHUB_API_ORIGIN = "https://api.github.com";
 const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
@@ -253,17 +254,17 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   step: string,
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
+  target: DownloadTarget,
   onProgress?: (progress: PinnedRuntimeProgress) => void,
   headers?: Readonly<Record<string, string>>,
 ) {
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
-  let chunks: Array<Uint8Array> = [];
   let received = 0;
   // Bound stalls and unusable trickles while holding the install lock; a transfer that keeps
   // receiving bytes at a usable rate finishes regardless of its total duration.
-  return yield* Effect.suspend(() => {
-    if (!resume) {
-      chunks = [];
+  yield* Effect.gen(function* () {
+    if (!resume && received > 0) {
+      yield* target.restart;
       received = 0;
     }
     let request = HttpClientRequest.get(url);
@@ -273,7 +274,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     if (received > 0) {
       request = HttpClientRequest.setHeader(request, "range", `bytes=${received}-`);
     }
-    return httpClient.execute(request);
+    return yield* httpClient.execute(request);
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
     // checksum decides whether they are the whole file.
@@ -284,13 +285,13 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
     Effect.flatMap(
       Effect.fn(function* (response) {
-        if (response.status === 416) return concatChunks(chunks, received);
+        if (response.status === 416) return;
         const contentRange =
           response.status === 206
             ? CONTENT_RANGE.exec(response.headers["content-range"] ?? "")
             : null;
         if (response.status === 206 && Number(contentRange?.[1]) !== received) {
-          chunks = [];
+          yield* target.restart;
           received = 0;
           return yield* new HttpClientError.HttpClientError({
             reason: new HttpClientError.DecodeError({
@@ -302,8 +303,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         }
         // Reconnecting a trickle only helps when the held bytes carry over.
         const checkThroughput = resume && (contentRange !== null || received === 0);
-        if (contentRange === null) {
-          chunks = [];
+        if (contentRange === null && received > 0) {
+          yield* target.restart;
           received = 0;
         }
         const length = Number(
@@ -323,7 +324,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
           }),
           Stream.runForEach((chunk) =>
             Effect.gen(function* () {
-              chunks.push(chunk);
+              yield* target.write(chunk);
               received += chunk.byteLength;
               onProgress?.({ stage: "download", received, total });
               // Only a lengthless response can end on a chunk that closes a slow window
@@ -375,24 +376,24 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         if (total === undefined && received > 0) {
           onProgress?.({ stage: "download", received, total: received });
         }
-        return concatChunks(chunks, received);
       }),
     ),
     Effect.retry({ while: isTrickle }),
     Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
-    Effect.mapError(
-      (cause) =>
-        new PinnedRuntimeInstallError({
-          step: cause._tag === "TimeoutError" ? `${step} (timed out)` : step,
-          httpStatus:
-            HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-              ? cause.reason.response.status
-              : undefined,
-          downloadHost: URL.parse(
-            HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
-          )?.host,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      cause._tag === "PinnedRuntimeInstallError"
+        ? cause
+        : new PinnedRuntimeInstallError({
+            step: cause._tag === "TimeoutError" ? `${step} (timed out)` : step,
+            httpStatus:
+              HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+                ? cause.reason.response.status
+                : undefined,
+            downloadHost: URL.parse(
+              HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
+            )?.host,
+            cause,
+          }),
     ),
     // A mirror's query can sign the download under any name, such as a token or signature.
     HttpObservability.redactingEveryUrlParam,
@@ -405,6 +406,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
     fileName: string,
     step: string,
     resume: boolean,
+    target: DownloadTarget,
     releaseAssets: ReadonlyMap<string, string> | undefined,
     onProgress?: (progress: PinnedRuntimeProgress) => void,
   ) {
@@ -424,6 +426,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
         assetUrl,
         step,
         resume,
+        target,
         onProgress,
         headers,
       );
@@ -433,14 +436,38 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
       cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
       step,
       resume,
+      target,
       onProgress,
     );
   },
 );
 
+const fetchReleaseChecksums = Effect.fn("cloud.pinned_runtime.fetch_release_checksums")(function* (
+  input: PinnedRuntimeInstallInput,
+  releaseAssets: ReadonlyMap<string, string> | undefined,
+) {
+  let chunks: Array<Uint8Array> = [];
+  yield* fetchNamedReleaseAsset(
+    input,
+    CLI_RELEASE_CHECKSUMS_FILE,
+    "downloading the t3 release checksums",
+    false,
+    {
+      write: (chunk) => Effect.sync(() => void chunks.push(chunk)),
+      restart: Effect.sync(() => {
+        chunks = [];
+      }),
+    },
+    releaseAssets,
+  );
+  return Buffer.concat(chunks).toString("utf8");
+});
+
 const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(function* (
   input: PinnedRuntimeInstallInput,
+  archivePath: string,
 ) {
+  const { fs } = input;
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
@@ -449,42 +476,48 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
   const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
-  const archive = yield* fetchNamedReleaseAsset(
-    input,
-    fileName,
-    "downloading the t3 release archive",
-    true,
-    releaseAssets,
-    input.onProgress,
+  const writeFailed = (cause: unknown) =>
+    new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause });
+  yield* fs.open(archivePath, { flag: "wx", mode: 0o600 }).pipe(
+    Effect.mapError(writeFailed),
+    Effect.flatMap((file) =>
+      fetchNamedReleaseAsset(
+        input,
+        fileName,
+        "downloading the t3 release archive",
+        true,
+        // Node cannot cancel a pending write, so interruption waits for it before the file closes.
+        {
+          write: (chunk) =>
+            file.writeAll(chunk).pipe(Effect.mapError(writeFailed), Effect.uninterruptible),
+          restart: file.truncate(0).pipe(Effect.mapError(writeFailed), Effect.uninterruptible),
+        },
+        releaseAssets,
+        input.onProgress,
+      ),
+    ),
+    Effect.scoped,
   );
   input.onProgress?.({ stage: "verify" });
-  const digest = yield* Effect.tryPromise({
-    try: () => crypto.subtle.digest("SHA-256", archive),
-    catch: (cause) =>
-      new PinnedRuntimeInstallError({ step: "verifying the t3 release archive", cause }),
-  });
-  if (Hex.encode(new Uint8Array(digest)) !== expected) {
+  const hash = NodeCrypto.createHash("sha256");
+  yield* fs.stream(archivePath).pipe(
+    Stream.runForEach((chunk) => Effect.sync(() => void hash.update(chunk))),
+    Effect.mapError(
+      (cause) => new PinnedRuntimeInstallError({ step: "verifying the t3 release archive", cause }),
+    ),
+  );
+  if (hash.digest("hex") !== expected) {
     return yield* new PinnedRuntimeInstallError({
       step: "verifying the t3 release archive checksum",
     });
   }
-  return archive;
 });
 
 const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(function* (
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
-  archive: Uint8Array,
+  archivePath: string,
 ) {
-  const { fs, path } = input;
-  const archivePath = path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
-  yield* fs
-    .writeFile(archivePath, archive)
-    .pipe(
-      Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause }),
-      ),
-    );
   input.onProgress?.({ stage: "extract" });
   const extractStep = "extracting the t3 release archive";
   // Strip the archive's stem directory so the executable lands at <versionDir>/t3.
@@ -507,7 +540,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
           }),
       ),
     );
-  yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
+  yield* input.fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
 /** The release's archive for this machine and its checksum; fails when the release lists none. */
@@ -524,31 +557,19 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       input.version,
       input.githubToken!,
     );
-    return yield* fetchNamedReleaseAsset(
-      input,
-      CLI_RELEASE_CHECKSUMS_FILE,
-      "downloading the t3 release checksums",
-      false,
-      releaseAssets,
-    );
+    return yield* fetchReleaseChecksums(input, releaseAssets);
   });
   // Preview releases stay GitHub drafts, so their public download URLs always 404.
-  const checksumsBytes =
+  const checksumsText =
     canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
       ? yield* fetchChecksumsFromApi
-      : yield* fetchNamedReleaseAsset(
-          input,
-          CLI_RELEASE_CHECKSUMS_FILE,
-          "downloading the t3 release checksums",
-          false,
-          undefined,
-        ).pipe(
+      : yield* fetchReleaseChecksums(input, undefined).pipe(
           Effect.catchIf(
             (error) => canUseGithubApi && isUnpublishedRelease(error),
             () => fetchChecksumsFromApi,
           ),
         );
-  const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
+  const checksums = parseChecksums(checksumsText);
   const expected = checksums.get(fileName);
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
@@ -630,9 +651,16 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         }),
     ),
   );
-  // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
-  // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  // Writes normally refresh this file's mtime, so prunes in other processes keep it while it grows and
+  // collect it once a dead download is an hour old. If the machine sleeps for an hour mid-download, a
+  // prune can win the race and this install fails; retrying works. A directory's mtime does not
+  // follow its files, so stage it afterwards.
+  const archivePath = input.path.join(
+    versionsDir,
+    `${PINNED_RUNTIME_STAGING_PREFIX}archive-${NodeCrypto.randomUUID()}`,
+  );
+  yield* Effect.addFinalizer(() => fs.remove(archivePath, { force: true }).pipe(Effect.ignore));
+  yield* downloadArchive(input, archivePath);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -654,7 +682,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   };
 
   return yield* Effect.gen(function* () {
-    yield* installFromArchive(input, stagingDir, archive);
+    yield* installFromArchive(input, stagingDir, archivePath);
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);
@@ -700,7 +728,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
   );
-});
+}, Effect.scoped);
 
 export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =>
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
