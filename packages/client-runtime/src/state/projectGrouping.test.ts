@@ -77,36 +77,27 @@ describe("load balancing shared project machines", () => {
     expect(picks).toEqual(["big", "small", "big", "big", "small", "big"]);
   });
 
-  it("rejects stale, unknown, excluded and saturated machines", () => {
-    expect(
-      chooseLoadBalancedEnvironment(
-        [
-          {
-            environmentId: "stale",
-            resources: { ...resources, sampledAt: now - 15_001 },
-            weight: 1,
-          },
-          { environmentId: "unknown", resources: null, weight: 1 },
-          {
-            environmentId: "no-cpu-sample",
-            resources: { ...resources, cpuUtilization: null },
-            weight: 1,
-          },
-          { environmentId: "excluded", resources, weight: 0 },
-          {
-            environmentId: "cpu-full",
-            resources: { ...resources, cpuUtilization: 0.95 },
-            weight: 1,
-          },
-          {
-            environmentId: "memory-full",
-            resources: { ...resources, availableMemoryBytes: 100 },
-            weight: 1,
-          },
-        ],
-        now,
-      ),
-    ).toBeNull();
+  it("always finds new work a machine, the least crowded one when all are full", () => {
+    const on = (environmentId: string, load: Partial<typeof resources> | null, weight = 1) => ({
+      environmentId,
+      resources: load && { ...resources, ...load },
+      weight,
+    });
+    const unknown = [on("stale", { sampledAt: now - 15_001 }), on("unread", null, 2)];
+    const cpuFull = { ...on("cpu-full", { cpuUtilization: 1 }), workingThreads: 1 };
+    const crowded = { ...on("crowded", { cpuUtilization: 0.95 }), workingThreads: 9 };
+    const memoryFull = on("memory-full", { availableMemoryBytes: 100 });
+    const excluded = on("excluded", {}, 0);
+    const full = [...unknown, crowded, cpuFull, memoryFull, excluded];
+
+    const choose = (candidates: Parameters<typeof chooseLoadBalancedEnvironment>[0]) =>
+      chooseLoadBalancedEnvironment(candidates, now);
+    expect(choose([...full, on("roomy", { cpuUtilization: 0.94 }, 0.01)])).toBe("roomy");
+    expect(choose(full)).toBe("cpu-full");
+    expect(choose([...unknown, excluded])).toBe("unread");
+    expect(choose([excluded])).toBeNull();
+    // A clone would only make a full machine fuller, and the send waits for it.
+    expect(choose([{ ...cpuFull, needsClone: true }, crowded])).toBe("crowded");
   });
 });
 const repositoryIdentity = {

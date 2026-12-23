@@ -350,20 +350,6 @@ describe("saturated machines", () => {
     expect(target?.environmentId).toBe(SMALL);
   });
 
-  it("prefers a machine whose load is unknown over one a fresh sample shows saturated", () => {
-    const target = pickMigrationTarget([option(BIG), option(SMALL)], {
-      sourceEnvironmentId: SOURCE,
-      // The saturated machine has the higher preference.
-      weights: { [BIG]: 100, [SMALL]: 25 },
-      isConnected: connected,
-      canRunThread: canRunAnywhere,
-      canCloneProject: () => false,
-      resources: new Map([[BIG, sample(8, 0.99)]]),
-      now: NOW,
-    });
-    expect(target?.environmentId).toBe(SMALL);
-  });
-
   it("still moves the thread when every machine is saturated", () => {
     const target = pickMigrationTarget([option(BIG), option(SMALL)], {
       sourceEnvironmentId: SOURCE,

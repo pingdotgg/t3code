@@ -17,9 +17,6 @@ import type {
 /** The weight a machine has before anyone sets one: Normal. */
 const DEFAULT_LOAD_BALANCING_WEIGHT = 50;
 
-/** Mirrors the freshness window in chooseLoadBalancedEnvironment. */
-const RESOURCE_SAMPLE_MAX_AGE_MS = 15_000;
-
 function loadBalancingWeight(
   weights: Readonly<Record<string, number>>,
   environmentId: EnvironmentId,
@@ -168,33 +165,9 @@ type ResourceSample = {
   readonly workingThreads?: number | undefined;
 };
 
-function hasFreshSample(sample: ResourceSample | undefined, now: number): boolean {
-  if (sample?.resources == null) return false;
-  const sampledAt = sample.receivedAt ?? sample.resources.sampledAt;
-  return now - sampledAt <= RESOURCE_SAMPLE_MAX_AGE_MS && sampledAt <= now + 5_000;
-}
-
-function highestPreference(
-  options: ReadonlyArray<ThreadHandoffOption>,
-  weights: Readonly<Record<string, number>>,
-): ThreadHandoffOption | null {
-  let best: ThreadHandoffOption | null = null;
-  for (const option of options) {
-    if (
-      best === null ||
-      loadBalancingWeight(weights, option.environmentId) >
-        loadBalancingWeight(weights, best.environmentId)
-    ) {
-      best = option;
-    }
-  }
-  return best;
-}
-
 /**
- * Picks a migrating thread's machine as Auto does for a new thread: free CPU and memory weighted
- * by preference. Failing that, the highest preference wins among machines with no fresh sample,
- * then among saturated ones: the user took the source out of Auto, so the thread still leaves.
+ * Picks a migrating thread's machine as Auto does for a new thread. That finds one even when all
+ * are full: the user took the source out of Auto, so the thread still leaves.
  */
 export function pickMigrationTarget(
   options: ReadonlyArray<ThreadHandoffOption>,
@@ -219,11 +192,5 @@ export function pickMigrationTarget(
     }),
     input.now,
   );
-  if (balanced !== null) {
-    return eligible.find((option) => option.environmentId === balanced) ?? null;
-  }
-  const unsampled = eligible.filter(
-    (option) => !hasFreshSample(input.resources.get(option.environmentId), input.now),
-  );
-  return highestPreference(unsampled.length > 0 ? unsampled : eligible, input.weights);
+  return eligible.find((option) => option.environmentId === balanced) ?? null;
 }
