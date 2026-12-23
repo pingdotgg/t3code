@@ -3232,6 +3232,39 @@ it.live("a snapshot's console entries include what the page threw and never caug
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a passkey request in a server tab fails promptly instead of hanging", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      yield* ready;
+      const page = context.pages()[0]!;
+      const outcome = yield* Effect.promise(async () => {
+        await page.route("https://login.example.com/", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<title>Sign in</title>" }),
+        );
+        await page.goto("https://login.example.com/");
+        return page.evaluate(`Promise.race([
+          navigator.credentials
+            .get({
+              publicKey: {
+                challenge: new Uint8Array(32),
+                allowCredentials: [{ type: "public-key", id: new Uint8Array(32) }],
+              },
+            })
+            .then(() => "signed in", (error) => error.name),
+          new Promise((resolve) => setTimeout(() => resolve("still pending"), 3000)),
+        ])`);
+      });
+      expect(outcome).toBe("NotAllowedError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
   Effect.scoped(
     Effect.gen(function* () {
