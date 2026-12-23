@@ -507,6 +507,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
+   selectors never match the dark variant, so these keep the colours text matches really show. */
+[data-markdown-math="inline"][data-thread-find-match="match"],
+[data-markdown-math="display"][data-thread-find-match="match"] > svg {
+  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+}
+
+[data-markdown-math="inline"][data-thread-find-match="active"],
+[data-markdown-math="display"][data-thread-find-match="active"] > svg {
+  color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(
+    --app-theme-search-match-active-background,
+    oklch(0.774202 0.151946 74.331)
+  );
+}
+
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   @apply glass-backdrop;

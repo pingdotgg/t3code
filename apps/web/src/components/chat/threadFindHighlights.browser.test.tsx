@@ -1,6 +1,10 @@
+import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { wordsHast } from "~/markdown/wordsHast";
 
 import { collectThreadFindRanges, useThreadFindHighlights } from "./threadFindHighlights";
 import { readThreadFindPosition } from "./threadFindPosition";
@@ -32,6 +36,45 @@ describe("collectThreadFindRanges", () => {
     const matches = collectThreadFindRanges(container, "const n");
     expect(matches.map((match) => match.range.toString())).toEqual(["const n"]);
   });
+  it("highlights the matched text after a CRLF line break in a text node", () => {
+    const container = row('<span class="whitespace-pre-wrap"></span>');
+    // React sets text directly, so the CRLF reaches the DOM as two code units.
+    container.querySelector("span")!.textContent = "first\r\nneedle";
+    expect(
+      collectThreadFindRanges(container, "needle").map((match) => match.range.toString()),
+    ).toEqual(["needle"]);
+    expect(
+      collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
+    ).toEqual(["first\r\nneedle"]);
+  });
+
+  it.each([
+    ["Energy $E = mc^2$ and $E$ alone", "E"],
+    ["Both $a_1 * b_2$ and *a_1* here", "a_1"],
+    ["Split $x *y* z$ text", "y"],
+    ["Before\n\n$$\n\\alpha + \\alpha\n$$\n\nafter alpha", "alpha"],
+    ["| a | b |\n| - | - |\n| $x$ | x |", "x"],
+    ["The sum $n+1$ follows", "sum $n"],
+  ])("counts the matches the server counts in %j", (text, query) => {
+    const container = row(
+      toHtml(
+        wordsHast(text, {
+          math: true,
+          mathSearch: true,
+          breaks: false,
+          escapeHtml: false,
+          insights: false,
+          extensions: {},
+        }),
+      ),
+    );
+    const expected = (
+      searchableMessageSegments({ role: "assistant", text, streaming: false }) ?? []
+    ).reduce((count, segment) => count + findThreadSearchOccurrences(segment, query).length, 0);
+    expect(expected).toBeGreaterThan(0);
+    expect(collectThreadFindRanges(container, query)).toHaveLength(expected);
+  });
+
   it("skips text only screen readers get, such as the footnotes label", () => {
     const container = row(
       '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',
@@ -161,6 +204,34 @@ it("skips a hidden block's matches without measuring each one", async () => {
   );
   expect([painted().length, paintedIn(visible)]).toEqual([1, 1]);
   expect(measure.mock.calls.length).toBeLessThan(100);
+});
+
+it("tints a matching formula whole and clears it when find closes", async () => {
+  using timeline = mountTimeline(
+    `<div data-timeline-row-id="row"><div data-thread-find-text><p>see x in
+       <span data-markdown-math="inline" data-thread-find-math="x + x"><svg></svg></span>
+     </p></div></div>`,
+  );
+  const formula = timeline.container.querySelector<HTMLElement>("[data-markdown-math]")!;
+  const find = (query: string, activeOccurrence: number) => (
+    <Highlights
+      container={timeline.container}
+      query={query}
+      activeRowId="row"
+      activeOccurrence={activeOccurrence}
+      onActiveRange={() => {}}
+    />
+  );
+  await using screen = await render(find("x", 0));
+  expect(formula.dataset.threadFindMatch).toBe("match");
+  expect(painted()).toHaveLength(0);
+
+  await screen.rerender(find("x", 1));
+  expect(formula.dataset.threadFindMatch).toBe("active");
+  expect(painted().map((range) => range.toString())).toEqual(["x"]);
+
+  await screen.rerender(find("", 0));
+  expect(formula.dataset.threadFindMatch).toBeUndefined();
 });
 
 it("registers a row's matches only while it is near the viewport, and again after its text changes", async () => {
