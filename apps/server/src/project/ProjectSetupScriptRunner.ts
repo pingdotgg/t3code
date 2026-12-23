@@ -704,7 +704,7 @@ export const make = Effect.gen(function* () {
               completionShell === "powershell"
                 ? `Write-Host ('${sentinel}' + 'ask'); if ([Console]::ReadLine() -cne '${PERMISSION_GRANT}') { exit }; ${commandLine}`
                 : completionShell === "posix" && shell === "quiet"
-                  ? `echo '${sentinel}''ask'`
+                  ? `command printf '%s\\n' '${sentinel}''ask'`
                   : null;
             if (request !== null) {
               yield* terminalManager.write({

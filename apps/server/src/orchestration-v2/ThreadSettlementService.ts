@@ -1040,18 +1040,25 @@ export const make = Effect.gen(function* () {
         FiberSet.run(settleScriptRuns),
       );
       if (run.completion) {
-        // Interrupting the completion closes the script's terminal, so only the wait is bounded:
-        // a script that never finishes keeps running but stops holding back later settlements.
+        // Interrupting the completion closes the script's terminal, so once a script started only the
+        // wait is bounded: one that never finishes keeps running but stops holding back the next.
         const completion = yield* run.completion.pipe(Effect.forkDetach);
         const finished = yield* Fiber.await(completion).pipe(
           Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
         );
         if (Option.isNone(finished)) {
-          yield* Effect.logWarning("settle script still running; starting the next one", {
-            threadId,
-            worktreePath,
-            terminalId: run.terminalId,
-          });
+          const details = { threadId, worktreePath, terminalId: run.terminalId };
+          if (primary.pendingWrites === 0) {
+            yield* Effect.logWarning("settle script still running; starting the next one", details);
+          } else {
+            // A shell that hangs while it starts would hang again on every server start.
+            yield* Effect.logWarning(
+              "settle script skipped: its shell was not ready to run it in time",
+              details,
+            );
+            yield* Fiber.interrupt(completion);
+            yield* pendingSettleScripts.settle(threadId, settledAt);
+          }
         }
       }
     },
