@@ -3618,6 +3618,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("publishes a text block only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const delta = (assistantMessageID: string, text: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID,
+          ordinal: 0,
+          delta: text,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        delta("msg_blank", "\n\n"),
+        textEnded("msg_blank", "\n\n"),
+        delta(ASSISTANT, "\n\n"),
+        delta(ASSISTANT, "Hello"),
+        textEnded(ASSISTANT, "\n\nHello"),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: i }) =>
+            i.type === "assistant_message" ? [[i.text, i.status]] : [],
+          ),
+        [
+          ["\n\nHello", "running"],
+          ["\n\nHello", "completed"],
+        ],
+      );
+    }),
+  );
+
   it.effect.each(["recovers", "fails"] as const)(
     "tracks provider retries when the turn %s",
     (outcome) =>
