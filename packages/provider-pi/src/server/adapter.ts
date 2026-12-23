@@ -1335,7 +1335,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           item.published = true;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
-          // A running node never changes between flushes; re-emitting it costs a stored-node check each time.
+          // A running node never changes between flushes, and each re-emit costs a stored-node check.
           if (firstPublication || !streaming) {
             yield* emitItemNode(
               turn,

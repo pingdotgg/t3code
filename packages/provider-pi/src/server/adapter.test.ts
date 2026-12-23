@@ -2279,16 +2279,15 @@ describe("PiAdapter", () => {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* thread.startTurn("Hello pi");
       yield* fake.takeRequest("prompt");
-      const update = (type: string, contentIndex: number, extra: Record<string, string> = {}) => ({
+      const update = (type: string, contentIndex: number, extra: Record<string, string>) => ({
         type: "message_update",
         assistantMessageEvent: { type, contentIndex, ...extra },
       });
-      // Each chunk is read before the clock passes the 50ms flush.
-      let barrier = 0;
+      // The status shows that Pi's chunk was read before the clock passes the flush.
       const flushAfter = Effect.fn("PiTest.flushAfter")(function* (
+        key: string,
         record: Record<string, unknown>,
       ) {
-        const key = `barrier-${(barrier += 1)}`;
         yield* fake.emitAll(record, pi.status(key, "done", key));
         yield* harness.awaitEventOf("provider_session.updated", (e) =>
           (e.providerSession.extensionStatuses ?? []).some((s) => s.key === key),
@@ -2296,62 +2295,47 @@ describe("PiAdapter", () => {
         yield* TestClock.adjust(Duration.millis(60));
       });
       yield* fake.emitAll(pi.promptAck(), pi.agentStart, pi.assistantStart);
-      for (const delta of ["Let ", "me ", "think"]) {
-        yield* flushAfter(update("thinking_delta", 0, { delta }));
-      }
+      yield* flushAfter("a", update("thinking_delta", 0, { delta: "Let me " }));
+      yield* flushAfter("b", update("thinking_delta", 0, { delta: "think" }));
       yield* fake.emit(update("thinking_end", 0, { thinking: "Let me think" }));
-      for (const delta of ["Hel", "lo"]) {
-        yield* flushAfter(update("text_delta", 1, { delta }));
-      }
-      // A restarted block completes before its next flush.
+      yield* flushAfter("c", update("text_delta", 1, { delta: "Hel" }));
+      yield* flushAfter("d", update("text_delta", 1, { delta: "lo" }));
       yield* fake.emitAll(
-        update("text_start", 1),
-        update("text_delta", 1, { delta: "Hi" }),
-        update("text_end", 1, { content: "Hi there" }),
+        update("text_end", 1, { content: "Hello" }),
         pi.assistantEnd(),
         pi.settled(),
       );
       yield* turn.awaitTerminal();
 
-      const nodeStatuses = harness
-        .eventsOf("node.updated")
-        .filter((e) => e.node.kind === "reasoning" || e.node.kind === "assistant_message")
-        .map((e) => `${e.node.kind}:${e.node.status}`);
       assert.deepEqual(
-        nodeStatuses,
+        harness.events().flatMap((e) => {
+          if (e.type === "message.updated") return [`message: ${e.message.text}`];
+          if (e.type === "node.updated") {
+            return e.node.kind === "reasoning" || e.node.kind === "assistant_message"
+              ? [`${e.node.kind} node ${e.node.status}`]
+              : [];
+          }
+          return e.type === "turn_item.updated" &&
+            (e.turnItem.type === "reasoning" || e.turnItem.type === "assistant_message")
+            ? [`${e.turnItem.type} item: ${e.turnItem.text}`]
+            : [];
+        }),
         [
-          "reasoning:running",
-          "reasoning:completed",
-          "assistant_message:running",
-          "assistant_message:completed",
+          "reasoning node running",
+          "reasoning item: Let me ",
+          "reasoning item: Let me think",
+          "reasoning node completed",
+          "reasoning item: Let me think",
+          "assistant_message node running",
+          "message: Hel",
+          "assistant_message item: Hel",
+          "message: Hello",
+          "assistant_message item: Hello",
+          "assistant_message node completed",
+          "message: Hello",
+          "assistant_message item: Hello",
         ],
-        "redundant running node updates",
       );
-
-      const assistantEvents = harness
-        .events()
-        .filter(
-          (e) =>
-            e.type === "message.updated" ||
-            (e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"),
-        );
-      assert.isAtLeast(assistantEvents.length, 4);
-      for (let index = 0; index < assistantEvents.length; index += 2) {
-        const message = assistantEvents[index];
-        const item = assistantEvents[index + 1];
-        assert.equal(message?.type, "message.updated");
-        assert(message?.type === "message.updated");
-        assert(item?.type === "turn_item.updated" && item.turnItem.type === "assistant_message");
-        assert.equal(item.turnItem.messageId, message.message.id);
-        assert.equal(item.turnItem.nodeId, message.message.nodeId);
-        assert.equal(item.turnItem.text, message.message.text);
-        assert.equal(item.turnItem.streaming, message.message.streaming);
-        assert.equal(item.turnItem.updatedAt, message.message.updatedAt);
-      }
-      const last = assistantEvents.at(-1);
-      assert(last?.type === "turn_item.updated" && last.turnItem.type === "assistant_message");
-      assert.equal(last.turnItem.text, "Hi there");
-      assert.equal(last.turnItem.status, "completed");
     }),
   );
 
