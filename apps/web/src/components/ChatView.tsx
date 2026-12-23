@@ -468,6 +468,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { isThreadRoutePathname } from "../threadRoutes";
+import { useRetainedValue } from "./Sidebar.logic";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -635,17 +636,18 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
-  // The router changes location before the outgoing chat unmounts. Never start a visit on exit.
-  const visitEntry = useLocation({
+  const routeVisit = useLocation({
     select: ({ pathname, state }) => {
       if (embedded || poppedOut || routeKind !== "server") return "direct";
-      if (!isThreadRoutePathname(pathname, routeThreadRef)) return "leaving";
-      return state.deferredVisitThreadKey === routeThreadKey ? state.__TSR_key : "direct";
+      if (!isThreadRoutePathname(pathname, routeThreadRef)) return null;
+      return state.deferredVisit?.threadKey === routeThreadKey ? state.deferredVisit.id : "direct";
     },
   });
+  // Settings and Usage keep the chat mounted. Keep its visit until another thread replaces it.
+  const visitEntry = useRetainedValue(routeThreadKey, routeVisit);
   const [visitedEntry, setVisitedEntry] = useState<string>();
   const beginVisit =
-    visitEntry !== "leaving" && visitEntry !== "direct" && visitEntry !== visitedEntry
+    visitEntry !== null && visitEntry !== "direct" && visitEntry !== visitedEntry
       ? () => setVisitedEntry(visitEntry)
       : undefined;
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
@@ -5000,7 +5002,7 @@ export default function ChatView(props: ChatViewProps) {
       )}
       <ThreadVisitWatermark
         threadRef={routeThreadRef}
-        deferred={visitEntry === "leaving" || !!beginVisit}
+        deferred={visitEntry === null || !!beginVisit}
       />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}

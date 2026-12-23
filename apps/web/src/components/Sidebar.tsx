@@ -197,7 +197,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -320,7 +320,7 @@ import {
 declare module "@tanstack/react-router" {
   interface HistoryState {
     sidebarFileDropId?: string;
-    deferredVisitThreadKey?: string;
+    deferredVisit?: { readonly threadKey: string; readonly id: string };
   }
 }
 
@@ -1945,7 +1945,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           useUiStateStore.getState().threadLastVisitedAtById[key],
         );
         const deferVisit = action === "park" && hasUnseenCompletion({ ...thread, lastVisitedAt });
-        navigateToThread(ref, deferVisit ? { deferredVisitThreadKey: key } : undefined);
+        navigateToThread(
+          ref,
+          deferVisit ? { deferredVisit: { threadKey: key, id: randomUUID() } } : undefined,
+        );
         return;
       }
       if (shell) {
