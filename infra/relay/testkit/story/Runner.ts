@@ -124,7 +124,15 @@ export interface StoryState {
   lastResponse: StoryResponse | undefined;
   lastChallenge: string | undefined;
   lastLinkProof: string | undefined;
-  lastSweep: ManagedEndpointReaper.ManagedEndpointSweepResult | undefined;
+  readonly capturedPublishes: Map<
+    string,
+    { readonly url: string; readonly headers: Record<string, string>; readonly body: string }
+  >;
+  /** The last sweep, merged with what the release queue consumer then did with its jobs. */
+  lastSweep:
+    | (ManagedEndpointReaper.ManagedEndpointSweepResult &
+        Effect.Success<ReturnType<Boundaries.RelayTestContext["drainTunnelReleaseQueue"]>>)
+    | undefined;
   lastApnsBatch: ReadonlyArray<unknown>;
   lastConcurrentStatuses: ReadonlyArray<number>;
   readonly ensureUser: (ref: UserRef) => Boundaries.FakeIdentityUser;
@@ -395,6 +403,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     lastResponse: undefined,
     lastChallenge: undefined,
     lastLinkProof: undefined,
+    capturedPublishes: new Map(),
     lastSweep: undefined,
     lastApnsBatch: [],
     lastConcurrentStatuses: [],

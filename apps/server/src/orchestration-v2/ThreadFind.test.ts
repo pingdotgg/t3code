@@ -2,13 +2,19 @@ import { assert, it, describe } from "@effect/vitest";
 import {
   EventId,
   MessageId,
+  NodeId,
   PlanId,
+  ProviderThreadId,
+  RunAttemptId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadHistoryPage,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2DomainEvent,
@@ -205,6 +211,87 @@ const setup = Effect.gen(function* () {
   return yield* ProjectionStore.ProjectionStoreV2;
 });
 
+const sourceId = ThreadId.make("thread:find-source");
+const sourceRuns = ["completed", "held", "started", "steered", "stopped"] as const;
+type SourceRun = (typeof sourceRuns)[number];
+const sourceRunId = (name: SourceRun) => RunId.make(`run:source:${name}`);
+const sourceRun = (name: SourceRun, status: OrchestrationV2Run["status"]) => {
+  const event = run(sourceId, sourceRunId(name), sourceRuns.indexOf(name) + 1, status);
+  return name === "held" ? { ...event, payload: { ...event.payload, startedAt: null } } : event;
+};
+const sourceItem = (name: SourceRun, part: string, ordinal: number) => ({
+  ...item(`${name}:${part}`, ordinal, "needle", "assistant_message", sourceId),
+  runId: sourceRunId(name),
+});
+
+/** A fork of a thread whose runs were held, cancelled, steered and stopped. */
+const seedForkedHistory = Effect.gen(function* () {
+  const attempt = (
+    name: SourceRun,
+    status: OrchestrationV2RunAttempt["status"],
+  ): OrchestrationV2DomainEvent => ({
+    id: EventId.make(`attempt:${name}`),
+    threadId: sourceId,
+    occurredAt: at(1),
+    type: "run-attempt.created",
+    payload: {
+      id: RunAttemptId.make(`attempt:${name}`),
+      runId: sourceRunId(name),
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make(`node:${name}`),
+      providerInstanceId,
+      providerThreadId: ProviderThreadId.make("provider-thread:find-source"),
+      providerTurnId: null,
+      reason: "initial",
+      status,
+      startedAt: at(1),
+      completedAt: at(2),
+    },
+  });
+  yield* commit([
+    thread(sourceId, projectId),
+    sourceRun("completed", "completed"),
+    sourceRun("held", "cancelled"),
+    sourceRun("started", "cancelled"),
+    sourceRun("steered", "completed"),
+    sourceRun("stopped", "completed"),
+    attempt("held", "cancelled"),
+    attempt("started", "cancelled"),
+    attempt("steered", "superseded"),
+    attempt("stopped", "superseded"),
+  ]);
+  const interrupt = (name: SourceRun, part: string, ordinal: number) => ({
+    ...sourceItem(name, part, ordinal),
+    nodeId: NodeId.make(`node:${name}`),
+    message: "Stopped",
+  });
+  yield* putItems([
+    ...sourceRuns.map((name, index): OrchestrationV2TurnItem => {
+      const prompt = item(`${name}:prompt`, index * 10 + 1, "needle", "user_message", sourceId);
+      return prompt.type === "user_message"
+        ? { ...prompt, runId: sourceRunId(name), inputIntent: "queued_turn" }
+        : prompt;
+    }),
+    { ...interrupt("steered", "result", 32), type: "run_interrupt_result" },
+    { ...interrupt("stopped", "request", 42), type: "run_interrupt_request" },
+    { ...interrupt("stopped", "result", 43), type: "run_interrupt_result" },
+  ]);
+  const fork = thread(threadId, projectId);
+  if (fork.type !== "thread.created") return;
+  yield* commit([
+    {
+      ...fork,
+      id: EventId.make("find:fork"),
+      type: "thread.metadata-updated",
+      payload: {
+        ...fork.payload,
+        forkedFrom: { type: "run", threadId: sourceId, runId: sourceRunId("stopped") },
+      },
+    },
+  ]);
+  yield* putItems([item("local", 1, "needle")]);
+});
+
 const tracePayloadLoads = () => {
   let batches = 0;
   const tracer = Tracer.make({
@@ -343,6 +430,143 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds the question and same-run answer shown in an answered question card", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: "Which zorblatt should I use?" },
+        },
+      };
+      yield* putItems([
+        card,
+        item("async-answer:question", 2, "quixmorn please", "user_message"),
+        item("reply", 3, "Done."),
+      ]);
+      for (const query of ["zorblatt", "quixmorn"])
+        assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips the question an older answered card without question text does not show", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+        },
+      };
+      yield* putItems([card]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "zorblatt" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "quixmorn" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts the None selected label an answered card shows for an empty choice", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Extras",
+            question: "Which extras should I add?",
+            options: [{ label: "Lint", description: "Add lint." }],
+            multiSelect: true,
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: [] },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: "Which extras should I add?" },
+        },
+      };
+      yield* putItems([card, item("status", 2, "Status so far: None selected.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "None selected" })).totalMatches,
+        2,
+      );
+      const translated = { threadId, noneSelectedLabel: "Nichts ausgewählt" };
+      for (const [query, total] of [
+        ["None selected", 1],
+        ["Nichts ausgewählt", 1],
+      ] as const)
+        assert.equal(
+          (yield* projection.searchThread({ ...translated, query })).totalMatches,
+          total,
+          query,
+        );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips an answered Claude resume prompt its run's compaction replaced", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const question =
+        "This session is 2h 5m old and uses 250,000 tokens. Compact it before continuing?";
+      const prompt: OrchestrationV2TurnItem = {
+        ...item("resume", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("resume"),
+        questions: [{ id: "q", header: "Compact", question, options: [] }],
+        questionAnswer: {
+          requestId: "resume",
+          answers: { q: "Compact and continue" },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: question },
+        },
+      };
+      const compaction: OrchestrationV2TurnItem = {
+        ...item("compaction", 2, ""),
+        type: "compaction",
+        driver: ProviderDriverKind.make("claudeAgent"),
+      };
+      yield* putItems([prompt, compaction, item("reply", 3, "Done.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Compact it before continuing" }))
+          .totalMatches,
+        0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -401,7 +625,10 @@ describe("V2 thread find", () => {
       yield* putItems([
         item("blocks", 3, "décafé\n\ncafé"),
         item("heading", 4, "authentication\n\n# auth\n\nlater"),
+        item("symbols", 5, "red -- green -- blue"),
       ]);
+      // Symbol hits sharing context are skipped when scoring but still numbered.
+      assert.equal((yield* near("symbols", "-", "green ", "- blue")).match?.occurrence, 2);
       assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
       assert.equal(
         (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
@@ -519,6 +746,80 @@ describe("V2 thread find", () => {
           1,
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reuses the timeline index a page already built", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      let indexBuilds = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "ProjectionStore.readTimelineIndex") indexBuilds++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const found = yield* projection
+        .getTimelinePage(threadId, { view: "messages", limit: 10 })
+        .pipe(
+          Effect.andThen(projection.searchThread({ threadId, query: "needle" })),
+          Effect.withTracer(tracer),
+        );
+      assert.isAbove(found.totalMatches, 0);
+      // The page indexes the fork and its source once; Find then builds neither again.
+      assert.equal(indexBuilds, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shows the canonical projection's rows for held, rolled-back and replaced turns", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      const check = Effect.fnUntraced(function* (owner: ThreadId) {
+        const canonical = yield* projection.getThreadProjection(owner);
+        const matches = canonical.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" || item.type === "assistant_message" ? [item.messageId] : [],
+        );
+        const found = yield* projection.searchThread({ threadId: owner, query: "needle" });
+        assert.equal(found.totalMatches, matches.length);
+        assert.deepEqual(
+          found.navigation?.map((entry) => entry.entryId),
+          matches,
+        );
+        const page = yield* projection.getTimelinePage(owner, { view: "activity", limit: 100 });
+        assert.deepEqual(page.items, canonical.visibleTurnItems);
+        return canonical.visibleTurnItems.map((row) => String(row.sourceItemId));
+      });
+      const shown = [
+        "completed:prompt",
+        "started:prompt",
+        "steered:prompt",
+        "stopped:prompt",
+        "stopped:request",
+        "stopped:result",
+      ];
+      const marker = `turn-item:fork:${threadId}`;
+      assert.deepEqual(yield* check(sourceId), shown);
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // The source undoes both cancelled runs. The fork keeps the one that had started.
+      yield* commit(
+        (["held", "started"] as const).map((name) => ({
+          ...sourceRun(name, "rolled_back"),
+          type: "run.updated" as const,
+        })),
+      );
+      assert.deepEqual(
+        yield* check(sourceId),
+        shown.filter((id) => id !== "started:prompt"),
+      );
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // A late source row reaches a fork whose index Find has cached.
+      yield* putItems([sourceItem("completed", "late", 2)]);
+      const late = shown.toSpliced(1, 0, "completed:late");
+      assert.deepEqual(yield* check(threadId), [...late, marker, "local"]);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("matches inline drive paths as code on a host that cannot open them", () =>

@@ -1,8 +1,8 @@
 import * as Alchemy from "alchemy";
-import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -17,6 +17,7 @@ import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
 import * as FcmDeliveryQueueConsumer from "./agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "./agentActivity/FcmDeliveryQueueSender.ts";
+import { CloudMintKeyPair } from "./auth/CloudMintKeyPair.ts";
 import * as IdentityProvider from "./auth/IdentityProvider.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
@@ -28,6 +29,7 @@ import {
 } from "./deploymentConfig.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
+import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
@@ -40,15 +42,17 @@ import {
   RelayApnsDeliveryQueue,
   RelayFcmDeliveryDeadLetterQueue,
   RelayFcmDeliveryQueue,
+  RelayTunnelReleaseDeadLetterQueue,
+  RelayTunnelReleaseQueue,
 } from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
-// Replacing the pair invalidates every token it has signed, so prod refuses to plan it.
-const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair").pipe(
-  RemovalPolicy.protect(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")),
-);
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
+  bytes: 32,
+});
+// Replacing it only turns every cached connector token into a cache miss.
+const ManagedEndpointConnectorTokenKey = Alchemy.makeRandom("ManagedEndpointConnectorTokenKey", {
   bytes: 32,
 });
 
@@ -77,10 +81,13 @@ export const layer = Api.make(
     const apnsDeliveryDeadLetterQueue = yield* RelayApnsDeliveryDeadLetterQueue;
     const fcmDeliveryQueue = yield* RelayFcmDeliveryQueue;
     const fcmDeliveryDeadLetterQueue = yield* RelayFcmDeliveryDeadLetterQueue;
+    const tunnelReleaseQueue = yield* RelayTunnelReleaseQueue;
+    const tunnelReleaseDeadLetterQueue = yield* RelayTunnelReleaseDeadLetterQueue;
     const cloudMintKeyPair = yield* CloudMintKeyPair;
     const relayApiZone = yield* RelayApiZone;
     const managedEndpointZone = yield* ManagedEndpointZone;
     const randomApnsDeliveryJobSigningSecret = yield* ApnsDeliveryJobSigningSecret;
+    const randomConnectorTokenKey = yield* ManagedEndpointConnectorTokenKey;
     const observability = yield* RelayObservability;
     const versionMetadata = yield* Cloudflare.Workers.VersionMetadata();
 
@@ -101,8 +108,10 @@ export const layer = Api.make(
       ),
     );
     const apnsDeliveryJobSigningSecret = yield* randomApnsDeliveryJobSigningSecret;
+    const connectorTokenKey = yield* randomConnectorTokenKey;
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
+    const tunnelReleaseQueueSender = yield* Cloudflare.Queues.WriteQueue(tunnelReleaseQueue);
 
     const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
     const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
@@ -246,6 +255,7 @@ export const layer = Api.make(
         managedEndpointCleanupMode,
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
+        managedEndpointConnectorTokenKey: yield* connectorTokenKey,
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
           : {}),
@@ -314,6 +324,22 @@ export const layer = Api.make(
         ),
       }),
     );
+    const layerTunnelReleaseQueueSender = Layer.succeed(
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender,
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
+        sendBatch: Effect.fn("ManagedEndpointReleaseQueueSender.sendBatch")(
+          function* (jobs) {
+            // Cloudflare accepts at most 100 messages per sendBatch call.
+            yield* Effect.forEach(
+              Arr.chunksOf(jobs, 100),
+              (chunk) => tunnelReleaseQueueSender.sendBatch(chunk.map((body) => ({ body }))),
+              { discard: true },
+            );
+          },
+          Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+        ),
+      }),
+    );
     const layerAccountEmails = AccountEmails.layer({
       from: accountEmailSender.address,
       send: (message) =>
@@ -335,6 +361,7 @@ export const layer = Api.make(
           layerAccountEmails,
           layerApnsQueueSender,
           layerFcmQueueSender,
+          layerTunnelReleaseQueueSender,
         ),
       ),
       Layer.provideMerge(IdentityProvider.layerClerk),
@@ -470,12 +497,37 @@ export const layer = Api.make(
       (stream) => FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerRuntime)),
     );
 
+    yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
+      tunnelReleaseQueue,
+      {
+        batchSize: 20,
+        // Each consumer deletes ~3 tunnels a second; three keep Cloudflare calls well under the
+        // account limit while one sweep's 500 jobs drain in about a minute.
+        maxConcurrency: 3,
+        maxRetries: 5,
+        maxWaitTime: "5 seconds",
+        retryDelay: "60 seconds",
+        deadLetterQueue: tunnelReleaseDeadLetterQueue,
+      },
+      (stream) =>
+        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerRuntime)),
+    );
+
+    // Tunnel cleanup lists a little every minute: deletions follow the 5 minute grace closely and
+    // each sweep stays short.
+    yield* Cloudflare.Workers.cron("* * * * *", () =>
+      RelayRuntime.runRelayCronTunnelReaper.pipe(
+        Effect.withSpan("relay.cron.tunnel_reaper"),
+        Observability.withSchemaErrorSpanAttributes,
+        Effect.provide(layerRuntime),
+      ),
+    );
+
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
-          RelayRuntime.runRelayCronTunnelReaper,
           Effect.gen(function* () {
             const planetscale =
               Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
