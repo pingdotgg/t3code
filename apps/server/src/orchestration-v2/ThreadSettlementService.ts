@@ -936,6 +936,7 @@ export const make = Effect.gen(function* () {
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
+      let stale = false;
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -945,12 +946,31 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
-          // A newer settlement can already be queued while this shell still holds the slot.
-          canWriteCommand: Effect.sync(
-            () =>
-              settleActions.get(threadId) === primary &&
-              primary.pendingWrites > 0 &&
-              pendingSettleScripts.isQueued(threadId, settledAt),
+          // The shell can take long to start: the thread may be reopened, moved or deleted by then,
+          // or another thread may work in the worktree again.
+          canWriteCommand: projections.getShellSnapshot({ worktreePath }).pipe(
+            Effect.map((current) => {
+              const settled = [...current.threads, ...current.archivedThreads].find(
+                ({ id }) => id === threadId,
+              );
+              stale =
+                settled?.settledOverride !== "settled" ||
+                toMillis(settled.settledAt) !== settledAtMs ||
+                worktreeUsedByOtherThread(threadId, current);
+              // A newer settlement can already be queued while this shell still holds the slot.
+              return (
+                !stale &&
+                settleActions.get(threadId) === primary &&
+                primary.pendingWrites > 0 &&
+                pendingSettleScripts.isQueued(threadId, settledAt)
+              );
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("settle script skipped: its thread could not be read", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
           ),
         })
         .pipe(
@@ -987,14 +1007,15 @@ export const make = Effect.gen(function* () {
       yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
         Effect.flatMap((written): Effect.Effect<void> => {
           if (!written) {
-            // Release all claims before retrying only the siblings that yielded their turn.
+            // Release all claims before retrying only the siblings that yielded their turn, and a
+            // stale settlement, which the retry drops or holds.
             // Retrying every claimed thread would bounce failed writes between siblings.
             const waiting = covered.filter(({ id, action }) => {
               if (settleActions.get(id) !== action || action.pendingWrites === 0) return false;
               action.pendingWrites--;
               if (action.pendingWrites > 0) return false;
               settleActions.delete(id);
-              return id !== threadId && action.waiting;
+              return id === threadId ? stale : action.waiting;
             });
             return Effect.forEach(
               waiting,
