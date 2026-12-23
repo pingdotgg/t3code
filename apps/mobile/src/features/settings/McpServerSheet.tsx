@@ -2,9 +2,11 @@ import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
+  EVERY_AGENT_NOTE,
   isBlankVariable,
   keepsSavedValue,
   newVariableDraft,
+  PROJECT_AGENTS_NOTE,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
   STARTUP_HINT,
@@ -30,7 +32,6 @@ import {
   sameServerDraft,
   type ToolFormChoice,
 } from "@t3tools/client-runtime/tools-matrix";
-import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -131,11 +132,8 @@ export function McpServerSheet(props: {
       return;
     }
     setChoice(startFormSave(choice, chosen));
-    const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
-      configOf(
-        appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.mcpServers ?? {},
-        name,
-      ),
+    const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id) =>
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(id)),
     );
     const next = settleFormSave(choice, draft, targets.reached, outcome, sameServerDraft);
     if (outcome.failed.length === 0 && waiting.length === 0) {
@@ -243,7 +241,11 @@ export function McpServerSheet(props: {
                 ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
                 : listed.length > 1
                   ? gt`Every agent on the environments you choose gets it.`
-                  : gt`Every agent in this environment gets it.`,
+                  : m(
+                      mode.kind === "edit" && mode.projectId
+                        ? PROJECT_AGENTS_NOTE
+                        : EVERY_AGENT_NOTE,
+                    ),
               ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
                 ? [
                     gt`Secrets stay on the environment that has them, so enter them again for this one.`,

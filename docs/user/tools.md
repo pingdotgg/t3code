@@ -94,8 +94,8 @@ your settings allow or deny specific servers, your project sets `env` in Claude 
 flags change which servers or settings Claude loads.
 
 If a server must start right away, such as to watch files or open a port, edit it in Settings → Tools
-and turn on **Start with every Claude session**. This applies to every server with the same name
-across all projects in the environment.
+and turn on **Start with every Claude session**. A server only one project uses has its
+own choice; select the project first.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
@@ -116,7 +116,7 @@ can still use it.
 ## Per project
 
 Ask an agent to add a server for one project only, or to switch one off there. Select the project
-in **Settings → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
+in **Settings → Tools** to see the servers it adds, edit or remove one, or sign in to or out of it. In the
 file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json
