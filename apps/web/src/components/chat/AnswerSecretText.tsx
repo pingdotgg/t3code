@@ -69,9 +69,63 @@ export function copyAnswerSecretReferences(event: ClipboardEvent<HTMLElement>) {
   }
   event.preventDefault();
   event.clipboardData.setData("text/plain", text);
-  // Written from that text, so a rich paste holds what was selected and nothing hidden under it.
-  const html = ownerDocument.createElement("div");
-  html.style.whiteSpace = "pre-wrap";
-  html.textContent = text;
-  event.clipboardData.setData("text/html", html.outerHTML);
+  event.clipboardData.setData(
+    "text/html",
+    ranges.map((range) => selectedHtml(range, ownerDocument)).join(""),
+  );
+}
+
+const COPY_SKIP = "data-answer-copy-skip";
+
+/**
+ * A range as the HTML a rich paste takes: links and formatting kept, each key as its reference,
+ * and nothing a native copy leaves out (hidden answers, text that cannot be selected).
+ */
+function selectedHtml(range: Range, ownerDocument: Document) {
+  const copied = ownerDocument.createElement("div");
+  const ancestor = range.commonAncestorContainer;
+  const root = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const within = root?.closest("[data-answer-secret]");
+  if (within) {
+    copied.textContent = within.getAttribute("data-answer-secret");
+    return copied.innerHTML;
+  }
+  // A clone carries no styles, so what it must leave out is marked in the page while it is made.
+  const skipped: Element[] = [];
+  const view = ownerDocument.defaultView;
+  const walker = ownerDocument.createTreeWalker(root ?? ownerDocument.body, 1, (node) => {
+    const element = node as Element;
+    if (!range.intersectsNode(element)) return 2;
+    const style = view?.getComputedStyle(element);
+    const hidden = style?.display === "none";
+    if (hidden || style?.userSelect === "none") {
+      skipped.push(element);
+      element.setAttribute(COPY_SKIP, hidden ? "all" : "text");
+    }
+    return hidden ? 2 : 3;
+  });
+  while (walker.nextNode());
+  copied.append(range.cloneContents());
+  for (const element of skipped) element.removeAttribute(COPY_SKIP);
+  for (const element of copied.querySelectorAll(`[${COPY_SKIP}]`)) {
+    if (element.getAttribute(COPY_SKIP) === "all") {
+      element.remove();
+      continue;
+    }
+    element.removeAttribute(COPY_SKIP);
+    // Selectable text inside unselectable text is still copied, so only its own text goes.
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType === 3 || (child instanceof Element && child.matches("svg, img"))) {
+        child.remove();
+      }
+    }
+  }
+  for (const key of copied.querySelectorAll("[data-answer-secret]")) {
+    key.replaceWith(key.getAttribute("data-answer-secret") ?? "");
+  }
+  // A pasted link must not depend on this page's address.
+  for (const link of copied.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    link.setAttribute("href", link.href);
+  }
+  return copied.innerHTML;
 }

@@ -1046,6 +1046,11 @@ describe("MessagesTimeline work rows", () => {
       "OLD_KEY",
       `/srv/t3/userdata/secrets/files/${"f".repeat(32)}`,
     );
+    const notes = { type: "file", id: "notes", name: "notes.txt", mimeType: "text/plain" };
+    stubbedAsset.url = "https://assets.example/notes.txt";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
     const answered = (id: string, text: string, answer: string) =>
       v2Item("user_input_request", {
         id,
@@ -1055,7 +1060,7 @@ describe("MessagesTimeline work rows", () => {
         questionAnswer: {
           requestId: id,
           answers: { q: answer },
-          attachmentsByQuestionId: {},
+          attachmentsByQuestionId: id === "second" ? { q: [{ ...notes, sizeBytes: 1 }] } : {},
           questionTextById: { q: text },
         },
       });
@@ -1100,15 +1105,20 @@ describe("MessagesTimeline work rows", () => {
       return copied;
     };
     const selection = document.getSelection()!;
-    selection.setBaseAndExtent(plain.firstChild!, 0, keyed, keyed.childNodes.length);
+    const entry = keyed.parentElement!;
+    selection.setBaseAndExtent(plain.firstChild!, 0, entry, entry.childNodes.length);
     const across = await copy();
     expect(across?.claimed).toBe(true);
     expect(across?.text).toMatch(/^Frankfurt, as before\n/);
     expect(across?.text).toContain(`Use ${reference} today`);
-    // The folded answer between them was not selected visibly, in either format.
-    const rich = new DOMParser().parseFromString(across?.html ?? "", "text/html").body.textContent;
-    expect(rich).toBe(across?.text);
-    expect(rich).not.toContain("OLD_KEY");
+    // A rich paste keeps the selected file's link and takes each key as its reference, without
+    // the folded answer between the rows or the unselectable row headers.
+    const rich = new DOMParser().parseFromString(across?.html ?? "", "text/html").body;
+    expect(rich.querySelector("a")?.href).toBe("https://assets.example/notes.txt");
+    expect(rich.querySelector("a")?.textContent).toBe("notes.txt");
+    expect(rich.textContent).toContain(`Use ${reference} today`);
+    expect(rich.textContent).not.toMatch(/OLD_KEY|Which old key\?/);
+    expect(rich.textContent?.match(/STAGING_KEY/g)).toHaveLength(1);
     // A selection without a key stays the browser's own copy.
     selection.selectAllChildren(plain);
     expect(await copy()).toEqual({ text: "", html: "", claimed: false });
