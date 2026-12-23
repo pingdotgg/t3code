@@ -160,13 +160,14 @@ describe("extractAppStackFrames", () => {
     expect(extractAppStackFrames(failure(stack.replace("cannot read", "could not read")))).toEqual(
       [],
     );
-    // Nor can a message that was cleared after its stack was captured, unless there never was one.
+    // Nor can one that was cleared or shortened after its stack was captured.
     const cleared = (text: string) => Object.assign(new TypeError(""), { stack: text });
+    const captured = stack.replace(message, `${message}\n    at map (<anonymous>)`);
+    expect(extractAppStackFrames(cleared(captured))).toEqual([]);
     expect(
-      extractAppStackFrames(
-        cleared(stack.replace(message, `${message}\n    at map (<anonymous>)`)),
-      ),
+      extractAppStackFrames(Object.assign(new TypeError("cannot read"), { stack: captured })),
     ).toEqual([]);
+    // An error that never had a message keeps its frames.
     expect(extractAppStackFrames(cleared(stack.replace(`: ${message}`, "")))).toEqual(
       extractAppStackFrames(failure(stack)),
     );
