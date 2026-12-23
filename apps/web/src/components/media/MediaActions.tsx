@@ -141,14 +141,15 @@ export function useMediaActions(source: MediaActionSource) {
     const blob = (source.copyImageSrc ? Promise.resolve(source.copyImageSrc) : actionUrl()).then(
       readMediaBlob,
     );
-    const name = mediaFileName(source);
+    const png = blob.then(mediaBlobToPng);
     await focusedClipboard().write([
       new ClipboardItem({
-        "image/png": blob.then(mediaBlobToPng),
-        // The formats are fixed before the bytes arrive, so the name decides.
-        ...(/\.gif$/i.test(name)
-          ? { "text/html": blob.then((gif) => mediaBlobToHtml(gif, name)) }
-          : {}),
+        "image/png": png,
+        // The formats are fixed before the bytes say what the image is, so every copy carries
+        // markup: a GIF's own bytes, or the same still for anything else.
+        "text/html": blob.then(async (image) =>
+          mediaBlobToHtml((await isGifBlob(image)) ? image : await png, mediaFileName(source)),
+        ),
       }),
     ]);
   };

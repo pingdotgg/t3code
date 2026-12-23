@@ -189,25 +189,20 @@ it("hands a GIF's own bytes to the desktop shell, and only a still to a shell th
   expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
 });
 
-it("adds a GIF's bytes as markup to a browser copy, beside the still", async () => {
-  state.blob.mockResolvedValue(new Blob(["GIF89a-frames"], { type: "image/gif" }));
-  await useMediaActions({
-    kind: "image",
-    name: "party.gif",
-    src: "https://host.test/party.gif",
-  }).copyImage();
-  await useMediaActions({
-    kind: "image",
-    name: "image.png",
-    src: "https://host.test/image.png",
-  }).copyImage();
+it("puts a GIF's own bytes in a browser copy's markup, whatever its URL is called", async () => {
+  // GitHub serves pull request images from URLs with no extension.
+  const src = "https://github.com/user-attachments/assets/0b9c3a52";
+  const copiedMarkup = async (bytes: string) => {
+    state.clipboard.mockClear();
+    state.blob.mockResolvedValue(new Blob([bytes], { type: "application/octet-stream" }));
+    await useMediaActions({ kind: "image", name: "demo", src }).copyImage();
+    const item = state.clipboard.mock.calls[0]![0][0] as { items: Record<string, Promise<Blob>> };
+    expect(Object.keys(item.items)).toEqual(["image/png", "text/html"]);
+    return (await item.items["text/html"]!).text();
+  };
 
-  const [gifCopy, pngCopy] = state.clipboard.mock.calls.map(
-    ([items]) => (items as { items: Record<string, Promise<Blob>> }[])[0]!.items,
-  );
-  expect(Object.keys(gifCopy!)).toEqual(["image/png", "text/html"]);
-  expect(await (await gifCopy!["text/html"]!).text()).toBe("party.gif:GIF89a-frames");
-  expect(Object.keys(pngCopy!)).toEqual(["image/png"]);
+  expect(await copiedMarkup("GIF89a-frames")).toBe("demo:GIF89a-frames");
+  expect(await copiedMarkup("not-a-gif")).toBe("demo:png");
 });
 
 it.each(["workspace-file"] as const)(
