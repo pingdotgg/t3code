@@ -701,7 +701,9 @@ effectIt.effect(
         }),
       );
       // Replaying a query the first view answered would type its reply into the shell.
-      expect(terminalOutputText(afterIncremental.output)).toBe("hello\r\nworld\r\nmissed\r\n");
+      expect(terminalOutputText(afterIncremental.output)).toBe(
+        `hello\r\n${"\u0018".repeat(12)}world\r\nmissed\r\n`,
+      );
       expect(afterIncremental.output.generation).toBe(afterSnapshot.output.generation);
       expect(afterIncremental.attachGeneration).toBe(afterSnapshot.attachGeneration + 1);
 
