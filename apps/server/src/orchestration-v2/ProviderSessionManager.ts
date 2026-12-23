@@ -747,12 +747,13 @@ export const layerWithOptions = (
       const losesWorkOnRelease = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) {
+        // A busy session is kept anyway, so its turns do not wait for the probes.
+        const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
+        if (entry !== undefined && entry.busyTurns.size > 0) return true;
         // Work goes from running to owing a wake, so this order cannot miss it in between.
-        const working =
-          runtime.backgroundTasksEndWithProcess === true &&
-          (yield* (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
-            Effect.catchCause(() => Effect.succeed(false)),
-          ));
+        const working = yield* (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
         return working || (yield* owesWake(runtime));
       });
       const checkWhenIdle = Effect.fnUntraced(function* (
@@ -3876,7 +3877,8 @@ export const layerWithOptions = (
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or
-                // directory. A stale catalog alone must not end work that dies with the process.
+                // directory. A stale catalog alone must not end background work: closing a superseded
+                // instance's last session also stops a server its work would otherwise outlive.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",

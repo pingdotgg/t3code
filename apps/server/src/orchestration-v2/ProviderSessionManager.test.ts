@@ -1536,7 +1536,11 @@ it.effect.each(["running", "waking"] as const)(
             eventStreamsEnded,
             superseded,
             ...(phase === "running"
-              ? { hasPendingBackgroundWork: probe(Ref.get(working)) }
+              ? {
+                  hasPendingBackgroundWork: probe(Ref.get(working)),
+                  // OpenCode's shape: the work outlives an ordinary release, but not this one.
+                  backgroundTasksEndWithProcess: false,
+                }
               : {
                   runtime: {
                     releaseOnNetworkChange: probe(
