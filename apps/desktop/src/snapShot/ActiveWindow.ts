@@ -148,6 +148,13 @@ export function macCapturedWindow(
   scaleFactorAt: (bounds: WindowFrame["bounds"]) => number,
 ): ActiveWindow {
   const { behind = [], ...front } = active;
+  const frontScale = scaleFactorAt(front.bounds);
+  if (
+    image.width / frontScale <= front.bounds.width + 2 &&
+    image.height / frontScale <= front.bounds.height + 2
+  ) {
+    return front;
+  }
   const area = ({ bounds }: WindowFrame) => bounds.width * bounds.height;
   let captured: WindowFrame = front;
   for (const candidate of behind) {
