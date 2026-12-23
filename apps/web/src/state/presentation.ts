@@ -8,7 +8,7 @@ import {
   createEnvironmentSummaryAtoms,
 } from "@t3tools/client-runtime/state/presentation";
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId, HostPressure, ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId, HostPressure } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";
@@ -21,20 +21,10 @@ import {
 } from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
-const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    if (config === null) return null;
-    const { hostPressure: _hostPressure, ...presentation } = config;
-    const previous = Option.getOrNull(get.self<Omit<ServerConfig, "hostPressure"> | null>());
-    return previous !== null && shallow(previous, presentation) ? previous : presentation;
-  }).pipe(Atom.withLabel(`web-environment-presentation-config:${environmentId}`)),
-);
-
 export const environmentPresentations = createEnvironmentPresentationAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   stateAtom: environmentCatalog.stateAtom,
-  serverConfigValueAtom: presentationConfigAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
 export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom({

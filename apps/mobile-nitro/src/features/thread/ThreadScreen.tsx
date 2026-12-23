@@ -1528,9 +1528,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
-    "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const windowsDrivePaths = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,

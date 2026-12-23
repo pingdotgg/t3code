@@ -77,7 +77,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentCatalogEntry } from "../../state/presentation";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
@@ -505,7 +505,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
-  const { presentation: routeEnvironmentPresentation } = useEnvironmentPresentation(environmentId);
+  const routeEnvironmentEntry = useEnvironmentCatalogEntry(environmentId);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeEnvironmentShellState = useEnvironmentShellReadiness(environmentId);
   const onReconnectEnvironment = useRetryEnvironment();
@@ -568,7 +568,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     ? null
     : threadRouteConnectionWait({
         environmentActive:
-          routeEnvironmentRuntime !== null && routeEnvironmentPresentation?.entry.enabled === true,
+          routeEnvironmentRuntime !== null && routeEnvironmentEntry?.enabled === true,
         connectionState: routeConnectionState,
         detailStatus,
       });
@@ -661,7 +661,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
-        environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
+        environment={routeEnvironmentEntry?.target.label ?? environmentId}
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}
         onOpenConnections={() => {
@@ -690,10 +690,10 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     <ThreadUnavailableScreen
       reason={threadUnavailableReason({
         environmentRegistered: routeEnvironmentRuntime !== null,
-        environmentEnabled: routeEnvironmentPresentation?.entry.enabled !== false,
+        environmentEnabled: routeEnvironmentEntry?.enabled !== false,
         connectionState: routeConnectionState,
       })}
-      environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
+      environment={routeEnvironmentEntry?.target.label ?? environmentId}
       onReconnect={() => onReconnectEnvironment(environmentId)}
       onOpenConnections={() => {
         void navigation.navigate("Connections");

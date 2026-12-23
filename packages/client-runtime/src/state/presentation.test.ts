@@ -192,4 +192,41 @@ describe("connection subscriptions", () => {
       h.registry.dispose();
     }
   });
+
+  it("does not notify presentation readers when only hostPressure changes", () => {
+    const h = harness();
+    const {
+      pressureFreeConfigAtom,
+      presentationAtom,
+      serverConfigsAtom,
+      presentationsWithProvidersAtom,
+    } = h.full;
+    const base = config("/workspace");
+    h.registry.set(h.configs(FIRST), base);
+    const notified: string[] = [];
+    const stops = [
+      h.registry.subscribe(pressureFreeConfigAtom(FIRST), () => notified.push("config")),
+      h.registry.subscribe(presentationAtom(FIRST), () => notified.push("presentation")),
+      h.registry.subscribe(serverConfigsAtom, () => notified.push("configs")),
+      h.registry.subscribe(presentationsWithProvidersAtom, () => notified.push("providers")),
+    ];
+    try {
+      h.registry.get(pressureFreeConfigAtom(FIRST));
+      h.registry.get(presentationAtom(FIRST));
+      h.registry.get(serverConfigsAtom);
+      h.registry.get(presentationsWithProvidersAtom);
+      h.registry.set(h.configs(FIRST), {
+        ...base,
+        hostPressure: {} as ServerConfig["hostPressure"],
+      });
+      expect(notified).toEqual([]);
+
+      const providers = [{ instanceId: "codex" }] as unknown as ServerConfig["providers"];
+      h.registry.set(h.configs(FIRST), { ...base, providers });
+      expect(notified.sort()).toEqual(["config", "providers"]);
+    } finally {
+      for (const stop of stops) stop();
+      h.registry.dispose();
+    }
+  });
 });

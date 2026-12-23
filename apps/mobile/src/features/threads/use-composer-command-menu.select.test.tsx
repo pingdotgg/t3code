@@ -8,6 +8,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
 vi.mock("../../state/projects", () => ({ environmentProjects: {} }));
 vi.mock("../../state/threads", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");

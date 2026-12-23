@@ -89,29 +89,33 @@ function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>)
   return left.length === right.length && left.every((routeId, index) => right[index] === routeId);
 }
 
+function sameShallowRecord<T extends object>(previous: T, next: T): boolean {
+  const keys = Object.keys(next) as Array<keyof T>;
+  return (
+    keys.length === Object.keys(previous).length &&
+    keys.every((key) => key in previous && previous[key] === next[key])
+  );
+}
+
+/** The server config without `hostPressure`, for readers that need more than one field of it. */
+export type PressureFreeServerConfig = Omit<ServerConfig, "hostPressure">;
+
 function withoutProviders(
-  config: ServerConfig | null,
+  config: PressureFreeServerConfig | null,
   previous: EnvironmentServerConfig | null,
 ): EnvironmentServerConfig | null {
   if (config === null) {
     return null;
   }
   const { providers: _providers, ...next } = config;
-  if (previous === null) {
-    return next;
-  }
-  const keys = Object.keys(next) as Array<keyof EnvironmentServerConfig>;
-  return keys.length === Object.keys(previous).length &&
-    keys.every((key) => key in previous && previous[key] === next[key])
-    ? previous
-    : next;
+  return previous !== null && sameShallowRecord(previous, next) ? previous : next;
 }
 
 export interface EnvironmentPresentationWithProviders extends Omit<
   EnvironmentPresentation,
   "serverConfig"
 > {
-  readonly serverConfig: ServerConfig | null;
+  readonly serverConfig: PressureFreeServerConfig | null;
 }
 
 export function createEnvironmentPresentationAtoms<E>(input: {
@@ -121,6 +125,18 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
   readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
 }) {
+  // Every changed pressure sample replaces the config. Stopping it here, per environment, keeps
+  // the readers below from walking all environments for it.
+  const pressureFreeConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PressureFreeServerConfig | null => {
+      const config = get(input.serverConfigValueAtom(environmentId));
+      if (config === null) return null;
+      const { hostPressure: _hostPressure, ...next } = config;
+      const previous = Option.getOrNull(get.self<PressureFreeServerConfig | null>());
+      return previous !== null && sameShallowRecord(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-pressure-free-config:${environmentId}`)),
+  );
+
   const presentationAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const entry = get(input.catalogValueAtom).entries.get(environmentId);
@@ -146,7 +162,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
             ? previous.connection
             : connection,
         serverConfig: withoutProviders(
-          get(input.serverConfigValueAtom(environmentId)),
+          get(pressureFreeConfigAtom(environmentId)),
           previous?.serverConfig ?? null,
         ),
         refusedRouteIds:
@@ -207,7 +223,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   const providersByEnvironmentAtom = Atom.make((get) => {
     const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
     for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
-      const providers = get(input.serverConfigValueAtom(environmentId))?.providers;
+      const providers = get(pressureFreeConfigAtom(environmentId))?.providers;
       if (providers !== undefined) {
         next.set(environmentId, providers);
       }
@@ -229,7 +245,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const presentation = get(presentationAtom(environmentId));
       if (presentation === null) continue;
-      const serverConfig = get(input.serverConfigValueAtom(environmentId));
+      const serverConfig = get(pressureFreeConfigAtom(environmentId));
       const prior = previous?.get(environmentId);
       next.set(
         environmentId,
@@ -246,6 +262,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
   return {
+    pressureFreeConfigAtom,
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,

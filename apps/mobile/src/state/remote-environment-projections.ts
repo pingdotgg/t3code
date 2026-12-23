@@ -3,7 +3,8 @@ import type {
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import type { PressureFreeServerConfig } from "@t3tools/client-runtime/state/presentation";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
@@ -17,7 +18,9 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
   readonly preparedConnectionAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Option.Option<PreparedConnection>>;
-  readonly serverConfigAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+  readonly serverConfigAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<PressureFreeServerConfig | null>;
 }) {
   const savedConnectionAtom = Atom.family((environmentId: EnvironmentId) => {
     let previousEntry: EnvironmentPresentation["entry"] | null = null;
@@ -83,7 +86,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
 
   const runtimeStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let previousConnection: EnvironmentPresentation["connection"] | null = null;
-    let previousServerConfig: ServerConfig | null = null;
+    let previousServerConfig: PressureFreeServerConfig | null = null;
     let previous: EnvironmentRuntimeState | null = null;
 
     return Atom.make((get) => {

@@ -35,7 +35,7 @@ import {
 } from "../../state/preferences.logic.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import {
   terminalEnvironment,
   useAttachedTerminalSession,
@@ -247,9 +247,17 @@ function ThreadTerminal(props: {
   );
   const fontSize = typography.appearance.terminalFontSize;
   const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  const isEnvironmentReady = presentation?.connection.phase === "connected";
-  const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
+  const connection = useAtomValue(environmentPresentations.connectionAtom(environmentId));
+  const isEnvironmentReady = connection?.phase === "connected";
+  const catalogLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(environmentId)?.target.label ?? null,
+  );
+  const environmentLabel = catalogLabel ?? m(msg("Environment"));
+  const hostOs = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform.os ?? null,
+  );
   const { project, threadShellWorktreePath, threadDetailWorktreePath } = useTerminalThread({
     environmentId,
     threadId,
@@ -361,9 +369,7 @@ function ThreadTerminal(props: {
   );
   const isRunning = terminal.status === "running" || terminal.status === "starting";
   const cwd = terminal.summary?.cwd ?? workspaceRoot;
-  const hostOs = presentation?.serverConfig?.environment.platform.os ?? null;
-  const hostPlatform =
-    hostPlatformFromOs(hostOs) ?? inferHostPlatform(presentation?.entry.target.label ?? null);
+  const hostPlatform = hostPlatformFromOs(hostOs) ?? inferHostPlatform(catalogLabel);
   const terminalLabel = resolveTerminalSessionLabel(terminalId, terminal.summary, m);
 
   const toolbarActions = useMemo<ReadonlyArray<ToolbarAction>>(() => {
@@ -640,12 +646,12 @@ function ThreadTerminal(props: {
       );
     }
     if (!isEnvironmentReady) {
-      return presentation === null ? (
+      return connection === null ? (
         <TerminalSpinner />
       ) : (
         <EnvironmentConnectionNotice
           environmentLabel={environmentLabel}
-          connection={presentation.connection}
+          connection={connection}
           resource="terminal"
           onRetry={() => {
             const enabled = appAtomRegistry

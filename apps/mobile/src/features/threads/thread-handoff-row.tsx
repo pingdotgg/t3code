@@ -30,6 +30,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
 
@@ -154,7 +155,7 @@ export function ThreadHandoffDivider(props: {
   label: string;
   failed?: boolean;
 }) {
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const config = useAtomValue(environmentPresentations.pressureFreeConfigAtom(props.environmentId));
   const { endpoints } = props;
   const endpointProps = {
     providers: (config?.providers ?? []).map((provider) => {

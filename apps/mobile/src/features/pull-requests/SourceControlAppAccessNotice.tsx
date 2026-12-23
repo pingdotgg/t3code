@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
   readHostCredentialSettings,
@@ -8,8 +9,8 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 
 /**
@@ -24,15 +25,16 @@ export function SourceControlAppAccessNotice(props: {
   readonly repository: string;
 }) {
   const environmentId = EnvironmentId.make(props.environmentId);
-  const { presentation } = useEnvironmentPresentation(environmentId);
   const definition = props.provider ? sourceControlClients.find(props.provider) : undefined;
   const appSignIn = definition?.credentials?.appSignIn;
   const host = (props.host ?? definition?.publicHost ?? "").toLowerCase();
-  const settings = presentation?.serverConfig?.settings;
-  const signedIn =
-    definition !== undefined &&
-    settings !== undefined &&
-    (readHostCredentialSettings(settings, definition.kind).signIns[host] ?? "").length > 0;
+  const signedIn = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) =>
+      definition !== undefined &&
+      settings !== null &&
+      (readHostCredentialSettings(settings, definition.kind).signIns[host] ?? "").length > 0,
+  );
   const access = useEnvironmentQuery(
     definition !== undefined && appSignIn?.hosts.includes(host) && signedIn
       ? sourceControlEnvironment.appAccess({

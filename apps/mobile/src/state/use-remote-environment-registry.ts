@@ -23,7 +23,6 @@ import {
   createRemoteEnvironmentProjectionAtoms,
   createSavedEnvironmentLabelsAtom,
 } from "./remote-environment-projections";
-import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 import { openAccount as openAccountSheet } from "../features/layout/account-presentation";
@@ -88,7 +87,7 @@ export async function pairEnvironment(
 const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
   presentationAtom: environmentPresentations.presentationAtom,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-  serverConfigAtom: serverEnvironment.configValueAtom,
+  serverConfigAtom: environmentPresentations.pressureFreeConfigAtom,
 });
 
 export const environmentConnectedAtom = Atom.family((environmentId: EnvironmentId) =>

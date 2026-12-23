@@ -22,7 +22,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { type M, msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -50,14 +50,14 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection, useEnvironmentLabel } from "../../state/presentation";
 import { terminalEnvironment } from "../../state/terminal";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
-import { useServerConfigs } from "../../state/entities";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useConnectionsReady } from "../../state/workspace";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -442,8 +442,9 @@ function ThreadTerminal(props: {
     selectedThreadDetail?.projection.thread.worktreePath ?? null;
   const routeThreadIdRaw = firstRouteParam(params.threadId);
   const routeThreadId = routeThreadIdRaw ? ThreadId.make(routeThreadIdRaw) : null;
-  const environment = useEnvironmentPresentation(routeEnvironmentId);
-  const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
+  const environment = useEnvironmentConnection(routeEnvironmentId);
+  const environmentLabel = useEnvironmentLabel(routeEnvironmentId);
+  const isEnvironmentReady = environment.connection?.phase === "connected";
   // Any new positive value triggers capture, even on remount. Pass one only while pending and keep increasing it.
   const captureSequenceRef = useRef(0);
   const [captureRequest, setCaptureRequest] = useState(0);
@@ -584,11 +585,11 @@ function ThreadTerminal(props: {
   const isRunning = terminal.status === "running" || terminal.status === "starting";
 
   const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
-  const serverConfigs = useServerConfigs();
-  const hostOs =
+  const hostOs = useAtomValue(environmentServerConfigsAtom, (configs) =>
     routeEnvironmentId === null
       ? null
-      : (serverConfigs.get(routeEnvironmentId)?.environment.platform.os ?? null);
+      : (configs.get(routeEnvironmentId)?.environment.platform.os ?? null),
+  );
   const hostPlatform = useMemo(
     () =>
       hostPlatformFromOs(hostOs) ??
@@ -876,7 +877,7 @@ function ThreadTerminal(props: {
     );
   }
 
-  if (!environment.isReady && environment.presentation === null) {
+  if (!environment.isReady && environment.connection === null) {
     return <LoadingScreen message={gt`Opening terminal…`} />;
   }
 
@@ -932,12 +933,12 @@ function ThreadTerminal(props: {
           {!isEnvironmentReady ? (
             <EnvironmentConnectionNotice
               environmentLabel={
-                environment.presentation?.entry.target.label ??
+                environmentLabel ??
                 selectedEnvironmentConnection?.environmentLabel ??
                 gt({ context: "fallback environment name" })`Environment`
               }
               connection={
-                environment.presentation?.connection ?? {
+                environment.connection ?? {
                   phase: "available",
                   error: null,
                   traceId: null,

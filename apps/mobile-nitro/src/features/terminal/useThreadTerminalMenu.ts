@@ -64,7 +64,10 @@ export function useThreadTerminalMenu(input: {
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
-  const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
+  const settings = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings,
+  );
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
   const workspaceRoot = project?.workspaceRoot ?? null;
   if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
+  ConnectionCatalogEntry,
   EnvironmentConnectionPresentation,
   EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
@@ -63,4 +64,20 @@ export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
       : environmentPresentations.connectionAtom(environmentId),
   );
   return { isReady, connection };
+}
+
+/** The environment's catalog entry, or null when absent. Config and connection updates do not re-render. */
+export function useEnvironmentCatalogEntry(
+  environmentId: EnvironmentId | null,
+): ConnectionCatalogEntry | null {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    environmentId === null ? null : (catalog.entries.get(environmentId) ?? null),
+  );
+}
+
+/** The environment's label, or null when absent. Config and connection updates do not re-render. */
+export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    environmentId === null ? null : (catalog.entries.get(environmentId)?.target.label ?? null),
+  );
 }

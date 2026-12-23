@@ -55,6 +55,7 @@ import {
   defaultNewThreadRuntimeMode,
   newChatDraftAtom,
 } from "../../state/newChat.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
@@ -120,7 +121,9 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
-  const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
+  const config = useAtomValue(
+    ref ? environmentPresentations.pressureFreeConfigAtom(ref.environmentId) : NO_CONFIG,
+  );
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
   const draftProjectId =
@@ -154,6 +157,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   };
 }
 const NO_SHELL = Atom.make(null);
+const NO_CONFIG = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 

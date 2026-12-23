@@ -33,11 +33,11 @@ export interface EnvironmentConnectionPresentation {
 }
 
 /**
- * Provider statuses are pushed every few minutes with fresh `checkedAt` stamps, and every root
- * coordinator reads environment presentations. Leaving them out keeps a presentation stable
- * across those pushes; provider readers subscribe to the server's providers atom instead.
+ * Provider statuses and host pressure telemetry are pushed on background intervals, and every
+ * root coordinator reads environment presentations. Leaving them out keeps a presentation stable
+ * across those pushes; provider and host-pressure readers subscribe to their dedicated atoms.
  */
-export type EnvironmentServerConfig = Omit<ServerConfig, "providers">;
+export type EnvironmentServerConfig = Omit<ServerConfig, "providers" | "hostPressure">;
 
 export interface EnvironmentPresentation {
   readonly entry: ConnectionCatalogEntry;

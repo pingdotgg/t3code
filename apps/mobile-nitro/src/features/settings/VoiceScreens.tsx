@@ -45,7 +45,7 @@ import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -1079,7 +1079,23 @@ export function CloudVoiceScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environmentId } = useRoute().params as SettingsRoutes["CloudVoice"];
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const envLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(environmentId)?.target.label ?? String(environmentId),
+  );
+  const secretProviders = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => {
+      const config = presentation?.serverConfig ?? null;
+      return hasFeatureFlag(config, "secretProviders") && config?.secretReferences
+        ? config.settings.secretProviders
+        : null;
+    },
+  );
+  const cloudSpeechCredentials = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.serverConfig?.settings.cloudSpeechCredentials,
+  );
   const grant = useAtomValue(voiceGrantAtom);
   const active =
     grant?.destination.kind === "cloud" && grant.destination.environmentId === environmentId
@@ -1108,14 +1124,8 @@ export function CloudVoiceScreen() {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const envLabel = presentation?.entry.target.label ?? String(environmentId);
-  const serverConfig = presentation?.serverConfig ?? null;
   const sources =
-    canUseReferences &&
-    hasFeatureFlag(serverConfig, "secretProviders") &&
-    serverConfig?.secretReferences
-      ? configuredSecretSources(serverConfig.settings.secretProviders, m)
-      : [];
+    canUseReferences && secretProviders !== null ? configuredSecretSources(secretProviders, m) : [];
   const source = sources.find((candidate) => candidate.id === sourceId);
   const credential =
     sourceId !== null
@@ -1137,7 +1147,7 @@ export function CloudVoiceScreen() {
   };
 
   const beginEdit = (provider: CloudSpeechProvider, enable: boolean) => {
-    const stored = serverConfig?.settings.cloudSpeechCredentials?.[provider];
+    const stored = cloudSpeechCredentials?.[provider];
     const ref =
       isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
         ? stored
@@ -1278,7 +1288,7 @@ export function CloudVoiceScreen() {
   const catalog = AsyncResult.isSuccess(modelsResult) ? (modelsResult.value?.models ?? null) : null;
   const modelChosen = isModelId(model) && (catalog?.some((entry) => entry.id === model) ?? false);
   const modelChanged = model !== (activeModel ?? "");
-  const original = serverConfig?.settings.cloudSpeechCredentials?.[provider];
+  const original = cloudSpeechCredentials?.[provider];
   const keyChanged =
     credential !== undefined &&
     !(
@@ -1509,7 +1519,10 @@ export function VoiceModelsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const { environmentId } = useRoute().params as SettingsRoutes["VoiceModels"];
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const environmentLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(environmentId)?.target.label ?? String(environmentId),
+  );
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const status = AsyncResult.getOrElse(useAtomValue(voiceStatusAtom(environmentId)), () => null);
   const modelsAtom = voiceModelsAtom(environmentId);
@@ -1567,7 +1580,7 @@ export function VoiceModelsScreen() {
   const deleteLabel = m(msg({ context: "verb" })`Delete`);
   const remove = async (model: EnvironmentSpeechModel) => {
     if (disabled || model.state !== "installed") return false;
-    const environment = presentation?.entry.target.label ?? String(environmentId);
+    const environment = environmentLabel;
     const confirmed = await confirmAlert({
       title: m(msg`Delete ${{ model: model.name }}?`),
       message: !readEnvironmentScope(environmentId, AuthFilesystemReadScope)

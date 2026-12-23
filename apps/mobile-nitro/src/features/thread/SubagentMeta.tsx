@@ -27,7 +27,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -215,7 +215,9 @@ export function useSubagentProvider(
   subagent: Pick<MetaSubagent, "providerInstanceId" | "remoteChild" | "driver">,
 ) {
   const config = useAtomValue(
-    serverEnvironment.configValueAtom(subagent.remoteChild?.environmentId ?? environmentId),
+    environmentPresentations.pressureFreeConfigAtom(
+      subagent.remoteChild?.environmentId ?? environmentId,
+    ),
   );
   const providers = useMemo(() => normalizeServerProviders(config), [config]);
   const provider = providers.find(
