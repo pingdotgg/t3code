@@ -33,7 +33,8 @@ export function resolveChangeRequestMediaUrl(
   changeRequest: { readonly provider: string; readonly url: string },
 ): string {
   const host = sourceControlClients.find(changeRequest.provider);
-  if (!/^\/(?![/\\])/u.test(url)) {
+  const pageRelative = host?.pageRelativeLinks === true && url.startsWith("../");
+  if (!pageRelative && !/^\/(?![/\\])/u.test(url)) {
     return host?.referenceFormat ? url.replace(host.referenceFormat, "$1") : url;
   }
   const repositoryUrl = host?.isRepositoryRelativePath?.(url)
