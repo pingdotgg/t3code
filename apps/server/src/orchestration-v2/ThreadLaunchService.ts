@@ -346,6 +346,9 @@ export class ThreadLaunchService extends Context.Service<
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
+const OPEN_IN_WORKTREE_UNAVAILABLE =
+  "Open in worktree isn't available for projects that cover several repositories.";
+
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
 function failureDetail(error: unknown): string {
@@ -536,6 +539,11 @@ const make = Effect.gen(function* () {
       projectId: project.id,
       repositories: strategy.repositories,
     });
+    if (strategy.checkoutExisting === true && taskPlan !== null)
+      return yield* new TaskFolderError({
+        operation: "plan",
+        detail: OPEN_IN_WORKTREE_UNAVAILABLE,
+      });
     // Each repository of a plain project folder starts from its own default branch.
     if (taskPlan !== null && !taskPlan.projectIsRepository) return;
     const { baseRef, branch } = strategy;
@@ -722,8 +730,10 @@ const make = Effect.gen(function* () {
     const exact = yield* findRef("local", refName);
     if (exact !== undefined) return { name: refName, ref: exact };
     const remote = yield* findRef("remote", refName);
+    if (remote === undefined)
+      return yield* Effect.fail(`${refName} is not a branch, so it can't be opened in a worktree.`);
     const name =
-      remote?.remoteName !== undefined && refName.startsWith(`${remote.remoteName}/`)
+      remote.remoteName !== undefined && refName.startsWith(`${remote.remoteName}/`)
         ? refName.slice(remote.remoteName.length + 1)
         : refName;
     return { name, ref: name === refName ? undefined : yield* findRef("local", name) };
@@ -926,7 +936,7 @@ const make = Effect.gen(function* () {
             input,
             "provision-worktree",
             threadId,
-          )("Open in worktree isn't available for projects that cover several repositories.");
+          )(OPEN_IN_WORKTREE_UNAVAILABLE);
         }
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;

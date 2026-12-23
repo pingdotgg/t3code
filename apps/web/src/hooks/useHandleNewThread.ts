@@ -320,6 +320,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             worktreePath: null,
             envMode: defaultEnvMode.envMode,
             startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
+            checkoutBranch: false,
             workspaceExplicit: false,
           };
         }

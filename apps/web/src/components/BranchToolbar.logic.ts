@@ -139,6 +139,16 @@ export const WORKSPACE_MODES: ReadonlyArray<{
   },
 ];
 
+/** The current mode stays listed even where it can't be offered, so the picker can name it. */
+export function selectableWorkspaceModes(input: {
+  offersOpenInWorktree: boolean;
+  workspaceMode: WorkspaceMode;
+}) {
+  return input.offersOpenInWorktree || input.workspaceMode === "open"
+    ? WORKSPACE_MODES
+    : WORKSPACE_MODES.filter((entry) => entry.mode !== "open");
+}
+
 export function resolveWorkspaceModeLabel(
   mode: WorkspaceMode,
   resolve: MessageResolver = mSource,

@@ -991,6 +991,20 @@ it.live("refuses to open the project folder's branch in a separate worktree", ()
   ),
 );
 
+it.live("refuses to open a tag in a worktree instead of creating a branch named after it", () =>
+  withGitRepo("launch-checkout-tag-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["tag", "v1.0.0"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const error = yield* checkoutExistingLaunch("v1.0.0", "tag").pipe(Effect.flip);
+        assert.include(String(error.cause), "v1.0.0 is not a branch");
+        assert.deepEqual(yield* git.listLocalBranchNames(repo), ["main"]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("creates a local tracking branch for a remote-only branch", () =>
   withGitRepo("launch-checkout-remote-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

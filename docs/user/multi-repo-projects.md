@@ -30,7 +30,7 @@ T3 Code automatically discovers every Git repository inside the project folderâ€
 
 ## Worktree threads
 
-**New worktree** creates a thread folder matching the project layout, giving each selected repository its own worktree on the thread's branch.
+**Branch off** (**New worktree** on mobile) creates a thread folder matching the project layout, giving each selected repository its own worktree on the thread's branch. **Open in worktree**, which opens an existing branch in its own worktree, isn't available for these projects or for projects with a [custom worktree layout](#custom-worktree-layout).
 
 - Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded).
 - Add more repositories to a running thread from **Other repositoriesâ€¦** (web/desktop) or the mobile Git sheet.

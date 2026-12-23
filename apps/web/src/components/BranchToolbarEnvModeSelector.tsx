@@ -8,6 +8,7 @@ import {
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
   resolveWorkspaceModeLabel,
+  selectableWorkspaceModes,
   WORKSPACE_MODES,
   type EnvMode,
   type WorkspaceMode,
@@ -31,6 +32,7 @@ const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 
 interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
+  offersOpenInWorktree: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
   workspaceMode: WorkspaceMode;
@@ -43,6 +45,7 @@ interface BranchToolbarEnvModeSelectorProps {
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
   forceNewWorktree = false,
+  offersOpenInWorktree,
   envLocked,
   effectiveEnvMode,
   workspaceMode,
@@ -60,8 +63,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
     "composer.workspace",
   );
   const showPreviousWorktree = Boolean(previousWorktreeLabel && onUsePreviousWorktree);
+  const workspaceModes = selectableWorkspaceModes({ offersOpenInWorktree, workspaceMode });
   const envModeItems = [
-    ...WORKSPACE_MODES.map((entry) => ({ value: entry.mode, label: m(entry.label) })),
+    ...workspaceModes.map((entry) => ({ value: entry.mode, label: m(entry.label) })),
     ...(showPreviousWorktree && previousWorktreeLabel
       ? [{ value: PREVIOUS_WORKTREE_SELECT_VALUE, label: previousWorktreeLabel }]
       : []),
@@ -157,7 +161,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <SelectGroupLabel>
             <T>Workspace</T>
           </SelectGroupLabel>
-          {WORKSPACE_MODES.map((entry) => (
+          {workspaceModes.map((entry) => (
             <SelectItem key={entry.mode} value={entry.mode}>
               <WorkspaceModeItemContent mode={entry.mode} />
             </SelectItem>

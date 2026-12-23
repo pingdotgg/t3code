@@ -64,8 +64,8 @@ import {
   resolvePreviousWorktreeSeed,
   resolveWorkspaceMode,
   resolveWorkspaceModeLabel,
+  selectableWorkspaceModes,
   shouldShowEnvironmentIndicator,
-  WORKSPACE_MODES,
   type WorkspaceMode,
 } from "./BranchToolbar.logic";
 import {
@@ -75,6 +75,7 @@ import {
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import {
   BranchToolbarEnvModeSelector,
   WorkspaceModeItemContent,
@@ -226,6 +227,8 @@ interface RunContextSelectorProps {
   forceNewWorktree: boolean;
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
+  /** False for a project with several repositories, which has no single branch to open. */
+  offersOpenInWorktree: boolean;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
@@ -252,6 +255,7 @@ const RunContextSelector = memo(function RunContextSelector({
   workspaceRoot,
   forceNewWorktree: requestedForceNewWorktree,
   offersWorkspaceModes,
+  offersOpenInWorktree,
   autoEnvironmentLabel,
   onAutoEnvironment,
   envLocked,
@@ -560,7 +564,7 @@ const RunContextSelector = memo(function RunContextSelector({
                 onWorkspaceModeChange(value as WorkspaceMode);
               }}
             >
-              {WORKSPACE_MODES.map((entry) => (
+              {selectableWorkspaceModes({ offersOpenInWorktree, workspaceMode }).map((entry) => (
                 <MenuRadioItem
                   key={entry.mode}
                   disabled={envModeLocked || (forceNewWorktree && entry.mode !== "branch-off")}
@@ -784,6 +788,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
+  const offersOpenInWorktree = !useWorktreeRepositoryChoices(activeProject).tracksGitRepositories;
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
@@ -863,6 +868,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const runContextProps = {
     forceNewWorktree,
     offersWorkspaceModes: showGitControls,
+    offersOpenInWorktree,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
     onAutoEnvironment,
@@ -973,6 +979,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           {showGitControls ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
+              offersOpenInWorktree={offersOpenInWorktree}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}
               workspaceMode={workspaceMode}

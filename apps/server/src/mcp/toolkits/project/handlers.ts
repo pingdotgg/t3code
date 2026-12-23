@@ -93,8 +93,13 @@ function worktreeCheckHint(
     | ThreadLaunch.ThreadLaunchNotRepositoryError
     | ThreadLaunch.ThreadLaunchRepositoryUnusableError
     | TaskFolderError,
-  strategy: { readonly startFromOrigin?: boolean | undefined },
+  strategy: {
+    readonly startFromOrigin?: boolean | undefined;
+    readonly checkoutExisting?: boolean | undefined;
+  },
 ) {
+  if (error._tag === "TaskFolderError" && strategy.checkoutExisting === true)
+    return "Omit checkoutExisting to start a new branch from baseRef.";
   if (error._tag === "TaskFolderError")
     return "Pass `repositories` paths from the project's tracked Git folders.";
   if (error._tag === "ThreadLaunchRepositoryUnusableError")
