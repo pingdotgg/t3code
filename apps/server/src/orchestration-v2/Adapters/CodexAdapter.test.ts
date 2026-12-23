@@ -1214,6 +1214,61 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks a required MCP form choice in Full access and returns the picked value", () =>
+    Effect.gen(function* () {
+      const replies: unknown[] = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-form-choice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const message of ["Apply the first change?", "Apply the second change?"]) {
+                replies.push(
+                  yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    serverName: "deploys",
+                    mode: "form",
+                    message,
+                    requestedSchema: {
+                      type: "object",
+                      properties: {
+                        decision: {
+                          type: "string",
+                          oneOf: [
+                            { const: "apply", title: "Apply this change" },
+                            { const: "cancel", title: "Cancel" },
+                          ],
+                        },
+                      },
+                      required: ["decision"],
+                    },
+                  }),
+                );
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Apply both changes.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const first = yield* turn.awaitRequest();
+      assert.equal(first.kind, "user_input");
+      assert.isEmpty(replies);
+      yield* turn.respond({ requestId: first.id, answers: { decision: "apply" } });
+      const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+      yield* turn.respond({ requestId: second.id, answers: { decision: "cancel" } });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [
+        { action: "accept", content: { decision: "apply" } },
+        { action: "accept", content: { decision: "cancel" } },
+      ]);
+      const asked = harness.turnItems().filter((item) => item.type === "user_input_request");
+      assert.equal(new Set(asked.map((item) => item.id)).size, 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
