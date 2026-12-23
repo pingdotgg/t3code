@@ -164,11 +164,7 @@ import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./threa
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
-import {
-  type ThreadInspectorMode,
-  type ThreadInspectorTarget,
-  ThreadSidePanelContext,
-} from "./thread-inspector-navigation";
+import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   forgetWorkspaceThread,
@@ -1629,7 +1625,7 @@ function ThreadRouteContent(
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
-    <ThreadSidePanelContext value={{ mode: chosenInspectorMode, target: previewTarget ?? null }}>
+    <>
       {inspectorHeader}
       {!props.inspectorPresentation && inspectorContent ? (
         <Inspector
@@ -1670,6 +1666,7 @@ function ThreadRouteContent(
         }
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
+        sidePanel={{ mode: chosenInspectorMode, target: previewTarget ?? null }}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
@@ -1765,7 +1762,7 @@ function ThreadRouteContent(
         onSubmitUserInput={requests.onSubmitUserInput}
         onDismissUserInput={requests.onDismissUserInput}
       />
-    </ThreadSidePanelContext>
+    </>
   );
 }
 

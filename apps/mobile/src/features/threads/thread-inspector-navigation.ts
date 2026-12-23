@@ -29,10 +29,8 @@ export const ThreadInspectorNavigationContext = createContext<
   ((target: ThreadInspectorTarget) => void) | null
 >(null);
 
-/** What the thread screen's inspector shows, for a move that opens the thread on another screen. */
-export const ThreadSidePanelContext = createContext<
-  SidePanel<ThreadInspectorMode, ThreadInspectorTarget>
->({ mode: null, target: null });
+/** What a thread screen's inspector shows. */
+export type ThreadSidePanel = SidePanel<ThreadInspectorMode, ThreadInspectorTarget>;
 
 export function useOpenThreadInspector() {
   const navigation = useNavigation();

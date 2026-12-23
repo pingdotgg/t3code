@@ -10,7 +10,7 @@ import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections"
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
-import { use, useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -23,7 +23,7 @@ import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { continueThreadBrowserTabs } from "../../state/preview";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ThreadSidePanelContext } from "./thread-inspector-navigation";
+import type { ThreadSidePanel } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -80,7 +80,14 @@ function AdoptMovedThread(props: {
  * continues, pairing with that machine first when needed, so it reads as one thread; the card
  * stays only when this device cannot reach the machine.
  */
-export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThreadShell }) {
+export function ThreadHandoffCard({
+  thread,
+  sidePanel = { mode: null, target: null },
+}: {
+  readonly thread: EnvironmentThreadShell;
+  /** What the screen's inspector shows, which goes along when the thread moves. */
+  readonly sidePanel?: ThreadSidePanel | undefined;
+}) {
   const gt = useGT();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
@@ -108,7 +115,6 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  const sidePanel = use(ThreadSidePanelContext);
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
