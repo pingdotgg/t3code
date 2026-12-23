@@ -12,6 +12,7 @@ import {
 } from "effect/cluster";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -42,8 +43,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
+  movedFixedTimeSlot,
   nextScheduledRunAt,
 } from "../scheduledTasks/Schedule.ts";
+import * as SystemZone from "../scheduling/SystemZone.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
@@ -451,15 +454,36 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     ),
   );
+  const systemZone = SystemZone.make();
+  const hasDailyTriggers = latestDefinitions.some((definition) =>
+    definition.triggers.some(
+      (trigger) => trigger.kind === "schedule" && trigger.schedule.type === "fixed_time",
+    ),
+  );
   const unrepresentableSchedules = new Set<string>();
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
-    const now = yield* localNow;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const changedZone = hasDailyTriggers ? yield* systemZone.changed(nowMs, false) : null;
+    let zone = changedZone;
+    let now = yield* localNow;
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
         const id = stateId(definition, trigger);
-        const due = yield* store.triggerNext(id);
+        let due = yield* store.triggerNext(id);
+        if (due !== undefined && trigger.schedule.type === "fixed_time") {
+          const storedAt = DateTime.makeUnsafe(due);
+          if (zone === null && DateTime.isLessThanOrEqualTo(storedAt, now)) {
+            zone = yield* systemZone.changed(nowMs, true);
+            if (zone !== null) now = DateTime.setZone(now, zone);
+          }
+          const slot = zone === null ? null : movedFixedTimeSlot(trigger.schedule, storedAt, now);
+          if (slot !== null) {
+            due = DateTime.toDateUtc(slot).toISOString();
+            yield* store.triggerSet(id, due);
+          }
+        }
         let intervalDueAt: DateTime.DateTime | undefined;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
@@ -506,6 +530,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
+    // A change found midway leaves the triggers before it to the next look.
+    if (changedZone !== null) yield* systemZone.settle(changedZone);
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.

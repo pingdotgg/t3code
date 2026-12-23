@@ -19,7 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -3014,6 +3014,40 @@ it.effect("a daily schedule written another way after a restart keeps its next t
       `trigger:standup/daily:9:00:all:${dayAfter}`,
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each([{ restart: false }, { restart: true }])(
+  "a daily schedule runs once when the zone moves west (restart: $restart)",
+  ({ restart }) =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      const definitions = [
+        workflow(
+          "monday",
+          { version: 1, payload: Tick, triggers: [daily("07:30", { weekdays: [1] })] },
+          () => Effect.void,
+        ),
+      ] as never;
+      const sweep = Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep);
+      const moveWest = Effect.gen(function* () {
+        vi.stubEnv("TZ", "Asia/Bangkok");
+        for (const time of ["2026-12-13T23:30:06.000Z", "2026-12-14T00:30:06.000Z"]) {
+          yield* TestClock.setTime(Date.parse(time));
+          yield* sweep;
+        }
+        const runs = yield* Effect.flatMap(Workflows.Workflows, (workflows) => workflows.list());
+        assert.lengthOf(runs, 1);
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      vi.stubEnv("TZ", "Asia/Shanghai");
+      yield* TestClock.setTime(Date.parse("2026-12-13T23:29:50.000Z"));
+      if (restart) {
+        yield* boot(sweep, definitions);
+        yield* boot(moveWest, definitions);
+      } else {
+        yield* boot(Effect.andThen(sweep, moveWest), definitions);
+      }
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it("a daily schedule keeps its weekdays when the caller's array changes", () => {

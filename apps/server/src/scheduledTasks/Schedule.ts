@@ -61,11 +61,8 @@ export function nextScheduledRunAt(
 // Zones span UTC-12 to UTC+14; a search from here is exclusive, hence the extra minute.
 const MAX_ZONE_SHIFT_MS = (26 * 60 + 1) * MINUTE_MS;
 
-/**
- * The slot in `storedAt`'s zone closest to `storedAt`, which may have been computed in
- * another zone. A time that is already a slot in this zone is returned as is.
- */
-export function nearestFixedTimeSlot(
+/** The slot in `storedAt`'s zone closest to `storedAt`: itself, when it is one. */
+function nearestFixedTimeSlot(
   schedule: ScheduledTaskSchedule,
   storedAt: DateTime.DateTime,
 ): DateTime.DateTime | null {
@@ -82,6 +79,21 @@ export function nearestFixedTimeSlot(
     nearest = later;
   }
   return nearest;
+}
+
+/**
+ * Where a stored fixed-time run belongs in the zone of `now`, when it was computed in another
+ * one; null when it can stay.
+ */
+export function movedFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  storedAt: DateTime.DateTime,
+  now: DateTime.Zoned,
+): DateTime.DateTime | null {
+  const slot = nearestFixedTimeSlot(schedule, DateTime.setZone(storedAt, now.zone));
+  if (slot === null || DateTime.Equivalence(slot, storedAt)) return null;
+  // A move east can jump the clock past the slot; the stored time then still runs it, late.
+  return isMissedFixedTimeRun(schedule, slot, now) ? null : slot;
 }
 
 function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
