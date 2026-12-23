@@ -2126,7 +2126,8 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   const { entry } = props;
   return (
     <TimelineMcpApp
-      key={entry.app.attachmentId}
+      // Approvals belong to one conversation; an inherited row must not carry them into a fork.
+      key={`${threadRef.threadId}:${entry.app.attachmentId}`}
       environmentId={threadRef.environmentId}
       threadId={entry.sourceThreadId}
       conversationThreadId={threadRef.threadId}
