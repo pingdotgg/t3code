@@ -8,21 +8,20 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { environmentWriteFailure, matrixCount } from "./environmentMatrix.ts";
 import { draftProblem, initialDraft } from "./mcpServerForm.ts";
+import { environmentFormChoice, settleFormSave, toggleFormEnvironment } from "./environmentForm.ts";
 import {
   addsWithoutForm,
   buildToolRows,
   saveServerDraftTo,
-  settleToolFormSave,
-  toggleToolFormEnvironment,
   toolAddSource,
   toolCellActions,
   toolDefinitionEdit,
   toolDefinitions,
-  toolFormChoice,
   toolFormDraft,
   toolFormTargets,
   type ToolsEnvironment,
   writeToolAction,
+  sameServerDraft,
 } from "./toolsMatrix.ts";
 
 const read = <A>(data: A | null, failed = false) => ({
@@ -213,10 +212,16 @@ describe("tools matrix", () => {
       url: "https://docs.example",
     };
     const offline = environment("a", {}, { online: false, settings: null });
-    const choice = settleToolFormSave(toolFormChoice([id]), draft, new Set(), {
-      saved: [],
-      failed: [{ environment: offline, reason: () => "dropped" }],
-    });
+    const choice = settleFormSave<ToolsEnvironment, typeof draft>(
+      environmentFormChoice([id]),
+      draft,
+      new Set(),
+      {
+        saved: [],
+        failed: [{ environment: offline, reason: () => "dropped" }],
+      },
+      sameServerDraft,
+    );
     const targets = (now: ToolsEnvironment, typed = draft) =>
       toolFormTargets({ kind: "add" }, [now], [id], typed, choice);
 
@@ -229,14 +234,20 @@ describe("tools matrix", () => {
       [offline],
       [],
       draft,
-      toggleToolFormEnvironment(choice, id),
+      toggleFormEnvironment(choice, id),
     );
     expect(unticked).toMatchObject({ fixed: false, failure: null });
     expect(unticked.listed[0]?.blocked).toContain("may have reached it");
 
     // Trying the others again while it's away must not forget that it may have landed.
     const other = environment("b", {});
-    const retried = settleToolFormSave(choice, draft, new Set(), { saved: [other], failed: [] });
+    const retried = settleFormSave(
+      choice,
+      draft,
+      new Set(),
+      { saved: [other], failed: [] },
+      sameServerDraft,
+    );
     expect(retried.attempt?.outcome.failed.map(({ environment }) => environment.label)).toEqual([
       "a",
     ]);
