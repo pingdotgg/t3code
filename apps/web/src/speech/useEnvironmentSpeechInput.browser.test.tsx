@@ -816,3 +816,22 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     localStorage.removeItem(key);
   }
 });
+
+it("transcribes a raw recording when the model stops accepting audio before it ends", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(<Probe />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    expect(mocks.transcribeCalls).toEqual(["env-a"]);
+    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
