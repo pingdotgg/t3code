@@ -402,6 +402,14 @@ export function checkoutPathForRepositoryChanges(input: {
   return input.implicitPath;
 }
 
+/** An unknown checkout is not a switch, so a comparison stays until the listing names one. */
+export function repositoryChangesShouldClearBase(
+  currentPath: string | null | undefined,
+  repositoryPath: string,
+): boolean {
+  return currentPath !== undefined && currentPath !== repositoryPath;
+}
+
 export function resolveToolCallDiffTarget(
   target: ToolCallDiffTarget,
   items: ReadonlyArray<ThreadStructureVisibleTurnItem>,

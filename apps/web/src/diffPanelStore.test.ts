@@ -4,6 +4,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  checkoutPathForRepositoryChanges,
+  repositoryChangesShouldClearBase,
   resolveToolCallDiffTarget,
   selectThreadDiffPanelSelection,
   selectThreadGitRepositoryPath,
@@ -180,6 +182,19 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("keeps a comparison while the checkout is still unknown", () => {
+    const unknown = checkoutPathForRepositoryChanges({
+      displayedPath: undefined,
+      lastDisplayedPath: undefined,
+      savedPath: null,
+      implicitPath: undefined,
+    });
+    expect(unknown).toBeUndefined();
+    expect(repositoryChangesShouldClearBase(unknown, "/work/alpha")).toBe(false);
+    expect(repositoryChangesShouldClearBase("/work/alpha", "/work/alpha")).toBe(false);
+    expect(repositoryChangesShouldClearBase("/work/alpha", "/work/beta")).toBe(true);
   });
 
   it("keeps the checkout DiffPanel last resolved across a reload", () => {

@@ -25,13 +25,16 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadRepositoryPins } from "../../threadRepositoryPinsStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import type * as Atom from "effect/reactivity/Atom";
+import { waitForQuerySettled } from "../../state/waitForQuerySettled";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   checkoutPathForRepositoryChanges,
+  repositoryChangesShouldClearBase,
   selectThreadDisplayedGitRepositoryPath,
   selectThreadGitRepositoryPath,
   selectThreadLastDisplayedGitRepositoryPath,
@@ -91,71 +94,90 @@ interface RightPanelActionsInput {
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
-/** Checkout Diff would show when no repository path is saved. Undefined means the listing is still loading. */
+type RepositoryQueryAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
+
+type ImplicitGitRepository =
+  | { readonly state: "ready"; readonly path: string | null }
+  | { readonly state: "pending"; readonly atoms: ReadonlyArray<RepositoryQueryAtom> }
+  | { readonly state: "unknown" };
+
+function queryValue<A, E>(result: AsyncResult.AsyncResult<A, E>): A | null {
+  return AsyncResult.getOrElse(result, () => null);
+}
+
+/** Checkout Diff would show when no repository path is saved. */
 function readImplicitGitRepositoryPath(input: {
   readonly ref: ScopedThreadRef;
   readonly project: EnvironmentProject | null;
   readonly gitCwd: string | null;
   readonly isServerThread: boolean;
-}): string | null | undefined {
+}): ImplicitGitRepository {
   const shell = readThreadShell(input.ref);
   const worktreePath = shell?.worktreePath ?? null;
   const threadCwd = worktreePath ?? input.project?.workspaceRoot ?? input.gitCwd;
+  const pending: RepositoryQueryAtom[] = [];
   if (threadCwd !== null) {
-    const status = AsyncResult.getOrElse(
-      appAtomRegistry.get(
-        vcsEnvironment.status({
-          environmentId: input.ref.environmentId,
-          input: { cwd: threadCwd },
-        }),
-      ),
-      () => null,
-    );
-    if (status === null) return undefined;
-    if (status.isRepo) return null;
+    const statusAtom = vcsEnvironment.status({
+      environmentId: input.ref.environmentId,
+      input: { cwd: threadCwd },
+    });
+    const statusResult = appAtomRegistry.get(statusAtom);
+    const status = queryValue(statusResult);
+    if (status === null) {
+      if (statusResult.waiting) {
+        pending.push(statusAtom as RepositoryQueryAtom);
+      } else {
+        return { state: "unknown" };
+      }
+    } else if (status.isRepo) {
+      return { state: "ready", path: null };
+    }
   }
 
   const tracksFolders = (input.project?.trackedFolders?.length ?? 0) > 0;
-  const taskFolderResult =
+  const taskFolderAtom =
     input.isServerThread && worktreePath !== null
-      ? appAtomRegistry.get(
-          filesystemEnvironment.taskFolder({
-            environmentId: input.ref.environmentId,
-            input: { worktreePath },
-          }),
-        )
+      ? filesystemEnvironment.taskFolder({
+          environmentId: input.ref.environmentId,
+          input: { worktreePath },
+        })
       : null;
-  const foldersResult =
+  const foldersAtom =
     tracksFolders && worktreePath === null && input.project !== null
-      ? appAtomRegistry.get(
-          filesystemEnvironment.listFolders({
-            environmentId: input.ref.environmentId,
-            input: { projectId: input.project.id },
-          }),
-        )
+      ? filesystemEnvironment.listFolders({
+          environmentId: input.ref.environmentId,
+          input: { projectId: input.project.id },
+        })
       : null;
-  const taskFolder = taskFolderResult ? AsyncResult.getOrElse(taskFolderResult, () => null) : null;
-  const folders = foldersResult ? AsyncResult.getOrElse(foldersResult, () => null) : null;
-  if (
-    (taskFolderResult !== null && taskFolder === null) ||
-    (foldersResult !== null && folders === null)
-  ) {
-    return undefined;
+  const taskFolderResult = taskFolderAtom === null ? null : appAtomRegistry.get(taskFolderAtom);
+  const foldersResult = foldersAtom === null ? null : appAtomRegistry.get(foldersAtom);
+  const taskFolder = taskFolderResult === null ? null : queryValue(taskFolderResult);
+  const folders = foldersResult === null ? null : queryValue(foldersResult);
+  if (taskFolderAtom !== null && taskFolderResult !== null && taskFolder === null) {
+    if (taskFolderResult.waiting) pending.push(taskFolderAtom as RepositoryQueryAtom);
+    else return { state: "unknown" };
+  }
+  if (foldersAtom !== null && foldersResult !== null && folders === null) {
+    if (foldersResult.waiting) pending.push(foldersAtom as RepositoryQueryAtom);
+    else return { state: "unknown" };
   }
   const structure = input.isServerThread
     ? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(input.ref))
     : null;
-  if (input.isServerThread && structure === null) return undefined;
+  if (pending.length > 0) return { state: "pending", atoms: pending };
+  if (input.isServerThread && structure === null) return { state: "unknown" };
 
-  return (
-    threadGitRepositories({
-      changed: structure === null ? [] : threadChangedRepositories(structure.projection),
-      taskFolder: taskFolder?.taskFolder ?? null,
-      folders: folders?.folders ?? null,
-      threadCwd,
-      pinned: readThreadRepositoryPins(input.ref),
-    })[0]?.repositoryPath ?? null
-  );
+  return {
+    state: "ready",
+    path:
+      threadGitRepositories({
+        changed: structure === null ? [] : threadChangedRepositories(structure.projection),
+        taskFolder: taskFolder?.taskFolder ?? null,
+        folders: folders?.folders ?? null,
+        threadCwd,
+        pinned: readThreadRepositoryPins(input.ref),
+      })[0]?.repositoryPath ?? null,
+  };
 }
 
 export function needsDeviceSetup(
@@ -201,6 +223,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // The window that shows this chat, whose panel and focus these actions move.
   const view = useOwnerWindow();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const repositoryChangesWait = useRef<AbortController | null>(null);
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { byThreadKey, open, close } = useRightPanelStore.getState();
@@ -266,18 +289,23 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const lastDisplayedPath = selectThreadLastDisplayedGitRepositoryPath(store, activeThreadRef);
     // Prefer the checkout on screen. A stale saved path can name a repository that left the list.
     // A plain folder can show its first repository without saving that path.
+    const identityKnown =
+      displayedPath !== undefined || lastDisplayedPath !== undefined || savedPath !== null;
+    const implicit = identityKnown
+      ? null
+      : readImplicitGitRepositoryPath({
+          ref: activeThreadRef,
+          project: activeProject,
+          gitCwd,
+          isServerThread,
+        });
     const currentPath = checkoutPathForRepositoryChanges({
       displayedPath,
       lastDisplayedPath,
       savedPath,
-      implicitPath: readImplicitGitRepositoryPath({
-        ref: activeThreadRef,
-        project: activeProject,
-        gitCwd,
-        isServerThread,
-      }),
+      implicitPath: implicit?.state === "ready" ? implicit.path : undefined,
     });
-    if (currentPath !== repositoryPath) {
+    if (repositoryChangesShouldClearBase(currentPath, repositoryPath)) {
       store.selectBranchBaseRef(activeThreadRef, null);
     }
     store.selectGitRepository(activeThreadRef, repositoryPath);
@@ -287,6 +315,39 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     );
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
+    repositoryChangesWait.current?.abort();
+    repositoryChangesWait.current = null;
+    if (implicit?.state !== "pending") return;
+    const controller = new AbortController();
+    repositoryChangesWait.current = controller;
+    const threadRef = activeThreadRef;
+    void Promise.all(
+      implicit.atoms.map((atom) =>
+        waitForQuerySettled({
+          registry: appAtomRegistry,
+          atom,
+          signal: controller.signal,
+          settle: (value) => (value === null ? undefined : true),
+        }),
+      ),
+    ).then((results) => {
+      if (controller.signal.aborted || results.some((result) => result === undefined)) return;
+      if (
+        selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef) !== repositoryPath
+      ) {
+        return;
+      }
+      const resolved = readImplicitGitRepositoryPath({
+        ref: threadRef,
+        project: activeProject,
+        gitCwd,
+        isServerThread,
+      });
+      if (resolved.state !== "ready") return;
+      if (repositoryChangesShouldClearBase(resolved.path, repositoryPath)) {
+        useDiffPanelStore.getState().selectBranchBaseRef(threadRef, null);
+      }
+    });
   };
   const openRepositoryChangesFromThreadPanelStable = useStableCallback(
     openRepositoryChangesFromThreadPanel,
@@ -457,6 +518,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abort the listing wait if this chat unmounts before the checkout is known
+  useEffect(() => () => repositoryChangesWait.current?.abort(), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
