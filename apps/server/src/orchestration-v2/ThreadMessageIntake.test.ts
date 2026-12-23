@@ -10,8 +10,6 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -21,6 +19,8 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
