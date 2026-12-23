@@ -80,6 +80,7 @@ function makeFakeBrowserWindow() {
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
       setSpellCheckerLanguages: vi.fn(),
+      addWordToSpellCheckerDictionary: vi.fn(() => true),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
       },
@@ -177,6 +178,7 @@ function makeFakeBrowserWindow() {
     setAutoHideCursor: window.setAutoHideCursor,
     setFullScreen: window.setFullScreen,
     setOpacity: window.setOpacity,
+    addWordToSpellCheckerDictionary: webContents.session.addWordToSpellCheckerDictionary,
     webContentsListeners,
     webContentsOnce: webContents.once,
     windowListeners,
@@ -1267,5 +1269,54 @@ describe("DesktopWindow", () => {
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
       }),
+  );
+
+  it.effect("adds misspelled words to the spellchecker dictionary from the context menu", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const popups: Array<ElectronMenu.ElectronMenuTemplateInput> = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        onPopupTemplate: (input) =>
+          Effect.sync(() => {
+            popups.push(input);
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const contextMenu = fakeWindow.webContentsListeners.get("context-menu");
+        if (!contextMenu) {
+          return yield* Effect.die("context-menu listener was not registered");
+        }
+
+        contextMenu({ preventDefault: vi.fn() }, {
+          misspelledWord: "Roihu",
+          dictionarySuggestions: ["Rohu", "Rohus"],
+          linkURL: "",
+          mediaType: "none",
+          editFlags: {
+            canCut: true,
+            canCopy: true,
+            canPaste: true,
+            canSelectAll: true,
+          },
+          menuSourceType: "mouse",
+        } as unknown as Electron.ContextMenuParams);
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.equal(popups.length, 1);
+        const template = popups[0]?.template ?? [];
+        const addItem = template.find((item) => item.label === "Add to dictionary");
+        assert.isDefined(addItem, "expected 'Add to dictionary' item in spellcheck context menu");
+        assert.isDefined(addItem.click);
+        addItem.click({} as Electron.MenuItem, fakeWindow.window, {} as Electron.KeyboardEvent);
+        assert.deepEqual(fakeWindow.addWordToSpellCheckerDictionary.mock.calls, [["Roihu"]]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });
