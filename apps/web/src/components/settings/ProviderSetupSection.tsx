@@ -1,3 +1,4 @@
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -159,6 +160,7 @@ function ProviderSetupActions({
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
+  const checking = !installed && isProviderCheckPending(provider);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
   const installationStatusMessage =
@@ -172,15 +174,17 @@ function ProviderSetupActions({
           ? gt`Extracting ${{ name }}.`
           : installation?.phase === "verifying"
             ? gt`Checking ${{ name }}.`
-            : installed
-              ? gt`Installed.`
-              : usesCustomBinary
-                ? enabled
-                  ? gt`The configured ${{ name }} binary is unavailable.`
-                  : gt`The configured ${{ name }} binary has not been checked.`
-                : installation?.totalBytes
-                  ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
-                  : gt`Not installed.`;
+            : checking
+              ? gt`Checking ${{ name }}.`
+              : installed
+                ? gt`Installed.`
+                : usesCustomBinary
+                  ? enabled
+                    ? gt`The configured ${{ name }} binary is unavailable.`
+                    : gt`The configured ${{ name }} binary has not been checked.`
+                  : installation?.totalBytes
+                    ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
+                    : gt`Not installed.`;
 
   async function runCommand<A, E>(
     label: string,
@@ -294,6 +298,7 @@ function ProviderSetupActions({
                     <T>Cancel installation</T>
                   </Button>
                 ) : !installActive &&
+                  !checking &&
                   provider.setup?.canInstall &&
                   !usesCustomBinary &&
                   (managedRuntime ||
