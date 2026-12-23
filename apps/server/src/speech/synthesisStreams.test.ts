@@ -408,24 +408,29 @@ it.effect.each([
   }),
 );
 
-it.live.each(["xai", "openrouter"] as const)(
-  "times the first words of %s speech before the provider has sent the whole reply",
-  (provider) => {
-    const sentences = Array.from({ length: 6 }, (_, index) => `Sentence number ${index} is here.`);
+it.live.each([
+  { provider: "xai", length: 6, sent: 5 },
+  { provider: "openrouter", length: 6, sent: 5 },
+  { provider: "xai", length: 3, sent: 1 },
+  { provider: "openrouter", length: 3, sent: 1 },
+] as const)(
+  "times the first words of $provider speech with $sent of $length sentences received",
+  ({ provider, length, sent }) => {
+    const sentences = Array.from({ length }, (_, index) => `Sentence number ${index} is here.`);
     const text = sentences.join(" ");
     const unfinished = Promise.withResolvers<void>();
     const upstream = vi.fn<typeof fetch>(async (_url, init) => {
       const body = JSON.parse(String(init?.body)) as { text?: string; input?: string };
       const spoken = body.text ?? body.input ?? "";
-      const count = spoken.split(". ").length;
-      const ends = spoken.includes(sentences.at(-1)!);
       return new Response(
         new ReadableStream<Uint8Array>({
           async start(controller) {
-            // Two seconds of 24 kHz PCM a sentence; the reply's last one is still being spoken.
-            for (let index = 0; index < (ends ? count - 1 : count); index++)
+            // Two seconds of 24 kHz PCM a sentence; those after `sent` are still being spoken.
+            for (const [index, sentence] of sentences.entries()) {
+              if (!spoken.includes(sentence)) continue;
+              if (index >= sent) await unfinished.promise;
               controller.enqueue(new Uint8Array(2 * 24_000 * 2));
-            if (ends) await unfinished.promise;
+            }
             controller.close();
           },
         }),
@@ -481,6 +486,10 @@ it.live.each(["xai", "openrouter"] as const)(
       const { words, done } = yield* streams.timings(token, 0);
       expect(done).toBe(false);
       expect(words[0]).toMatchObject({ start: 0, end: "Sentence".length });
+      // The first words out cover the first sentence's audio, from the first sound a player gets.
+      expect(words[0]!.startSeconds).toBeLessThan(0.1);
+      expect(words.at(-1)!.end).toBe(sentences[0]!.length);
+      expect(words.at(-1)!.endSeconds).toBeCloseTo(2, 0);
     }).pipe(
       Effect.ensuring(Effect.sync(() => unfinished.resolve())),
       Effect.provide(layer),

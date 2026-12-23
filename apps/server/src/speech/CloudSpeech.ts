@@ -218,31 +218,38 @@ export type SpeechSynthesisPart =
       readonly startSeconds: number;
       /** The request text this audio speaks, which word timing aligns it to. */
       readonly span: { readonly start: number; readonly end: number };
+      /** No more audio speaks `span`, so its words can be timed. */
+      readonly ends?: true;
     };
 
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
-const ALIGNED_OPENING_TEXT_LIMIT = 60;
+const ALIGNED_SECOND_PIECE_LIMIT = 60;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
 /**
- * Pieces for audio whose words are timed from it, which takes a whole piece: about a sentence
- * first, so its words are timed as it starts to play, then doubling, so timing stays ahead of
- * playback without a request for every sentence.
+ * Pieces for audio whose words are timed from it, which takes a whole piece: the first sentence
+ * alone, so its words are timed as it starts to play, then growing, so timing stays ahead of
+ * playback without a request for every sentence. A sentence without letters, such as "1." or an
+ * emoji, joins its neighbor, since a voice may refuse it alone.
  */
 function alignedPieces(text: string) {
-  const pieces: Array<{ start: number; end: number }> = [];
-  let limit = ALIGNED_OPENING_TEXT_LIMIT;
-  for (const { start, end } of speechSentenceSpans(text)) {
+  const pieces: Array<{ start: number; end: number; speaks: boolean }> = [];
+  let limit = 0;
+  for (const sentence of speechSentenceSpans(text)) {
+    const { start, end } = sentence;
+    const speaks = /\p{L}/u.test(sentence.text);
     const piece = pieces.at(-1);
-    if (piece && end - piece.start <= limit) {
+    if (piece && (!piece.speaks || !speaks || end - piece.start <= limit)) {
       piece.end = end;
+      piece.speaks ||= speaks;
       continue;
     }
-    if (piece) limit = Math.min(limit * 2, CLOUD_SYNTHESIS_TEXT_LIMIT);
-    pieces.push({ start, end });
+    if (piece)
+      limit = Math.min(limit * 2 || ALIGNED_SECOND_PIECE_LIMIT, CLOUD_SYNTHESIS_TEXT_LIMIT);
+    pieces.push({ start, end, speaks });
   }
   return pieces.flatMap((piece) =>
     splitReadAloudSpans(text.slice(piece.start, piece.end), CLOUD_SYNTHESIS_TEXT_LIMIT).map(
@@ -695,6 +702,7 @@ export const layer = Layer.effect(
             streamingMp3Encoder(format.rate, format.channels),
           );
           let seconds = 0;
+          const span = { start: 0, end: input.text.length };
           return limited(response.stream).pipe(
             Stream.flatMap((chunk) => {
               const { pcm, mp3 } = encoder.push(chunk);
@@ -704,7 +712,7 @@ export const layer = Layer.effect(
                   pcm,
                   rate: format.rate,
                   startSeconds: seconds,
-                  span: { start: 0, end: input.text.length },
+                  span,
                 });
                 seconds += pcm.length / format.rate;
               }
@@ -714,7 +722,20 @@ export const layer = Layer.effect(
             Stream.concat(
               Stream.suspend(() => {
                 const tail = encoder.flush();
-                return Stream.fromIterable<SpeechSynthesisPart>(tail.length ? [tail] : []);
+                return Stream.fromIterable<SpeechSynthesisPart>([
+                  ...(seconds
+                    ? [
+                        {
+                          pcm: new Int16Array(0),
+                          rate: format.rate,
+                          startSeconds: seconds,
+                          span,
+                          ends: true as const,
+                        },
+                      ]
+                    : []),
+                  ...(tail.length ? [tail] : []),
+                ]);
               }),
             ),
           );

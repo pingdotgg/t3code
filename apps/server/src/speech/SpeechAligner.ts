@@ -32,11 +32,13 @@ export type AlignmentAudio = {
   readonly rate: number;
   readonly startSeconds: number;
   readonly span: SpeechSpan;
+  /** No more audio speaks `span`. */
+  readonly ends?: true;
 };
 
 /** Times one reply's words from its audio, a stretch of text at a time as the audio arrives. */
 export type AlignmentSession = {
-  /** Returns the words of the stretch before `audio`'s, once its audio is complete. */
+  /** Returns the words of a stretch once `audio` ends it or starts the next one. */
   readonly push: (audio: AlignmentAudio) => Effect.Effect<ReadonlyArray<SpeechSynthesisWord>>;
   /** Times the words of the last stretch. */
   readonly finish: Effect.Effect<ReadonlyArray<SpeechSynthesisWord>>;
@@ -160,6 +162,12 @@ const make = Effect.gen(function* () {
       );
     });
 
+    const finish = Effect.suspend(() => {
+      const done = pending;
+      pending = [];
+      return alignSpan(done);
+    });
+
     const push = Effect.fnUntraced(function* (audio: AlignmentAudio) {
       const current = pending[0];
       const done =
@@ -168,13 +176,8 @@ const make = Effect.gen(function* () {
           : undefined;
       if (done) pending = [];
       pending.push(audio);
-      return done ? yield* alignSpan(done) : [];
-    });
-
-    const finish = Effect.suspend(() => {
-      const done = pending;
-      pending = [];
-      return alignSpan(done);
+      const words = done ? yield* alignSpan(done) : [];
+      return audio.ends ? [...words, ...(yield* finish)] : words;
     });
 
     return { push, finish } satisfies AlignmentSession;
