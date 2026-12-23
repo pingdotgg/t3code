@@ -181,7 +181,7 @@ const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().norma
 const spellingsOf = (words: SpeechCustomWords) =>
   new Set(
     words.flatMap(({ term, aliases }) =>
-      [term, ...aliases].map((spelling) => spelling.toLowerCase()),
+      [term, ...aliases].map((spelling) => spelling.toLocaleLowerCase()),
     ),
   );
 
@@ -390,7 +390,7 @@ function DictionaryEditor(props: {
     .split(/[,\n]/)
     .map(normalizeTerm)
     .filter((term) => {
-      const key = term.toLowerCase();
+      const key = term.toLocaleLowerCase();
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -409,7 +409,7 @@ function DictionaryEditor(props: {
   const addAlias = () => {
     if (!aliasDraft) return;
     const value = normalizeTerm(aliasDraft.value);
-    if (!value || value.length > 50 || spellings.has(value.toLowerCase())) return;
+    if (!value || value.length > 50 || spellings.has(value.toLocaleLowerCase())) return;
     onChange(
       words.map((entry) =>
         entry.term === aliasDraft.term && entry.aliases.length < 8

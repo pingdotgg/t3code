@@ -16,10 +16,10 @@ export function makeSpeechTextCorrector(
 
   const ASCII_SIMPLE = /^[a-z0-9]+$/i;
   const NON_ALNUM = /[^\p{L}\p{M}\p{N}]+/gu;
+  // Plain lowercasing leaves a combining dot after İ, and a key that is not ASCII never matches.
+  const foldCase = (value: string) => value.normalize("NFC").replaceAll("İ", "i").toLowerCase();
   const matchKey = (value: string) =>
-    ASCII_SIMPLE.test(value)
-      ? value.toLowerCase()
-      : value.normalize("NFC").replace(NON_ALNUM, "").toLowerCase();
+    ASCII_SIMPLE.test(value) ? value.toLowerCase() : foldCase(value).replace(NON_ALNUM, "");
 
   const isAsciiKey = (value: string) => ASCII_SIMPLE.test(value);
 
@@ -125,7 +125,7 @@ export function makeSpeechTextCorrector(
       const keys = sources.flatMap((source) => {
         const key = matchKey(source);
         // A term that loses its symbols to one letter (C# -> c) would claim every standalone letter.
-        const lostSymbols = key !== source.replace(/\s+/gu, "").toLowerCase();
+        const lostSymbols = key !== foldCase(source.replace(/\s+/gu, ""));
         return key.length < 2 && lostSymbols ? [] : [key];
       });
       const wordInner = innerPossessives(word);
@@ -280,9 +280,11 @@ export function makeSpeechTextCorrector(
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
     .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
-  const lookup = new Map(spellings.map(({ spelling, term }) => [spelling.toLowerCase(), term]));
+  const lookup = new Map<string, string>();
   const foldedLookup = new Map<string, string>();
   for (const { spelling, term } of spellings) {
+    const exactKey = spelling.toLowerCase();
+    if (!lookup.has(exactKey)) lookup.set(exactKey, term);
     const key = foldApostrophes(spelling).toLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
@@ -337,7 +339,8 @@ export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCust
     .flatMap(({ term, aliases }) => {
       const preferred = normalizeWord(term);
       const key = preferred.toLowerCase();
-      if (!preferred || preferred.length > 50 || seen.has(key)) return [];
+      if (!preferred || preferred.length > 50) return [];
+      const repeated = seen.has(key);
       seen.add(key);
       const normalizedAliases = aliases.flatMap((alias) => {
         const value = normalizeWord(alias);
@@ -346,6 +349,8 @@ export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCust
         seen.add(aliasKey);
         return [value];
       });
+      // A client in another language can send terms that repeat here; their own aliases still count.
+      if (repeated && normalizedAliases.length === 0) return [];
       return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
     })
     .slice(0, 100);
