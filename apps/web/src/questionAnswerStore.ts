@@ -5,6 +5,8 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { create } from "zustand";
 
+import { createDeferredStorage } from "./lib/storage";
+
 /** `target` with every request that changed from `previous` to `next`. */
 function withChanges<T>(
   target: Record<string, T>,
@@ -20,50 +22,59 @@ function withChanges<T>(
   return Object.fromEntries(changed);
 }
 
+function browserStorage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A question stays open across a reload, so what the user entered for it has to as well. Windows
  * share it: each saves only the requests it changed and takes over what another window saves.
  */
 function createSavedQuestionStore<T>(name: string, read: (saved: unknown) => Record<string, T>) {
-  const parse = (json: string | null): Record<string, T> => {
-    try {
-      return read(JSON.parse(json ?? "{}"));
-    } catch {
-      return {};
-    }
-  };
-  const load = () => {
-    try {
-      return parse(window.localStorage.getItem(name));
-    } catch {
-      return {};
-    }
-  };
-  const save = (saved: Record<string, T>) => {
-    try {
-      window.localStorage.setItem(name, JSON.stringify(saved));
-    } catch {
-      // Storage that is full or blocked: the answers last as long as this window.
-    }
-  };
-  const store = create<Record<string, T>>(load);
-  let fromOtherWindow = false;
-  store.subscribe((state, previous) => {
-    if (!fromOtherWindow) save(withChanges(load(), previous, state));
+  // Deferred, so typing never waits for storage.
+  const storage = createDeferredStorage<Record<string, T>>(browserStorage(), () => {
+    // Not the scheduled value: another window's change can have arrived since.
+    const state = store.getState();
+    const merged = withChanges(load(), synced, state);
+    synced = state;
+    return JSON.stringify(merged);
   });
-  if (typeof window !== "undefined") {
+  const load = (): Record<string, T> => {
+    try {
+      const saved = storage.getItem(name);
+      return read(JSON.parse(typeof saved === "string" ? saved : "{}"));
+    } catch {
+      return {};
+    }
+  };
+  /** What this window last read or saved; where its state differs is its own unsaved edit. */
+  let synced = load();
+  const store = create<Record<string, T>>(() => synced);
+  store.subscribe((state) => storage.setItem(name, state));
+  /** Other windows' changes, under this window's unsaved edits. Unchanged requests keep identity. */
+  const takeOverSaved = () => {
+    const saved = load();
+    const state = store.getState();
+    const merged = withChanges(saved, synced, state);
+    synced = saved;
+    store.setState(withChanges(state, state, merged), true);
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => void storage.flush());
     window.addEventListener("storage", (event) => {
-      if (event.key !== name) return;
-      fromOtherWindow = true;
-      store.setState(
-        (state) => withChanges(state, parse(event.oldValue), parse(event.newValue)),
-        true,
-      );
-      fromOtherWindow = false;
+      // A null key means storage was cleared.
+      if (event.key === name || event.key === null) takeOverSaved();
     });
   }
-  const clearEnvironment = (environmentId: EnvironmentId) =>
-    store.setState((answers) => removeEnvironmentUserInputDrafts(answers, environmentId), true);
+  const clearEnvironment = (environmentId: EnvironmentId) => {
+    takeOverSaved();
+    store.setState((saved) => removeEnvironmentUserInputDrafts(saved, environmentId), true);
+    storage.flush();
+  };
   return Object.assign(store, { clearEnvironment });
 }
 

@@ -152,25 +152,30 @@ function mergeNewChatPicks(
 }
 
 function load() {
+  if (readFailed) {
+    readFailed = false;
+    loading = undefined;
+  }
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
     .then(
-      (raw) => {
-        readFailed = false;
-        return raw;
-      },
-      () => {
-        readFailed = true;
-        return undefined;
-      },
+      (raw) => ({ raw }),
+      () => null,
     )
-    .then((raw) => {
-      if (readFailed) return;
+    .then((read) => {
+      if (read === null) {
+        readFailed = true;
+        return;
+      }
+      const { raw } = read;
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
-        const read = readSavedDrafts(document.value, decodeDraft);
-        unreadableDrafts = read.unreadableDrafts;
+        const { drafts: readable, unreadableDrafts: unreadable } = readSavedDrafts(
+          document.value,
+          decodeDraft,
+        );
+        unreadableDrafts = unreadable;
         appAtomRegistry.set(
           userInputDraftsAtom,
           mergeSavedUserInputDrafts(
@@ -178,7 +183,7 @@ function load() {
             appAtomRegistry.get(userInputDraftsAtom),
           ),
         );
-        for (const [key, draft] of read.drafts) {
+        for (const [key, draft] of readable) {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -220,11 +225,7 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
-      if (!readFailed) return;
-      loading = undefined;
-      return load();
-    })
-    .then(() => {
+      // Writing now would replace saved drafts that could not be read.
       if (readFailed) return;
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.

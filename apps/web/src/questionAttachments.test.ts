@@ -305,21 +305,29 @@ it("persists question voice drafts while pending and stops writing once resolved
 });
 
 it("shares typed answers between windows and keeps them across a reload", async () => {
+  vi.useFakeTimers();
   const saved = new Map<string, string>();
-  const onStorage: Array<(event: Partial<StorageEvent>) => void> = [];
+  const listeners: Array<{ type: string; listener: (event: Partial<StorageEvent>) => void }> = [];
+  const dispatch = (type: string, event: Partial<StorageEvent> = {}) => {
+    for (const entry of listeners) if (entry.type === type) entry.listener(event);
+  };
   vi.stubGlobal("window", {
-    addEventListener: (_: "storage", listener: (typeof onStorage)[number]) =>
-      onStorage.push(listener),
+    addEventListener: (type: string, listener: (typeof listeners)[number]["listener"]) =>
+      listeners.push({ type, listener }),
     localStorage: {
       getItem: (name: string) => saved.get(name) ?? null,
       setItem: (name: string, newValue: string) => {
-        const oldValue = saved.get(name) ?? null;
+        if (saved.get(name) === newValue) return;
         saved.set(name, newValue);
-        for (const listener of onStorage) listener({ key: name, oldValue, newValue });
+        dispatch("storage", { key: name });
       },
+      removeItem: (name: string) => saved.delete(name),
     },
   });
-  onTestFinished(() => void vi.unstubAllGlobals());
+  onTestFinished(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
   const openWindow = () => {
     vi.resetModules();
     return import("./questionAnswerStore");
@@ -332,25 +340,35 @@ it("shares typed answers between windows and keeps them across a reload", async 
   first.usePendingUserInputAnswers.setState({
     [key("kept", "r1")]: { plan: { customAnswer: "Dual" } },
   });
+  vi.runAllTimers();
   second.usePendingUserInputAnswers.setState({
     [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
-  });
-  second.usePendingUserInputAnswers.setState({
-    [key("removed", "r2")]: { plan: { customAnswer: "Private" } },
   });
   second.usePendingUserInputQuestionIndex.setState({
     [key("kept", "r1")]: 1,
     [key("removed", "r2")]: 1,
   });
-  expect(first.usePendingUserInputAnswers.getState()).toEqual({
-    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+  // The second window saves while this edit is still waiting to be saved.
+  vi.advanceTimersByTime(200);
+  first.usePendingUserInputAnswers.setState({
     [key("removed", "r2")]: { plan: { customAnswer: "Private" } },
   });
+  vi.runAllTimers();
+  const both = {
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+    [key("removed", "r2")]: { plan: { customAnswer: "Private" } },
+  };
+  expect(first.usePendingUserInputAnswers.getState()).toEqual(both);
+  expect(second.usePendingUserInputAnswers.getState()).toEqual(both);
   first.clearQuestionAnswersEnvironment(EnvironmentId.make("removed"));
 
+  first.usePendingUserInputAnswers.setState({
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write, then cut over" } },
+  });
+  dispatch("pagehide");
   const reloaded = await openWindow();
   expect(reloaded.usePendingUserInputAnswers.getState()).toEqual({
-    [key("kept", "r1")]: { plan: { customAnswer: "Dual write" } },
+    [key("kept", "r1")]: { plan: { customAnswer: "Dual write, then cut over" } },
   });
   expect(reloaded.usePendingUserInputQuestionIndex.getState()).toEqual({ [key("kept", "r1")]: 1 });
 });
