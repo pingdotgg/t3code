@@ -333,7 +333,7 @@ describe("FxAdapterV2", () => {
 
   // fx documents that `session/cancel` only stops waiting for subagent reports, while
   // `session/close` stops the work its subagents are running (fx.sh/docs/using-fx/acp).
-  const stopAsyncSubagent = (scenario: string, closeAnswer: Frame) =>
+  const stopAsyncSubagent = (scenario: string, closeAnswer: Frame, afterSteering = false) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -434,6 +434,10 @@ describe("FxAdapterV2", () => {
           "subagent.updated",
           (event) => event.subagent.status === "running",
         );
+        if (afterSteering) {
+          yield* turn.interrupt();
+          yield* turn.awaitTerminal();
+        }
         yield* turn.interrupt({ requestRuntimeRestart: true });
         // Stop has returned: fx must already have been told to end the subagent's work.
         yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
@@ -442,6 +446,10 @@ describe("FxAdapterV2", () => {
 
   it.effect("Stop ends a subagent fx still runs after the parent's message call", () =>
     stopAsyncSubagent("stop-async-subagent", answer("session/close", {})),
+  );
+
+  it.effect("Stop after steering ends a subagent the steered turn left running", () =>
+    stopAsyncSubagent("stop-steered-subagent", answer("session/close", {}), true),
   );
 
   // The turn has already ended as stopped, so Stop ends the fx process instead of failing.

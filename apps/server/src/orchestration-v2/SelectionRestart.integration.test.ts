@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2Command,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ProviderSession,
@@ -52,6 +53,7 @@ const seedSelection = {
   instanceId: providerInstanceId,
   model: "seed-model",
 } satisfies ModelSelection;
+type MessageDispatch = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
 const modelSwitches = (projection: OrchestrationV2ThreadProjection) =>
   projection.turnItems.flatMap((item) =>
     item.type === "user_message" && item.modelSwitch !== undefined ? [item.modelSwitch] : [],
@@ -849,6 +851,119 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
       ["interrupted"],
     );
   }),
+);
+
+it.live.each([
+  { session: "keeps work after an interrupt", closeSessionOnStop: true, stops: 1 },
+  { session: "ends its work with the turn", closeSessionOnStop: undefined, stops: 0 },
+] as const)(
+  "Stop before a steering restart's turn starts reaches the steered turn when its session $session",
+  ({ closeSessionOnStop, stops }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `selection-restart-steered-stop-${stops}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const threadId = ThreadId.make(`thread:${name}`);
+        const replacementStarted = yield* Deferred.make<void>();
+        const interrupts = yield* Ref.make<ReadonlyArray<string>>([]);
+        const state = yield* Ref.make<RestartAdapterState>({
+          activeTurn: null,
+          opened: [],
+          started: [],
+          closedSessionCount: 0,
+          failedReplacementOpen: false,
+        });
+        const base = makeRestartAdapter(state);
+        const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+          ...base,
+          openSession: (input) =>
+            base.openSession(input).pipe(
+              Effect.map((session) => ({
+                ...session,
+                ...(closeSessionOnStop === undefined ? {} : { closeSessionOnStop }),
+                startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                  turn.providerTurnOrdinal === 1
+                    ? session.startTurn(turn)
+                    : Deferred.succeed(replacementStarted, undefined).pipe(
+                        Effect.andThen(Effect.never),
+                      ),
+                interruptTurn: (interrupt: ProviderAdapter.ProviderAdapterV2InterruptInput) =>
+                  (interrupt.requestRuntimeRestart === true
+                    ? Ref.update(interrupts, (seen) => [...seen, interrupt.providerTurnId])
+                    : Effect.void
+                  ).pipe(Effect.andThen(session.interruptTurn(interrupt))),
+              })),
+            ),
+        };
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const running = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const send = (key: string, dispatchMode: MessageDispatch["dispatchMode"]) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`command:${name}:${key}`),
+              threadId,
+              messageId: MessageId.make(`message:${name}:${key}`),
+              text: key,
+              attachments: [],
+              modelSelection: initialSelection,
+              dispatchMode,
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${name}:create`),
+            threadId,
+            projectId: ProjectId.make(`project:${name}`),
+            title: "Stop during a steering restart",
+            modelSelection: initialSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* send("first", { type: "start_immediately" });
+          yield* worker.drain();
+          yield* Fiber.join(running);
+          const steered = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+          const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+          yield* send("steer", { type: "restart_active", targetRunId: runId });
+          yield* worker.drain().pipe(Effect.forkScoped);
+          yield* Deferred.await(replacementStarted);
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(`command:${name}:stop`),
+            threadId,
+            runId,
+          });
+          yield* worker.drain();
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(after.runs[0]?.status, "interrupted");
+          assert.equal(after.providerTurns[0]?.status, "interrupted");
+          assert.deepEqual(yield* Ref.get(interrupts), stops === 1 ? [steered.id] : []);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name },
+              ProviderAdapterRegistry.layerSingle(adapter),
+            ),
+          ),
+        );
+      }),
+    ),
 );
 
 it.live(

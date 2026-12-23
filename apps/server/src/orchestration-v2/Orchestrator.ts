@@ -15670,13 +15670,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, status: "interrupted", completedAt: now },
       });
       // Stop cancels a pending restart, so it must end the turn that restart could not stop.
-      const supersededTurn = projection.providerTurns.findLast(
-        (candidate) =>
-          candidate.status === "running" &&
-          projection.attempts.some(
-            (attempt) => attempt.id === candidate.runAttemptId && attempt.runId === run.id,
-          ),
+      const attemptIds = new Set(
+        projection.attempts
+          .filter((candidate) => candidate.runId === run.id)
+          .map((candidate) => candidate.id),
       );
+      const runTurns = projection.providerTurns.filter(
+        (turn) => turn.runAttemptId !== null && attemptIds.has(turn.runAttemptId),
+      );
+      let supersededTurn = runTurns.findLast((candidate) => candidate.status === "running");
+      if (supersededTurn === undefined && attempt.reason === "steering_restart") {
+        // Steering can leave children alive. After a provider switch only attempts are chronological.
+        const interruptedByAttempt = new Map(
+          runTurns
+            .filter((turn) => turn.status === "interrupted")
+            .map((turn) => [turn.runAttemptId, turn]),
+        );
+        const previous = projection.attempts.findLast(
+          (candidate) =>
+            candidate.runId === run.id &&
+            candidate.attemptOrdinal < attempt.attemptOrdinal &&
+            interruptedByAttempt.has(candidate.id),
+        );
+        if (previous !== undefined) supersededTurn = interruptedByAttempt.get(previous.id);
+      }
       const supersededOwner =
         supersededTurn === undefined
           ? undefined
@@ -15687,10 +15704,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         supersededTurn !== undefined &&
         supersededOwner !== undefined &&
         supersededOwner.providerSessionId !== null &&
-        Option.isSome(
+        Option.exists(
           yield* providerSessions
             .get(supersededOwner.providerSessionId)
             .pipe(Effect.orElseSucceed(() => Option.none())),
+          (session) => supersededTurn.status === "running" || session.closeSessionOnStop === true,
         )
       ) {
         const id = `effect:${command.commandId}:provider-turn.interrupt:${supersededTurn.id}`;

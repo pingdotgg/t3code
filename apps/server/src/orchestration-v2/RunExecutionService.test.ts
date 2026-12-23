@@ -3965,58 +3965,71 @@ it.effect("does not interrupt a provider when ingestion fails before the root tu
   }),
 );
 
-it.effect("interrupts a provider turn that starts after Stop settled its attempt", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const key = "turn-after-stop";
-    const ids = backgroundScenarioIds(key);
-    const stopped = yield* Ref.make(false);
-    const accepted = yield* Deferred.make<void>();
-    const interrupted = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2InterruptInput>();
-    yield* captureRootRunTermination({
-      key,
-      initialProviderTurnId: null,
-      shouldFinalizeRun: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
-      shouldStartProviderTurn: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
-      // Stop commits while the provider accepts the prompt.
-      startTurn: () =>
-        Ref.set(stopped, true).pipe(Effect.andThen(Deferred.succeed(accepted, undefined))),
-      events: () =>
-        Stream.unwrap(
-          Deferred.await(accepted).pipe(
-            Effect.as(
-              Stream.make({
-                type: "provider_turn.updated" as const,
-                driver,
-                providerTurn: {
-                  id: ids.rootProviderTurnId,
-                  providerThreadId: ids.providerThreadId,
-                  nodeId: ids.rootNodeId,
-                  runAttemptId: ids.attemptId,
-                  nativeTurnRef: null,
-                  ordinal: 1,
-                  status: "running" as const,
-                  startedAt: now,
-                  completedAt: null,
-                },
-              }).pipe(
-                Stream.concat(
-                  Stream.fromEffect(
-                    Deferred.await(interrupted).pipe(
-                      Effect.as(rootTerminalEvent(ids, "interrupted")),
+it.effect.each([
+  { owner: "Stop", closeSessionOnStop: undefined, reason: "Stopped by the user" },
+  { owner: "Stop", closeSessionOnStop: true, reason: "Stopped by the user" },
+  { owner: "steering", closeSessionOnStop: true, reason: undefined },
+] as const)(
+  "interrupts a provider turn that starts after $owner settled its attempt (closes: $closeSessionOnStop)",
+  ({ closeSessionOnStop, reason }) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const key = `turn-after-stop:${closeSessionOnStop}:${reason !== undefined}`;
+      const ids = backgroundScenarioIds(key);
+      const stopped = yield* Ref.make(false);
+      const accepted = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2InterruptInput>();
+      yield* captureRootRunTermination({
+        key,
+        initialProviderTurnId: null,
+        ...(closeSessionOnStop === undefined ? {} : { closeSessionOnStop }),
+        loadRunInterruptReason: () => Effect.succeed(reason),
+        shouldFinalizeRun: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
+        shouldStartProviderTurn: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
+        // Stop commits while the provider accepts the prompt.
+        startTurn: () =>
+          Ref.set(stopped, true).pipe(Effect.andThen(Deferred.succeed(accepted, undefined))),
+        events: () =>
+          Stream.unwrap(
+            Deferred.await(accepted).pipe(
+              Effect.as(
+                Stream.make({
+                  type: "provider_turn.updated" as const,
+                  driver,
+                  providerTurn: {
+                    id: ids.rootProviderTurnId,
+                    providerThreadId: ids.providerThreadId,
+                    nodeId: ids.rootNodeId,
+                    runAttemptId: ids.attemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "running" as const,
+                    startedAt: now,
+                    completedAt: null,
+                  },
+                }).pipe(
+                  Stream.concat(
+                    Stream.fromEffect(
+                      Deferred.await(interrupted).pipe(
+                        Effect.as(rootTerminalEvent(ids, "interrupted")),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      interruptTurn: (input) => Deferred.succeed(interrupted, input).pipe(Effect.asVoid),
-    });
-    const call = yield* Deferred.await(interrupted);
-    assert.equal(call.providerTurnId, ids.rootProviderTurnId);
-    assert.equal(call.providerThread.id, ids.providerThreadId);
-  }),
+        interruptTurn: (input) => Deferred.succeed(interrupted, input).pipe(Effect.asVoid),
+      });
+      const call = yield* Deferred.await(interrupted);
+      assert.equal(call.providerTurnId, ids.rootProviderTurnId);
+      assert.equal(call.providerThread.id, ids.providerThreadId);
+      // Only a Stop may end the work a session keeps after a turn is interrupted.
+      assert.equal(
+        call.requestRuntimeRestart,
+        closeSessionOnStop === true && reason !== undefined ? true : undefined,
+      );
+    }),
 );
 
 // The server browser keeps an agent's tab focused for exactly this span.
@@ -4241,6 +4254,7 @@ function captureRootRunTermination(input: {
   >;
   readonly startTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"];
   readonly interruptTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"];
+  readonly closeSessionOnStop?: true;
   readonly messageText?: string;
   readonly initialProviderTurnId?: ProviderTurnId | null;
   readonly onStartFailure?: (
@@ -4435,6 +4449,9 @@ function captureRootRunTermination(input: {
             }),
           startTurn: input.startTurn ?? (() => Effect.void),
           interruptTurn: input.interruptTurn ?? (() => Effect.void),
+          ...(input.closeSessionOnStop === undefined
+            ? {}
+            : { closeSessionOnStop: input.closeSessionOnStop }),
           hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread,
         } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
         run: {
