@@ -17642,6 +17642,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
                 )
               : promptText;
+            // A command keeps its own turn, where the skill it names can also expand.
+            if (steerText !== promptText && SLASH_COMMAND_PATTERN.test(promptText)) {
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CLAUDE_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+            }
             const prompt = yield* makeClaudeUserMessageWithAttachments({
               text: steerText,
               attachments: turnInput.message.attachments,

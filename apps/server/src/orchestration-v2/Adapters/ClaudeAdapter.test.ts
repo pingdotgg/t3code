@@ -4314,6 +4314,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(blocks.some((b) => b.startsWith("/review")));
         assert.include(blocks.join("\n"), "$review the diff");
 
+        const declined = yield* h.steerTurn(turn, "/compact then $full-send").pipe(Effect.flip);
+        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
         yield* h.steerTurn(turn, "$full-send");
         yield* h.steerTurn(turn, "$deploy");
         yield* h.steerTurn(turn, "then fix it with $full-send . Ask it");
