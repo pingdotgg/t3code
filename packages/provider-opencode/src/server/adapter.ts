@@ -3141,7 +3141,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               threadId: turn.threadId,
               runId: turn.runId,
               nodeId: turn.rootNodeId,
-              providerThreadId: state.providerThread.id,
+              // Native forks change thread IDs; keep the one this turn started on.
+              providerThreadId: turn.providerThreadId,
               providerTurnId: turn.providerTurnId,
               nativeItemRef: providerRef(nativeItemId, "weak"),
               parentItemId: null,

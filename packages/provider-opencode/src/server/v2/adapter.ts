@@ -1755,6 +1755,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             completedAt,
             updatedAt,
           ),
+          // Native forks change thread IDs; keep the one this turn started on.
+          providerThreadId: turn.providerTurn.providerThreadId,
           nodeId: turn.input.rootNodeId,
           type: "compaction",
           driver,
