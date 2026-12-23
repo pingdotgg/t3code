@@ -165,7 +165,8 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
       event.type === "dir"
         ? event.args.map(remoteObjectText).join(" ")
         : consoleArgsText(event.args);
-    return { level, text };
+    // Chrome sends only the message; its own console adds this prefix.
+    return { level, text: event.type === "assert" ? `Assertion failed: ${text}` : text };
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;

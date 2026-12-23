@@ -513,6 +513,46 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it("keeps a turn the reader expanded open when the next run starts", async () => {
+    const readRunId = RunId.make("read-run");
+    const nextRunId = RunId.make("next-run");
+    const settled = { startedAt: CREATED_AT, completedAt: CREATED_AT };
+    const entries = [
+      message("Check the services", { runId: readRunId }, "prompt"),
+      message("Interim findings", { role: "assistant", runId: readRunId }, "interim"),
+      work("work-step", { runId: readRunId, label: "Ran check", tone: "tool" }),
+      work("work-test", { runId: readRunId, label: "Ran tests", tone: "tool" }),
+      message("Done", { role: "assistant", runId: readRunId }, "final"),
+    ];
+    const props = {
+      ...baseProps(),
+      latestRun: { runId: readRunId, status: "completed" as const, ...settled },
+    };
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    await click(screen.button(/^Worked for/));
+    expect(screen.text()).toContain("Interim findings");
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        isWorking
+        runningRunId={nextRunId}
+        latestRun={{
+          runId: nextRunId,
+          status: "running",
+          startedAt: CREATED_AT,
+          completedAt: null,
+        }}
+        timelineEntries={[...entries, message("Follow-up", { runId: nextRunId }, "follow-up")]}
+      />,
+    );
+
+    expect(screen.text()).toContain("Follow-up");
+    expect(screen.text()).toContain("Interim findings");
+  });
+
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
@@ -1467,7 +1507,9 @@ describe("MessagesTimeline citations", () => {
       routeThreadKey,
       activeThreadKey: routeThreadKey,
       isServerThread: false,
-      serverProjection: null,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
       threadStatus: "live",
       activeActivityRun: null,
       activeRunningTurnId: null,

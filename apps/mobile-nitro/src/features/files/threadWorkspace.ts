@@ -17,7 +17,7 @@ import {
  * NewTaskFiles browses it.
  */
 export function useThreadWorkspace(threadRef: ScopedThreadRef) {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
