@@ -2518,7 +2518,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const child = call.child;
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
-          if (nested.background && status !== "failed") continue;
+          if (nested.background) continue;
           yield* settleCall(nested, status === "completed" ? "interrupted" : status);
         }
         if (child.active !== undefined && status !== "completed") {
@@ -2665,13 +2665,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
+      // Background subagents have their own sessions, so only losing OpenCode's session ends them.
+      const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
       state.active = undefined;
       for (const inboxID of turn.steers.keys()) state.strandedSteers.add(inboxID);
       for (const entry of pending.values()) {
         const background = callsAbove(entry.sessionId).some((call) => call.background);
         if (
           entry.sessionId === state.sessionId ||
-          (entry.turn === turn && !(background && terminal.status !== "failed"))
+          (entry.turn === turn && (endsBackground || !background))
         ) {
           yield* settleRequest(entry, "cancelled");
         }
@@ -2692,7 +2694,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       for (const call of Array.from(state.calls.values())) {
         if (call.turn !== turn) continue;
-        if (call.background && terminal.status !== "failed") continue;
+        if (call.background && !endsBackground) continue;
         yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
       }
       if (state.subagent !== undefined) {
@@ -2782,6 +2784,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               status: "failed",
               failure: terminal.failure,
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
+              ...(!endsBackground && runningCalls(state).some((call) => call.background)
+                ? { childTurnsContinue: true as const }
+                : {}),
               ...(turn.retry === undefined
                 ? {}
                 : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
