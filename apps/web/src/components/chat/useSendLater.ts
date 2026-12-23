@@ -187,8 +187,9 @@ export function useSendLater(input: {
     const prompt = readSendablePrompt(thread, target);
     if (prompt === null) return;
     savingRef.current = true;
-    const freshArm = readFreshSessionArm(scopedThreadKey(target));
-    // Cleared first, so Send cannot post the same text while the task is being saved.
+    // Both taken first, so a message sent while the task is being saved cannot use them too.
+    const freshSession = readFreshSessionArm(scopedThreadKey(target)) !== undefined;
+    disarmFreshSession(scopedThreadKey(target));
     useComposerDraftStore.getState().setPrompt(target, "");
     // The task runs with the thread's mode, which a normal send would update to the one shown.
     const modeResult =
@@ -207,19 +208,19 @@ export function useSendLater(input: {
               prompt,
               runAt,
               thread: { ...thread, runtimeMode },
-              freshSession: freshArm !== undefined,
+              freshSession,
               creationSource: "web",
             }),
           });
     savingRef.current = false;
     if (result._tag === "Failure") {
       restorePrompt(target, prompt);
+      if (freshSession) armFreshSession(scopedThreadKey(target));
       if (!isAtomCommandInterrupted(result)) {
         reportFailure(gt`Could not schedule the message`, squashAtomCommandFailure(result));
       }
       return;
     }
-    if (freshArm !== undefined) disarmFreshSession(scopedThreadKey(target), freshArm);
     const { id } = result.value.task;
     const toastId = toastManager.add(
       stackedThreadToast({
@@ -230,7 +231,7 @@ export function useSendLater(input: {
           children: gt`Undo`,
           onClick: () => {
             toastManager.close(toastId);
-            void undo(target, id, prompt, freshArm !== undefined);
+            void undo(target, id, prompt, freshSession);
           },
         },
       }),
