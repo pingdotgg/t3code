@@ -1004,14 +1004,21 @@ export const click = async (
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  // Set only while the missing-target wait, not the caller's timeout, bounds the click.
+  // Set only when the missing-target wait, not the caller's timeout, ended the click.
   let missingAfterMs: number | undefined;
   try {
-    // Below the grace the scroll's own auto-wait already covers a missing target.
+    // With less time left the scroll's own auto-wait already covers a missing target.
     if (locator !== null && failFastOnMissing && remaining() > MISSING_TARGET_MS) {
-      missingAfterMs = MISSING_TARGET_MS;
-      await locator.waitFor({ state: "attached", timeout: MISSING_TARGET_MS });
-      missingAfterMs = undefined;
+      try {
+        await locator.waitFor({ state: "attached", timeout: MISSING_TARGET_MS });
+      } catch (cause) {
+        if (!isTimeout(cause)) throw cause;
+        // A busy page times out too, even when the target exists.
+        if ((await countMatches(locator)) === 0) {
+          missingAfterMs = MISSING_TARGET_MS;
+          throw cause;
+        }
+      }
     }
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
@@ -1019,6 +1026,18 @@ export const click = async (
       ? cause
       : await namedTargetTimeout("click", locator, cause, missingAfterMs);
   }
+};
+
+/** Undefined when the page did not answer in time. */
+const countMatches = (locator: Locator) => {
+  // The host's reply must still beat the broker's short grace after the operation timeout.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    locator.count().catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
 };
 
 // A count after the timeout cannot establish dispatch. A click can time out waiting for navigation.
@@ -1029,14 +1048,7 @@ const namedTargetTimeout = async (
   missingAfterMs?: number,
 ) => {
   if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
-  // The host's reply must still beat the broker's short grace after the operation timeout.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const matches = await Promise.race([
-    locator.count().catch(() => undefined),
-    new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
-    }),
-  ]).finally(() => clearTimeout(timer));
+  const matches = missingAfterMs === undefined ? await countMatches(locator) : 0;
   const warning =
     action === "click" ? "Click dispatch is unknown. Check the page before retrying. " : "";
   const reason =
@@ -1046,7 +1058,7 @@ const namedTargetTimeout = async (
         ? "No elements matched after the timeout. Take a fresh snapshot and use its locator."
         : `After the timeout, ${matches} element${matches === 1 ? "" : "s"} matched.`;
   const message = withActionabilityReason(
-    matches === 0 && missingAfterMs !== undefined
+    missingAfterMs !== undefined
       ? `No elements matched after ${missingAfterMs}ms, so nothing was clicked. Take a fresh snapshot and use its locator.`
       : warning + reason,
     cause,

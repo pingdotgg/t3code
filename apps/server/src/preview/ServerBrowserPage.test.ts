@@ -765,6 +765,41 @@ describe("server browser click", () => {
     });
     expect(clicks).toHaveLength(1);
   });
+
+  it.each([1, undefined])(
+    "keeps the full timeout when the short wait ends with %s matches",
+    async (matches) => {
+      vi.useFakeTimers();
+      try {
+        const clicks: Array<unknown> = [];
+        const page = {
+          locator: () => ({
+            // A busy page misses the wait's deadline although the target is there.
+            waitFor: async () => {
+              throw Object.assign(new Error("Timeout exceeded."), { name: "TimeoutError" });
+            },
+            count: () => (matches === undefined ? new Promise(() => {}) : Promise.resolve(matches)),
+            scrollIntoViewIfNeeded: async () => {},
+            boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
+            click: async (options: unknown) => {
+              clicks.push(options);
+            },
+          }),
+          once: () => {},
+          off: () => {},
+        } as unknown as Page;
+
+        const clicked = ServerBrowserPage.click(page, { selector: "#save" }).catch(
+          (error: unknown) => error,
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await clicked).toEqual({ x: 10, y: 10 });
+        expect(clicks).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("recording encoder cursor", () => {
