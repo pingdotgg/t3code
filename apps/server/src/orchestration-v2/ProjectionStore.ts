@@ -14413,9 +14413,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (candidates.length === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
               }
-              const candidateIds = [
-                ...new Set(candidates.map((row) => ThreadId.make(row.thread_id))),
-              ];
+              const candidateIds = candidates.map((row) => ThreadId.make(row.thread_id));
               const childIds = new Set(
                 candidates.flatMap((row) => (row.is_child === 1 ? [row.thread_id] : [])),
               );
