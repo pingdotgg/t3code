@@ -732,6 +732,24 @@ describe("v2 thread shell lists", () => {
       threads: [root, child, ended],
     });
     expect(registry.get(inputs)).toEqual([]);
+    // The same change as single-row updates, which reuse the previous roll-up.
+    let live: OrchestrationV2ShellSnapshot = {
+      ...v2ShellSnapshot,
+      threads: [root, child, { ...ended, runningSubagentCount: 1 }],
+    };
+    registry.set(snapshotAtom(environmentId), live);
+    for (const [index, runningSubagentCount] of [0, 1].entries()) {
+      live = applyShellStreamEvent(live, {
+        kind: "thread.updated",
+        sequence: live.snapshotSequence + index + 1,
+        location: "active",
+        thread: { ...ended, runningSubagentCount },
+      });
+      registry.set(snapshotAtom(environmentId), live);
+      expect(registry.get(parent)?.pendingSubagentRequest ?? null).toBe(
+        runningSubagentCount === 0 ? null : "approval",
+      );
+    }
 
     // A question stops at the running reviewer and reaches the root once the reviewer stops.
     const question = {

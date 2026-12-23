@@ -664,6 +664,7 @@ function sameSubagentRequestFields(
     (previous.delegatedFrom === undefined) === (next.delegatedFrom === undefined) &&
     previous.status === next.status &&
     isChildRunLive(previous) === isChildRunLive(next) &&
+    requestOutlivesRun(previous) === requestOutlivesRun(next) &&
     sameData(previous.latestRunRequestedAt, next.latestRunRequestedAt) &&
     sameData(previous.latestRunCompletedAt, next.latestRunCompletedAt) &&
     sameData(previous.pendingRuntimeRequest, next.pendingRuntimeRequest) &&
