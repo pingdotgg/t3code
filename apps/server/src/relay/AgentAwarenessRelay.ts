@@ -1,12 +1,11 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
-  ThreadId,
-  type EnvironmentId,
   type OrchestrationV2DomainEvent,
-  type Project,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
 import {
   RelayApi,
   RelayAgentActivityPublishRateLimitedError,
@@ -336,6 +335,11 @@ interface SubagentWait extends SubagentRequestAwareness {
 
 const waitingUser = (thread: AgentAwarenessThread | null) =>
   thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
+
+const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
+  thread.lineage.sideChat === true &&
+  thread.archivedAt === null &&
+  projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
 
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
@@ -722,8 +726,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
       hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
-    if (threadShell !== null && !isListedThreadLineage(threadShell.lineage) && !relayMayHoldRow) {
-      // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
+    if (
+      threadShell !== null &&
+      !isListedThreadLineage(threadShell.lineage) &&
+      !relayMayHoldRow &&
+      !heldCompletions.has(threadId) &&
+      !hasSideChatResult(environmentId, threadShell)
+    ) {
+      // Subagents and unfinished side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
     const thread =
