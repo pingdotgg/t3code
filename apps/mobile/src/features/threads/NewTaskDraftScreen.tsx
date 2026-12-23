@@ -16,8 +16,9 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -53,6 +54,9 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { usageLimitedStartPrompt } from "@t3tools/shared/usageLimitsCopy";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
@@ -109,6 +113,36 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 // so the project and environment pickers move into the composer controls instead.
 const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const HEADING_PROJECT_SLOT = "\uE000";
+
+/** Resolves false when the model is out of usage and the user would rather pick another. */
+function confirmUsageLimitedStart(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  locale: string,
+  m: MessageResolver,
+): Promise<boolean> {
+  const limited = usageLimitedStartPrompt(
+    {
+      selections: [selection],
+      providers,
+      now: Date.now(),
+      formatReset: (resetsAt) =>
+        new Date(resetsAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }),
+    },
+    m,
+  );
+  if (limited === null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    void Dialog.confirm({
+      title: limited.title,
+      message: limited.message,
+      cancelText: limited.chooseModel,
+      confirmText: limited.startAnyway,
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+}
 
 function NewTaskWorkspaceIcon(props: {
   readonly workspaceMode: "local" | "worktree";
@@ -168,6 +202,7 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -698,14 +733,28 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    // Submitting keeps an incoming share out of the draft while the question is open.
+    flow.setSubmitting(true);
+    const startNow = await confirmUsageLimitedStart(
+      modelSelection,
+      selectedEnvironmentServerConfig?.providers ?? [],
+      locale,
+      m,
+    );
+    if (!startNow) {
+      flow.setSubmitting(false);
+      openContextPicker("NewTaskThreadSettings");
+      return null;
+    }
+
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
     if (!message) {
+      flow.setSubmitting(false);
       return null;
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
-    flow.setSubmitting(true);
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
@@ -761,7 +810,11 @@ export function NewTaskDraftScreen(props: {
     navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
   };
   const openContextPicker = (
-    routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
+    routeName:
+      | "NewTaskBranch"
+      | "NewTaskEnvironment"
+      | "NewTaskRepositories"
+      | "NewTaskThreadSettings",
   ) => {
     if (isComposerInteractionLocked) {
       return;

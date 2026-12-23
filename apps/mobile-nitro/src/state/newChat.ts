@@ -19,12 +19,13 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { usageLimitedStartPrompt } from "@t3tools/shared/usageLimitsCopy";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
-import { m as mNow } from "../i18n/messages.ts";
+import { currentFormattingLocale, m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
@@ -322,6 +323,32 @@ export function defaultWorkspaceMode(
   return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
     ? "worktree"
     : "local";
+}
+
+/** What to ask before `draft` starts on a model that is out of usage, or null to start at once. */
+export function newChatUsageLimit(draft: NewChatDraft) {
+  const { environmentId, projectId, threadId } = draft;
+  if (environmentId === null || projectId === null) return null;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const project = appAtomRegistry.get(
+    environmentProjects.projectAtom({ environmentId, projectId }),
+  );
+  const selection =
+    appAtomRegistry.get(composerSettingsAtom({ environmentId, threadId })).modelSelection ??
+    defaultNewThreadModel(config, project);
+  return usageLimitedStartPrompt(
+    {
+      selections: selection === null ? [] : [selection],
+      providers: config?.providers ?? [],
+      now: Date.now(),
+      formatReset: (resetsAt) =>
+        new Date(resetsAt).toLocaleString(currentFormattingLocale(), {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
+    },
+    mNow,
+  );
 }
 
 /**

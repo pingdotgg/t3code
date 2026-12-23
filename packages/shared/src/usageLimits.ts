@@ -191,6 +191,45 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/**
+ * The selections a new thread cannot use right now, with when each one's usage returns (null when
+ * unknown). A failed limits read keeps its last bars, which are not evidence of the current state.
+ */
+export function usageLimitedSelections(input: {
+  readonly selections: ReadonlyArray<ModelSelection>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly now: number;
+}) {
+  return input.selections.flatMap(({ instanceId, model }) => {
+    const provider = input.providers.find((entry) => entry.instanceId === instanceId);
+    if (!provider || provider.usageLimits?.unavailable) return [];
+    let window = exhaustedUsageWindow(provider, input.now, model);
+    if (!window) return [];
+    // A spent weekly limit outlasts a spent session, so follow the resets to the last one.
+    let resetsAt: string | null = null;
+    while (window) {
+      resetsAt = window.resetsAt ?? null;
+      const reset = Date.parse(resetsAt ?? "");
+      if (!Number.isFinite(reset)) {
+        resetsAt = null;
+        break;
+      }
+      window = exhaustedUsageWindow(provider, reset, model);
+    }
+    const entry = provider.models.find(
+      ({ slug, aliases }) => slug === model || aliases?.includes(model),
+    );
+    return [
+      {
+        providerName:
+          provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
+        modelName: entry?.name ?? model,
+        resetsAt,
+      },
+    ];
+  });
+}
+
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */

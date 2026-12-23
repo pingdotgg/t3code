@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -21,6 +22,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { usageLimitedStartPrompt } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -49,6 +51,60 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+describe("starting a thread on a model out of usage", () => {
+  const claude = ProviderInstanceId.make("claude");
+  const spentFable = {
+    id: "seven_day_fable",
+    kind: "weekly",
+    label: "Fable",
+    usedPercent: 100,
+    resetsAt: "2026-09-05T00:00:00.000Z",
+  } as const;
+  const spentSession = { ...window, usedPercent: 100 };
+  const ask = (
+    models: ReadonlyArray<string>,
+    windows: ReadonlyArray<ServerProviderUsageWindow>,
+    { at = now, failed = false } = {},
+  ) =>
+    usageLimitedStartPrompt({
+      selections: models.map((model) => ({ instanceId: claude, model })),
+      providers: [
+        provider({
+          instanceId: claude,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: "2026-09-03T11:00:00.000Z",
+            windows,
+            ...(failed ? { unavailable: { reason: "probeFailed" as const } } : {}),
+          },
+        }),
+      ],
+      now: at,
+      formatReset: (resetsAt) => resetsAt,
+    });
+
+  it("asks only about the spent model family and names the last reset", () => {
+    expect(ask(["claude-opus-5-6"], [spentFable])).toBeNull();
+    const both = ask(["claude-fable-5-2", "claude-opus-5-6"], [spentFable]);
+    expect(both?.message).toContain("claude-fable-5-2");
+    expect(both?.message).not.toContain("claude-opus-5-6");
+    expect(ask(["claude-fable-5-2"], [spentSession, spentFable])?.message).toContain(
+      `resets ${spentFable.resetsAt}`,
+    );
+    expect(ask(["claude-opus-5-6"], [{ ...spentSession, resetsAt: undefined }])?.message).toContain(
+      "reset time unknown",
+    );
+  });
+
+  it("starts at once without current evidence of a spent limit", () => {
+    expect(ask(["claude-opus-5-6"], [])).toBeNull();
+    expect(ask(["claude-opus-5-6"], [spentSession], { failed: true })).toBeNull();
+    expect(
+      ask(["claude-opus-5-6"], [spentSession], { at: Date.parse(spentSession.resetsAt) }),
+    ).toBeNull();
+  });
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };

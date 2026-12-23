@@ -614,6 +614,8 @@ export const Composer = memo(function Composer(props: {
     /** The records the text's mention chips name. */
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
+  /** Asked before `onSend` takes the draft; false leaves the draft untouched. */
+  readonly confirmSend?: () => Promise<boolean>;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
@@ -1301,6 +1303,14 @@ export const Composer = memo(function Composer(props: {
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
       return;
+    }
+    if (props.confirmSend) {
+      if (!(await props.confirmSend())) return;
+      // A share can land in the draft while the question is open.
+      if (draftRef.current !== typed || !attachmentsCurrent()) {
+        setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
+        return;
+      }
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {

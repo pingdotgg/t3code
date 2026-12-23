@@ -16,6 +16,7 @@ import {
   limitsNotice as limitsNoticeWith,
   type ResetCreditChoice,
   resetCountdown,
+  usageLimitedSelections,
 } from "./usageLimits.ts";
 
 const MINUTE = 60_000;
@@ -189,4 +190,40 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/**
+ * What to ask before starting a thread on models that are out of usage, or null to start at once.
+ * @public
+ */
+export function usageLimitedStartPrompt(
+  input: Parameters<typeof usageLimitedSelections>[0] & {
+    readonly formatReset: (resetsAt: string) => string;
+  },
+  resolve: M = mSource,
+) {
+  const limited = usageLimitedSelections(input);
+  const [first] = limited;
+  if (!first) return null;
+  const lines = limited.map(({ modelName, providerName, resetsAt }) =>
+    resetsAt === null
+      ? resolve(msg`${{ model: modelName }} · ${{ provider: providerName }} · reset time unknown`)
+      : resolve(
+          msg`${{ model: modelName }} · ${{ provider: providerName }} · resets ${{ time: input.formatReset(resetsAt) }}`,
+        ),
+  );
+  return {
+    // Web's confirm dialog takes the line that ends in a question mark as its title.
+    title:
+      limited.length === 1
+        ? resolve(msg`${{ model: first.modelName }} is out of usage. Start anyway?`)
+        : resolve(msg("Some models are out of usage. Start anyway?")),
+    message: [
+      ...lines,
+      "",
+      resolve(msg("Usage data can be out of date, so you can still start the thread.")),
+    ].join("\n"),
+    startAnyway: resolve(msg("Start anyway")),
+    chooseModel: resolve(msg("Choose another model")),
+  };
 }

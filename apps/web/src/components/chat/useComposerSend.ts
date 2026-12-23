@@ -25,6 +25,7 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { usageLimitedStartPrompt } from "@t3tools/shared/usageLimitsCopy";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -112,8 +113,10 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
+import { requestConfirmDialog } from "../../confirmDialog";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { runMobileComposerTransition } from "./draftHeroTransition";
-import { useClientSettingsHydrated } from "../../hooks/useSettings";
+import { getClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentPresentations } from "../../state/presentation";
 import {
@@ -1151,6 +1154,64 @@ export function useComposerSend(input: ComposerSendInput) {
         m(msg("Select a base branch before sending in New worktree mode.")),
       );
       return;
+    }
+    if (isLocalDraftThread || multipleModelSelections !== null) {
+      const now = Date.now();
+      const limited = usageLimitedStartPrompt(
+        {
+          selections: multipleModelSelections ?? [ctxSelectedModelSelection],
+          providers: providerInstanceEntries.map((entry) => entry.snapshot),
+          now,
+          formatReset: (resetsAt) =>
+            formatUpcomingTimestamp(
+              resetsAt,
+              getClientSettings().timestampFormat,
+              now,
+              undefined,
+              m,
+            ),
+        },
+        m,
+      );
+      if (limited) {
+        const draftBeforeAnswer = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        sendInFlightRef.current = true;
+        const startAnyway = await (
+          requestConfirmDialog(`${limited.title}\n${limited.message}`, {
+            confirmLabel: limited.startAnyway,
+            cancelLabel: limited.chooseModel,
+          }) ?? Promise.resolve(true)
+        ).finally(() => {
+          sendInFlightRef.current = false;
+        });
+        if (!startAnyway) {
+          if (isCurrentRouteThread()) composerRef.current?.openModelPicker();
+          return;
+        }
+        // Model and effort shortcuts still work behind the dialog.
+        const liveContext = isCurrentRouteThread()
+          ? composerRef.current?.getSendContext()
+          : undefined;
+        if (
+          (liveContext &&
+            !Equal.equals(
+              liveContext.multipleModelSelections ?? liveContext.selectedModelSelection,
+              multipleModelSelections ?? ctxSelectedModelSelection,
+            )) ||
+          composerDraftContentChanged(
+            draftBeforeAnswer,
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          )
+        ) {
+          setThreadError(
+            threadIdForSend,
+            m(msg("Draft changed while preparing this message. Review it and send again.")),
+          );
+          return;
+        }
+      }
     }
     const prepareWorktree = baseBranchForWorktree !== null;
     // A project may set its worktrees up with its own commands, which run only once a person

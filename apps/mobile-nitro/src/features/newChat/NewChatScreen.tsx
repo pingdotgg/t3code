@@ -36,6 +36,7 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
+  newChatUsageLimit,
   resetNewChat,
   sendNewChat,
   startNewChat,
@@ -53,9 +54,10 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { alert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
+import { openModelPicker } from "../modelPicker/ModelPicker.tsx";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
@@ -313,6 +315,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (environmentId === null) return;
     dismissKeyboard();
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
+  };
+
+  const confirmSend = async () => {
+    const limited = newChatUsageLimit(effective);
+    if (limited === null) return true;
+    const answer = await showAlert(limited.title, limited.message, [
+      { title: limited.chooseModel, style: "cancel" },
+      { title: limited.startAnyway },
+    ]);
+    if (answer === 1) return true;
+    if (threadRef !== null) openModelPicker(threadRef);
+    return false;
   };
 
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
@@ -641,6 +655,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           accessory={accessory}
           onFocusChange={setFocused}
           onSend={send}
+          confirmSend={confirmSend}
         />
       )}
     </KeyboardInset>

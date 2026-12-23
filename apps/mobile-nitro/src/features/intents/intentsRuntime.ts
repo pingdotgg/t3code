@@ -15,7 +15,12 @@ import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { startNewChat } from "../../state/newChat.ts";
+import {
+  newChatDraftAtom,
+  newChatUsageLimit,
+  selectNewChatProject,
+  startNewChat,
+} from "../../state/newChat.ts";
 import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -27,6 +32,7 @@ import {
   environmentThreadShells,
   sendMessage,
 } from "../../state/threads.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 import { buildIntentCatalog, type IntentCatalogSource } from "./intentCatalog.ts";
 
 const CATALOG_PUBLISH_DELAY_MS = 1_000;
@@ -179,16 +185,35 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       }
       if (expired()) return expiredReply();
       const threadId = ThreadId.make(randomUUID());
+      const draft = {
+        threadId,
+        environmentId: request.environmentId,
+        projectId: request.projectId,
+        workspaceMode: null,
+        baseBranch: null,
+        startFromOrigin: null,
+        repositories: null,
+      };
+      // An intent has no way to ask, so the text moves to the composer, which does.
+      if (newChatUsageLimit(draft) !== null) {
+        openAppLink({ kind: "new-chat" });
+        selectNewChatProject(request.environmentId, request.projectId);
+        const opened = appAtomRegistry.get(newChatDraftAtom);
+        if (opened !== null) {
+          queueComposerDraft(
+            { environmentId: request.environmentId, threadId: opened.threadId },
+            request.text,
+          );
+        }
+        return {
+          ok: false,
+          message: m(
+            msg("The model is out of usage. Your message is in a new draft, ready to send."),
+          ),
+        };
+      }
       const started = await startNewChat({
-        draft: {
-          threadId,
-          environmentId: request.environmentId,
-          projectId: request.projectId,
-          workspaceMode: null,
-          baseBranch: null,
-          startFromOrigin: null,
-          repositories: null,
-        },
+        draft,
         text: request.text,
         attachments: [],
         currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
