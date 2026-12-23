@@ -562,19 +562,20 @@ export const make = Effect.gen(function* () {
       : platform === "win32"
         ? `${environment.ProgramData};${environment.APPDATA}`
         : "/etc/xdg");
+  const isFullPath = (directory: string) =>
+    platform === "win32" ? /^(?:[a-z]:[\\/]|\\\\)/i.test(directory) : directory.startsWith("/");
+  const xdgConfigHome = environment.XDG_CONFIG_HOME ?? "";
   const configDirectories = (
     environment.GLAB_CONFIG_DIR
       ? [environment.GLAB_CONFIG_DIR]
       : [
           `${home}/.config/glab-cli`,
-          `${environment.XDG_CONFIG_HOME || platformConfigHome}/glab-cli`,
+          `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
           ...systemConfigHomes
             .split(platform === "win32" ? ";" : ":")
             .map((directory) => `${directory}/glab-cli`),
         ]
-  ).filter((directory) =>
-    platform === "win32" ? /^(?:[a-z]:[\\/]|\\\\)/i.test(directory) : directory.startsWith("/"),
-  );
+  ).filter(isFullPath);
 
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
   // The file holds tokens, so its errors are dropped unread.
