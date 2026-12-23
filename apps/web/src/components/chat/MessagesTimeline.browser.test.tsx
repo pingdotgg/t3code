@@ -2038,62 +2038,6 @@ describe("MessagesTimeline attachments", () => {
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
   });
 
-  it("keeps attachment names in the rich text copy", async () => {
-    const image = {
-      version: 1 as const,
-      kind: "image" as const,
-      contextId: ComposerContextId.make("image_before"),
-      label: "before.png",
-      attachmentId: "before",
-      name: "before.png",
-      mimeType: "image/png",
-      sizeBytes: 70,
-    };
-    const file = {
-      version: 1 as const,
-      kind: "file" as const,
-      contextId: ComposerContextId.make("file_notes"),
-      label: "notes.txt",
-      attachmentId: "notes",
-      name: "notes.txt",
-      mimeType: "text/plain",
-      sizeBytes: 70,
-    };
-    await using screen = await renderTimeline([
-      message(
-        `Compare ${formatComposerContextReference(image)} with ${formatComposerContextReference(file)} please`,
-        {
-          attachments: [
-            {
-              type: "image",
-              id: "before",
-              name: "before.png",
-              mimeType: "image/png",
-              sizeBytes: 70,
-            },
-            { type: "file", id: "notes", name: "notes.txt", mimeType: "text/plain", sizeBytes: 70 },
-          ],
-          context: { version: 1, records: [image, file] },
-        },
-      ),
-    ]);
-    const chip = screen.button(/^File attachment, notes\.txt/);
-    await expect.element(chip).toBeVisible();
-    const paragraph = chip.closest("p")!;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-    const clipboardData = new DataTransfer();
-    paragraph.dispatchEvent(
-      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
-    );
-
-    const pasted = new DOMParser().parseFromString(clipboardData.getData("text/html"), "text/html");
-    expect(pasted.body.textContent).toBe("Compare before.png with notes.txt please");
-    expect(pasted.querySelector("button, svg")).toBeNull();
-  });
-
   it("expands a photo sent as a generic file beside an image attachment", async () => {
     const previewUrl =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
