@@ -225,10 +225,10 @@ it("hides and restores an environment's threads and drafts from the project pick
   await expect.element(draft).toBeInTheDocument();
 });
 
-it("tracks sidebar swipes through cancellation, reversal, grouping and an immediate thread click", async () => {
-  using stack = new DisposableStack();
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  const { threads } = setupProjectPicker(stack, 59);
+async function renderSwipeSidebar(extra: number, initialPath: string) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel"));
+  const { threads } = setupProjectPicker(stack.use(new DisposableStack()), extra);
   vi.mocked(useEnvironmentScope).mockReturnValue(true);
   stack.defer(() => vi.mocked(useEnvironmentScope).mockRestore());
   const unpin = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
@@ -255,7 +255,7 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     onTrackpadScrollBegin: vi.fn((_listener: () => void) => () => {}),
     onTrackpadScrollEnd: vi.fn((_listener: () => void) => () => {}),
   };
-  using _bridge = stubGlobal("desktopBridge", bridge);
+  stack.use(stubGlobal("desktopBridge", bridge));
   const routeReveal = { observedKey: null, pendingKey: null };
   const sidebarSwipe = new ProjectSwipeSession();
   const root = createRootRoute({
@@ -270,17 +270,16 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/remote/thread-1"] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   // Traversal needs the live route params during a swipe.
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const screen = stack.use(await render(<RouterProvider router={router} />, { router: false }));
   const [begin] = bridge.onTrackpadScrollBegin.mock.lastCall!;
   const [end] = bridge.onTrackpadScrollEnd.mock.lastCall!;
   const list = screen.container.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!;
   const icon = screen.container.querySelector<HTMLElement>("[data-project-swipe-icon]")!;
   const panel = list.parentElement!;
   const outgoing = (node: HTMLElement) => node.parentElement!.lastElementChild as HTMLElement;
-  const rows = (node: Element) => node.querySelectorAll("[data-thread-item]").length;
   const scope = () => useUiStateStore.getState().sidebarProjectScopeKeys;
   // Chromium otherwise derives mouse notches from round synthetic trackpad distances.
   const wheel = (deltaX: number, deltaY = 0, wheelDeltaX = -Math.sign(deltaX)) => {
@@ -303,6 +302,16 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
       expect(parent.childElementCount).toBe(1);
     }
   };
+  const gesture = { begin, end, wheel, swipe, settled, scope };
+  return { app: stack.move(), screen, router, list, icon, panel, outgoing, gesture, first, unpin };
+}
+
+it("tracks sidebar swipes through cancellation, reversal and grouping", async () => {
+  const fixture = await renderSwipeSidebar(59, "/remote/thread-1");
+  await using _app = fixture.app;
+  const { screen, router, list, icon, panel, outgoing } = fixture;
+  const { begin, end, wheel, swipe, settled, scope } = fixture.gesture;
+  const rows = (node: Element) => node.querySelectorAll("[data-thread-item]").length;
   const bounce = async (direction: -1 | 1) => {
     const before = scope();
     begin();
@@ -437,7 +446,14 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   await settled(0);
   wheel(-30);
   expect(list.inert).toBe(false);
+});
 
+it("routes clicks to the visible row or action during a sidebar swipe", async () => {
+  const fixture = await renderSwipeSidebar(1, "/local/thread-200");
+  await using app = fixture.app;
+  const { router, list, panel, outgoing, first, unpin } = fixture;
+  const { begin, end, wheel, swipe, settled, scope } = fixture.gesture;
+  await swipe(140, 1);
   // Start another gesture while the mouse button is still down.
   panel.addEventListener(
     "pointerdown",
@@ -449,7 +465,7 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     true,
   );
   const selection = useThreadSelectionStore.getState();
-  stack.defer(() => selection.clearSelection());
+  app.defer(() => selection.clearSelection());
   const press = async (
     distance: number,
     side: "incoming" | "outgoing",
