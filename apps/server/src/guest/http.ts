@@ -111,21 +111,24 @@ const redeemRoute = HttpRouter.add(
   Effect.gen(function* () {
     const body = yield* readJson.pipe(Effect.flatMap(decodeRedeem), Effect.option);
     if (body._tag === "None") return yield* badRequest;
+    const request = yield* HttpServerRequest.HttpServerRequest;
     const guestShares = yield* GuestShareService;
-    return yield* guestShares.redeem(body.value).pipe(
-      Effect.flatMap(({ token, shareId }) =>
-        HttpServerResponse.empty({ status: 204, headers: NO_STORE }).pipe(
-          HttpServerResponse.setCookie(guestSessionCookieName(shareId), token, {
-            httpOnly: true,
-            secure: true,
-            sameSite: "strict",
-            path: GUEST_ROUTE_PREFIX,
-            maxAge: Duration.millis(GUEST_SHARE_TTL_MS),
-          }),
+    return yield* guestShares
+      .redeem(body.value, (shareId) => sessionFor(request, shareId))
+      .pipe(
+        Effect.flatMap(({ token, shareId }) =>
+          HttpServerResponse.empty({ status: 204, headers: NO_STORE }).pipe(
+            HttpServerResponse.setCookie(guestSessionCookieName(shareId), token, {
+              httpOnly: true,
+              secure: true,
+              sameSite: "strict",
+              path: GUEST_ROUTE_PREFIX,
+              maxAge: Duration.millis(GUEST_SHARE_TTL_MS),
+            }),
+          ),
         ),
-      ),
-      Effect.catchTags({ GuestShareAccessError: errorResponse }),
-    );
+        Effect.catchTags({ GuestShareAccessError: errorResponse }),
+      );
   }),
 );
 
@@ -163,6 +166,7 @@ const readSubmission = Effect.gen(function* () {
   const text = parts.text ?? "";
   const fields = yield* decodeSubmit({
     shareId: parts.shareId,
+    ...(parts.guestId === undefined ? {} : { guestId: parts.guestId }),
     // Form data sends every line break as CRLF; the textarea gave the guest LF.
     text: typeof text === "string" ? text.replaceAll("\r\n", "\n") : text,
   }).pipe(Effect.option);

@@ -21,6 +21,7 @@ export type GuestThreadModel = typeof GuestThreadModel.Type;
 
 export const GuestShareView = Schema.Struct({
   shareId: GuestShareId,
+  guestId: Schema.optionalKey(TrimmedNonEmptyString),
   title: Schema.String,
   guestName: TrimmedNonEmptyString,
   expiresAt: IsoDateTime,

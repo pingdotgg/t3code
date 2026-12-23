@@ -1,17 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  guestLinkCapacityMessage,
+  guestLinkReplacementMessage,
+  guestShareCreateInput,
+  guestShareStatusMessage,
+  type GuestShareCreateState,
+  PENDING_GUEST_MESSAGES_NOTICE,
+  visibleGuestLink,
+} from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  guestMessageAuthor,
+  pendingGuestMessageCount,
   type ChatAttachment,
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { msg, T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -26,6 +38,7 @@ import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -65,11 +78,22 @@ export function GuestShareDialogHost() {
   );
 }
 
-type CreateState =
-  | { readonly status: "idle" }
-  | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
-  | { readonly status: "failed"; readonly message: string };
+function CopyGuestLinkButton({ url }: { readonly url: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "guest link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying guest link."),
+      failureMessage: msg("Failed to copy guest link to the clipboard."),
+    },
+  });
+  return (
+    <Button size="sm" variant="outline" onClick={() => copyToClipboard(url)}>
+      {isCopied ? <CheckIcon /> : <CopyIcon />}
+      {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
+    </Button>
+  );
+}
 
 function GuestShareDialog({
   threadRef,
@@ -79,30 +103,60 @@ function GuestShareDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const activeShare = useThreadGuestShare(threadRef);
+  const m = useMessages();
+  const thread = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (detail) => detail?.projection.thread,
+  );
+  const threadDeleted = useAtomValue(
+    environmentThreadDetails.statusAtom(threadRef),
+    (status) => status === "deleted",
+  );
+  const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
+  const share = thread?.guestShare;
+  const hasPendingMessages = pendingGuestMessageCount(share) > 0;
+  const shareExpired = useDeadlinePassed(share ? Date.parse(share.expiresAt) : null);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target: {
-      target: "guest link",
-      unavailableMessage: msg("Clipboard API is unavailable while copying guest link."),
-      failureMessage: msg("Failed to copy guest link to the clipboard."),
-    },
+  const [state, setState] = useState<GuestShareCreateState>({ status: "idle" });
+  const createdExpired = useDeadlinePassed(
+    state.status === "created" ? Date.parse(state.share.expiresAt) : null,
+  );
+  const createdLink = visibleGuestLink(state, thread, {
+    deleted: threadDeleted,
+    expired: createdExpired,
   });
-  const [state, setState] = useState<CreateState>({ status: "idle" });
+  const supportsGuestLimit = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef.environmentId),
+    (config) => config?.guestShareLimits === true,
+  );
+  const [guestLimit, setGuestLimit] = useState("1");
+  const [unlimited, setUnlimited] = useState(false);
+  const input = guestShareCreateInput(
+    threadRef.threadId,
+    supportsGuestLimit ? { text: guestLimit, unlimited } : undefined,
+  );
 
+  const canSubmit =
+    canCreate &&
+    thread !== undefined &&
+    !threadDeleted &&
+    !hasPendingMessages &&
+    state.status !== "creating" &&
+    input !== null;
   const create = async () => {
+    if (!canSubmit) return;
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input,
     });
     if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
+      setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -130,41 +184,83 @@ function GuestShareDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
+              Guests see the thread as you do, including command output and the agent&apos;s
+              reasoning. You approve each message they send.
             </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {state.status === "created" ? (
-            <div className="flex items-center gap-2">
-              <Input
-                data-broadcast-field
-                readOnly
-                aria-label={gt`Guest link`}
-                value={state.url}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
-                {isCopied ? <CheckIcon /> : <CopyIcon />}
-                {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
-              </Button>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
-            </p>
-          )}
-          {state.status === "failed" ? (
-            <p role="alert" className="text-destructive text-xs">
-              {state.message}
-            </p>
-          ) : null}
+          <div className="flex flex-col gap-3">
+            {createdLink !== null ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <Input
+                    data-broadcast-field
+                    readOnly
+                    aria-label={gt`Guest link`}
+                    value={createdLink.url}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                  <CopyGuestLinkButton key={createdLink.share.id} url={createdLink.url} />
+                </div>
+                <p className="text-muted-foreground text-sm">
+                  {m(guestLinkCapacityMessage(createdLink.share))}
+                </p>
+              </>
+            ) : threadDeleted || thread === undefined ? (
+              <p role="status" className="text-muted-foreground text-sm">
+                {threadDeleted
+                  ? gt`This thread was deleted.`
+                  : threadLoadError !== null
+                    ? threadErrorText(threadLoadError, m)
+                    : gt`Checking for an active link…`}
+              </p>
+            ) : (
+              <>
+                {supportsGuestLimit ? (
+                  <div className="flex items-end gap-3">
+                    <label className="flex w-28 flex-col gap-1.5 text-sm">
+                      <T>Guest limit</T>
+                      <Input
+                        inputMode="numeric"
+                        value={unlimited ? "" : guestLimit}
+                        disabled={unlimited || state.status === "creating"}
+                        onChange={(event) => setGuestLimit(event.target.value)}
+                      />
+                    </label>
+                    <label className="flex h-9 items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={unlimited}
+                        disabled={state.status === "creating"}
+                        onCheckedChange={setUnlimited}
+                      />
+                      <T>No limit</T>
+                    </label>
+                  </div>
+                ) : null}
+                <p role="status" className="text-muted-foreground text-sm">
+                  {share && !shareExpired
+                    ? m(guestLinkReplacementMessage(share))
+                    : supportsGuestLimit
+                      ? gt`The link expires in 24 hours.`
+                      : gt`The link works once and expires in 24 hours.`}
+                </p>
+                {hasPendingMessages ? (
+                  <p className="text-muted-foreground text-sm">
+                    {m(PENDING_GUEST_MESSAGES_NOTICE)}
+                  </p>
+                ) : null}
+              </>
+            )}
+            {state.status === "failed" ? (
+              <p role="alert" className="text-destructive text-xs">
+                {state.message}
+              </p>
+            ) : null}
+          </div>
         </DialogPanel>
         <DialogFooter>
-          {state.status === "created" ? (
+          {createdLink !== null ? (
             <Button size="sm" onClick={onClose}>
               <T context="button that closes the dialog">Done</T>
             </Button>
@@ -178,11 +274,7 @@ function GuestShareDialog({
               >
                 <T>Cancel</T>
               </Button>
-              <Button
-                size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
-              >
+              <Button size="sm" onClick={() => void create()} disabled={!canSubmit}>
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>
             </>
@@ -225,23 +317,9 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
 }
 
 function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
-  const gt = useGT();
+  const m = useMessages();
   const expired = useDeadlinePassed(Date.parse(share.expiresAt));
-  // The share stays on the thread after it expires, until the owner clears it.
-  if (expired) {
-    return (
-      <span>
-        <T>Guest link expired</T>
-      </span>
-    );
-  }
-  return (
-    <span>
-      {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
-        : gt`Guest link active`}
-    </span>
-  );
+  return <span>{m(guestShareStatusMessage(share, expired))}</span>;
 }
 
 /**
@@ -278,7 +356,6 @@ export function GuestPendingMessages({
     }),
   );
   if (share === null || pending.length === 0) return null;
-  const guestName = share.guestName ?? gt`Guest`;
   const openImage = (attachment: ChatAttachment) => {
     const preview = buildExpandedImagePreview(
       images.map((image) => ({ ...image, previewUrl: imageUrlById.get(image.id) ?? "" })),
@@ -313,6 +390,7 @@ export function GuestPendingMessages({
       aria-live="polite"
     >
       {pending.map((message) => {
+        const guestName = guestMessageAuthor(share, message)?.name ?? gt`Guest`;
         const busy = busyIds.has(message.id);
         return (
           <li key={message.id} className="flex flex-col items-end gap-1">

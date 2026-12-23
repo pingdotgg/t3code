@@ -2480,6 +2480,7 @@ export const layerServerConfigWsRpc = (options: {
           threadFind: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
+          guestShareLimits: true,
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,

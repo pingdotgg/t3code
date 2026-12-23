@@ -1,4 +1,5 @@
 import {
+  guestMessageAuthor,
   isCompactionCommandMessage,
   type RunId,
   type ThreadGuestMessage,
@@ -151,14 +152,13 @@ export function appendGuestPendingMessages(
 ): ReadonlyArray<ThreadFeedRow> {
   const pending = share?.messages.filter((message) => message.status === "pending") ?? [];
   if (share === null || pending.length === 0) return presentedFeed;
-  const guestName = share.guestName ?? resolve(msg("Guest"));
   return [
     ...presentedFeed,
     ...pending.map((message): GuestPendingFeedEntry => ({
       type: "guest-pending",
       id: `guest-pending:${message.id}`,
       createdAt: message.submittedAt,
-      guestName,
+      guestName: guestMessageAuthor(share, message)?.name ?? resolve(msg("Guest")),
       message,
     })),
   ];

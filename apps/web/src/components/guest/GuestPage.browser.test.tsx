@@ -122,6 +122,7 @@ const items: ReadonlyArray<OrchestrationV2TurnItem> = [
 
 const view: GuestShareView = {
   shareId: GuestShareId.make(SHARE_ID),
+  guestId: "sam",
   title: "Fix login",
   guestName: "Sam",
   expiresAt: "2026-10-24T10:00:00.000Z",
@@ -269,6 +270,7 @@ describe("GuestPage", () => {
     expect(body).toBeInstanceOf(FormData);
     const form = body as FormData;
     expect(form.get("shareId")).toBe(SHARE_ID);
+    expect(form.get("guestId")).toBe("sam");
     expect(form.get("text")).toBe("");
     expect((form.get("file") as File).name).toBe("notes.txt");
     // Sent files leave the composer.

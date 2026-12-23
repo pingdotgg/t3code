@@ -200,7 +200,9 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 host: "tunnel.example",
                 createdAt: DateTime.formatIso(now),
                 expiresAt: DateTime.formatIso(now),
-                guestName: "Sam",
+                ...(messages.some((message) => message.guest)
+                  ? { guestName: null, guestCount: { joined: 1, limit: null } }
+                  : { guestName: "Sam" }),
                 messages,
               },
       };
@@ -255,7 +257,9 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ]),
       shared("event:guest-closed", null),
       // Archiving clears the share; deleting keeps it on the final snapshot. Both end the link.
-      shared("event:guest-asked-before-archive", [guestMessage("guest:three", "pending")]),
+      shared("event:guest-asked-before-archive", [
+        { ...guestMessage("guest:three", "pending"), guest: { id: "guest:maya", name: "Maya" } },
+      ]),
       shared("event:guest-archived", null, "thread.archived"),
       shared("event:guest-asked-before-delete", [guestMessage("guest:four", "pending")]),
       shared("event:guest-deleted", [guestMessage("guest:four", "pending")], "thread.deleted"),
@@ -297,7 +301,9 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ),
       [stepThreadId],
     );
-    const [, child, asked, answered, , sent, , closed, , archived, , deleted, woke] = events;
+    const [, child, asked, answered, sam, sent, , closed, maya, archived, , deleted, woke] = events;
+    assert.deepInclude(sam, { actor: { type: "guest", id: shareId, label: "Sam" } });
+    assert.deepInclude(maya, { actor: { type: "guest", id: "guest:maya", label: "Maya" } });
     assert.deepInclude(child, { outcome: "failed", projectId: parent.projectId });
     assert.deepInclude(asked, { kind: "approval" });
     assert.deepInclude(answered, { resolution: "resolved", actor: { type: "user" } });

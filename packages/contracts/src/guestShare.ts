@@ -5,13 +5,15 @@ import {
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
+ * A guest share lets unauthenticated browsers watch a thread over T3 Connect and propose
  * messages the owner must send or dismiss. The thread projection holds this public state; the
  * credentials are derived from the share id with a server key and never stored.
  */
@@ -30,15 +32,25 @@ export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 export const ThreadGuestMessageStatus = Schema.Literals(["pending", "sent", "dismissed"]);
 export type ThreadGuestMessageStatus = typeof ThreadGuestMessageStatus.Type;
 
+export const GuestShareParticipant = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type GuestShareParticipant = typeof GuestShareParticipant.Type;
+
 export const ThreadGuestMessage = Schema.Struct({
   id: GuestMessageId,
   text: Schema.String,
   status: ThreadGuestMessageStatus,
   submittedAt: IsoDateTime,
+  guest: Schema.optionalKey(GuestShareParticipant),
   /** The thread's attachments, deleted if the message is dismissed. Absent on older messages. */
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
+
+export const GuestShareLimit = Schema.NullOr(PositiveInt);
+export type GuestShareLimit = typeof GuestShareLimit.Type;
 
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
@@ -46,16 +58,37 @@ export const ThreadGuestShare = Schema.Struct({
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
-  /** Set once, when the guest redeems the link. */
+  /** Set when a single-guest link is redeemed. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
+  /** Single-use links use guestName instead. A null limit allows unlimited joins. */
+  guestCount: Schema.optionalKey(Schema.Struct({ joined: NonNegativeInt, limit: GuestShareLimit })),
   messages: Schema.Array(ThreadGuestMessage),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
+export function guestShareIsFull(share: ThreadGuestShare): boolean {
+  const count = share.guestCount;
+  return count === undefined
+    ? share.guestName !== null
+    : count.limit !== null && count.joined >= count.limit;
+}
+
+export function guestMessageAuthor(
+  share: ThreadGuestShare | null,
+  message: ThreadGuestMessage | undefined,
+): GuestShareParticipant | null {
+  return (
+    message?.guest ?? (share?.guestName == null ? null : { id: share.id, name: share.guestName })
+  );
+}
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  maxGuests: Schema.optionalKey(GuestShareLimit),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -109,9 +142,9 @@ export type GuestRedeemRequest = typeof GuestRedeemRequest.Type;
  * `file` part; text can be empty when files are attached.
  */
 export const GuestSubmitRequest = Schema.Struct({
-  /** The share the page shows, so a message from a page for a replaced link is refused instead
-      of reaching the new one. */
+  /** Bind the draft to the link and guest the page shows, even if another tab rejoins. */
   shareId: GuestShareId,
+  guestId: Schema.optionalKey(TrimmedNonEmptyString),
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;

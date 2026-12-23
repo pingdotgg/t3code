@@ -4,14 +4,13 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { Slot, sharing, created } = vi.hoisted(() => ({
+const { Slot, created } = vi.hoisted(() => ({
   Slot: ({ children }: { children?: ReactNode }) => children,
   created: {
     share: undefined as ThreadGuestShare | null | undefined,
     updatedAt: "1970-01-01T00:00:00.000Z",
     command: vi.fn(),
   },
-  sharing: { messages: [] as Array<{ status: "pending" | "dismissed" }> },
 }));
 
 vi.mock("react-native", () => ({
@@ -30,11 +29,21 @@ vi.mock("@effect/atom-react", () => ({
     select
       ? select(atom.value)
       : atom.value === "thread"
-        ? { projection: { thread: { updatedAt: DateTime.makeUnsafe(created.updatedAt) } } }
+        ? {
+            projection: {
+              thread: {
+                updatedAt: DateTime.makeUnsafe(created.updatedAt),
+                guestShare: created.share,
+              },
+            },
+          }
         : atom.value,
 }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { createGuestShare: { permissionAtom: () => ({ value: true }) } },
+  serverEnvironment: {
+    configValueAtom: () => ({ value: { guestShareLimits: true } }),
+    createGuestShare: { permissionAtom: () => ({ value: true }) },
+  },
   environmentServerConfigsAtom: {},
 }));
 vi.mock("../../state/threads", () => ({
@@ -45,17 +54,38 @@ vi.mock("../../state/threads", () => ({
   },
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => created.command }));
-vi.mock("./ThreadGuestShareBar", () => ({
-  useThreadGuestShare: () =>
-    created.share !== undefined
-      ? created.share
-      : {
-          guestName: null,
-          expiresAt: "1970-01-01T00:00:01.000Z",
-          messages: sharing.messages,
-        },
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: Slot,
+  AppTextInput: ({
+    value,
+    onChangeText,
+  }: {
+    value: string;
+    onChangeText: (value: string) => void;
+  }) => (
+    <input
+      aria-label="Guest limit"
+      value={value}
+      onInput={(event) => onChangeText(event.currentTarget.value)}
+    />
+  ),
 }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Slot }));
+vi.mock("../../components/ui/ThemedSwitch", () => ({
+  ThemedSwitch: ({
+    value,
+    onValueChange,
+  }: {
+    value: boolean;
+    onValueChange: (value: boolean) => void;
+  }) => (
+    <input
+      aria-label="No limit"
+      type="checkbox"
+      checked={value}
+      onChange={(event) => onValueChange(event.currentTarget.checked)}
+    />
+  ),
+}));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -81,12 +111,11 @@ vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: () => tr
 
 import { ThreadGuestShareSheet } from "./ThreadGuestShareSheet";
 
-it.each(["expired", "stopped", "redeemed"] as const)(
+it.each(["expired", "stopped", "redeemed", "filled", "replaced"] as const)(
   "hides a created link after it is %s, while keeping it through projection catch-up",
   async (change) => {
     created.share = undefined;
     created.updatedAt = "1970-01-01T00:00:00.000Z";
-    sharing.messages = [];
     const share: ThreadGuestShare = {
       id: GuestShareId.make("created"),
       host: "env.t3.test",
@@ -94,6 +123,8 @@ it.each(["expired", "stopped", "redeemed"] as const)(
       expiresAt: "1970-01-01T00:00:01.000Z",
       guestName: null,
       messages: [],
+      ...(change === "filled" ? { guestCount: { joined: 0, limit: 2 } } : {}),
+      ...(change === "replaced" ? { guestCount: { joined: 0, limit: null } } : {}),
     };
     const url = "https://env.t3.test/guest#invite";
     created.command.mockResolvedValue({ _tag: "Success", value: { url, share } });
@@ -115,7 +146,26 @@ it.each(["expired", "stopped", "redeemed"] as const)(
       );
     try {
       await act(renderSheet);
+      const limit = container.querySelector<HTMLInputElement>('input[aria-label="Guest limit"]')!;
+      expect(limit.value).toBe("1");
+      if (change === "filled") {
+        await act(() => {
+          limit.value = "2";
+          limit.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      } else if (change === "replaced") {
+        await act(() =>
+          container.querySelector<HTMLInputElement>('input[aria-label="No limit"]')!.click(),
+        );
+      }
       await act(async () => container.querySelector("button")!.click());
+      expect(created.command).toHaveBeenCalledWith({
+        environmentId: "test",
+        input: {
+          threadId: "thread",
+          ...(share.guestCount === undefined ? {} : { maxGuests: share.guestCount.limit }),
+        },
+      });
       expect(container.textContent).toContain(url);
       created.share = share;
       created.updatedAt = share.createdAt;
@@ -126,10 +176,17 @@ it.each(["expired", "stopped", "redeemed"] as const)(
         await act(() => vi.advanceTimersByTimeAsync(1000));
       } else {
         created.updatedAt = "1970-01-01T00:00:00.200Z";
+        if (change === "filled") {
+          created.share = { ...share, guestCount: { joined: 1, limit: 2 } };
+          await act(renderSheet);
+          expect(container.textContent).toContain(url);
+        }
         created.share =
           change === "redeemed"
             ? { ...share, guestName: "Sam" }
-            : { ...share, id: GuestShareId.make("other") };
+            : change === "filled"
+              ? { ...share, guestCount: { joined: 2, limit: 2 } }
+              : { ...share, id: GuestShareId.make("other") };
         if (change === "stopped") created.share = null;
         await act(renderSheet);
       }

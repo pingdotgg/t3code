@@ -1,17 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import {
+  canShareWithGuest,
+  guestLinkCapacityMessage,
+  guestLinkReplacementMessage,
+  guestShareCreateInput,
+  type GuestShareCreateState,
+  PENDING_GUEST_MESSAGES_NOTICE,
+  visibleGuestLink,
+} from "@t3tools/client-runtime/state/guest-share";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import {
+  pendingGuestMessageCount,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -23,18 +34,10 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { copyText, dismissKeyboard, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { ToggleRow } from "../settings/controls.tsx";
 
-const PENDING_MESSAGES_NOTICE = msg(
-  "Send or dismiss pending guest messages in the thread before creating a new link.",
-);
 const COPY_FEEDBACK_MS = 1200;
-
-type CreateState =
-  | { readonly status: "idle" }
-  | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string; readonly share: ThreadGuestShare }
-  | { readonly status: "failed"; readonly message: string };
 
 /** apps/mobile's useCanShareWithGuest: may create links here, with the Guest links beta on. */
 export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
@@ -58,7 +61,6 @@ function useDeadlinePassed(deadlineMs: number | null): boolean {
   return deadlineMs !== null && deadlineMs <= now;
 }
 
-/** apps/mobile's ThreadGuestShareSheet: a one-time guest link for the thread. */
 export function ThreadGuestShareScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -77,26 +79,38 @@ export function ThreadGuestShareScreen() {
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
-  const hasPendingMessages =
-    guestShare?.messages.some((message) => message.status === "pending") ?? false;
+  const hasPendingMessages = pendingGuestMessageCount(guestShare) > 0;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-  const [state, setState] = useState<CreateState>({ status: "idle" });
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
-  const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
-  const copied = copiedAt !== null && !copyEnded;
+  const [state, setState] = useState<GuestShareCreateState>({ status: "idle" });
+  const supportsGuestLimit = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.guestShareLimits === true,
+  );
+  const [guestLimit, setGuestLimit] = useState("1");
+  const [unlimited, setUnlimited] = useState(false);
+  const input = guestShareCreateInput(
+    threadId,
+    supportsGuestLimit ? { text: guestLimit, unlimited } : undefined,
+  );
+  const [copyFeedback, setCopyFeedback] = useState<{ shareId: string; until: number } | null>(null);
+  const copyEnded = useDeadlinePassed(copyFeedback?.until ?? null);
+  const copied =
+    state.status === "created" && copyFeedback?.shareId === state.share.id && !copyEnded;
   const creating = state.status === "creating";
   const threadLoaded = thread !== null;
 
   const create = async () => {
+    if (input === null) return;
     if (hasPendingMessages) {
-      void showAlert(m(msg("Guest messages are waiting")), m(PENDING_MESSAGES_NOTICE));
+      void showAlert(m(msg("Guest messages are waiting")), m(PENDING_GUEST_MESSAGES_NOTICE));
       return;
     }
+    dismissKeyboard();
     setState({ status: "creating" });
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.createGuestShare,
-      { environmentId, input: { threadId } },
+      { environmentId, input },
       { reportFailure: false },
     );
     if (result._tag === "Success") {
@@ -117,17 +131,10 @@ export function ThreadGuestShareScreen() {
   const createdExpired = useDeadlinePassed(
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
-  // A link stays shown until the thread moves on past it, or a guest redeems it.
-  const createdLink =
-    state.status === "created" &&
-    !createdExpired &&
-    !threadDeleted &&
-    (thread === null ||
-      DateTime.toEpochMillis(thread.projection.thread.updatedAt) <
-        Date.parse(state.share.createdAt) ||
-      (activeShare?.id === state.share.id && activeShare.guestName === null))
-      ? state
-      : null;
+  const createdLink = visibleGuestLink(state, thread?.projection.thread, {
+    deleted: threadDeleted,
+    expired: createdExpired,
+  });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -148,7 +155,7 @@ export function ThreadGuestShareScreen() {
                 </Text>
               </View>
               <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 4 }}>
-                {m(msg("Send it to one person. It works once and expires in 24 hours."))}
+                {m(guestLinkCapacityMessage(createdLink.share))}
               </Text>
             </View>
             <View key="actions" layout={{ flexDirection: "row", gap: 12 }}>
@@ -159,7 +166,10 @@ export function ThreadGuestShareScreen() {
                   fullWidth
                   onPress={() => {
                     copyText(createdLink.url);
-                    setCopiedAt(Date.now());
+                    setCopyFeedback({
+                      shareId: createdLink.share.id,
+                      until: Date.now() + COPY_FEEDBACK_MS,
+                    });
                   }}
                 />
               </View>
@@ -192,11 +202,44 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={14} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
                 {m(
                   msg(
-                    "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
+                    "Guests see the thread as you do, including command output and the agent's reasoning. You approve each message they send.",
                   ),
                 )}
               </Text>
             </View>
+            {supportsGuestLimit ? (
+              <View key="limit" layout={{ gap: 6 }}>
+                {!unlimited ? (
+                  <>
+                    <Text fontSize={14} color={theme.foreground}>
+                      {m(msg("Guest limit"))}
+                    </Text>
+                    <View
+                      layout={{ paddingLeft: 14, paddingRight: 14, borderWidth: 1 }}
+                      style={{
+                        background: theme.inputBackground,
+                        borderColor: theme.inputBorder,
+                        cornerRadius: 16,
+                      }}
+                    >
+                      <TextInput
+                        defaultValue={guestLimit}
+                        placeholder={m(msg("Guest limit"))}
+                        onBeforeTextChange={(edit) => (creating ? edit.text : edit.proposedText)}
+                        onTextChanged={(change) => setGuestLimit(change.text)}
+                        layout={{ height: 44 }}
+                      />
+                    </View>
+                  </>
+                ) : null}
+                <ToggleRow
+                  title={m(msg("No limit"))}
+                  value={unlimited}
+                  disabled={creating}
+                  onChange={setUnlimited}
+                />
+              </View>
+            ) : null}
             <View key="status" layout={{ gap: 6 }}>
               <Text
                 fontSize={14}
@@ -210,16 +253,14 @@ export function ThreadGuestShareScreen() {
                       ? threadErrorText(threadLoadError, m)
                       : m(msg("Checking for an active link…"))
                   : activeShare !== null
-                    ? activeShare.guestName !== null
-                      ? m(
-                          msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
-                        )
-                      : m(msg("A guest link is active. A new link ends the current one."))
-                    : m(msg("The link works once and expires in 24 hours."))}
+                    ? m(guestLinkReplacementMessage(activeShare))
+                    : supportsGuestLimit
+                      ? m(msg("The link expires in 24 hours."))
+                      : m(msg("The link works once and expires in 24 hours."))}
               </Text>
               {hasPendingMessages ? (
                 <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-                  {m(PENDING_MESSAGES_NOTICE)}
+                  {m(PENDING_GUEST_MESSAGES_NOTICE)}
                 </Text>
               ) : null}
               {state.status === "failed" ? (
@@ -241,7 +282,9 @@ export function ThreadGuestShareScreen() {
               }
               tone="primary"
               fullWidth
-              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}
+              disabled={
+                creating || !canCreate || !threadLoaded || hasPendingMessages || input === null
+              }
               onPress={() => void create()}
             />
           </>

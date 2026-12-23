@@ -72,7 +72,7 @@ import {
 import { guestTurnItemSource } from "./guestTurnItemSource";
 
 interface GuestEntry {
-  /** Unspent invite from the URL hash, if this load came from a link. */
+  /** Invite from the URL hash, if this load came from a link. */
   readonly credential: string | null;
   readonly shareId: string | null;
 }
@@ -167,16 +167,22 @@ async function postGuest(
 ): Promise<string | null> {
   const m = await getMessages();
   try {
-    const response = await fetch(
-      `${GUEST_ROUTE_PREFIX}/${path}`,
-      body instanceof FormData
-        ? { method: "POST", body }
-        : {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          },
-    );
+    const send = () =>
+      fetch(
+        `${GUEST_ROUTE_PREFIX}/${path}`,
+        body instanceof FormData
+          ? { method: "POST", body }
+          : {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            },
+      );
+    // Let a second tab send the session cookie from the first tab's join.
+    const response =
+      !(body instanceof FormData) && navigator.locks
+        ? await navigator.locks.request(`guest-join:${inviteShareId(body.credential)}`, send)
+        : await send();
     if (response.ok) return null;
     const json: unknown = await response.json().catch(() => null);
     return Option.match(decodeErrorBody(json), {
@@ -202,7 +208,7 @@ type GuestAccess = "checking" | "session" | "name" | "none";
 export function GuestPage() {
   const gt = useGT();
   const [{ credential, shareId }] = useState(takeGuestEntry);
-  // A browser that already joined this share goes straight back in, even from the spent link.
+  // A browser that already joined this share goes straight back in without using another spot.
   // Without an invite credential in the hash, skip `/session` and let `/stream` validate directly.
   const [access, setAccess] = useState<GuestAccess>(
     shareId === null ? "none" : credential === null ? "session" : "checking",
@@ -243,7 +249,7 @@ export function GuestPage() {
         <NameForm
           credential={credential}
           onJoined={() => {
-            // The invite is spent; a remount must open the session, not the name form again.
+            // A remount uses the session from joining instead of asking for a name again.
             capturedEntry = { credential: null, shareId };
             setAccess("session");
           }}
@@ -253,7 +259,7 @@ export function GuestPage() {
       ) : (
         <Notice
           title={gt`This link has ended or is not valid`}
-          detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+          detail={gt`Ask the owner for a new link.`}
         />
       )}
     </div>
@@ -375,7 +381,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   return (
     <Notice
       title={gt`This link has ended or is not valid`}
-      detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+      detail={gt`Ask the owner for a new link.`}
     />
   );
 }
@@ -436,7 +442,10 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          <T>
+            The owner reviews your messages. Everyone in the thread sees your name on approved
+            messages.
+          </T>
         </p>
       </form>
     </main>
@@ -445,7 +454,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, guestId, guestName, expiresAt, messages, model },
   projection,
   awaitingRowIds,
   historyControls,
@@ -474,9 +483,14 @@ function GuestThread({
       value={gt({ context: "author of the thread owner's messages, on the guest page" })`Owner`}
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDirection(title)}>
-          {title}
-        </h1>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-sm font-medium" dir={textDirection(title)}>
+            {title}
+          </h1>
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {gt`Joined as ${{ guestName }}`}
+          </p>
+        </div>
         <ExpiryLabel expiresAt={expiresAt} />
       </header>
       <main className="flex min-h-0 flex-1 flex-col">
@@ -506,7 +520,13 @@ function GuestThread({
           >
             {({ scrollToEnd }) => (
               <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                <GuestComposer
+                  key={guestId}
+                  shareId={shareId}
+                  guestId={guestId}
+                  model={model}
+                  onSent={scrollToEnd}
+                />
               </div>
             )}
           </ReadOnlyThreadTimeline>
@@ -622,10 +642,12 @@ function StagedImage({ file }: { readonly file: File }) {
 
 function GuestComposer({
   shareId,
+  guestId,
   model,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
+  readonly guestId: GuestShareView["guestId"];
   readonly model: GuestThreadModel;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
@@ -662,6 +684,7 @@ function GuestComposer({
     const sentTextEdit = textEdits.current;
     const form = new FormData();
     form.append("shareId", shareId);
+    if (guestId !== undefined) form.append("guestId", guestId);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
     const failure = await postGuest(

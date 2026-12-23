@@ -54,6 +54,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  guestMessageAuthor,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
@@ -1797,7 +1798,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         type: "pendingGuest",
         key: `pending-guest:${pending.id}`,
         data: {
-          guestName: guestShare?.guestName ?? m(msg("Guest")),
+          guestName: guestMessageAuthor(guestShare, pending)?.name ?? m(msg("Guest")),
           message: pending,
         },
       });
@@ -1933,7 +1934,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     failedAnchorsByRun,
     feedCache,
     foldExpansion,
-    guestShare?.guestName,
+    guestShare,
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,

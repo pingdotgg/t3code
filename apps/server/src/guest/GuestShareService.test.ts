@@ -6,6 +6,7 @@ import {
   CommandId,
   EventId,
   GUEST_SHARE_TTL_MS,
+  type GuestShareLimit,
   type GuestStreamEvent,
   MessageId,
   type OrchestrationV2ThreadHistoryPage,
@@ -151,7 +152,7 @@ const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+const shareThreadFor = Effect.fn(function* (threadId: ThreadId, maxGuests?: GuestShareLimit) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -168,7 +169,10 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
     creationSource: "web",
   });
   const guestShares = yield* GuestShareService.GuestShareService;
-  const { url } = yield* guestShares.create({ threadId });
+  const { url } = yield* guestShares.create({
+    threadId,
+    ...(maxGuests === undefined ? {} : { maxGuests }),
+  });
   assert.isTrue(url.startsWith("https://env.t3.test/guest#"));
   const credential = url.slice(url.indexOf("#") + 1);
   return { orchestrator, guestShares, credential };
@@ -884,6 +888,117 @@ const waitingMessages = Effect.gen(function* () {
   const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
   return thread.guestShare?.messages ?? [];
 });
+
+const groupGuestId = Effect.fnUntraced(function* (token: string) {
+  const guestShares = yield* GuestShareService.GuestShareService;
+  const [first] = yield* Stream.runCollect(Stream.take(yield* guestShares.stream(token), 1));
+  if (first?.type !== "view" || first.view.guestId === undefined) {
+    return assert.fail("Expected the opening view to identify the guest.");
+  }
+  return first.view.guestId;
+});
+
+it.effect("fills a shared link atomically and keeps each guest's unapproved requests private", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, credential } = yield* shareThreadFor(threadId, 2);
+    const sam = yield* guestShares.redeem({ credential, name: "Sam" });
+    // A stale join form in another tab must keep the same identity and leave the last slot free.
+    const rejoin = guestShares.redeem({ credential, name: "Second tab" }, () => sam.token);
+    assert.deepStrictEqual(yield* rejoin, sam);
+    const first = yield* orchestrator.getThreadRecords(threadId, []);
+    assert.deepStrictEqual(first.thread.guestShare?.guestCount, { joined: 1, limit: 2 });
+    const samEvents = yield* guestShares.stream(sam.token);
+    const others = yield* Effect.forEach(
+      ["Maya", "Eve"],
+      (name) => Effect.exit(guestShares.redeem({ credential, name })),
+      { concurrency: "unbounded" },
+    );
+    const other = others.find(Exit.isSuccess)!.value;
+    assert.lengthOf(others.filter(Exit.isSuccess), 1);
+    assert.deepStrictEqual(yield* rejoin, sam);
+    assert.equal(
+      (yield* Effect.flip(guestShares.redeem({ credential, name: "Alex" }))).reason,
+      "full",
+    );
+    yield* guestShares.check(sam.token);
+    yield* guestShares.check(other.token);
+    const full = yield* orchestrator.getThreadRecords(threadId, []);
+    assert.deepStrictEqual(full.thread.guestShare?.guestCount, { joined: 2, limit: 2 });
+
+    const events = yield* guestShares.stream(other.token);
+    const draft = {
+      shareId: sam.shareId,
+      guestId: yield* groupGuestId(sam.token),
+      text: "A private request",
+    };
+    // Another tab rejoined the same link and replaced the session cookie.
+    assert.equal(
+      (yield* Effect.flip(guestShares.submit(other.token, draft, []))).reason,
+      "stale_page",
+    );
+    yield* guestShares.submit(sam.token, draft, yield* uploadsOf([png("private.png")]));
+    const [request] = yield* waitingMessages;
+    const attachmentId = request!.attachments![0]!.id;
+    yield* guestShares.attachment(sam.token, attachmentId);
+    assert.equal(
+      (yield* Effect.flip(guestShares.attachment(other.token, attachmentId))).reason,
+      "unavailable",
+    );
+    const opening = yield* Stream.runCollect(
+      Stream.take(yield* guestShares.stream(other.token), 2),
+    );
+    assert.notInclude(JSON.stringify(Array.from(opening)), "A private request");
+
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-group"),
+      threadId,
+    });
+    const live = Array.from(yield* Stream.runCollect(events));
+    assert.notInclude(JSON.stringify(live), "A private request");
+    assert.equal(live.at(-1)?.type, "ended");
+    // Sam sees the request and revocation, with no extra frames for the other guest joining.
+    const received = Array.from(yield* Stream.runCollect(samEvents));
+    assert.deepEqual(
+      received.map((event) =>
+        event.type === "view" ? event.view.messages.map((message) => message.text) : event.type,
+      ),
+      [[], "thread", "thread", ["A private request"], "ended"],
+    );
+    assert.equal((yield* Effect.flip(guestShares.check(sam.token))).reason, "inactive");
+    assert.equal((yield* Effect.flip(guestShares.check(other.token))).reason, "inactive");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("admits each guest on a link with no limit and attributes approved messages", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, credential } = yield* shareThreadFor(threadId, null);
+    const sam = yield* guestShares.redeem({ credential, name: "Sam" });
+    yield* guestShares.redeem({ credential, name: "Sam" }, () => sam.token);
+    yield* guestShares.redeem({ credential, name: "Maya" });
+    const { token, shareId } = yield* guestShares.redeem({ credential, name: "Eve" });
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    assert.deepStrictEqual(thread.guestShare?.guestCount, { joined: 3, limit: null });
+    const guestId = yield* groupGuestId(token);
+    yield* guestShares.submit(token, { shareId, guestId, text: "Can we try this?" }, []);
+    const [request] = yield* waitingMessages;
+    const messageId = MessageId.make("message:approved-group-guest");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("approve-group-guest"),
+      threadId,
+      messageId,
+      guestMessageId: request!.id,
+      text: "",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+    assert.equal(messages.find((message) => message.id === messageId)?.context?.guest?.name, "Eve");
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("refuses too many files, too many bytes, and images that are not what they say", () =>
   Effect.gen(function* () {
