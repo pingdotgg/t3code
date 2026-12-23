@@ -817,7 +817,6 @@ const UserMessage = memo(function UserMessage(props: {
             threadRef={threadRef}
             attachment={attachment}
             maxWidth={mediaWidth}
-            download
           />
         ))}
         {fileCards === null &&

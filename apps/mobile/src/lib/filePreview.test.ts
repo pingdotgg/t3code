@@ -612,57 +612,70 @@ describe("inline file previews", () => {
 });
 
 describe("ThreadFeed previews", () => {
-  it("opens a tapped workspace image on its own gallery page, in message order", async () => {
+  const threadId = ThreadId.make("thread-1");
+  const timestamp = "2026-10-20T00:00:00.000Z";
+
+  async function renderMessage(
+    message: Pick<
+      Extract<ThreadFeedEntry, { type: "message" }>["message"],
+      "role" | "text" | "attachments"
+    >,
+  ) {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const threadId = ThreadId.make("thread-1");
     const messageId = MessageId.make("message-1");
-    const timestamp = "2026-10-20T00:00:00.000Z";
     const container = document.createElement("div");
     const root = createRoot(container);
-    try {
-      await act(async () =>
-        root.render(
-          createElement(ThreadFeed, {
-            environmentId: EnvironmentId.make("environment-1"),
-            threadId,
-            detailRef: null,
-            threadTitle: "preview",
-            workspaceRoot: "/repo",
-            feed: [
-              {
-                type: "message",
+    await act(async () =>
+      root.render(
+        createElement(ThreadFeed, {
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId,
+          detailRef: null,
+          threadTitle: "preview",
+          workspaceRoot: "/repo",
+          feed: [
+            {
+              type: "message",
+              id: messageId,
+              createdAt: timestamp,
+              message: {
+                ...message,
                 id: messageId,
                 createdAt: timestamp,
-                message: {
-                  id: messageId,
-                  role: "assistant",
-                  text: "![Red](./red.png)\n\n![Blue](./blue.png)",
-                  attachments: [],
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                  runId: null,
-                  streaming: false,
-                  visibility: "local",
-                  sourceThreadId: threadId,
-                },
+                updatedAt: timestamp,
+                runId: null,
+                streaming: false,
+                visibility: "local",
+                sourceThreadId: threadId,
               },
-            ],
-            queuedMessages: [],
-            dispatchingMessageId: null,
-            onEditPendingMessage: null,
-            contentPresentation: { kind: "ready" },
-            latestRun: null,
-            activeWorkStartedAt: null,
-            listRef: { current: null },
-            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
-            contentInsetEndAdjustment: { value: 0 } as Parameters<
-              typeof ThreadFeed
-            >[0]["contentInsetEndAdjustment"],
-            anchorMessageId: null,
-            keyboardOffset: 0,
-          }),
-        ),
-      );
+            },
+          ],
+          queuedMessages: [],
+          dispatchingMessageId: null,
+          onEditPendingMessage: null,
+          contentPresentation: { kind: "ready" },
+          latestRun: null,
+          activeWorkStartedAt: null,
+          listRef: { current: null },
+          freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+          contentInsetEndAdjustment: { value: 0 } as Parameters<
+            typeof ThreadFeed
+          >[0]["contentInsetEndAdjustment"],
+          anchorMessageId: null,
+          keyboardOffset: 0,
+        }),
+      ),
+    );
+    return { container, root };
+  }
+
+  it("opens a tapped workspace image on its own gallery page, in message order", async () => {
+    const { container, root } = await renderMessage({
+      role: "assistant",
+      text: "![Red](./red.png)\n\n![Blue](./blue.png)",
+      attachments: [],
+    });
+    try {
       await act(async () =>
         container.querySelector<HTMLButtonElement>(`[aria-label="Red"]`)!.click(),
       );
@@ -671,6 +684,27 @@ describe("ThreadFeed previews", () => {
       expect(preview?.getAttribute("data-gallery")).toBe(
         JSON.stringify(["/repo/./red.png", "/repo/./blue.png"]),
       );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("offers download on a file sent with text, not only on a message of only files", async () => {
+    const { container, root } = await renderMessage({
+      role: "user",
+      text: "Here is the deck.",
+      attachments: [
+        {
+          type: "file",
+          id: "att-1",
+          name: "deck.apkg",
+          mimeType: "application/octet-stream",
+          sizeBytes: 1024,
+        },
+      ],
+    });
+    try {
+      expect(container.querySelector(`[aria-label="Download deck.apkg"]`)).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
     }
