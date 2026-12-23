@@ -307,11 +307,11 @@ export interface EffectOutboxV2Shape {
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** A message's first steer effect: it records which runs were queued before the message. */
-  readonly firstSteer: (
+  /** Each message's first steer effect: it records which runs were queued before the message. */
+  readonly firstSteers: (
     threadId: ThreadId,
-    messageId: MessageId,
-  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+    messageIds: ReadonlyArray<MessageId>,
+  ) => Effect.Effect<ReadonlyMap<MessageId, OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;
@@ -323,6 +323,10 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+  /** Resolves once the thread's interrupted turns have been resumed or declined. */
+  readonly awaitRestartContinuations: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -659,19 +663,34 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
-      firstSteer: (threadId, messageId) =>
-        sql<EffectRow>`
-          SELECT *
-          FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${threadId}
-            AND effect_type = 'provider-turn.steer'
-            AND json_extract(payload_json, '$.messageId') = ${messageId}
-          ORDER BY rowid ASC
-          LIMIT 1
-        `.pipe(
+      firstSteers: (threadId, messageIds) =>
+        (messageIds.length === 0
+          ? Effect.succeed([])
+          : sql<EffectRow>`
+              SELECT *
+              FROM orchestration_v2_effect_outbox
+              WHERE rowid IN (
+                SELECT MIN(rowid)
+                FROM orchestration_v2_effect_outbox
+                WHERE thread_id = ${threadId}
+                  AND effect_type = 'provider-turn.steer'
+                  AND json_extract(payload_json, '$.messageId') IN ${sql.in(messageIds)}
+                GROUP BY json_extract(payload_json, '$.messageId')
+              )
+            `
+        ).pipe(
           NodeSqliteClient.readOnly,
           Effect.flatMap((rows) => decodeRows("first-steer", rows)),
-          Effect.map((effects) => Option.fromNullishOr(effects[0])),
+          Effect.map(
+            (effects) =>
+              new Map(
+                effects.flatMap((effect) =>
+                  effect.request.type === "provider-turn.steer"
+                    ? [[effect.request.messageId, effect] as const]
+                    : [],
+                ),
+              ),
+          ),
           Effect.mapError((cause) =>
             isEffectOutboxError(cause)
               ? cause
@@ -727,6 +746,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         yield* signalSettled([effectId]);
       }),
+      awaitRestartContinuations: Effect.fn("EffectOutbox.awaitRestartContinuations")(
+        function* (threadId) {
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+          `.pipe(NodeSqliteClient.readOnly);
+          yield* Effect.forEach(rows, ({ effect_id }) => service.awaitSettled(effect_id), {
+            discard: true,
+          });
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
