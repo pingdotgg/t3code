@@ -6,6 +6,12 @@ import {
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts/worktreeSetup";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -18,6 +24,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
 import {
   holdWorktreeSetupSnapshot,
@@ -34,7 +41,9 @@ export function useWorktreeSetup(input: {
   readonly routeThreadRef: ScopedThreadRef;
   // Use the draft id until promotion: bootstrap rotates the thread id.
   readonly ownerKey: string;
-  readonly activeThread: Pick<Thread, "id" | "worktreePath" | "modelSelection"> | undefined;
+  readonly activeThread:
+    | { readonly id: ThreadId; readonly worktreePath: string | null }
+    | undefined;
   readonly threadRef: ScopedThreadRef | null;
   readonly threadDetailRef: ScopedThreadRef | null;
   readonly runs: ThreadStructure["runs"];
@@ -60,6 +69,7 @@ export function useWorktreeSetup(input: {
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
     reportFailure: false,
   });
+  const m = useMessages();
   const retryWorkspacePreparation = useAtomCommand(threadEnvironment.retryWorkspacePreparation);
   const storeEnsureTerminal = useTerminalUiStateStore((state) => state.ensureTerminal);
   const [startedSetup, setStartedSetup] = useState<{
@@ -201,15 +211,26 @@ export function useWorktreeSetup(input: {
     const pickAvailable = providerInstanceEntries.some(
       (entry) => entry.instanceId === pick?.instanceId && entry.enabled && entry.isAvailable,
     );
-    const modelSelection = (pickAvailable ? pick : undefined) ?? activeThread?.modelSelection;
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         runId,
-        ...(modelSelection === undefined ? {} : { modelSelection }),
+        ...(pick && pickAvailable ? { modelSelection: pick } : {}),
       },
-    }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
+    })
+      .then((result) => {
+        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not retry setup")),
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+          }),
+        );
+      })
+      .finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
   const setupThreadRef =

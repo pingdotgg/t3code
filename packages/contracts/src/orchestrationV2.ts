@@ -4034,7 +4034,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    /** The run starts on this model instead of the one it was sent with. */
+    /** An unsent pick, which may move the run to another provider instance. */
     modelSelection: Schema.optional(ModelSelection),
   }),
   Schema.Struct({

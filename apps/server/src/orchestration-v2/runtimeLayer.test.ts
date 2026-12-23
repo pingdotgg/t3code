@@ -4632,19 +4632,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   });
 
   it.effect.each([
-    { instanceId: modelSelection.instanceId, model: "gpt-5.4-mini" },
-    { instanceId: alternateInstanceId, model: "gpt-5.4" },
-  ])("retrying a failed worktree setup starts on the picked $instanceId $model", (picked) =>
+    { saved: true, picked: { instanceId: modelSelection.instanceId, model: "gpt-5.4-mini" } },
+    { saved: false, picked: { instanceId: alternateInstanceId, model: "gpt-5.4" } },
+  ])("retrying a failed worktree setup starts on the picked model %j", ({ saved, picked }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make(`retry-setup-on-${picked.instanceId}-${picked.model}`);
       const runId = yield* failWorktreeSetup(threadId);
+      // Clients save a pick on the thread's own instance right away, so Retry has none to send.
+      if (saved) {
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:pick`),
+          threadId,
+          modelSelection: picked,
+        });
+      }
       yield* orchestrator.dispatch({
         type: "prepared-run.retry",
         commandId: CommandId.make(`${threadId}:retry`),
         threadId,
         runId,
-        modelSelection: picked,
+        ...(saved ? {} : { modelSelection: picked }),
       });
       const { thread, runs, attempts, providerThreads } =
         yield* orchestrator.getThreadProjection(threadId);
@@ -4712,8 +4721,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.include(String(error.cause), "already has history");
       yield* orchestrator.dispatch({
         ...retry,
-        commandId: CommandId.make(`${threadId}:retry-original`),
-        modelSelection,
+        commandId: CommandId.make(`${threadId}:retry-without-pick`),
       });
       assert.include((yield* orchestrator.getThreadProjection(threadId)).runs[0], {
         status: "preparing",

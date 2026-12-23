@@ -15463,7 +15463,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    const modelSelection = command.modelSelection ?? state.run.modelSelection;
+    // A saved model on another instance came from a later message, so only an explicit pick moves the run.
+    const modelSelection =
+      command.modelSelection ??
+      (projection.thread.modelSelection.instanceId === state.run.providerInstanceId
+        ? projection.thread.modelSelection
+        : state.run.modelSelection);
     const providerInstanceId = modelSelection.instanceId;
     const scope = {
       threadId: command.threadId,
