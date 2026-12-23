@@ -1,5 +1,12 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+  type PullRequestRef,
+} from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -10,6 +17,8 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { PullRequestListGroups } from "./PullRequestListGroups";
+import type { PullRequestGroup } from "./pullRequestList.logic";
 import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
@@ -103,6 +112,87 @@ it("blocks immediate actions when the window missed Shift being released", async
   expect(state.runAction).not.toHaveBeenCalled();
   expect(onCloseSweepStart).not.toHaveBeenCalled();
   await expect.element(close).not.toBeVisible();
+});
+
+function listEntry(number: number) {
+  return {
+    environmentId: EnvironmentId.make("environment"),
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    projectId: ProjectId.make("project"),
+    projectTitle: "t3code",
+    repository: "owner/repo",
+    number,
+    title: `Pull request title ${number}`,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    author: { login: "octocat", name: null, avatarUrl: null },
+    headBranch: `branch-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    checksState: "passing",
+    additions: number,
+    deletions: 1,
+    createdAt: "2026-07-01T00:00:00Z",
+    updatedAt: "2026-07-02T00:00:00Z",
+    viewerReviewRequested: false,
+    labels: [],
+  } as EnvironmentPullRequestEntry;
+}
+
+function longList() {
+  const entries = Array.from({ length: 99 }, (_, index) => listEntry(index + 1));
+  const groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>> = [
+    { key: "authored", label: "Yours", entries: entries.slice(0, 8) },
+    { key: "reviewRequested", label: "Review requested", entries: entries.slice(8, 16) },
+    { key: "others", label: "Others", entries: entries.slice(16) },
+  ];
+  const hostActions = new Set(["close", "merge"] as const);
+  return (
+    <SharedTooltipProvider>
+      <div data-testid="scroller" style={{ height: 700, overflowY: "auto" }}>
+        <PullRequestListGroups
+          groups={groups}
+          environmentLabels={null}
+          query=""
+          selected={null}
+          showProvider={false}
+          statsRef={() => {}}
+          onSelect={() => {}}
+          onIntent={() => {}}
+          hostActionsOf={() => hostActions}
+          onActed={() => {}}
+          closingKeys={new Set()}
+          sweepingKeys={new Set()}
+          onCloseSweepStart={() => {}}
+        />
+      </div>
+    </SharedTooltipProvider>
+  );
+}
+
+it("mounts full rows only within reach of the scrolled view", async () => {
+  setup();
+  await using screen = await render(longList());
+  await expect.element(screen.getByText("Pull request title 99")).toBeInTheDocument();
+  const quickActions = '[role="group"][aria-label^="Quick actions"]';
+  expect(screen.container.querySelectorAll(quickActions).length).toBeLessThan(40);
+  const lastRow = () => screen.container.querySelector('[data-pull-request-key$="#99"]');
+  expect(lastRow()?.querySelector(quickActions)).toBeNull();
+  // A dormant row keeps the words the full row shows, for Find and screen readers.
+  const dormantText = lastRow()?.textContent;
+  expect(dormantText).toMatch(/\+99-1.*octocat.*Checks passing.*Checks: All checks have passed/);
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const scroller = screen.getByTestId("scroller").element();
+  scroller.scrollTop = scroller.scrollHeight;
+  await expect.element(screen.getByRole("button", { name: "Merge #99" })).toBeVisible();
+  expect(lastRow()?.querySelector("button")?.textContent).toBe(dormantText);
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
+  });
 });
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
