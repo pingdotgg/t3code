@@ -413,6 +413,29 @@ function clearOutput(
   return { ...cleared, textStartOffset: cleared.nextOffset };
 }
 
+// Status, attribute, mode, version, keyboard, size and colour queries, which an emulator answers
+// into the PTY. The server strips them from the history it sends; live output still has them.
+const TERMINAL_QUERIES =
+  /\x1b(?:\[(?:\??[\d;]*n|[>=?]?[\d;]*c|\??[\d;]*\$p|>[\d;]*q|\?u|(?:1[468]|21)t)|\](?:1[0-2]|4;\d+);\?(?:\x07|\x1b\\)|P[$+]q[^\x1b]*\x1b\\)/g;
+
+/**
+ * Drops queries that were already answered live, so a new view does not answer them again.
+ * Offsets stay aligned at the end: a caught-up reader keeps its cursor.
+ */
+export function withoutTerminalQueries(output: TerminalOutputState): TerminalOutputState {
+  const text = output.chunks.map((chunk) => chunk.data).join("");
+  const kept = text.replace(TERMINAL_QUERIES, "");
+  if (kept.length === text.length) return output;
+  const { chunks, byteLength } = splitOutputChunks(kept, output.nextOffset - kept.length);
+  const textStart = Math.max(0, output.textStartOffset - (output.nextOffset - text.length));
+  return {
+    ...output,
+    chunks,
+    retainedBytes: byteLength,
+    textStartOffset: output.nextOffset - text.slice(textStart).replace(TERMINAL_QUERIES, "").length,
+  };
+}
+
 /** Everything a fresh emulator replays: retained output from outside any control sequence. */
 export function terminalOutputReplay(output: TerminalOutputState): string {
   const text = output.chunks.map((chunk) => chunk.data).join("");
