@@ -407,7 +407,7 @@ function cursorToolFileName(toolCall: ToolCall): string {
       return typeof filePath === "string" && filePath.trim().length > 0 ? filePath : toolCall.type;
     }
     case "generateImage":
-      return toolCall.args.filePath ?? "generated-image";
+      return toolCall.args.filePath?.trim() || "generated-image";
     default:
       return cursorToolName(toolCall);
   }
@@ -1642,7 +1642,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "read":
               turnItem = {
                 ...base,
-                title: formatReadToolLabel(toolCall.args.path),
+                title: formatReadToolLabel(toolCall.args.path ?? ""),
                 type: "dynamic_tool",
                 toolName: "Read",
                 input: toolCall.args,

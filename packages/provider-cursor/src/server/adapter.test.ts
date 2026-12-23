@@ -11,6 +11,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
   ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
@@ -31,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { vi } from "vite-plus/test";
 
@@ -1345,6 +1347,13 @@ describe("CursorAdapter", () => {
         agentId: "native-cursor-pathless",
         onSend: Effect.fn("CursorPathless.onSend")(function* ({ emitDelta, agentId }) {
           for (const update of [
+            toolDelta("tool-call-started", "edit-started", {
+              type: "edit",
+              args: {},
+            } as ToolCallPayload),
+            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("read-failed", "read", {}, "path: Invalid input"),
+            toolOk("image-blank", "generateImage", { filePath: " " }, {}),
             toolOk("edit-none", "edit", {}, edited),
             toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
             toolOk("delete-empty", "delete", { path: "" }, {}),
@@ -1362,20 +1371,31 @@ describe("CursorAdapter", () => {
       });
       const { terminal } = yield* thread.turn("hi");
       assert.equal(terminal.status, "completed");
+      const isTurnItem = Schema.is(OrchestrationV2TurnItem);
       assert.deepEqual(
-        Object.fromEntries(
-          harness
-            .turnItems()
-            .flatMap((item) =>
-              item.type === "file_change" ? [[item.fileName, item.status] as const] : [],
-            ),
-        ),
-        {
-          edit: "completed",
-          write: "completed",
-          delete: "completed",
-          "src/a.ts": "completed",
-        },
+        harness.eventsOf("turn_item.updated").filter((event) => !isTurnItem(event.turnItem)),
+        [],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "file_change"
+              ? [[item.nativeItemRef?.nativeId, item.fileName, item.status]]
+              : item.type === "dynamic_tool"
+                ? [[item.nativeItemRef?.nativeId, item.title, item.status]]
+                : [],
+          ),
+        [
+          ["edit-started", "edit", "interrupted"],
+          ["edit-failed", "edit", "failed"],
+          ["read-failed", "Read file", "failed"],
+          ["image-blank", "generated-image", "completed"],
+          ["edit-none", "edit", "completed"],
+          ["write-blank", "write", "completed"],
+          ["delete-empty", "delete", "completed"],
+          ["edit-real", "src/a.ts", "completed"],
+        ],
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
