@@ -67,3 +67,64 @@ it("joins bundled ZWJ emoji halves emitted with the joiner in the same run", () 
     join([segment("\u{1F3C3}", 0, [0], 0), segment("\u200Dx", 2, [0, 3], 12, 0)]),
   ).toHaveLength(2);
 });
+
+it("joins ASCII keycap emoji bases with their missing combining keycap mark", () => {
+  const part = (text: string, docStart: number, ids: number[], fontId = 1) => ({
+    ...run(text, docStart, []),
+    fontId,
+    docEnd: docStart + text.length,
+    glyphs: ids.map((id, index) => ({ id, x: docStart * 10 + index, y: 20, cluster: 0 })),
+  });
+  const join = (runs: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives: runs }, measure)
+      .primitives;
+
+  const [keycap, ...rest] = join([part("1", 0, [400], 0), part("\uFE0F\u20E3", 1, [3, 0])]);
+  expect(rest).toEqual([]);
+  expect(keycap).toMatchObject({ text: "1\uFE0F\u20E3", docStart: 0, docEnd: 3 });
+  expect(keycap?.kind === "glyphRun" && keycap.glyphs.map((glyph) => glyph.cluster)).toEqual([
+    0, 1, 1,
+  ]);
+
+  expect(join([part("1", 0, [400], 0), part("\u{1F44D}", 1, [0])])).toHaveLength(2);
+  expect(
+    join([part("1", 0, [400], 0), part("2", 1, [401], 0), part("\uFE0F\u20E3", 2, [3, 0])]),
+  ).toHaveLength(2);
+});
+
+it("joins right-to-left emoji runs in document order and shrinks them to fit", () => {
+  const rtl = (text: string, docStart: number, x: number, id = 0) => ({
+    ...run(text, docStart, [0]),
+    rtl: true,
+    docEnd: docStart + text.length,
+    glyphs: [{ id, x, y: 20, cluster: 0, advance: 8 }],
+  });
+  const fit = {
+    font: "",
+    measureText: () => ({ width: 50 }),
+  } as unknown as OffscreenCanvasRenderingContext2D;
+  const page = (primitives: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives }, fit).primitives;
+  const [family, ...rest] = page([
+    rtl("\u{1F467}", 12, 10),
+    rtl("\u200D", 11, 20, 2),
+    rtl("\u{1F469}", 9, 20),
+    rtl("\u200D", 8, 30, 2),
+    rtl("\u{1F468}", 6, 30),
+  ]);
+  expect(rest).toEqual([]);
+  expect(family).toMatchObject({
+    text: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    docStart: 6,
+    docEnd: 14,
+    rtl: true,
+  });
+  expect(family?.kind === "glyphRun" && family.glyphs.map((g) => [g.x, g.cluster])).toEqual([
+    [10, 14],
+    [20, 11],
+    [20, 7],
+    [30, 4],
+    [30, 0],
+  ]);
+  expect(family).toMatchObject({ fallbackFont: "8.96px sans-serif" });
+});
