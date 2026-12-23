@@ -2720,6 +2720,79 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 keeps one stored event for a run of extension status updates",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-extension-status-coalesced");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const client = yield* runtime.subscribeEvents!();
+        const events = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+        const report = Effect.fnUntraced(function* (
+          text: string,
+          status: OrchestrationV2ProviderSession["status"] = "ready",
+        ) {
+          yield* Queue.offer(events, {
+            type: "provider_session.updated",
+            driver: CODEX_DRIVER,
+            providerSession: {
+              ...runtime.providerSession,
+              status,
+              extensionStatuses: [{ key: "watch", text }],
+            },
+          });
+          yield* client.events.pipe(Stream.runHead);
+        });
+        const storedUntil = (last: string) =>
+          eventSink
+            .stream({ threadId, afterSequence: 0, eventType: "provider-session.updated" })
+            .pipe(
+              Stream.map(({ event }) => {
+                if (event.type !== "provider-session.updated") return "";
+                const [entry] = event.payload.extensionStatuses ?? [];
+                return `${event.payload.status}: ${entry?.text}`;
+              }),
+              Stream.takeUntil((stored) => stored === last),
+              Stream.runCollect,
+            );
+
+        yield* report("1 file");
+        assert.deepEqual(yield* storedUntil("ready: 1 file"), ["ready: 1 file"]);
+        yield* report("2 files");
+        yield* report("3 files");
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* storedUntil("ready: 3 files"), ["ready: 3 files"]);
+
+        yield* report("4 files", "running");
+        yield* TestClock.adjust("1 second");
+        yield* report("5 files", "running");
+        assert.deepEqual(yield* storedUntil("running: 5 files"), [
+          "running: 4 files",
+          "running: 5 files",
+        ]);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }),
+);
+
 it.effect.each([
   { resume: "native resume", supportsNativeResume: true, minutes: 2 },
   { resume: "native resume and a viewer", supportsNativeResume: true, viewed: true, minutes: 8 },
@@ -2971,7 +3044,10 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
           assert.deepEqual(
             (yield* projectionStore.getThreadProjection(threadId)).providerSessions.at(-1)
               ?.extensionStatuses,
-            statuses,
+            // Status-only updates are stored at most once a second.
+            activity === "session metadata"
+              ? [{ key: "watch", text: "Watching 1 file" }]
+              : statuses,
           );
         }
         const afterSequence = yield* eventSink.latestSequence({ threadId });
