@@ -24,6 +24,8 @@ const MAX_INDEXES = 32;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // A listing grows with the workspace, not the change, so Git is asked about parts of this size.
 const LISTING_PART_BYTES = 4 * 1024 * 1024;
+// About 300,000 files. A longer listing rebuilds the index instead of filling the server's memory.
+const LISTING_MAX_BYTES = 64 * 1024 * 1024;
 
 const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
 
@@ -409,6 +411,7 @@ export const make = (
 
       // Read from stdout: Git exits 0 when `--output` runs out of disk and leaves a cut file.
       const chunks: Uint8Array[] = [];
+      let listingBytes = 0;
       yield* execute({
         operation,
         cwd: input.topLevel,
@@ -424,14 +427,21 @@ export const make = (
         ],
         maxOutputBytes: 4_096,
         outputMode: "truncate",
-        onStdoutChunk: (chunk) => chunks.push(chunk),
+        onStdoutChunk: (chunk) => {
+          listingBytes += chunk.length;
+          if (listingBytes <= LISTING_MAX_BYTES) chunks.push(chunk);
+          else chunks.length = 0;
+        },
       });
-      const listing = Buffer.concat(chunks);
+      if (listingBytes > LISTING_MAX_BYTES) return undefined;
       const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
       let pending = "";
-      for (let start = 0; start < listing.length; start += LISTING_PART_BYTES) {
-        const part = listing.subarray(start, start + LISTING_PART_BYTES);
-        const fields = (pending + decoder.decode(part, { stream: true })).split("\0");
+      while (chunks.length > 0) {
+        let part = pending;
+        while (chunks.length > 0 && part.length < LISTING_PART_BYTES) {
+          part += decoder.decode(chunks.shift(), { stream: true });
+        }
+        const fields = part.split("\0");
         const complete = fields.length - 1 - ((fields.length - 1) % 2);
         pending = fields.slice(complete).join("\0");
         // Records are ":<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL".
@@ -776,8 +786,10 @@ export const make = (
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
-      const rulesChanged = yield* fileSystem.readFileString(metaFile).pipe(
-        Effect.flatMap(decodeMeta),
+      const previousMeta = yield* fileSystem
+        .readFileString(metaFile)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const rulesChanged = yield* decodeMeta(previousMeta).pipe(
         Effect.map((meta) => meta.fingerprint !== input.fingerprint),
         Effect.orElseSucceed(() => false),
       );
