@@ -1035,6 +1035,72 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(screen.text()).toMatch(/Which staging key\?Use\s*STAGING_KEY/));
     expect(screen.text()).not.toMatch(/secrets\/files|never print it/);
   });
+
+  it("copies a saved key's reference from a selection that starts in another answered row", async () => {
+    setup();
+    const reference = pastedSecretReference(
+      "STAGING_KEY",
+      `/srv/t3/userdata/secrets/files/${"0123456789abcdef".repeat(2)}`,
+    );
+    const answered = (id: string, text: string, answer: string) =>
+      v2Item("user_input_request", {
+        id,
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        requestId: id,
+        questions: [{ id: "q", header: "Q", question: text, options: [] }],
+        questionAnswer: {
+          requestId: id,
+          answers: { q: answer },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: text },
+        },
+      });
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          answered("first", "Which region?", "Frankfurt, as before"),
+          answered("second", "Which staging key?", `Use ${reference} today`),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    await click(screen.button(/Which region\?/));
+    await click(screen.button(/Which staging key\?/));
+    const answerText = (text: string) =>
+      vi.waitFor(() => {
+        const answer = [...screen.container.querySelectorAll("p.ms-3")].find((p) =>
+          p.textContent?.includes(text),
+        );
+        expect(answer).toBeDefined();
+        return answer!;
+      });
+    const plain = await answerText("Frankfurt");
+    const keyed = await answerText("STAGING_KEY");
+    const copy = async () => {
+      let copied: { text: string; claimed: boolean } | undefined;
+      const read = (event: ClipboardEvent) => {
+        copied = {
+          text: event.clipboardData?.getData("text/plain") ?? "",
+          claimed: event.defaultPrevented,
+        };
+      };
+      document.addEventListener("copy", read);
+      // A real copy: the browser sends it to the node the selection starts in.
+      await userEvent.copy();
+      document.removeEventListener("copy", read);
+      return copied;
+    };
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(plain.firstChild!, 0, keyed, keyed.childNodes.length);
+    const across = await copy();
+    expect(across?.claimed).toBe(true);
+    expect(across?.text).toMatch(/^Frankfurt, as before\n/);
+    expect(across?.text).toContain(`Use ${reference} today`);
+    // A selection without a key stays the browser's own copy.
+    selection.selectAllChildren(plain);
+    expect(await copy()).toEqual({ text: "", claimed: false });
+    selection.removeAllRanges();
+  });
 });
 
 describe("MessagesTimeline messages", () => {

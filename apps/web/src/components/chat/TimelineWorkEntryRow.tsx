@@ -34,6 +34,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
+import { AnswerSecretText } from "./AnswerSecretText";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -605,13 +606,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  const answerPreview = workEntry.questionAnswer
+  const answerHistory = workEntry.questionAnswer
     ? getQuestionAnswerHistory(
         workEntry.questionAnswer,
         userInputRequestQuestions(workEntry.structuredPayload),
         m,
-      ).preview
+      )
     : null;
+  const answerPreview = answerHistory?.preview;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
@@ -832,7 +834,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
-                {answerPreview}
+                {answerHistory?.previewParts ? (
+                  <AnswerSecretText parts={answerHistory.previewParts} />
+                ) : (
+                  answerPreview
+                )}
               </span>
             ) : null}
             {mcpSignIn}
@@ -1024,7 +1030,9 @@ function QuestionAnswerHistory({
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+                {entry.parts ? <AnswerSecretText parts={entry.parts} copies /> : entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {

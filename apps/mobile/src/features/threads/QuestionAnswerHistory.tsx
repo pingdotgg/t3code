@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
+import { AnswerSecretText } from "./AnswerSecretText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
 
@@ -42,10 +43,14 @@ export function QuestionAnswerHistory(props: {
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {props.entries.map(({ id, question, text, attachments }) => (
+      {props.entries.map(({ id, question, text, parts, attachments }) => (
         <View key={id} className="gap-1">
           {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {text ? (
+            <Text className="ms-3 text-sm text-foreground">
+              {parts ? <AnswerSecretText parts={parts} explains /> : text}
+            </Text>
+          ) : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}

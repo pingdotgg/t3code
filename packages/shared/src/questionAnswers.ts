@@ -3,6 +3,7 @@ import type {
   UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
+import { pastedSecretParts, pastedSecretPartsText } from "./pastedSecretReferences.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -98,10 +99,15 @@ export function questionAnswerEntries(
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
+    const stored = getQuestionAnswerText(value, question);
+    // The stored answer keeps each saved key's file reference for the agent; people read its name.
+    const parts = pastedSecretParts(stored);
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
-      text: getQuestionAnswerText(value, question),
+      text: parts ? pastedSecretPartsText(parts) : stored,
+      /** The text cut at its saved keys, for a client that draws them; null when it holds none. */
+      parts,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

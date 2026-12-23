@@ -8,6 +8,7 @@ import {
   WorkLogIconSlot,
   WorkLogPressable,
 } from "./work-log-layout";
+import { AnswerSecretText } from "./AnswerSecretText";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
@@ -1483,7 +1484,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     expanded ? "text-foreground-muted" : "text-foreground",
                   )}
                 >
-                  {answerPreview}
+                  {history?.previewParts ? (
+                    <AnswerSecretText parts={history.previewParts} />
+                  ) : (
+                    answerPreview
+                  )}
                 </Text>
               </View>
             ) : (

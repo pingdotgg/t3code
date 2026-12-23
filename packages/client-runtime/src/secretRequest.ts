@@ -13,6 +13,7 @@ import {
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { pastedSecretReferenceFiles } from "@t3tools/shared/pastedSecretReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -514,22 +515,12 @@ export type PastedSecretSource =
   | { readonly value: string }
   | { readonly reference: SecretReference };
 
+// Parsed where the server's find-in-thread can read answers as the clients show them.
+export { pastedSecretReferenceFiles };
+
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
-
-const PASTED_SECRET_REFERENCE_FILE =
-  /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32})`; read it inside commands and never print it\)/g;
-
-export function pastedSecretReferenceFiles(text: string) {
-  if (!text.includes("never print it)")) return [];
-  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => ({
-    name: match[1]!,
-    file: match[2]!,
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
-}
 
 /**
  * A sent message's display copy: each saved-key reference becomes a `secret` context link named
