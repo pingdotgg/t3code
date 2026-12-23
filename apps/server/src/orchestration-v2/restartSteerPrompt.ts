@@ -1,12 +1,14 @@
 import {
   type ChatAttachment,
   getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t3tools/contracts/chatAttachment";
+import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";

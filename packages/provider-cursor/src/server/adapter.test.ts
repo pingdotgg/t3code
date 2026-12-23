@@ -8,18 +8,22 @@ import {
   CheckpointId,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2ProviderTurn,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
-  type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -32,6 +36,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -43,16 +48,16 @@ import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCur
 import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
-// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
-const cursorBackendUrl = await vi.hoisted(async () => {
-  const NodeNet = await import("node:net");
-  const probe = NodeNet.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  const url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
-  process.env.CURSOR_BACKEND_URL = url;
-  return url;
+// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs. The server
+// stays bound for the whole file: a released port can be taken by another test process.
+const cursorBackendServer = await vi.hoisted(async () => {
+  const NodeHttp = await import("node:http");
+  const server = NodeHttp.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  const address = server.address();
+  process.env.CURSOR_BACKEND_URL = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+  return server;
 });
 
 type ToolCallPayload = Extract<
@@ -555,6 +560,28 @@ describe("CursorAdapter", () => {
         });
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#30348] says the command sandbox is unavailable when the SDK rejects it", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCursorHarness({
+        runtimePolicy: { runtimeMode: "auto" },
+        onSend: () =>
+          Effect.fail(
+            new CursorAgentSdk.CursorAgentSdkRunnerError({
+              method: "run.start",
+              cause: Object.assign(
+                new Error(
+                  "Local SDK sandboxing was requested, but sandboxing is not supported in this environment. Disable local.sandboxOptions.enabled or remove ~/.cursor/sandbox.json to run without sandboxing.",
+                ),
+                { name: "ConfigurationError" },
+              ),
+            }),
+          ),
+      });
+      const error = yield* Effect.flip(thread.startTurn("teste"));
+      assert.match(makeProviderFailure({ cause: error }).message, /sandbox/iu);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1517,6 +1544,66 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("labels file changes without a path by their tool instead of failing the turn", () =>
+    Effect.gen(function* () {
+      const edited = { linesAdded: 1, linesRemoved: 0, diffString: "+x" };
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-pathless",
+        onSend: Effect.fn("CursorPathless.onSend")(function* ({ emitDelta, agentId }) {
+          for (const update of [
+            toolDelta("tool-call-started", "edit-started", {
+              type: "edit",
+              args: {},
+            } as ToolCallPayload),
+            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("read-failed", "read", {}, "path: Invalid input"),
+            toolOk("image-blank", "generateImage", { filePath: " " }, {}),
+            toolOk("edit-none", "edit", {}, edited),
+            toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
+            toolOk("delete-empty", "delete", { path: "" }, {}),
+            toolOk("edit-real", "edit", { path: "src/a.ts" }, edited),
+          ]) {
+            yield* emitDelta(update);
+          }
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      const isTurnItem = Schema.is(OrchestrationV2TurnItem);
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").filter((event) => !isTurnItem(event.turnItem)),
+        [],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "file_change"
+              ? [[item.nativeItemRef?.nativeId, item.fileName, item.status]]
+              : item.type === "dynamic_tool"
+                ? [[item.nativeItemRef?.nativeId, item.title, item.status]]
+                : [],
+          ),
+        [
+          ["edit-started", "edit", "interrupted"],
+          ["edit-failed", "edit", "failed"],
+          ["read-failed", "Read file", "failed"],
+          ["image-blank", "generated-image", "completed"],
+          ["edit-none", "edit", "completed"],
+          ["write-blank", "write", "completed"],
+          ["delete-empty", "delete", "completed"],
+          ["edit-real", "src/a.ts", "completed"],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "lists background shells, holds for awaited ones, stops them on Stop or rollback and wakes when one exits",
     () =>
@@ -1745,6 +1832,9 @@ describe("CursorAdapter", () => {
         );
 
       yield* open("composer-2");
+      // An unavailable catalog lets every model through, masking a broken fixture.
+      const missing = yield* Effect.flip(open("composer-2.5"));
+      assert.match(String(missing.cause), /Cannot use this model: composer-2\.5/);
       backend.models.push("composer-2.5");
       const exit = yield* Effect.exit(open("composer-2.5"));
       assert.isTrue(
@@ -2276,7 +2366,7 @@ const fakeCursorBackend = Effect.gen(function* () {
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
-  const server = NodeHttp.createServer((request, response) => {
+  const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
@@ -2285,9 +2375,20 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ accessToken: "synthetic-access-token" }));
           return;
-        case "/v1/models":
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
+        case "/aiserver.v1.AiService/AvailableModels":
+          response.setHeader("content-type", "application/proto");
+          // Local validation needs useModelParameters (11) and a gateway ID (49) per model.
+          response.end(
+            Buffer.concat([
+              Buffer.from([11 << 3, 1]),
+              ...models.map((id) =>
+                protoField(
+                  2,
+                  Buffer.concat([protoField(1, Buffer.from(id)), protoField(49, Buffer.from(id))]),
+                ),
+              ),
+            ]),
+          );
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
@@ -2314,15 +2415,13 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.end();
       }
     });
-  });
+  };
   yield* Effect.acquireRelease(
-    Effect.callback<void>((resume) => {
-      server.listen(Number(new URL(cursorBackendUrl).port), "127.0.0.1", () => resume(Effect.void));
-    }),
+    Effect.sync(() => cursorBackendServer.on("request", handleRequest)),
     () =>
-      Effect.callback<void>((resume) => {
-        server.closeAllConnections();
-        server.close(() => resume(Effect.void));
+      Effect.sync(() => {
+        cursorBackendServer.off("request", handleRequest);
+        cursorBackendServer.closeAllConnections();
       }),
   );
   return { requestContext, models };
