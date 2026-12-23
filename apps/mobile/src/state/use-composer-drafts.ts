@@ -36,6 +36,10 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import {
+  ThreadGroup as ThreadGroupSchema,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -536,6 +540,8 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** A new task started from a group heading: its thread joins this group. */
+  readonly group?: ThreadGroup;
 }
 
 export interface ComposerDraftProject {
@@ -578,6 +584,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "freshContext"
   | "workspaceSelection"
   | "project"
+  | "group"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -613,6 +620,7 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  group: Schema.optional(ThreadGroupSchema),
 });
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
@@ -2022,6 +2030,7 @@ export function clearComposerDraftContentState(
     modelSelection,
     workspaceSelection,
     project: _project,
+    group: _group,
     ...retained
   } = existing;
   const draft = {
@@ -2318,10 +2327,10 @@ export function removeComposerDraftsForEnvironment(
   );
 }
 
-export function createNewTaskDraft(project: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-}): string {
+export function createNewTaskDraft(
+  project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  group?: ThreadGroup,
+): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
     environmentId: project.environmentId,
@@ -2330,7 +2339,7 @@ export function createNewTaskDraft(project: {
   };
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...EMPTY_DRAFT, project: stamp },
+    [draftKey]: { ...EMPTY_DRAFT, project: stamp, ...(group ? { group } : {}) },
   }));
   return draftKey;
 }
