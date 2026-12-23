@@ -10,6 +10,7 @@ export interface CdpRelayTarget {
     /** Marks the frame-tree snapshot boundary before the host finishes the command. */
     received?: () => void,
   ) => Promise<unknown>;
+  readonly isBacklogged: () => boolean;
   readonly sessionDetached?: (owner: string) => void;
   /** Whether a page session, by owner as `send` names it, gets the page's screencast frames. */
   readonly receivesScreencast: (owner: string | undefined) => boolean;
@@ -40,6 +41,22 @@ const EXTRA_PAGE_NETWORK_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const EXTRA_PAGE_RUNTIME_EVENTS: ReadonlySet<string> = new Set(["Runtime.consoleAPICalled"]);
 
+// Only diagnostics can be shed. Dropping a binding, context or lifecycle event can
+// leave Playwright waiting forever. Share the budget across all sessions on the tab.
+const DIAGNOSTIC_EVENTS = new Set([
+  "Runtime.consoleAPICalled",
+  "Runtime.exceptionThrown",
+  "Runtime.exceptionRevoked",
+  "Log.entryAdded",
+]);
+const DIAGNOSTICS_PER_SECOND = 200;
+const DIAGNOSTIC_SIZE_PER_SECOND = 1024 * 1024;
+// A page throwing in a loop makes Chromium queue far more in the main process than any
+// listener drains; only closing the relay, which turns the tab's Runtime domain off, stops it.
+// A burst that ends, such as a few thousand logs from one click, must not close it.
+const DIAGNOSTIC_FLOOD_PER_SECOND = 2_000;
+const DIAGNOSTIC_FLOOD_SECONDS = 3;
+
 interface CdpCommand {
   readonly id: number;
   readonly method: string;
@@ -59,15 +76,18 @@ const isCommand = (value: unknown): value is CdpCommand =>
 const MAX_CDP_PAYLOAD_SIZE = 64 * 1024 * 1024;
 const MAY_ESCAPE = /[^\x20\x21\x23-\x5b\x5d-\ud7ff\ue000-\uffff]/;
 
-const fitsPayloadBudget = (message: unknown) => {
+const payloadSizeBound = (message: unknown, tighten = false) => {
   let remaining = MAX_CDP_PAYLOAD_SIZE;
   const unscanned: Array<string> = [];
-  const charge = (size: number) => {
-    remaining -= size;
-    while (remaining < 0 && unscanned.length > 0) {
+  const reclaim = (floor: number) => {
+    while (remaining < floor && unscanned.length > 0) {
       const text = unscanned.pop()!;
       if (!MAY_ESCAPE.test(text)) remaining += text.length * 5;
     }
+  };
+  const charge = (size: number) => {
+    remaining -= size;
+    reclaim(0);
     return remaining >= 0;
   };
   const chargeString = (text: string) => {
@@ -80,7 +100,11 @@ const fitsPayloadBudget = (message: unknown) => {
     if (Array.isArray(value)) return value.every(visit);
     return Object.entries(value).every(([key, item]) => chargeString(key) && visit(item));
   };
-  return visit(message);
+  if (!visit(message)) return Infinity;
+  // Reclaim pessimistic 6x string bounds for diagnostics so the 1 MiB/s budget
+  // tracks actual ASCII sizes while multi-MB screencast frames still skip scanning.
+  if (tighten) reclaim(MAX_CDP_PAYLOAD_SIZE);
+  return MAX_CDP_PAYLOAD_SIZE - remaining;
 };
 
 const BROWSER_CONTEXT_ID = "t3-preview";
@@ -123,9 +147,26 @@ export function createCdpRelayConnection(
     releaseInitialization = undefined;
     initialization = undefined;
   };
+  let diagnosticWindowEnd = 0;
+  let diagnosticsLeft = 0;
+  let diagnosticSizeLeft = 0;
+  let diagnosticsSeen = 0;
+  let floodedWindows = 0;
+  let lastDiagnosticAt = Number.NEGATIVE_INFINITY;
   const send = (message: Record<string, unknown>) => {
     if (closed) return false;
-    if (fitsPayloadBudget(message)) {
+    const method = message["method"];
+    const diagnostic = typeof method === "string" && DIAGNOSTIC_EVENTS.has(method);
+    if (diagnostic) {
+      if (diagnosticsLeft === 0 || diagnosticSizeLeft <= 0 || target.isBacklogged()) return false;
+      diagnosticsLeft--;
+    }
+    const size = payloadSizeBound(message, diagnostic);
+    if (size <= MAX_CDP_PAYLOAD_SIZE) {
+      if (diagnostic) {
+        diagnosticSizeLeft -= size;
+        if (diagnosticSizeLeft < 0) return false;
+      }
       const encoded = JSON.stringify(message);
       // Playwright installs renderer listeners after its first frame-tree reply. Other
       // sessions can consume events immediately, including viewers and raw CDP callers.
@@ -417,7 +458,28 @@ export function createCdpRelayConnection(
       );
     },
     event: (method, params, sessionId) => {
-      if (!attached) return;
+      if (!attached || closed) return;
+      if (DIAGNOSTIC_EVENTS.has(method)) {
+        const now = performance.now();
+        if (now >= diagnosticWindowEnd) {
+          // A full second without diagnostics ends the streak, so separate bursts never add up.
+          const unbroken = now - lastDiagnosticAt < 1_000;
+          floodedWindows =
+            unbroken && diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND ? floodedWindows + 1 : 0;
+          diagnosticWindowEnd = now + 1_000;
+          diagnosticsLeft = DIAGNOSTICS_PER_SECOND;
+          diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
+          diagnosticsSeen = 0;
+        }
+        lastDiagnosticAt = now;
+        if (
+          ++diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND &&
+          floodedWindows >= DIAGNOSTIC_FLOOD_SECONDS - 1
+        ) {
+          closeRelay();
+          return;
+        }
+      }
       if (method.startsWith("Page.download")) method = method.replace("Page.", "Browser.");
       // Download events are the browser's; Playwright listens on its root session.
       if (method.startsWith("Browser.download")) {
@@ -466,7 +528,7 @@ export function createCdpRelayConnection(
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
         }
-        send({ method, params, sessionId: id });
+        if (!send({ method, params, sessionId: id })) return;
       }
     },
   };

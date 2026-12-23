@@ -302,6 +302,7 @@ const makeTestPreviewWebContents = (
     isCurrentlyAudible: () => false,
     on: vi.fn(),
     off: vi.fn(),
+    removeAllListeners: vi.fn(),
     ipc: { on: vi.fn(), off: vi.fn() },
     send: webviewSend,
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
