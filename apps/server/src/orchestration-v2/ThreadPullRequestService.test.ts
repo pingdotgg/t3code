@@ -6,16 +6,17 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
   ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ServerCommand,
-  type VcsStatusLocalResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -97,19 +98,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       ...overrides,
     };
   };
-
-  const makeLocalStatus = (refName: string, isDefaultRef: boolean): VcsStatusLocalResult => ({
-    isRepo: true,
-    hasPrimaryRemote: true,
-    isDefaultRef,
-    refName,
-    hasWorkingTreeChanges: false,
-    workingTree: {
-      files: [],
-      insertions: 0,
-      deletions: 0,
-    },
-  });
 
   const checkpointCapturedEvent = (
     threadId: ThreadId,
@@ -474,13 +462,19 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   );
 
   it.effect.each([
-    // The repositories are the project's own checkouts, each on whatever branch it is on.
-    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null },
-    // The repositories are the thread's worktrees; `web` stands for a checkout off its branch.
-    { name: "in a task folder", checkouts: "/worktrees/wrapper/task", branch: "feature/api" },
+    // Shared project checkouts (cwd === repositoryPath) are never auto-linked because another
+    // thread or user can switch their branches at any time.
+    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null, links: false },
+    // Task-folder worktrees belong to the thread; `web` stands for a checkout off its branch.
+    {
+      name: "in a task folder",
+      checkouts: "/worktrees/wrapper/task",
+      branch: "feature/api",
+      links: true,
+    },
   ])(
-    "links the open pull request of each tracked repository a thread $name changed",
-    ({ checkouts, branch }) =>
+    "only links open pull requests of thread-owned tracked checkouts ($name)",
+    ({ checkouts, branch, links }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const thread = makeThread("repositories-thread", {
@@ -517,6 +511,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           }));
           const activation = yield* Deferred.make<void>();
           const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+          const refreshed = yield* Queue.unbounded<void>();
           const lookedUp = yield* Queue.unbounded<void>();
           const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
           const dispatched: Array<OrchestrationV2ServerCommand> = [];
@@ -525,16 +520,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             threads: [thread],
             checkpointScopes,
             domainEvents: Stream.fromQueue(domainEvents),
+            onPullRequestSnapshot: () => Queue.offer(refreshed, undefined).pipe(Effect.asVoid),
             onDispatch: (command) => {
               dispatched.push(command);
             },
             gitManager: {
-              localStatus: ({ cwd }) =>
+              readNonDefaultBranch: (cwd) =>
                 Effect.succeed(
-                  makeLocalStatus(
-                    cwd.endsWith("/api") ? "feature/api" : branch === null ? "main" : "other",
-                    !cwd.endsWith("/api") && branch === null,
-                  ),
+                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
                 ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
@@ -564,10 +557,18 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* service.start();
             yield* Deferred.succeed(activation, undefined);
             // The startup sweep asks no repository.
+            yield* Queue.take(refreshed);
             yield* service.drain;
             expect(lookups).toEqual([]);
 
             yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-1"));
+            yield* Queue.take(refreshed);
+            if (!links) {
+              yield* service.drain;
+              expect(lookups).toEqual([]);
+              expect(dispatched).toEqual([]);
+              return;
+            }
             yield* Queue.take(lookedUp);
             yield* service.drain;
 
@@ -577,6 +578,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             expect(dispatched).toMatchObject([
               {
                 type: "thread.pull-request.link",
+                commandId:
+                  "server:thread-repository-pull-request:repositories-thread:github.com/acme/api#7",
                 threadId: thread.id,
                 host: "github.com",
                 repository: "acme/api",
@@ -587,6 +590,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
             // The real Orchestrator persisted the link above, so a second turn does not re-link it.
             yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-2"));
+            yield* Queue.take(refreshed);
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);

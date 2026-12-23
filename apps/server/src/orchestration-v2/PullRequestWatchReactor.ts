@@ -1,16 +1,18 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   isOrchestrationV2WorkActive,
-  MessageId,
   type OrchestrationV2Notification,
-  type PullRequestComment,
-  type PullRequestDetail,
-  type PullRequestRef,
-  type PullRequestThreadCommentsResult,
-  type ThreadPullRequestLink,
-  type ThreadId,
-  type ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestRef,
+  PullRequestThreadCommentsResult,
+} from "@t3tools/contracts/pullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -271,7 +273,6 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
-    (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     left.conflicting === right.conflicting &&
@@ -872,7 +873,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
-      inFlight: detail.mergeability === "unknown" || running,
+      // GitHub's rollup can miss approval changes until the workflow creates jobs.
+      inFlight:
+        detail.mergeability === "unknown" ||
+        running ||
+        detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
@@ -1115,7 +1120,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const agentReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
+      Stream.runForEach(engine.streamReactorEvents("withTurnItems"), (event) => {
         if (event.type === "run.updated") {
           // A run can stop before its command reports that it ended.
           const commands = agentEnds.get(event.threadId);
@@ -1204,7 +1209,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // sweep would otherwise be taken as old news and never wake the thread. A push or rerun
     // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
+      Stream.runForEach(engine.streamReactorEvents("lifecycle"), (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined ||

@@ -1,4 +1,6 @@
-import { ProjectId, type PullRequestStack, type ThreadPullRequestLink } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestStack } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -168,5 +170,36 @@ describe("saved stack navigation", () => {
       snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T11:00:00Z" },
     };
     expect(savedPullRequestStack([link, removed], reference)).toBeNull();
+  });
+  it("follows a newer sibling's stack when the exact link was saved before a layer was added", () => {
+    const olderTwoLayers: ThreadPullRequestLink = {
+      ...link,
+      stack: { ...link.stack!, layers: link.stack!.layers.slice(0, 2) },
+    };
+    const newerSibling: ThreadPullRequestLink = {
+      ...link,
+      number: 1,
+      snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T12:00:00Z" },
+    };
+    expect(
+      savedPullRequestStack([olderTwoLayers, newerSibling], reference)?.layers.map(
+        (layer) => layer.number,
+      ),
+    ).toEqual([1, 2, 3]);
+  });
+  it("ignores dismissed tombstones so they neither revive a stack nor shadow a live link", () => {
+    const dismissedWithStack: ThreadPullRequestLink = {
+      ...link,
+      source: "stack-dismissed",
+    };
+    expect(savedPullRequestStack([dismissedWithStack], reference)).toBeNull();
+    const newerDismissedWithoutStack: ThreadPullRequestLink = {
+      ...link,
+      source: "stack-dismissed",
+      linkedAt: "2026-10-08T12:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    expect(savedPullRequestStack([link, newerDismissedWithoutStack], reference)?.number).toBe(10);
   });
 });

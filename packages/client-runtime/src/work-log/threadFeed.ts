@@ -31,6 +31,7 @@ import {
   workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
+  providerErrorPresentation,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -42,6 +43,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
+  latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
@@ -56,25 +58,30 @@ import {
   type T3McpToolPresentation,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentationCopy";
-import type {
-  ChatAttachment,
-  EnvironmentId,
-  MessageId,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ExecutionNode,
-  OrchestrationMessageContext,
-  OrchestrationV2GetTurnItemInput,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2RunStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserMessageInputIntent,
-  RunAttemptId,
-  ScheduledTaskId,
-  TurnItemId,
-} from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type RunAttemptId,
+  type ScheduledTaskId,
+  type TurnItemId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2GetTurnItemInput,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserMessageInputIntent,
+  idleCompactionOf,
+  isCompactionCommandMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -149,12 +156,16 @@ export interface ThreadFeedActivity {
 }
 
 export interface ThreadFeedMessage {
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?:
+    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+    | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
+  readonly mediaSizes?:
+    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
@@ -162,8 +173,8 @@ export interface ThreadFeedMessage {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly linkedSender?: import("@t3tools/contracts").OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+  readonly linkedSender?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2LinkedSender;
+  readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
@@ -353,6 +364,10 @@ export function workEntryRowLabel(
   resolve: M = mSource,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  // A retry's message outlives its outcome, so the collapsed row shows its lifecycle instead.
+  if (entry.structuredPayload?.type === "error" && entry.structuredPayload.retry !== undefined) {
+    return expanded ? entry.detail || entry.label : entry.label;
+  }
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -729,6 +744,7 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
+  if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -769,10 +785,6 @@ function itemSummary(
       return resolve(msg("Interrupt requested"));
     case "run_interrupt_result":
       return resolve(msg("Run interrupted"));
-    case "error":
-      return item.failure.class === "usage_limit"
-        ? resolve(msg("Usage limit reached"))
-        : resolve(msg("Provider error"));
     case "handoff":
       return resolve(msg("Context handed off"));
     case "fork":
@@ -816,7 +828,7 @@ function itemSummary(
   }
 }
 
-function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
+function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string): string | null {
   switch (item.type) {
     case "reasoning":
       return item.text || null;
@@ -852,7 +864,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "system_notice":
       return item.message || null;
     case "error":
-      return item.failure.message;
+      return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
     case "handoff":
       return item.summary ?? null;
@@ -1165,22 +1177,20 @@ function toFeedActivity(
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const summary = itemSummary(item, toolPresentation, resolve, locale);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
   const readPaths =
     item.type === "dynamic_tool" && toolGroupAction(workEntry) === "read"
       ? collectToolFilePaths(item)
       : null;
-  const getFullDetail = memoizeValue(() =>
-    item.type === "proposed_plan"
-      ? item.markdown
-      : readPaths
-        ? readPaths.join("\n") || null
-        : item.type === "notification"
-          ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item, resolve),
-  );
+  const getFullDetail = memoizeValue(() => {
+    if (item.type === "proposed_plan") return item.markdown;
+    if (readPaths) return readPaths.join("\n") || null;
+    if (item.type === "notification") return item.detail?.trim() || null;
+    if (item.type === "error" && item.retry !== undefined) return null;
+    return formatItemFullDetail(row, item, resolve);
+  });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
     if (workEntry.questionAnswer) return getFullDetail() ?? "";
@@ -1703,9 +1713,11 @@ function deriveFeedFoldRetainedAssistantIds(
   for (const group of groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const wakeIndexes = new Set(group.wakeSegments.map((segment) => segment.startIndex));
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
+      if (wakeIndexes.has(index)) replies.push({ kind: "wake" });
       const entry = group.entries[index];
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
@@ -1714,14 +1726,43 @@ function deriveFeedFoldRetainedAssistantIds(
   return retained;
 }
 
-function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+/** A note the agent sent alongside its turn, which is never the turn's answer. */
+function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
-    entry.type === "message" &&
-    !(
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.delivery === "async"
-    )
+    message.projectedItem?.item.type === "assistant_message" &&
+    message.projectedItem.item.delivery === "async"
   );
+}
+
+/** The last reply of each response. Replies with no run, as in imported threads, answer the prompt above them. */
+export function terminalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+  const lastAnswerByResponse = new Map<string, MessageId>();
+  let runlessKey = "runless";
+  for (const entry of feed) {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "user") {
+      runlessKey = `runless:${message.id}`;
+    } else if (!isAsyncFeedMessage(message)) {
+      lastAnswerByResponse.set(message.runId ?? runlessKey, message.id);
+    }
+  }
+  return new Set(lastAnswerByResponse.values());
+}
+
+/** Whether a reply's response is still being written, so its footer has to wait. */
+export function feedReplyIsInProgress(
+  message: Pick<ThreadFeedMessage, "runId" | "streaming">,
+  active: { readonly unsettledRunId: RunId | null; readonly runlessWorkActive: boolean },
+): boolean {
+  return (
+    message.streaming ||
+    (message.runId === null ? active.runlessWorkActive : message.runId === active.unsettledRunId)
+  );
+}
+
+function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+  return entry.type === "message" && !isAsyncFeedMessage(entry.message);
 }
 
 function deriveThreadFeedRunFolds(
@@ -2205,10 +2246,7 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
+      if (!isAsyncFeedMessage(reply)) {
         lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
         if (awaitingReply) {
           candidate = reply.id;
@@ -2404,6 +2442,7 @@ export function deriveThreadFeedPresentation(
       if (entry < start) firstEntryByRun.set(runId, entry);
     }
   }
+  const pendingSecrets: ThreadFeedEntry[] = [];
   const tailStart = result.length;
   const lastEntryByRun = new Map<RunId, number>();
 
@@ -2623,7 +2662,7 @@ export function deriveThreadFeedPresentation(
         liveFoldPlaced = true;
       }
     }
-    if (isUserMessageEntry(entry)) {
+    if (isUserMessageEntry(entry) && pendingSecrets.length === 0) {
       restarts.push({ entry: feedIndex, rowsLength: result.length });
     }
     const isActiveTailGroup =
@@ -2729,6 +2768,18 @@ export function deriveThreadFeedPresentation(
               : { ...visibleEntry, activities };
       }
       if (visibleEntry === null) continue;
+      const card =
+        visibleEntry.type === "activity-group"
+          ? visibleEntry.activities[0]?.projectedItem
+          : undefined;
+      if (
+        card?.visibility === "local" &&
+        card.item.type === "secret_request" &&
+        card.item.secretStatus === "pending"
+      ) {
+        pendingSecrets.push(visibleEntry);
+        continue;
+      }
       appendPresentedFeedEntry(
         result,
         visibleEntry,
@@ -2809,7 +2860,7 @@ export function deriveThreadFeedPresentation(
       expanded: false,
     });
   }
-  result.push(...pendingSteers);
+  result.push(...pendingSecrets, ...pendingSteers);
   // Reused rows are final: the user message after them never continues a work log.
   for (let index = tailStart; index < result.length; index += 1) {
     const row = result[index]!;
@@ -2981,8 +3032,21 @@ function appendPresentedFeedEntry(
     return;
   }
   const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
+  if (isContextCompactionActivityGroup(entry)) {
+    const previous = result.at(-1);
+    if (
+      previous?.type === "activity-group" &&
+      isContextCompactionActivityGroup(previous) &&
+      previous.runId === entry.runId &&
+      previous.activities[0]?.projectedItem.item.status !== "failed"
+    ) {
+      result[result.length - 1] = entry;
+    } else {
+      result.push(entry);
+    }
+    return;
+  }
   if (
-    isContextCompactionActivityGroup(entry) ||
     isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
     entry.activities[0]?.projectedItem.item.type === "subagent" ||
@@ -3126,9 +3190,10 @@ function appendToolGroupRows(
   locale: string | undefined,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
-  const latestActiveActivity = activities.findLast(
-    (activity) =>
-      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+  const latestActiveActivity = latestRunningWork(activities, (activity) =>
+    isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId
+      ? activity.workEntry
+      : null,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
