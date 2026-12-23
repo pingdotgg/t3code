@@ -32,9 +32,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   compatible environment the T3 Connect account lists, so clients connect to all of them without
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
-  or the sign-out cleanup forgets the record. A saved environment the account stops listing, or
-  whose link the relay says is gone, loses its T3 Connect route, and is dropped when it has no
-  other. That is not a removal: turning T3 Connect off and on again on the host relinks it, so
+  or the sign-out cleanup forgets the record. A saved environment the account stops listing is
+  dropped, unless it has another route: then it keeps its T3 Connect one too, because adoption would
+  not add that back after a relink. Discovery leaves out a listed host whose link the relay says is
+  gone, so no client saves or offers it. Dropping is not a removal: turning T3 Connect off and on again on the host relinks it, so
   drafts, queued messages, the pin and Off survive. The catalog records it as unlisted, because
   sign-out must still clear those for a host the registry no longer holds.
 

@@ -144,10 +144,9 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     /**
-     * Removing an environment's last route removes the environment, the same as
-     * `remove`. `unlisted` is the `relayGeneration` of a T3 Connect listing that lacks the
-     * environment: the host may be linked again, so drafts, the pin and Off stay until then or a
-     * sign-out, and no removal is recorded. It does nothing once a sign-out ended that listing.
+     * Removing the last route is `remove`. `unlisted`, the `relayGeneration` of a T3 Connect listing
+     * without the environment, only removes a last route, records no removal, and keeps drafts, the
+     * pin and Off for a relink. It does nothing once a sign-out ended that listing.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
@@ -1192,6 +1191,8 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
+        // Adoption never adds T3 Connect to a host with another route, so a relink needs this one.
+        if (unlisted !== undefined && remaining.length > 0) return;
         if (remaining.length === 0) {
           return yield* removeLocked(environmentId, { mayReturn: unlisted !== undefined });
         }

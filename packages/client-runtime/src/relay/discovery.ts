@@ -178,6 +178,18 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     });
   });
 
+  const dropEnvironment = Effect.fn("RelayEnvironmentDiscovery.dropEnvironment")(function* (
+    generation: number,
+    environmentId: string,
+  ) {
+    if ((yield* Ref.get(accountGeneration)) !== generation) return;
+    yield* SubscriptionRef.update(state, (current) => {
+      const environments = new Map(current.environments);
+      environments.delete(environmentId);
+      return { ...current, environments };
+    });
+  });
+
   const refreshStatus = Effect.fn("RelayEnvironmentDiscovery.refreshStatus")(function* (
     generation: number,
     clerkToken: string,
@@ -228,6 +240,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     }
 
     yield* clearOfflineReport(environment.environmentId);
+    // A link revoked since the list loaded: no client can connect to it, so none may offer it.
+    if (result.failure.failureCause === "not_linked") {
+      return yield* dropEnvironment(generation, environment.environmentId);
+    }
     yield* updateEnvironment(generation, environment.environmentId, (current) => ({
       ...current,
       availability: "error",

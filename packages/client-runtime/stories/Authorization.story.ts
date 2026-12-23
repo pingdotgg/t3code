@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -288,7 +290,13 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       dpopEnabled: true,
     });
 
-    return Story.make({ name: "relay-host-deregistered", hosts: [oldIdentity] })(
+    const withFallback = Story.Host.define("env-with-fallback", {
+      label: "LAN box",
+      httpBaseUrl: "http://192.168.1.88:3773",
+      dpopEnabled: true,
+    });
+
+    return Story.make({ name: "relay-host-deregistered", hosts: [oldIdentity, withFallback] })(
       Story.advance("10 seconds"),
       Story.Relay.signIn("account-2"),
       Story.Relay.linkHost(oldIdentity, {
@@ -297,6 +305,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
       Story.Relay.refreshDiscovery(),
       Story.Client.awaitConnected(oldIdentity, { minGeneration: 1 }),
+      Story.Client.registerBearer(withFallback),
+      Story.Client.registerRelay(withFallback),
       Connection.setPinned(oldIdentity, true),
       Story.Client.setEnabled(oldIdentity, false),
 
@@ -306,6 +316,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Story.Relay.refreshDiscovery(),
       Story.settle(12),
       Auth.expectRegistryState({ absent: [oldIdentity], removedTombstonesEmpty: true }),
+      Connection.expectEntry(withFallback, {
+        targetTag: "BearerConnectionTarget",
+        alternateRouteCount: 1,
+      }),
       Story.do("drafts are kept for a relink", (state) => {
         expect(state.storage.ownedDataCleared).toEqual([]);
       }),
@@ -321,6 +335,13 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Story.Relay.refreshDiscovery(),
       Story.settle(12),
       Auth.expectRegistryState({ absent: [oldIdentity], removedTombstonesEmpty: true }),
+      Story.do("no client offers the rejected host", (state) =>
+        SubscriptionRef.get(state.discovery().state).pipe(
+          Effect.map(({ environments }) => {
+            expect(environments.has(oldIdentity.environmentId)).toBe(false);
+          }),
+        ),
+      ),
 
       Story.Relay.signOut(),
       Connection.expectStorage(oldIdentity, { ownedDataCleared: true, disabled: false }),
