@@ -1,5 +1,10 @@
 import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  formatRunAtDate,
+  formatRunAtTime,
+  formatScheduledTimeOfDay,
+} from "@t3tools/client-runtime/scheduled-task-time";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as Dialog from "../../components/ui/Dialog";
@@ -154,29 +159,10 @@ function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay, locale);
+  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, locale);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
-}
-
-// A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-function formatTime(value: string, locale: string): string {
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString(locale, {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-}
-
-function formatRunAtDate(value: Date, locale: string): string {
-  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function formatRunAtTime(value: Date, locale: string): string {
-  return value.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
 function timePickerValue(value: string): Date {
@@ -1269,8 +1255,8 @@ function TaskForm({
                 accessibilityRole="button"
                 accessibilityLabel={
                   runAtZone
-                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }} ${{ zone: runAtZone }}`
-                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }}`
+                    ? gt`Time, ${{ time: formatScheduledTimeOfDay(draft.schedule.timeOfDay, locale) }} ${{ zone: runAtZone }}`
+                    : gt`Time, ${{ time: formatScheduledTimeOfDay(draft.schedule.timeOfDay, locale) }}`
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
                 className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
@@ -1282,7 +1268,7 @@ function TaskForm({
                   textRole="footnote"
                   className="min-w-0 flex-1 text-right text-foreground-muted"
                 >
-                  {formatTime(draft.schedule.timeOfDay, locale)}
+                  {formatScheduledTimeOfDay(draft.schedule.timeOfDay, locale)}
                   {runAtZone ? ` ${runAtZone}` : ""}
                 </Text>
                 <SymbolView

@@ -1,3 +1,4 @@
+import { formatRunAtTime } from "@t3tools/client-runtime/scheduled-task-time";
 import { mSource, msg, plural, part, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -150,7 +151,7 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  const time = formatRunAtTime(next, locale);
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(

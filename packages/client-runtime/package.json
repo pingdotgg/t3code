@@ -65,6 +65,7 @@
     "./scheduled-task-webhook": "./src/scheduledTaskWebhook.ts",
     "./scheduled-task-send-mode": "./src/scheduledTaskSendMode.ts",
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
+    "./scheduled-task-time": "./src/scheduledTaskTime.ts",
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",

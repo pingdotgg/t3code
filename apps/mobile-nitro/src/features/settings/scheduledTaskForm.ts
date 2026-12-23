@@ -8,6 +8,11 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import {
+  formatRunAtDate,
+  formatRunAtTime,
+  formatScheduledTimeOfDay,
+} from "@t3tools/client-runtime/scheduled-task-time";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
@@ -191,25 +196,6 @@ export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): Rea
     : [...weekdays, day].sort((left, right) => left - right);
 }
 
-// A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-export function formatTime(value: string, locale: string): string {
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString(locale, {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-}
-
-export function formatRunAtDate(value: Date, locale: string): string {
-  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
-}
-
-export function formatRunAtTime(value: Date, locale: string): string {
-  return value.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
-}
-
 export function describeSchedule(
   task: Pick<ScheduledTask, "schedule" | "nextRunAt">,
   timeZone: string | undefined,
@@ -229,7 +215,7 @@ export function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay, locale);
+  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, locale);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
@@ -332,7 +318,7 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  const time = formatRunAtTime(next, locale);
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(
