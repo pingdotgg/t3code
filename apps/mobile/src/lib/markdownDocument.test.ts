@@ -13,58 +13,31 @@ import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
-it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/notes.md"])(
-  "keeps the inert link label %j in a paragraph",
-  async (label) => {
-    const markdown = render(`[${label}](obsidian://open)`);
-    const tree = await parseEnrichedMarkdown(markdownWithInertLinkLabels(markdown, () => false));
-    expect(tree.children).toMatchObject([
-      { type: "Paragraph", children: [{ type: "Text", content: label }] },
-    ]);
-  },
-);
-
-it("checks decoded destinations and preserves the source of supported links", async () => {
-  const guide = "[Guide](https&#58;//example.com/?a=1&amp;b=2)";
-  const url = "https://example.com/?a=1&b=2";
-  const markdown = render(
-    `[A](obsidian&#58;//open) [B](obsidian&colon;//open) [C](obsidian\\://open) [D](obs&#x69;dian://open) ${guide}`,
-  );
-  const result = markdownWithInertLinkLabels(markdown, (href) => href === url);
-  expect(result).toBe(`A B C D ${guide}`);
-  const tree = await parseEnrichedMarkdown(result);
-  expect(tree.children?.[0]?.children).toMatchObject([
-    { type: "Text", content: "A B C D " },
-    { type: "Link", attributes: { url } },
-  ]);
-});
-
-it("keeps math and authored autolinks around inactive URL labels", async () => {
-  const markdown = render(
-    "$[0,1]()$ $[0,1]() \\text{https://example.com}$ [https://example.com]() [www.example.org $\\text{https://example.com}$](obsidian://open) https://example.net",
-  );
+it.each([
+  ...["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/notes.md"].map(
+    (label) => [`[${label}](obsidian://open)`, [{ type: "Text", content: label }]] as const,
+  ),
+  ["[`src/a.ts`]()", [{ type: "Text", content: "src/a.ts" }]],
+  ["[A](obsidian&#58;//open) [B](obs&#x69;dian\\://b)", [{ type: "Text", content: "A B" }]],
+  ["A[](notion://a)[B][ref] [C]\n\n[ref]: obsidian://b\n[C]: <>", [{ content: "AB C" }]],
+  ["[https://a.dev]() <obsidian://b>", [{ type: "Text", content: "https://a.dev obsidian://b" }]],
+  ["[Ready!]()[Read](README.md)", [{ content: "Ready!" }, { attributes: { url: "README.md" } }]],
+  [
+    "$[0,1]() \\text{https://a.dev}$ [$x_1$ *b*]()",
+    [
+      { type: "LatexMathInline", children: [{ content: "[0,1]() \\text{https://a.dev}" }] },
+      { content: " " },
+      { type: "LatexMathInline", children: [{ content: "x_1" }] },
+      { content: " " },
+      { type: "Emphasis" },
+    ],
+  ],
+] as const)("leaves only the label of the inert links in %j", async (markdown, children) => {
   const tree = await parseEnrichedMarkdown(
-    markdownWithInertLinkLabels(markdown, () => false, true),
+    markdownWithInertLinkLabels(render(markdown), () => false),
     { latexMath: true, permissiveAutolinks: true },
   );
-  expect(tree.children?.[0]?.children).toMatchObject([
-    { type: "LatexMathInline", children: [{ content: "[0,1]()" }] },
-    { type: "Text", content: " " },
-    { type: "LatexMathInline", children: [{ content: "[0,1]() \\text{https://example.com}" }] },
-    { type: "Text", content: " https://example.com www.example.org " },
-    { type: "LatexMathInline", children: [{ content: "\\text{https://example.com}" }] },
-    { type: "Text", content: " " },
-    { type: "Link", attributes: { url: "https://example.net" } },
-  ]);
-});
-
-it("keeps the link after an inert exclamation mark", async () => {
-  const markdown = render("[Ready!]()[Read](README.md)");
-  const tree = await parseEnrichedMarkdown(markdownWithInertLinkLabels(markdown, () => false));
-  expect(tree.children?.[0]?.children).toMatchObject([
-    { type: "Text", content: "Ready!" },
-    { type: "Link", attributes: { url: "README.md" } },
-  ]);
+  expect(tree.children).toMatchObject([{ type: "Paragraph", children }]);
 });
 
 describe("bare URLs", () => {

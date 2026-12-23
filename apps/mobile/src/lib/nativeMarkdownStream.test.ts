@@ -11,8 +11,6 @@ const fileLink = inlineCodeFileLinkRegexFor(true);
 const fileEmbedLabel = (href: string, standalone: boolean) =>
   standalone && /\.(?:png|txt)$/.test(href) ? href.split("/").pop()! : null;
 
-const canOpenLink = (href: string) => /^https?:/.test(href);
-
 const replies = {
   "file links, URLs and a heading": [
     "Here is a change in `apps/mobile/src/features/threads/ThreadFeed.tsx` that streams.",
@@ -73,12 +71,7 @@ const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [undefined, fileEmbedLabel].map((label) => ({
       name: `${name} (math ${math}, embeds ${label !== undefined})`,
       reply,
-      options: {
-        fileLink,
-        math,
-        fileEmbedLabel: label,
-        canOpenLink,
-      } satisfies NativeMarkdownOptions,
+      options: { fileLink, math, fileEmbedLabel: label } satisfies NativeMarkdownOptions,
     })),
   ),
 );

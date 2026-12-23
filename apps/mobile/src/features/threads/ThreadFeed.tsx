@@ -1369,7 +1369,6 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
-  readonly canOpenLink: (href: string) => boolean;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
    * `checkpoints` are the latest of the thread that owns `reply` (the feed's own without one), for
@@ -4215,7 +4214,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const { detailRef } = props;
   const markdownLinkHandlers: MarkdownLinkHandlers = {
-    canOpenLink: (href) => resolveMarkdownLinkPresentation(href).href !== null,
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
         href,

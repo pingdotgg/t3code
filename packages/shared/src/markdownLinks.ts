@@ -586,7 +586,7 @@ function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition =
   return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
 }
 
-export function hasExternalScheme(path: string): boolean {
+function hasExternalScheme(path: string): boolean {
   if (isWindowsAbsolutePath(path)) return false;
   const match = path.match(EXTERNAL_SCHEME_PATTERN);
   if (!match) return false;

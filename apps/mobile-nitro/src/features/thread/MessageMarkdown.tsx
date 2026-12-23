@@ -28,7 +28,6 @@ import {
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
-import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownNativeAutolinks";
 import {
   fileBasename,
   isAbsolutePath,
@@ -961,15 +960,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(
-    () =>
-      markdownWithInertLinkLabels(
-        renderCodexInlineDirectivesAsMarkdown(props.text),
-        (href) => messageLinkTarget(href).kind !== "none" || mentionTarget?.(href) != null,
-        props.variant !== "userBubble",
-      ),
-    [props.text, props.variant, mentionTarget],
-  );
+  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({

@@ -3,8 +3,6 @@ import {
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
-import type { SelectableMarkdownModel } from "../native/SelectableMarkdownText.types";
-import { enrichedModelReference } from "./enrichedLinkPresentation";
 import {
   type FileLinkChecks,
   fileLinkChecks,
@@ -16,14 +14,12 @@ import {
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
+import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 
 export interface NativeMarkdownOptions {
   readonly fileLink: RegExp | undefined;
   readonly math: boolean;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
-  /** Links it refuses keep only their label, unless they name one of `models`. */
-  readonly canOpenLink?: ((href: string) => boolean) | undefined;
-  readonly models?: ReadonlyArray<SelectableMarkdownModel> | undefined;
 }
 
 export interface NativeMarkdown {
@@ -33,30 +29,24 @@ export interface NativeMarkdown {
 
 const NO_FILE_HREFS: ReadonlySet<string> = new Set();
 
+const canOpenLink = (href: string) => resolveMarkdownLinkPresentation(href).href !== null;
+
+/** After file detection, which skips the paths inside a link's label. */
+const finished = (markdown: string, math: boolean) =>
+  markdownWithTextDirection(markdownWithInertLinkLabels(markdown, canOpenLink, math), math);
+
 /**
  * The Markdown the native renderer draws, from one pass over all of `markdown`. A block of a
  * longer document passes that document's file link checks.
  */
 export function wholeNativeMarkdown(
   markdown: string,
-  { fileLink, math, fileEmbedLabel, canOpenLink, models }: NativeMarkdownOptions,
+  { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
-  // After file detection, which skips the paths inside a link's label.
-  const finish = (text: string) =>
-    markdownWithTextDirection(
-      canOpenLink
-        ? markdownWithInertLinkLabels(
-            text,
-            (href) => canOpenLink(href) || !!enrichedModelReference(href, models),
-            math,
-          )
-        : text,
-      math,
-    );
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: finish(rendered), fileHrefs: NO_FILE_HREFS };
+    return { markdown: finished(rendered, math), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -65,7 +55,7 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: finish(markdownWithTableBreaks(files.markdown)),
+    markdown: finished(markdownWithTableBreaks(files.markdown), math),
     fileHrefs: files.fileHrefs,
   };
 }
@@ -171,9 +161,7 @@ export function nativeMarkdown(markdown: string, options: NativeMarkdownOptions)
     (known) =>
       known.options.fileLink === options.fileLink &&
       known.options.math === options.math &&
-      known.options.fileEmbedLabel === options.fileEmbedLabel &&
-      known.options.canOpenLink === options.canOpenLink &&
-      known.options.models === options.models,
+      known.options.fileEmbedLabel === options.fileEmbedLabel,
   );
   if (preparer === undefined) {
     if (preparers.length >= MAX_OPTION_SETS) preparers.shift();

@@ -3,10 +3,8 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import {
-  decodeMarkdownString,
-  extractMarkdownLinkHrefs,
-  hasExternalScheme,
-  normalizeMarkdownLinkDestination,
+  INLINE_CODE_FILE_LINK_REGEX,
+  isInlineCodeFileLink,
   SCRIPT_PUNCTUATION,
 } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -14,7 +12,6 @@ import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
 } from "./markdownScriptPunctuationAutolinks.ts";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 // md4c, which the mobile apps render with, autolinks a narrower set of bare URLs than GFM (ASCII
@@ -215,95 +212,70 @@ export function createNativeAutolinker(): (markdown: string) => string {
 /** Shared by every caller; streaming replies are the ones that reuse its settled output. */
 export const markdownWithNativeAutolinks = createNativeAutolinker();
 
-const EMPTY_DESTINATION = /\]\(\s*(?:<>|\))/;
-// What md4c links in plain text: `https://`, `www.` and email addresses.
-const NATIVE_AUTOLINK_MARK = /(?<=https?|ftp):(?=\/\/)|(?<=www)\.|(?<!\\)@/gi;
+// A destination that is empty, or neither plainly a web nor a relative one.
+const MAY_HOLD_INERT_LINK =
+  /\][:(]\s*(?:\)|<\s*>|<?(?!https?:)[^\s()<>]*[:&\\])|<(?!https?:)[a-z][\w+.-]*:/i;
+// All but the links the apps draw as chips or open as media.
+const INERT_SCHEME =
+  /^(?!(?:t3-context|t3-citation|model):|data:(?:image|video)\/)[a-z][a-z\d+.-]*:/i;
 
-/** Whether `label` stops being paragraph text at the start of a block or of a later line. */
-const startsBlock = (label: string): boolean =>
-  [label, `a\n${label}`].some((source) => {
-    const blocks = autolinkParser.parse(source).children;
-    return blocks.length !== 1 || blocks[0]!.type !== "paragraph";
-  });
-
-function withInertLabels(
-  markdown: string,
-  opens: (href: string) => boolean,
-  math: boolean,
-): string {
-  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = markdown.slice(bom.length);
-  // GFM ends a formula at a URL inside it and md4c does not, so the lookup hides `://`.
-  const formulas = math ? markdownMathRanges(source.replaceAll("://", ":__")) : [];
-  const inFormula = (offset: number) =>
-    formulas.some((formula) => formula.start <= offset && offset < formula.end);
-  const edits: NativeAutolinkEdit[] = [];
-  const encode = (start: number) =>
-    edits.push({ start, end: start + 1, content: `&#${source.charCodeAt(start)};` });
-  const encodeAutolinks = (node: RootContent) => {
-    if ("children" in node) node.children.forEach(encodeAutolinks);
-    const start = node.position?.start.offset;
-    if (node.type !== "text" || start === undefined) return;
-    const text = source.slice(start, node.position?.end.offset);
-    for (const { index } of text.matchAll(NATIVE_AUTOLINK_MARK))
-      if (!inFormula(start + index)) encode(start + index);
-  };
-  const visit = (node: Root | RootContent) => {
-    if (node.type !== "link") {
-      if ("children" in node) node.children.forEach(visit);
-      return;
-    }
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    const labelStart = node.children[0]?.position?.start.offset;
-    const labelEnd = node.children.at(-1)?.position?.end.offset;
-    if (
-      start === undefined ||
-      end === undefined ||
-      labelStart === undefined ||
-      labelEnd === undefined ||
-      source[start] !== "[" ||
-      opens(node.url) ||
-      inFormula(start)
-    )
-      return;
-    const label = source.slice(labelStart, labelEnd);
-    // Without its link an image would become a media block of its own.
-    if (label.includes("![")) return;
-    edits.push({ start, end: labelStart, content: "" });
-    if (startsBlock(label)) encode(labelStart);
-    node.children.forEach(encodeAutolinks);
-    // An unescaped "!" would turn the next link into an image.
-    if (source[end] === "[" && /(?<!\\)(?:\\\\)*!$/.test(label)) encode(labelEnd - 1);
-    edits.push({ start: labelEnd, end, content: "" });
-  };
-  visit(autolinkParser.parse(source));
-  return edits.length === 0 ? markdown : bom + withEdits(source, edits);
-}
+/** `text` without a character that could start a block, a link or a formula. */
+const literalText = (text: string) =>
+  text.replace(/[!-/:-@[-`{-~]|^\s/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /**
- * Leaves only the label of each inline link the app cannot open. The native renderers style a
- * link, and announce it to screen readers, before a tap reaches the app.
+ * Leaves only the label of each link the app cannot open. The native renderers style a link, and
+ * announce it to screen readers, before a tap reaches the app.
  */
 export function markdownWithInertLinkLabels(
   markdown: string,
   canOpen: (href: string) => boolean,
-  math = false,
+  math = true,
 ): string {
-  if (!markdown.includes("](")) return markdown;
-  const opens = (href: string) => {
-    const url = normalizeMarkdownLinkDestination(href);
-    return (
-      url !== "" &&
-      (!hasExternalScheme(url) || /^(?:t3-context|t3-citation|data):/i.test(url) || canOpen(url))
-    );
+  if (!MAY_HOLD_INERT_LINK.test(markdown)) return markdown;
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const tree = autolinkParser.parse(source);
+  // GFM ends a formula at a URL inside it and md4c does not, so the lookup hides `://`.
+  const formulas = math ? markdownMathRanges(source.replaceAll("://", ":__")) : [];
+  const meetsFormula = (start: number, end: number) =>
+    formulas.some((formula) => formula.start < end && start < formula.end);
+  const definitions = new Map<string, string>();
+  const define = (node: Root | RootContent) => {
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node.url);
+    if ("children" in node) node.children.forEach(define);
   };
-  const hasInertLink = (text: string) =>
-    EMPTY_DESTINATION.test(text) ||
-    !extractMarkdownLinkHrefs(text).every((href) => opens(decodeMarkdownString(href)));
-  if (!hasInertLink(markdown)) return markdown;
-  // Only the blocks that hold one are parsed, so a long reply stays cheap while it streams.
-  return (splitMarkdownBlocks(markdown) ?? [markdown])
-    .map((block) => (hasInertLink(block) ? withInertLabels(block, opens, math) : block))
-    .join("");
+  if (source.includes("]:")) define(tree);
+  const edits: NativeAutolinkEdit[] = [];
+  const visit = (node: Root | RootContent, inLabel: boolean) => {
+    const start = node.position?.start.offset ?? 0;
+    const end = node.position?.end.offset ?? start;
+    // Both apps link a file path in inline code, so there it becomes text.
+    const literal =
+      node.type === "text" ||
+      (node.type === "inlineCode" && isInlineCodeFileLink(node.value, INLINE_CODE_FILE_LINK_REGEX));
+    if (inLabel && literal && !meetsFormula(start, end))
+      edits.push({ start, end, content: literalText(node.value) });
+    if (!("children" in node)) return;
+    const url =
+      node.type === "link"
+        ? node.url.trim()
+        : node.type === "linkReference"
+          ? definitions.get(node.identifier)?.trim()
+          : undefined;
+    const inert =
+      url !== undefined &&
+      (url === "" || (INERT_SCHEME.test(url) && !canOpen(url))) &&
+      !meetsFormula(start, start + 1) &&
+      // Without its link an image would become a media block of its own.
+      !source.slice(start, end).includes("![");
+    const labelStart = node.children[0]?.position?.start.offset ?? end;
+    if (inert) edits.push({ start, end: labelStart, content: "" });
+    for (const child of node.children) visit(child, inert || inLabel);
+    const labelEnd = node.children.at(-1)?.position?.end.offset ?? end;
+    if (inert) edits.push({ start: labelEnd, end, content: "" });
+  };
+  visit(tree, false);
+  return bom + withEdits(source, edits);
 }
