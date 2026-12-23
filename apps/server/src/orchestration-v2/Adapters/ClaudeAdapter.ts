@@ -11179,7 +11179,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const context = yield* Ref.get(activeTurn);
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const block = context.reasoning.blocks.get(update.itemId);
-              if (block === undefined || update.text.length === 0) return;
+              if (block === undefined) return;
               block.text = update.text;
               const now = yield* DateTime.now;
               yield* emitProviderEvent({
@@ -13413,6 +13413,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 turnId: context.nativeTurnId,
                 itemId,
                 delta: event.content_block.thinking,
+                // The thinking summary can arrive long after the block starts.
+                emitEmpty: true,
               });
             } else if (
               event.type === "content_block_delta" &&
@@ -13519,7 +13521,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* reasoningDeltas.complete({
                   turnId: context.nativeTurnId,
                   itemId,
-                  emitEmpty: false,
+                  emitEmpty: reasoning.blocks.get(itemId)?.text === "",
                 });
                 reasoning.streamBlocks.delete(event.index);
               }

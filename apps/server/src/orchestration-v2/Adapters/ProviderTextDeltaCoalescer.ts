@@ -16,6 +16,8 @@ export interface ProviderTextDeltaCoalescer {
     readonly turnId: string;
     readonly itemId: string;
     readonly delta: string;
+    /** Emits an item that has no text yet. */
+    readonly emitEmpty?: boolean;
   }) => Effect.Effect<void>;
   readonly complete: (input: {
     readonly turnId: string;
@@ -104,8 +106,8 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
     });
 
     return {
-      append: ({ turnId, itemId, delta }) =>
-        delta.length === 0
+      append: ({ turnId, itemId, delta, emitEmpty = false }) =>
+        delta.length === 0 && !emitEmpty
           ? Effect.void
           : Effect.uninterruptible(
               Effect.gen(function* () {

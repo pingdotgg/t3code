@@ -2240,6 +2240,14 @@ export function deriveMessagesTimelineRows(
     (latestVisibleToolEntry !== undefined &&
       workEntryIndicatesToolSuccess(latestVisibleToolEntry.entry) &&
       !input.pendingApprovalRequestIds?.size);
+  const latestActiveEntry = activeToolEntries.at(-1);
+  // A thought that has started but has no text yet is not a visible entry, only a live status.
+  const startedThoughtEntry =
+    latestRunningToolEntry === undefined &&
+    latestActiveEntry?.entry.itemType === "reasoning" &&
+    latestActiveEntry.entry.toolLifecycleStatus === "inProgress"
+      ? latestActiveEntry
+      : undefined;
   const latestToolFailed =
     latestRunningToolEntry === undefined &&
     latestVisibleToolEntry !== undefined &&
@@ -2260,7 +2268,11 @@ export function deriveMessagesTimelineRows(
               ? LIVE_ACTIVITY_ROW_ID
               : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
-            entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
+            entry: (
+              latestRunningToolEntry ??
+              (latestToolKeepsActivityLive ? startedThoughtEntry : undefined) ??
+              latestVisibleToolEntry
+            ).entry,
             groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
