@@ -1154,6 +1154,14 @@ it("holds the outline and selected values through tool calls and follows the run
   };
 
   for (const [index, id] of ["first", "second"].entries()) {
+    // Reply text streamed between tool calls replaces its message without a structure change.
+    apply({
+      id: EventId.make(`event-message-${id}`),
+      type: "message.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: { ...assistantMessage, text: `Hello ${id}`, updatedAt: later },
+    });
     apply(node(`node-${id}`, "running") as never);
     projection = replaceItem(projection, command(`item-${id}`, index + 2, "running"));
     registry.set(stateAtom, state(projection));

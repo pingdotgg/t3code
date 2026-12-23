@@ -87,6 +87,7 @@ export interface EnvironmentThreadStructure {
 /**
  * The structure without its rows and execution nodes, the only parts a tool call's start and
  * finish replace. Screen-level readers take this so a tool status change renders the timeline alone.
+ * A streaming message keeps the text it had when the outline last changed; read the live thread for it.
  */
 export type ThreadOutline = Omit<ThreadStructure, "nodes" | "turnItems" | "visibleTurnItems">;
 

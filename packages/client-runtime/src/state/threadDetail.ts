@@ -461,7 +461,16 @@ export function makeThreadOutlineSelector() {
         if (key === "nodes" || key === "turnItems" || key === "visibleTurnItems") continue;
         if (
           structure[key as keyof ThreadStructure] !==
-          previousStructure[key as keyof ThreadStructure]
+            previousStructure[key as keyof ThreadStructure] &&
+          // The structure holds through streamed reply text, then takes its messages with the next tool call.
+          !(
+            key === "messages" &&
+            sameProjectionArray(
+              previousStructure.messages,
+              structure.messages,
+              sameMessageStructure,
+            )
+          )
         ) {
           same = false;
           break;

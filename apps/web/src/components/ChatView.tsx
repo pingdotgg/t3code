@@ -350,6 +350,7 @@ import {
   useEnvironmentSupportsServerBrowser,
   useProject,
   useThreadOutline,
+  useThreadNodes,
   useThreadStructureValue,
   useQuietThreadProjection,
   useQuietThreadVisibleTurnItemsValue,
@@ -517,7 +518,6 @@ const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
-const EMPTY_NODES: ThreadStructure["nodes"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 const EMPTY_THREAD_CONTEXTS: ReadonlyArray<ThreadContextRecord> = [];
@@ -1939,24 +1939,21 @@ export default function ChatView(props: ChatViewProps) {
   // and question cards (for answer folding).
   const workRowsRef = needsChatViewWorkEntries ? routeThreadDetailRef : null;
   const serverWorkRows = useQuietThreadVisibleTurnItems(workRowsRef);
-  const serverWorkNodes = useQuietThreadProjection(workRowsRef)?.projection.nodes ?? EMPTY_NODES;
+  const serverWorkNodes = useThreadNodes(workRowsRef);
   const timelineEntriesInput = {
     optimisticMessages: optimisticUserMessages,
     anchoredMessages: anchoredTimelineMessages,
     attachmentUrlById: timelineAttachmentUrlById,
     ...(serverProjection === null
       ? {}
-      : {
-          attempts: serverProjection.attempts,
-          nodes: serverWorkNodes,
-          plans: serverProjection.plans,
-        }),
+      : { attempts: serverProjection.attempts, plans: serverProjection.plans }),
   };
   const serverTimelineRows = needsChatViewWorkEntries
     ? serverWorkRows.filter(isCompleteTurnItemRow)
     : serverConversationRows;
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...timelineEntriesInput,
+    ...(serverProjection === null ? {} : { nodes: serverWorkNodes }),
     visibleTurnItems: serverTimelineRows,
   });
   const draftTimelineEntries = optimisticUserMessages.map(
