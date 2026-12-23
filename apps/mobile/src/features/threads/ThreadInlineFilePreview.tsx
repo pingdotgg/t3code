@@ -1,12 +1,8 @@
-import {
-  nextVoicePlaybackRate,
-  type VoicePlaybackRate,
-} from "@t3tools/client-runtime/voice-playback";
+import type { VoicePlaybackRate } from "@t3tools/client-runtime/voice-playback";
 import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
@@ -108,7 +104,7 @@ function VoiceMessage(props: {
   );
   return (
     <View
-      className="h-12 flex-row items-center self-start rounded-full"
+      className="h-12 min-h-[44px] flex-row items-center self-start rounded-full android:min-h-[48px]"
       style={{ backgroundColor: VOICE_BLUE }}
     >
       <Pressable
@@ -145,7 +141,7 @@ function VoiceMessage(props: {
         accessibilityValue={{ text: timestamp(props.duration) }}
         onPress={props.onOpen ?? props.onToggle}
         onLongPress={props.onLongPress}
-        className="h-full justify-center px-2 active:opacity-70"
+        className="h-full min-w-[44px] items-center justify-center px-2 active:opacity-70 android:min-w-[48px]"
       >
         <Text className="font-t3-medium text-sm tabular-nums text-white" numberOfLines={1}>
           {timestamp(progress > 0 && progress < 1 ? (props.currentTime ?? 0) : props.duration)}
@@ -157,7 +153,7 @@ function VoiceMessage(props: {
         onPress={props.onSpeed}
         disabled={!props.onSpeed || props.failed}
         onLongPress={props.onLongPress}
-        className="h-full justify-center pe-2 active:opacity-70"
+        className="h-full min-w-[44px] justify-center pe-2 active:opacity-70 android:min-w-[48px]"
       >
         <View className="h-7 min-w-11 items-center justify-center rounded-full bg-black/20 px-1">
           <Text className="font-t3-bold text-xs tabular-nums text-white" numberOfLines={1}>
@@ -182,16 +178,10 @@ function InlineAudio(
   const gt = useGT();
   const { onPlaybackActivityChange } = props;
   // An empty source keeps native buffering off until the user explicitly plays.
-  const player = usePlaybackAudioPlayer(null);
-  const status = useAudioPlayerStatus(player);
-  const [rate, setRate] = useState<VoicePlaybackRate>(1);
-  const requestedRate = useRef<VoicePlaybackRate>(1);
-  const changeRate = () => {
-    const next = nextVoicePlaybackRate(requestedRate.current);
-    requestedRate.current = next;
-    if (status.isLoaded && !status.error) player.setPlaybackRate(next);
-    setRate(next);
-  };
+  const { player, status, rate, changeRate, applyRate } = usePlaybackAudioPlayer(
+    null,
+    props.voiceDuration != null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const active = useRef(true);
@@ -311,10 +301,7 @@ function InlineAudio(
         if (!isCurrentRequest() || AppState.currentState !== "active") return;
         await activateAudioSession(token);
         if (isCurrentRequest() && AppState.currentState === "active") {
-          if (props.voiceDuration != null) {
-            player.shouldCorrectPitch = true;
-            player.setPlaybackRate(requestedRate.current);
-          }
+          applyRate();
           player.play();
         }
       })

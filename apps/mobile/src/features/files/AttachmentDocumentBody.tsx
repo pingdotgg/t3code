@@ -36,6 +36,7 @@ export function AttachmentDocumentBody(props: {
   > &
     Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
+  readonly voice?: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
@@ -105,6 +106,7 @@ export function AttachmentDocumentBody(props: {
       <AudioFilePreview
         key={document.revision}
         uri={document.uri}
+        voice={props.voice === true}
         environmentId={props.environmentId}
         onRetry={document.retry}
       />

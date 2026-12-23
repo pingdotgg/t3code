@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Button } from "../../components/ui/Button";
-import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { AppState, View } from "react-native";
@@ -17,14 +16,17 @@ function timestamp(seconds: number) {
 
 export function AudioFilePreview(props: {
   uri: string;
+  voice?: boolean;
   environmentId: EnvironmentId | null;
   onRetry: () => void;
   /** Follows whether the file can play, as it can also fail later. */
   onLoaded?: (isLoaded: boolean) => void;
 }) {
-  const player = usePlaybackAudioPlayer(props.uri);
+  const { player, status, rate, changeRate } = usePlaybackAudioPlayer(
+    props.uri,
+    props.voice === true,
+  );
   const gt = useGT();
-  const status = useAudioPlayerStatus(player);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const playback = createAudioPlaybackSession(player, false, setPlaybackRequested);
   const [seekError, setSeekError] = useState(false);
@@ -102,6 +104,15 @@ export function AudioFilePreview(props: {
           onPress={() => seek(Math.min(status.duration, status.currentTime + 15))}
         />
       </View>
+      {props.voice && !status.error ? (
+        <View className="items-center">
+          <Button
+            label={gt`Playback speed: ${{ speed: String(rate) }}×`}
+            disabled={!isLoaded}
+            onPress={changeRate}
+          />
+        </View>
+      ) : null}
       {status.error || seekError ? (
         <View className="items-center gap-3">
           <Text className="text-center text-foreground">

@@ -33,6 +33,7 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
       if let player = self.player, player.rate != 0 {
         player.rate = self.playbackRate
       }
+      self.emitStatus()
     }
   }
 
@@ -137,6 +138,7 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
       AudioPlayerStatus(
         isLoaded: isLoaded,
         playing: playing,
+        playbackRate: Double(playbackRate),
         currentTime: current.isFinite && current >= 0 ? current : 0,
         duration: duration.isFinite && duration > 0 ? duration : 0,
         didJustFinish: didJustFinish,

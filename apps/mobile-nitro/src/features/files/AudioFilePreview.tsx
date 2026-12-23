@@ -1,7 +1,4 @@
-import {
-  nextVoicePlaybackRate,
-  type VoicePlaybackRate,
-} from "@t3tools/client-runtime/voice-playback";
+import { nextVoicePlaybackRate } from "@t3tools/client-runtime/voice-playback";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -21,6 +18,7 @@ function formatTimestamp(seconds: number): string {
 const INITIAL_STATUS: AudioPlayerStatus = {
   isLoaded: false,
   playing: false,
+  playbackRate: 1,
   currentTime: 0,
   duration: 0,
   didJustFinish: false,
@@ -60,7 +58,6 @@ function AudioFilePreviewSession(props: {
   const foreground = useAppForeground();
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
-  const [rate, setRate] = useState<VoicePlaybackRate>(1);
   const handleStatus = useEffectEvent((next: AudioPlayerStatus) => {
     setStatus(next);
     props.onLoaded(next.isLoaded && !next.error);
@@ -156,15 +153,12 @@ function AudioFilePreviewSession(props: {
       {props.voice && !status.error ? (
         <View layout={{ alignItems: "center" }}>
           <Button
-            label={m(msg("Playback speed")) + " · " + rate + "×"}
-            compact
+            label={m(msg("Playback speed")) + " · " + status.playbackRate + "×"}
             tone="secondary"
             disabled={!status.isLoaded}
-            onPress={() => {
-              const next = nextVoicePlaybackRate(rate);
-              playerRef.current?.setPlaybackRate(next);
-              setRate(next);
-            }}
+            onPress={() =>
+              playerRef.current?.setPlaybackRate(nextVoicePlaybackRate(status.playbackRate))
+            }
           />
         </View>
       ) : null}

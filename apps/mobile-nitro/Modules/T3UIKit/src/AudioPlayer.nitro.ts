@@ -5,6 +5,8 @@ export * from "#nitro/AudioPlayer";
 export interface AudioPlayerStatus {
   readonly isLoaded: boolean;
   readonly playing: boolean;
+  /** The selected multiplier while paused, or the speed accepted by the player. */
+  readonly playbackRate: number;
   readonly currentTime: number;
   readonly duration: number;
   readonly didJustFinish: boolean;

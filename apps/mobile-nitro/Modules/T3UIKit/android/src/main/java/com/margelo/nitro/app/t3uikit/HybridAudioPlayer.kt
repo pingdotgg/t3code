@@ -69,11 +69,15 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
   // Android starts a paused MediaPlayer when given non-zero playback parameters.
   private fun applyRate(mp: MediaPlayer) {
     val rate = playbackRate ?: return
-    runCatching {
-      mp.playbackParams = mp.playbackParams.setSpeed(rate).setPitch(1f)
-    }.onFailure {
-      errorMessage = it.message ?: "Unsupported playback speed."
-      emitStatus()
+    fun setSpeed(speed: Float) {
+      mp.playbackParams = mp.playbackParams.setSpeed(speed).setPitch(1f)
+    }
+    runCatching { setSpeed(rate) }.onFailure {
+      // A decoder can reject a speed even when the file is playable. Keep the transport usable.
+      playbackRate = runCatching {
+        setSpeed(1f)
+        1f
+      }.recoverCatching { mp.playbackParams.speed }.getOrNull()
     }
   }
 
@@ -81,8 +85,9 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
     if (rate !in 0.5..2.0) return
     mainHandler.post {
       playbackRate = rate.toFloat()
-      val mp = player ?: return@post
-      if (isLoaded && runCatching { mp.isPlaying }.getOrDefault(false)) applyRate(mp)
+      val mp = player
+      if (isLoaded && mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) applyRate(mp)
+      emitStatus()
     }
   }
 
@@ -140,6 +145,7 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
       AudioPlayerStatus(
         isLoaded = isLoaded,
         playing = playing,
+        playbackRate = (playbackRate ?: 1f).toDouble(),
         currentTime = current,
         duration = duration,
         didJustFinish = didJustFinish,

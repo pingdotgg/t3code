@@ -257,10 +257,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     );
   }
 
+  const voice = voiceMessageDuration({ ...params, sizeBytes }) !== null;
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
-        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+        title={voice ? gt`Audio` : params.name}
         subtitle={subtitle}
         onBack={handleBack}
         menus={[fileMenu]}
@@ -268,6 +269,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       <AttachmentDocumentBody
         document={document}
         name={params.name}
+        voice={voice}
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
         nativeViewer={nativeViewer}
