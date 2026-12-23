@@ -1,6 +1,6 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import { decodeJsonReply, fromRunner } from "./textGenerationOperations.ts";
 
@@ -38,4 +38,25 @@ describe("generateTranscriptionPostProcessing", () => {
       "Clean up the transcript.",
     );
   });
+});
+
+describe("generateCommitMessage", () => {
+  it.effect("keeps a long subject and its final period under repository conventions", () =>
+    Effect.gen(function* () {
+      const subject =
+        "The greeting helper now accepts an optional locale so that callers can translate it.";
+      const textGeneration = fromRunner("test", (request) =>
+        decodeJsonReply(request, "test", JSON.stringify({ subject, body: "" })),
+      );
+      const generated = yield* textGeneration.generateCommitMessage({
+        cwd: "/",
+        branch: "main",
+        stagedSummary: "M greet.ts",
+        stagedPatch: "+locale",
+        policy: { kind: "repo_conventions", inferRepositoryConventions: true },
+        modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+      });
+      expect(generated.subject).toBe(subject);
+    }),
+  );
 });

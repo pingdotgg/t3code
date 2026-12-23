@@ -2453,6 +2453,28 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("repository conventions keep a long commit subject and its final period", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.writeFileSync(
+        NodePath.join(repoDir, "AGENTS.md"),
+        "Commit subjects are full sentences of up to 100 characters that end with a period.\n",
+      );
+      const subject =
+        "The greeting helper now accepts an optional locale so that callers can translate it.";
+      const { manager } = yield* makeManager({
+        serverSettings: { sourceControlWritingStyle: { mode: "repo_conventions" as const } },
+        textGeneration: { generateCommitMessage: () => Effect.succeed({ subject, body: "" }) },
+      });
+
+      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
+
+      const { stdout } = yield* runGit(repoDir, ["log", "-1", "--pretty=%s"]);
+      expect(stdout.trim()).toBe(subject);
+    }),
+  );
+
   it.effect("shows hook output lines without terminal colour codes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
