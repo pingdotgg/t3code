@@ -1,5 +1,4 @@
 import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
 import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
@@ -26,8 +25,6 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
-const isGitCommandError = Schema.is(GitCommandError);
-
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
   {
@@ -37,10 +34,7 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   },
 ) {
   override get message(): string {
-    const message = `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
-    return isGitCommandError(this.cause) && this.cause.operation === "GitVcsDriver.pruneWorktrees"
-      ? `${message} ${this.cause.detail}`
-      : message;
+    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
   }
 }
 

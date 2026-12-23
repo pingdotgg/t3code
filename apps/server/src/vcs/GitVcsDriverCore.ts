@@ -62,6 +62,7 @@ import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shel
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
@@ -11743,6 +11744,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
+  // Git forgets a worktree only once its folder is gone, but Windows cannot delete one that an idle
+  // agent still has open. So Git registers the empty folder again, detached so no branch is taken,
+  // and that new registration is deleted with the `.git` file that names it. The folder stays.
+  const forgetEmptied = Effect.fnUntraced(
+    function* (cwd: string, target: string) {
+      const isLink = Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option));
+      const { dev } = yield* fileSystem.stat(target);
+      const isMountPoint = dev !== (yield* fileSystem.stat(path.dirname(target))).dev;
+      if (isLink || isMountPoint) return;
+      yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        cwd,
+        ["worktree", "add", "--force", "--detach", "--no-checkout", "--", target, "HEAD"],
+        { timeoutMs: 15_000 },
+      );
+      const gitFile = path.join(target, ".git");
+      const adminDir = parseGitfileTarget(yield* fileSystem.readFileString(gitFile));
+      yield* fileSystem.remove(gitFile);
+      if (adminDir !== undefined) {
+        // Git can write it relative to the folder's real path.
+        const realTarget = yield* fileSystem.realPath(target);
+        yield* fileSystem.remove(path.resolve(realTarget, adminDir), { recursive: true });
+      }
+    },
+    Effect.uninterruptible,
+    // `git worktree add` then refuses the folder, which is what the caller reports.
+    Effect.ignore({ log: true }),
+  );
+
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
@@ -11756,24 +11786,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
     const target = path.resolve(input.cwd, input.path);
-    // Git forgets a worktree only once its folder is gone, so an emptied one has to go first.
-    if (
-      (yield* forget(target)).stderr.includes("/.git' does not exist") &&
-      (yield* removeEmptyDirectory(target).pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitCommandError({
-              operation: "GitVcsDriver.pruneWorktrees",
-              command: "git worktree remove",
-              cwd: input.cwd,
-              detail:
-                "The worktree's empty folder could not be removed. Close any terminal or agent that is using it, then try again.",
-              cause,
-            }),
-        ),
-      ))
-    ) {
-      yield* forget(target);
+    if ((yield* forget(target)).stderr.includes("/.git' does not exist")) {
+      yield* forgetEmptied(input.cwd, target);
     }
     const held =
       input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
