@@ -67,6 +67,7 @@ export interface MergeRequestHttpActionInput {
   readonly number: number;
   readonly action: PullRequestAction;
   readonly mergeMethod?: PullRequestMergeMethod | undefined;
+  readonly mergeTrainsEnabled?: boolean | undefined;
   readonly removeAgentCreditsOnMerge?: boolean | undefined;
   readonly expectedHeadSha?: string | undefined;
 }
@@ -113,12 +114,14 @@ const resolveCleanedMergeMessages = Effect.fn("GitLabPullRequestCli.resolveClean
 function actionArgs(
   action: PullRequestAction,
   mergeMethod: PullRequestMergeMethod | undefined,
+  mergeTrainsEnabled = false,
 ): ReadonlyArray<string> {
   switch (action) {
     case "merge":
       return [
         "merge",
-        "--auto-merge=false",
+        // Merge trains only enqueue through auto-merge; an immediate merge is refused or skips the train.
+        mergeTrainsEnabled ? "--auto-merge=true" : "--auto-merge=false",
         "--yes",
         ...(mergeMethod === "squash" ? ["--squash"] : []),
       ];
@@ -154,7 +157,11 @@ export const runMergeRequestCliAction = Effect.fn("GitLabPullRequestCli.runMerge
     deps: MergeRequestCliActionDeps<E>,
     input: MergeRequestHttpActionInput,
   ): Effect.fn.Return<void, E> {
-    const [subcommand, ...flags] = actionArgs(input.action, input.mergeMethod);
+    const [subcommand, ...flags] = actionArgs(
+      input.action,
+      input.mergeMethod,
+      input.mergeTrainsEnabled,
+    );
     if (input.action === "merge" || input.action === "enable-auto-merge") {
       if (input.mergeMethod === "rebase") {
         if (input.expectedHeadSha !== undefined) {
@@ -273,7 +280,9 @@ export function runMergeRequestHttpAction<E>(
         }
         const mergeBody: Record<string, unknown> = {
           sha,
-          ...(input.action === "enable-auto-merge" ? { merge_when_pipeline_succeeds: true } : {}),
+          ...(input.action === "enable-auto-merge" || input.mergeTrainsEnabled === true
+            ? { merge_when_pipeline_succeeds: true }
+            : {}),
           ...(squash ? { squash: true } : {}),
           ...(mergeMessage !== undefined ? { merge_commit_message: mergeMessage } : {}),
           ...(squashMessage !== undefined ? { squash_commit_message: squashMessage } : {}),

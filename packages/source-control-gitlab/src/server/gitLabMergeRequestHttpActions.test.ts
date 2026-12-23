@@ -10,6 +10,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabCredentials from "./GitLabCredentials.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
+import * as GitLabPullRequestProvider from "./GitLabPullRequestProvider.ts";
 
 function apiOutput(body: unknown) {
   return {
@@ -140,6 +141,56 @@ describe("GitLabPullRequestCli HTTP merge request actions", () => {
           },
         ]);
       }),
+  );
+
+  it.effect.each([
+    { transport: "a token", tokens: { "gitlab.com": "glpat-test-token" } },
+    { transport: "glab", tokens: {} },
+  ])("a merge through $transport joins the project's merge train", ({ tokens }) =>
+    Effect.gen(function* () {
+      const { mockedExecute, cliLayer } = makeLayer(tokens);
+      const merges: Array<unknown> = [];
+      mockedExecute.mockImplementation(({ args, stdin }) => {
+        const [command, target = ""] = args;
+        if (command === "mr") {
+          merges.push(args.includes("--auto-merge=true"));
+          return Effect.succeed(apiOutput({}));
+        }
+        if (target.startsWith("projects/acme%2Fweb?")) {
+          return Effect.succeed(apiOutput({ merge_method: "merge", merge_trains_enabled: true }));
+        }
+        if (target.includes("/merge_trains/main?")) {
+          return Effect.succeed(
+            apiOutput([
+              { merge_request: { iid: 3 }, status: "fresh", pipeline: { status: "running" } },
+              { merge_request: { iid: 7 }, status: "idle" },
+            ]),
+          );
+        }
+        if (args.includes("PUT")) {
+          merges.push(JSON.parse(stdin ?? "{}").merge_when_pipeline_succeeds);
+        }
+        return Effect.succeed(apiOutput({ ...sampleMr, merge_when_pipeline_succeeds: true }));
+      });
+
+      const summary = yield* Effect.gen(function* () {
+        const provider = yield* GitLabPullRequestProvider.make;
+        return yield* provider.runAction({
+          cwd: "/repo",
+          host: "gitlab.com",
+          repository: "acme/web",
+          number: 7,
+          action: "merge",
+        });
+      }).pipe(Effect.provide(cliLayer));
+
+      expect(merges).toEqual([true]);
+      expect(summary).toMatchObject({
+        state: "open",
+        autoMergeEnabled: true,
+        mergeQueue: { state: "queued", position: 2 },
+      });
+    }),
   );
 
   it.effect("falls back to glab mr CLI when no token is configured", () =>
