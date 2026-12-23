@@ -7,6 +7,7 @@ import {
   parseThemeImport,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "./vscodeThemeImport.ts";
 
 function asHex(value: string): string {
@@ -55,6 +56,11 @@ const VSCODE_DARK = {
 };
 
 describe("theme import text", () => {
+  it("cuts a long theme name before a Sinhala conjunct that does not fit", () => {
+    const head = "a".repeat(46);
+    expect(truncateThemeName(`${head}\u0DC1\u0DCA\u200D\u0DBB\u0DD3 theme`)).toBe(head);
+  });
+
   it.each([
     '{ // line comment\n "name": "Test", "colors": { "editor.background": "#002b36" } }',
     '{ "name": "Test", "colors": { "editor.background": "#002b36", }, "tokenColors": [ { "scope": ["comment",], "settings": {}, }, ], }',

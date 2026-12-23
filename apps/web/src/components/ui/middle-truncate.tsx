@@ -1,3 +1,4 @@
+import { joinsPrecedingLetter } from "@t3tools/shared/graphemes";
 import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -196,7 +197,10 @@ function snapToGraphemeStart(text: string, index: number) {
   const segments = graphemes.segment(text);
   let boundary = segments.containing(index)!.index;
   // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
-  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
+  while (
+    boundary > 0 &&
+    (/^\p{M}/u.test(text.slice(boundary, boundary + 2)) || joinsPrecedingLetter(text, boundary))
+  ) {
     boundary = segments.containing(boundary - 1)!.index;
   }
   return boundary;

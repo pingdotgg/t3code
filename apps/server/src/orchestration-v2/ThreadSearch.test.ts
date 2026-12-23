@@ -1314,6 +1314,24 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(flagCut, `needle${"a".repeat(230)}…`);
     const familyCut = snippet(`needle${"a".repeat(228)}👨\u200d👩\u200d👧 tail`, "needle");
     assert.equal(familyCut, `needle${"a".repeat(228)}…`);
+    // Nor inside a Sinhala conjunct or a sara am spelled as two characters, at either end.
+    const conjunct = "\u0DC1\u0DCA\u200D\u0DBB\u0DD3";
+    assert.equal(
+      snippet(`needle${"a".repeat(229)}${conjunct} tail`, "needle"),
+      `needle${"a".repeat(229)}…`,
+    );
+    assert.equal(
+      snippet(`needle${"a".repeat(231)}\u0E17\u0E4D\u0E32 tail`, "needle"),
+      `needle${"a".repeat(231)}…`,
+    );
+    assert.equal(
+      snippet(`needle${" ".repeat(471)}${conjunct} rest`, "needle"),
+      `needle ${conjunct}…`,
+    );
+    assert.equal(
+      snippet(`ab${conjunct}${"c".repeat(22)}needle`, "needle"),
+      `…${"c".repeat(22)}needle`,
+    );
     // Emphasis and code marks go, as the thread shows the text.
     assert.equal(
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),

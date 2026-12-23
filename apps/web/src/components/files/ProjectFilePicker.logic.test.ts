@@ -29,4 +29,15 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
+
+  it("highlights a whole Sinhala conjunct when the match covers part of it", () => {
+    const name = "\u0DC1\u0DCA\u200D\u0DBB\u0DD3.md";
+    const entries = [{ kind: "file", path: name }] as const;
+    for (const query of ["\u0DC1", "\u0DBB"]) {
+      assert.deepEqual(
+        getProjectFilePickerMatches(entries, query)[0]?.nameMatchIndices,
+        [0, 1, 2, 3, 4],
+      );
+    }
+  });
 });

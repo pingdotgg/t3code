@@ -29,4 +29,15 @@ describe("splitForMiddleTruncate", () => {
       tail: "ရောင်းစာရင်း",
     });
   });
+
+  it("never starts the tail inside a Sinhala conjunct or a two-character Thai sara am", () => {
+    expect(splitForMiddleTruncate("readme-file-\u0DC1\u0DCA\u200D\u0DBB\u0DD3", 2)).toEqual({
+      head: "readme-file-",
+      tail: "\u0DC1\u0DCA\u200D\u0DBB\u0DD3",
+    });
+    expect(splitForMiddleTruncate("readme-file-\u0E17\u0E4D\u0E32", 1)).toEqual({
+      head: "readme-file-",
+      tail: "\u0E17\u0E4D\u0E32",
+    });
+  });
 });

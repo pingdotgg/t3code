@@ -7,6 +7,22 @@ export function graphemeSegmenter(): Intl.Segmenter {
 }
 
 /**
+ * True when `units[index]` draws as one letter with what precedes it although UAX #29 breaks there:
+ * a Sinhala consonant after al-lakuna and ZWJ in either order (ශ්‍රී), or Thai or Lao sara aa after
+ * nikhahit (how NFKC spells sara am). Takes a string or an array of code points.
+ */
+export function joinsPrecedingLetter(units: ArrayLike<string>, index: number): boolean {
+  const unit = units[index];
+  if (unit === undefined || unit < "\u0D9A" || unit > "\u0EB2") return false;
+  const before = units[index - 1];
+  if (unit === "\u0E32") return before === "\u0E4D";
+  if (unit === "\u0EB2") return before === "\u0ECD";
+  if (unit > "\u0DC6") return false;
+  const joiner = `${units[index - 2]}${before}`;
+  return joiner === "\u0DCA\u200D" || joiner === "\u200D\u0DCA";
+}
+
+/**
  * Up to `limit` UTF-16 units of `text` without splitting a flag, joined emoji or accented letter.
  * A first cluster longer than `limit` is cut between code points so some text is always kept.
  */
@@ -28,7 +44,7 @@ export function graphemePrefix(text: string, limit: number): string {
   const segments = graphemeSegmenter().segment(text.slice(0, limit + 2));
   let end = segments.containing(limit)!.index;
   // Segmenter can put a dependent vowel sign (Myanmar ါ) in its own cluster.
-  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) {
+  while (end > 0 && (/^\p{M}/u.test(text.slice(end, end + 2)) || joinsPrecedingLetter(text, end))) {
     end = segments.containing(end - 1)!.index;
   }
   return end > 0 ? text.slice(0, end) : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");

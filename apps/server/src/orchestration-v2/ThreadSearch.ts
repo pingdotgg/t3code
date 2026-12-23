@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { graphemeSegmenter, joinsPrecedingLetter } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -357,7 +357,9 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   // Cut between characters, not inside an emoji's surrogate pair or before a detached mark.
   while (
     start < matchStart &&
-    (isLowSurrogate(text.charCodeAt(start)) || ATTACHED.test(text.slice(start, start + 2)))
+    (isLowSurrogate(text.charCodeAt(start)) ||
+      ATTACHED.test(text.slice(start, start + 2)) ||
+      joinsPrecedingLetter(text, start))
   )
     start++;
   if (start > 0 && start < text.length && !hasSimpleGraphemesAround(text, start)) {
@@ -386,17 +388,22 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      const lastRaw = graphemeSegmenter()
-        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
-        .containing(rawEnd - start - 1);
+      const segments = graphemeSegmenter().segment(text.slice(start, rawEnd + SNIPPET_LENGTH));
+      let lastRaw = segments.containing(rawEnd - start - 1);
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+      while (lastRaw && joinsPrecedingLetter(text, rawEnd)) {
+        lastRaw = segments.containing(rawEnd - start);
+        if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+      }
     }
   }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
+    const segments = graphemeSegmenter().segment(shown);
+    end = segments.containing(end)?.index ?? end;
+    while (joinsPrecedingLetter(shown, end)) end = segments.containing(end - 1)!.index;
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;

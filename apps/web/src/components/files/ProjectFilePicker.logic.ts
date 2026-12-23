@@ -1,4 +1,5 @@
 import type { ProjectEntry } from "@t3tools/contracts";
+import { joinsPrecedingLetter } from "@t3tools/shared/graphemes";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
@@ -45,9 +46,15 @@ function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[]
   const segments = graphemes.segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
-    const last = segments.containing(end - 1)!;
-    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
-    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
+    let last = segments.containing(end - 1)!;
+    let to = last.index + last.segment.length;
+    while (joinsPrecedingLetter(value, to)) {
+      last = segments.containing(to)!;
+      to = last.index + last.segment.length;
+    }
+    let first = segments.containing(start)!.index;
+    while (joinsPrecedingLetter(value, first)) first = segments.containing(first - 1)!.index;
+    for (let i = Math.max(first, (whole.at(-1) ?? -1) + 1); i < to; i += 1) whole.push(i);
   }
   return whole;
 }

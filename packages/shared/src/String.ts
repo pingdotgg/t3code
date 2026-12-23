@@ -1,5 +1,7 @@
 import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
 
+import { joinsPrecedingLetter } from "./graphemes.ts";
+
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const EMOJI_EXTENDER = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
@@ -74,13 +76,27 @@ export function truncate(text: string, maxLength = 50): string {
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
-/** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
-export function graphemeCutIndex(characters: readonly string[], end: number): number {
+/**
+ * Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29) or a
+ * letter `joinsPrecedingLetter` knows. `untilMoved` returns once a joined letter has moved the cut,
+ * so a forward scan asking only whether `end` is a boundary does not walk a run of them each step.
+ */
+export function graphemeCutIndex(
+  characters: readonly string[],
+  end: number,
+  untilMoved = false,
+): number {
   if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
   if (isBreakControl(characters[end] ?? "")) return end;
-  // GB9: a joiner always belongs to the character before it.
-  while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
-    if (isBreakControl(characters[end - 1] ?? "")) break;
+  const from = end;
+  for (;;) {
+    // GB9: a joiner always belongs to the character before it.
+    while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
+      if (isBreakControl(characters[end - 1] ?? "")) break;
+      end -= 1;
+    }
+    if (!joinsPrecedingLetter(characters, end)) break;
+    if (untilMoved && end < from) return end;
     end -= 1;
   }
   while (

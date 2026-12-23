@@ -1887,7 +1887,9 @@ function graphemeBoundary(
     else high = mid;
   }
   if (!forward) cut = graphemeCutIndex(characters, cut);
-  while (forward && cut < characters.length && graphemeCutIndex(characters, cut) < cut) cut += 1;
+  while (forward && cut < characters.length && graphemeCutIndex(characters, cut, true) < cut) {
+    cut += 1;
+  }
   return offsets[cut]!;
 }
 

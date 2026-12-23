@@ -825,6 +825,17 @@ describe("findSearchTokenRanges", () => {
     expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
     expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
+
+  it("widens a highlight inside a Sinhala conjunct or a two-character sara am to the whole letter", () => {
+    const highlighted = (text: string, start: number, end: number) =>
+      splitSearchText(text, [{ start, end }]).flatMap((part) =>
+        part.highlighted ? [part.text] : [],
+      );
+    const sinhala = "\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0DBD";
+    expect(highlighted(sinhala, 0, 1)).toEqual(["\u0DC1\u0DCA\u200D\u0DBB\u0DD3"]);
+    expect(highlighted(sinhala, 3, 5)).toEqual(["\u0DC1\u0DCA\u200D\u0DBB\u0DD3"]);
+    expect(highlighted("\u0E17\u0E4D\u0E32\u0E19", 0, 1)).toEqual(["\u0E17\u0E4D\u0E32"]);
+  });
 });
 
 describe("scoreMessageMatch", () => {
