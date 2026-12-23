@@ -394,11 +394,13 @@ export function ScheduledTasksSettings(target: {
   readonly taskId?: ScheduledTaskId | undefined;
 }) {
   const setting = useSearchableSetting();
+  const section = setting("scheduled-tasks");
   const gt = useGT();
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
+    finalFocus?: () => boolean;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
     setEditor({ environmentId, task });
@@ -431,17 +433,34 @@ export function ScheduledTasksSettings(target: {
   }
   if (linkedTask && linkedEnvironmentId !== undefined && openedLinkTaskId !== target.taskId) {
     setOpenedLinkTaskId(target.taskId);
-    if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
+    if (editor === null) {
+      const actionsId = taskActionsId(linkedEnvironmentId, linkedTask.id);
+      setEditor({
+        environmentId: linkedEnvironmentId,
+        task: linkedTask,
+        finalFocus: () => {
+          // Removing taskId remounts Settings, including on Back. Focus the replacement row
+          // after React commits so it scrolls into view.
+          queueMicrotask(() => {
+            const actions = document.getElementById(actionsId);
+            if (actions && !actions.matches(":disabled")) actions.focus();
+            else document.getElementById(section.id)?.focus();
+          });
+          return false;
+        },
+      });
+    }
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
-  const closeEditor = () => {
+  const closeEditor = async () => {
+    if (target.taskId !== undefined) {
+      await navigate({
+        to: "/settings/scheduled-tasks",
+        search: ({ taskId: _closed, ...rest }) => rest,
+        replace: true,
+      });
+    }
     setEditor(null);
-    if (target.taskId === undefined) return;
-    void navigate({
-      to: "/settings/scheduled-tasks",
-      search: ({ taskId: _closed, ...rest }) => rest,
-      replace: true,
-    });
   };
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
@@ -458,7 +477,7 @@ export function ScheduledTasksSettings(target: {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        {...setting("scheduled-tasks")}
+        {...section}
         variant="plain"
         headerAction={
           <Button
@@ -518,6 +537,7 @@ export function ScheduledTasksSettings(target: {
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
+          finalFocus={editor.finalFocus}
           task={editor.task}
           onClose={closeEditor}
         />
@@ -854,6 +874,10 @@ function ScheduledTaskRowsSkeleton() {
   );
 }
 
+function taskActionsId(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
+  return `scheduled-task-actions-${environmentId}:${taskId}`;
+}
+
 function ScheduledTaskRow({
   environmentId,
   task,
@@ -971,6 +995,7 @@ function ScheduledTaskRow({
           />
           <Menu>
             <MenuTrigger
+              id={taskActionsId(environmentId, task.id)}
               render={
                 <Button
                   size="icon-sm"
@@ -1347,10 +1372,12 @@ function WebhookDeliveryMode({
 }
 
 function ScheduledTaskEditorDialog({
+  finalFocus,
   initialEnvironmentId,
   task,
   onClose,
 }: {
+  readonly finalFocus: (() => boolean) | undefined;
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly onClose: () => void;
@@ -1366,7 +1393,7 @@ function ScheduledTaskEditorDialog({
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" {...(finalFocus && { finalFocus })}>
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
