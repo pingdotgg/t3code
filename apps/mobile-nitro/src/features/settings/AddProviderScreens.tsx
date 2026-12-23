@@ -34,7 +34,14 @@ import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../platform/native.ts";
@@ -243,55 +250,63 @@ function AgentChoices({ view, saving, change }: StepProps) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const [query, setQuery] = useState("");
+  const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(typing.current), []);
+  const search = (text: string) => {
+    clearTimeout(typing.current);
+    typing.current = setTimeout(() => setQuery(text), 300);
+  };
   const online = view.searched.filter(({ config }) => config !== null);
   const searches = useAtomValue(acpAgentSearchAtom(acpAgentSearchKey(online, query)));
   const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
   return (
-    <View layout={{ flex: 1 }}>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(msg("Choose an agent")) }}
-        search={{ placeholder: m(msg("Search agents…")), onChange: setQuery, debounceMs: 300 }}
-      />
-      <SettingsPage lazy>
-        <GroupedSection
-          key="agents"
-          separated
-          problem={problem ?? undefined}
-          {...footerOf(more ? m(msg("Search to see more agents.")) : undefined)}
-        >
-          {choices.map(({ agent, note, added }) => (
-            <MatrixListRow
-              key={agent.id}
-              leading={<ProviderIcon driver="acpRegistry" iconUrl={agent.icon} size={22} />}
-              title={agent.name}
-              note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
-              {...(added ? { value: m(msg("Added")) } : {})}
-              disabled={added || saving}
-              chevron={!added}
-              onPress={() => {
-                dismissKeyboard();
-                change((form) => chooseAcpAgent(form, agent));
-                navigation.push("AddProviderDetails");
-              }}
-            />
-          ))}
-          {choices.length > 0 || problem !== null ? null : (
-            <MatrixListRow
-              key="empty"
-              dimmed
-              title={
-                online.length === 0
-                  ? m(msg("None of these environments is connected. What you entered is kept."))
-                  : pending
-                    ? m(msg("Searching the registry..."))
-                    : m(msg("No compatible agents found"))
-              }
-            />
-          )}
-        </GroupedSection>
-      </SettingsPage>
-    </View>
+    <SheetPage title={m(msg("Choose an agent"))}>
+      {/* The bar's own search field is emptied by the system when a page is pushed over it. */}
+      <GroupedSection key="search">
+        <FieldRow
+          placeholder={m(msg("Search agents…"))}
+          defaultValue={query}
+          verbatim
+          onChange={search}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="agents"
+        separated
+        problem={problem ?? undefined}
+        {...footerOf(more ? m(msg("Search to see more agents.")) : undefined)}
+      >
+        {choices.map(({ agent, note, added }) => (
+          <MatrixListRow
+            key={agent.id}
+            leading={<ProviderIcon driver="acpRegistry" iconUrl={agent.icon} size={22} />}
+            title={agent.name}
+            note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
+            {...(added ? { value: m(msg("Added")) } : {})}
+            disabled={added || saving}
+            chevron={!added}
+            onPress={() => {
+              dismissKeyboard();
+              change((form) => chooseAcpAgent(form, agent));
+              navigation.push("AddProviderDetails");
+            }}
+          />
+        ))}
+        {choices.length > 0 || problem !== null ? null : (
+          <MatrixListRow
+            key="empty"
+            dimmed
+            title={
+              online.length === 0
+                ? m(msg("None of these environments is connected. What you entered is kept."))
+                : pending
+                  ? m(msg("Searching the registry..."))
+                  : m(msg("No compatible agents found"))
+            }
+          />
+        )}
+      </GroupedSection>
+    </SheetPage>
   );
 }
 
@@ -701,24 +716,28 @@ export function AddProviderSignInScreen() {
   return (
     <SheetPage title={m(msg("Sign in"))} confirm={{ label: m(msg("Done")), onPress: finish }}>
       {[
-        ...added.map(({ environmentId, label, providers }) => {
-          const step = newProviderSignIn({ providers }, sent, m);
-          return step.kind === "account" ? (
-            <ProviderAccount
-              key={environmentId}
-              environmentId={environmentId}
-              environmentLabel={label}
-              {...(several ? { title: label } : {})}
-              provider={step.provider}
-            />
-          ) : (
-            <GroupedSection key={environmentId} {...(several ? { title: label } : {})}>
-              <MatrixListRow
-                title={step.title}
-                note={step.detail === null ? null : { tone: "muted", text: step.detail }}
+        ...added.flatMap(({ environmentId, label, providers }) => {
+          const { account, status } = newProviderSignIn({ providers }, sent, m);
+          const title = several ? { title: label } : {};
+          return [
+            status === null ? null : (
+              <GroupedSection key={`${environmentId}:status`} {...title}>
+                <MatrixListRow
+                  title={status.title}
+                  note={status.detail === null ? null : { tone: status.tone, text: status.detail }}
+                />
+              </GroupedSection>
+            ),
+            account === null ? null : (
+              <ProviderAccount
+                key={environmentId}
+                environmentId={environmentId}
+                environmentLabel={label}
+                {...(status === null ? title : {})}
+                provider={account}
               />
-            </GroupedSection>
-          );
+            ),
+          ];
         }),
         newProviderAwaitsSignIn(added, sent) ? (
           <Note key="later">{m(msg("You can also sign in later from the provider's page."))}</Note>

@@ -3,8 +3,10 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
+  ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18,7 +20,9 @@ import {
   chooseNewProvider,
   newProviderOptions,
   hasNewProviderInput,
+  newProviderAwaitsSignIn,
   newProviderSecret,
+  newProviderSignIn,
   newProviderVariable,
   updateNewProviderVariable,
   updateNewProviderSecret,
@@ -194,6 +198,30 @@ describe("new provider", () => {
     expect(view(form, mac).sent?.instance).toMatchObject({
       displayName: "Dash",
       environment: [{ name: "API_KEY", value: "typed", sensitive: true }],
+    });
+  });
+
+  it("shows why an added agent can't run, and offers a sign-in only where there is one", () => {
+    const sent = { instanceId: ProviderInstanceId.make("acpRegistry_true"), instance: {} as never };
+    const agent = {
+      instanceId: sent.instanceId,
+      driver: "acpRegistry",
+      enabled: true,
+      installed: true,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "The ACP agent could not create a test session.",
+      setup: { canInstall: false, canAuthenticate: false },
+    } as unknown as ServerProvider;
+    expect(newProviderSignIn({ providers: [agent] }, sent)).toEqual({
+      account: null,
+      status: { tone: "warning", title: "Needs attention", detail: agent.message },
+    });
+    expect(newProviderAwaitsSignIn([{ providers: [agent] }], sent)).toBe(false);
+    const signsIn = { ...agent, setup: { canInstall: false, canAuthenticate: true } };
+    expect(newProviderSignIn({ providers: [signsIn] }, sent)).toMatchObject({
+      account: signsIn,
+      status: { detail: agent.message },
     });
   });
 

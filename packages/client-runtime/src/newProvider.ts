@@ -1111,8 +1111,8 @@ export const newProviderAwaitsSignIn = (
   sent: SentProvider,
 ): boolean =>
   added.some((environment) => {
-    const step = newProviderSignIn(environment, sent);
-    return step.kind === "account" && step.provider.auth.status !== "authenticated";
+    const { account } = newProviderSignIn(environment, sent);
+    return account !== null && account.auth.status !== "authenticated";
   });
 
 export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
@@ -1130,19 +1130,34 @@ export function newProviderEnvironmentNote(
 }
 
 /**
- * What the sign-in step shows for an environment the provider was just added to: its account, or how it is doing when T3 Code can't sign it in.
+ * What the sign-in step shows for an environment the provider was just added to: its account, if
+ * T3 Code can sign it in, and how it is doing, if it can't or an agent failed its checks.
  */
 export function newProviderSignIn(
   { providers }: Pick<ProvidersEnvironment, "providers">,
   { instanceId }: SentProvider,
   resolve: M = mSource,
-):
-  | { readonly kind: "account"; readonly provider: ServerProvider }
-  | { readonly kind: "status"; readonly title: string; readonly detail: string | null } {
+): {
+  readonly account: ServerProvider | null;
+  readonly status: {
+    readonly tone: "muted" | "warning";
+    readonly title: string;
+    readonly detail: string | null;
+  } | null;
+} {
   const provider = providers.find((entry) => entry.instanceId === instanceId);
-  if (provider !== undefined && canManageProviderAccount(provider)) {
-    return { kind: "account", provider };
-  }
+  // An agent that can't run looks like one without a sign-in unless its failure is shown.
+  const failed =
+    provider?.driver === ACP_REGISTRY_DRIVER &&
+    provider.installed &&
+    (provider.status === "warning" || provider.status === "error");
+  const account =
+    provider !== undefined &&
+    canManageProviderAccount(provider) &&
+    (!failed || provider.setup?.canAuthenticate === true)
+      ? provider
+      : null;
+  if (account !== null && !failed) return { account, status: null };
   const { headline, detail } = getProviderSummary(provider, resolve);
-  return { kind: "status", title: headline, detail };
+  return { account, status: { tone: failed ? "warning" : "muted", title: headline, detail } };
 }

@@ -47,7 +47,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useDebouncedValue } from "../../state/queries";
 import { acpAgentSearchAtom } from "./providers";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Keyboard, View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -793,22 +793,26 @@ function SignInPage({ view }: { readonly view: NewProviderView }) {
     <SheetFormScrollView>
       {added.map((environment) => {
         const { environmentId, label } = environment;
-        const step = newProviderSignIn(environment, sent, m);
+        const { account, status } = newProviderSignIn(environment, sent, m);
         const title = several ? label : undefined;
-        return step.kind === "account" ? (
-          <ProviderAccount
-            key={environmentId}
-            environment={environment}
-            provider={step.provider}
-            title={title}
-          />
-        ) : (
-          <ListSection key={environmentId} title={title}>
-            <MatrixListRow
-              title={step.title}
-              note={step.detail === null ? null : { tone: "muted", text: step.detail }}
-            />
-          </ListSection>
+        return (
+          <Fragment key={environmentId}>
+            {status === null ? null : (
+              <ListSection title={title}>
+                <MatrixListRow
+                  title={status.title}
+                  note={status.detail === null ? null : { tone: status.tone, text: status.detail }}
+                />
+              </ListSection>
+            )}
+            {account === null ? null : (
+              <ProviderAccount
+                environment={environment}
+                provider={account}
+                title={status === null ? title : undefined}
+              />
+            )}
+          </Fragment>
         );
       })}
       {newProviderAwaitsSignIn(added, sent) ? (
