@@ -288,6 +288,19 @@ export function makeSpeechTextCorrector(
     const key = foldApostrophes(spelling).toLocaleLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
+  // A Turkish host lowercases I to dotless ı, so a match in capitals misses its English spelling.
+  // The host's casing still decides first, because Turkish tells I from i.
+  let anyLocaleLookup: Map<string, string> | undefined;
+  const lookupAnyLocale = (matched: string) => {
+    if (!anyLocaleLookup) {
+      anyLocaleLookup = new Map();
+      for (const { spelling, term } of spellings) {
+        const key = foldApostrophes(spelling).toLowerCase();
+        if (!anyLocaleLookup.has(key)) anyLocaleLookup.set(key, term);
+      }
+    }
+    return anyLocaleLookup.get(foldApostrophes(matched).toLowerCase());
+  };
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
     `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
@@ -299,7 +312,11 @@ export function makeSpeechTextCorrector(
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
       const matched = match[0].toLocaleLowerCase();
-      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      output +=
+        lookup.get(matched) ??
+        foldedLookup.get(foldApostrophes(matched)) ??
+        lookupAnyLocale(match[0]) ??
+        match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));

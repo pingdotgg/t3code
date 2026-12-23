@@ -84,6 +84,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "Access":
+    case "PairingLink":
+      return "access";
     case "Notifications":
       return "notifications";
     case "General":
@@ -115,6 +118,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "ToolsServer":
     case "McpServer":
     case "McpServerVariable":
       return "tools";
@@ -218,6 +222,22 @@ function settingsSections(input: {
             "tailscale",
           ],
           open: openPage("Environments"),
+        },
+        {
+          id: "access",
+          icon: "person.2",
+          title: m(msg("Sharing & access")),
+          disabled: input.environmentCount === 0,
+          terms: [
+            msg({ context: "settings search keyword" })`pair`,
+            msg({ context: "settings search keyword" })`pairing link`,
+            msg({ context: "settings search keyword" })`QR code`,
+            msg({ context: "settings search keyword" })`authorized clients`,
+            msg({ context: "settings search keyword" })`devices`,
+            msg({ context: "settings search keyword" })`revoke`,
+            msg({ context: "settings search keyword" })`permissions`,
+          ],
+          open: openPage("Access"),
         },
         {
           id: "notifications",

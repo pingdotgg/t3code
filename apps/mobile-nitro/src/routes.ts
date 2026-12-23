@@ -327,6 +327,9 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
+  /** Without an environment, the page lets the user pick one. */
+  Access: { readonly environmentId?: EnvironmentId } | undefined;
+  PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
   Notifications: undefined;
@@ -368,6 +371,8 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   Tools: undefined;
+  /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
+  ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };
