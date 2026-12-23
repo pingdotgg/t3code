@@ -37,29 +37,85 @@ export function timePeriodLabels(formatTime: (time: string) => string): TimePeri
 
 // Longer than any locale writes a time, so a long paste never reaches the pattern below.
 const MAX_TIME_TEXT_LENGTH = 32;
-const TIME_TEXT = /^(\D*?)(\d{1,2})(?:\s*[:.h]\s*(\d{0,2})|(\d{2}))?(\D*)$/;
+const TIME_TEXT = /^(\D*?)(\d{1,2})(?:\s*[:.h]\s*(\d{2})|(\d{2}))?(\D*)$/;
+// A separator with nothing after it is a time whose minutes were deleted, not a bare hour.
+const DANGLING_SEPARATOR = /^\s*(?:[:.]|h\s*$)/;
 
 /**
  * Parses a typed time, such as "9", "930", "9:37pm", "21:30" or "午前0:30", into `HH:MM`.
- * A time with no period label is read on the 24-hour clock.
+ * With `current`, the `HH:MM` being edited on a 12-hour clock, an hour from 1 to 12 typed with
+ * no period keeps the afternoon of an afternoon time; otherwise it is read on the 24-hour clock.
  */
-export function parseTimeInput(text: string, labels?: TimePeriodLabels): string | null {
+export function parseTimeInput(
+  text: string,
+  labels?: TimePeriodLabels,
+  current?: string,
+): string | null {
   const typed = text.trim();
   if (typed.length > MAX_TIME_TEXT_LENGTH) return null;
   const match = TIME_TEXT.exec(normalizeTimeText(typed));
-  if (!match) return null;
-  const minuteText = match[3] || match[4] || "00";
-  if (minuteText.length !== 2 || minuteText > "59") return null;
+  if (!match || DANGLING_SEPARATOR.test(match[5] ?? "")) return null;
+  const minuteText = match[3] ?? match[4] ?? "00";
+  if (minuteText > "59") return null;
 
   const label = periodLabel(`${match[1]}${match[5]}`);
   const isAm = label === "am" || label === "a" || label === labels?.am;
   const isPm = label === "pm" || label === "p" || label === labels?.pm;
-  // A 24-hour clock can write the same word around every time, as in "9:00 ч.".
-  const period = isAm === isPm ? null : isPm ? "pm" : "am";
   if (label !== "" && !isAm && !isPm) return null;
 
   const typedHour = Number(match[2]);
+  // A 24-hour clock can write the same word around every time, as in "9:00 ч.".
+  const keepsAfternoon =
+    isAm === isPm &&
+    labels !== undefined &&
+    labels.am !== labels.pm &&
+    typedHour >= 1 &&
+    typedHour <= 12 &&
+    current !== undefined &&
+    current >= "12:00";
+  const period = keepsAfternoon ? "pm" : isAm === isPm ? null : isPm ? "pm" : "am";
   if (typedHour > (period === null ? 23 : 12)) return null;
   const hour = period === null ? typedHour : (typedHour % 12) + (period === "pm" ? 12 : 0);
   return `${String(hour).padStart(2, "0")}:${minuteText}`;
+}
+
+export type TimeSegment = "hour" | "minute" | "period";
+
+/** The part of a displayed time the caret is in, with where that part starts and ends. */
+export function timeSegmentAt(
+  text: string,
+  caret: number,
+): { readonly segment: TimeSegment; readonly start: number; readonly end: number } {
+  const [hour, minute] = [...text.matchAll(/\p{Nd}+/gu)].map((run) => ({
+    start: run.index,
+    end: run.index + run[0].length,
+  }));
+  if (minute !== undefined && caret >= minute.start && caret <= minute.end)
+    return { segment: "minute", ...minute };
+  if (hour === undefined || (caret >= hour.start && caret <= hour.end))
+    return { segment: "hour", start: hour?.start ?? 0, end: hour?.end ?? 0 };
+  // Outside the digits is the period label, which sits before them on some clocks.
+  const last = minute ?? hour;
+  return caret < hour.start
+    ? { segment: "period", start: 0, end: hour.start }
+    : { segment: "period", start: last.end, end: text.length };
+}
+
+/**
+ * Steps one part of an `HH:MM` the way a native time input does: the part wraps and the others
+ * stay, so the hour of a 12-hour clock stays in its half of the day.
+ */
+export function stepTime(
+  time: string,
+  segment: TimeSegment,
+  delta: 1 | -1,
+  hour12: boolean,
+): string {
+  const hour = Number(time.slice(0, 2));
+  const minute = Number(time.slice(3, 5));
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (segment === "minute") return `${pad(hour)}:${pad((minute + delta + 60) % 60)}`;
+  if (segment === "period") return `${pad((hour + 12) % 24)}:${pad(minute)}`;
+  const span = hour12 ? 12 : 24;
+  return `${pad(hour - (hour % span) + ((hour + delta + span) % span))}:${pad(minute)}`;
 }

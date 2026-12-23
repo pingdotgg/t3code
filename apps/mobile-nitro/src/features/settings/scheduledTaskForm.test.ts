@@ -115,6 +115,10 @@ describe("scheduleFromDraft", () => {
       ).toEqual({ type: "fixed_time", timeOfDay, weekdays: DEFAULT_SCHEDULE.weekdays });
     }
     expect(timeFromEntry(" 21:05 ", labels)).toBe("21:05");
+    // Minutes deleted from 09:30 are not a time, as before.
+    expect(
+      scheduleFromDraft({ ...DEFAULT_SCHEDULE, timeOfDay: timeFromEntry("09:", labels) }),
+    ).toBeNull();
     expect(
       scheduleFromDraft({ ...DEFAULT_SCHEDULE, timeOfDay: timeFromEntry("soon", labels) }),
     ).toBeNull();
