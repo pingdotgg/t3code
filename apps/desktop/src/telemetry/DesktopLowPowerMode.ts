@@ -1,5 +1,5 @@
 import type * as NodeNet from "node:net";
-import type { HostPowerSnapshot } from "@t3tools/contracts";
+import type { HostPowerSnapshot } from "@t3tools/contracts/background";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { Message, MessageFlag, systemBus, Variant, type MessageBus } from "dbus-next";
 import * as Context from "effect/Context";

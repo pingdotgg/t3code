@@ -1,7 +1,5 @@
-import {
-  FILESYSTEM_METADATA_BATCH_LIMIT,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
